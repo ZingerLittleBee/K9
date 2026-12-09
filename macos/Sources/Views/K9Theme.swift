@@ -231,6 +231,64 @@ struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
     }
 }
 
+struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
+    let title: String
+    let symbolName: String
+    let isExpanded: Bool
+    var reduceMotion: Bool = false
+    let onToggle: () -> Void
+    @ViewBuilder let headerTrailing: () -> HeaderTrailing
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                    onToggle()
+                }
+            } label: {
+                HStack(alignment: .center, spacing: 8) {
+                    HStack(alignment: .center, spacing: 6) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                            .frame(width: 12, height: 15, alignment: .center)
+                        Image(systemName: symbolName)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 15, height: 15, alignment: .center)
+                        Text(title)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    headerTrailing()
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                Divider()
+                content()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.38))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.75), lineWidth: 0.5)
+        )
+    }
+}
+
 struct K9AsyncThumbnailImage: View {
     let url: URL
     var contentMode: ContentMode = .fill

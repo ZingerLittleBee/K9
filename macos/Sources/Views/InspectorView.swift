@@ -8,9 +8,12 @@ struct InspectorView: View {
     var onRequestCloseTask: (CloseTaskContext) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showDetailsMarkdown: Bool = false
-    @State private var showChangedFiles: Bool = false
+    @State private var highlightsExpandedByTaskId: [String: Bool] = [:]
+    @State private var changedFilesExpandedByTaskId: [String: Bool] = [:]
     @State private var ciChecksExpandedByTaskId: [String: Bool] = [:]
+    @State private var checksExpandedByTaskId: [String: Bool] = [:]
+    @State private var fixesExpandedByTaskId: [String: Bool] = [:]
+    @State private var detailsExpandedByTaskId: [String: Bool] = [:]
     @State private var isLiveRexButtonHovered: Bool = false
 
     var body: some View {
@@ -70,6 +73,18 @@ struct InspectorView: View {
                         mergeConflictBanner(task: task)
                     }
 
+                    if task.status == .awaitingInput {
+                        awaitingInputCallout(task: task)
+                    }
+
+                    if task.status == .needsDecision {
+                        decisionCallout(task: task)
+                    }
+
+                    if needsDevice {
+                        physicalDeviceBanner(task: task, hasWorktree: hasWorktree)
+                    }
+
                     if let card = artifacts.decisionCard, showDecisionCard {
                         decisionCardView(
                             task: task,
@@ -83,18 +98,6 @@ struct InspectorView: View {
 
                     if task.isPR {
                         ciChecksCard(task: task)
-                    }
-
-                    if task.status == .awaitingInput {
-                        awaitingInputCallout(task: task)
-                    }
-
-                    if task.status == .needsDecision {
-                        decisionCallout(task: task)
-                    }
-
-                    if needsDevice {
-                        physicalDeviceBanner(task: task, hasWorktree: hasWorktree)
                     }
 
                     ForEach(taskDrafts) { draft in
@@ -126,10 +129,6 @@ struct InspectorView: View {
                         )
                     }
 
-                    if !fixes.isEmpty {
-                        fixesAppliedCard(fixes: fixes)
-                    }
-
                     if !checks.isEmpty {
                         checksChecklistCard(
                             task: task,
@@ -139,8 +138,12 @@ struct InspectorView: View {
                         )
                     }
 
+                    if !fixes.isEmpty {
+                        fixesAppliedCard(taskId: task.id, fixes: fixes)
+                    }
+
                     if let markdown = nonEmpty(runResult?.detailsMarkdown) {
-                        detailsMarkdownCard(markdown: markdown)
+                        detailsMarkdownCard(taskId: task.id, markdown: markdown)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -414,7 +417,7 @@ struct InspectorView: View {
     }
 
     private func autoMergeArmedBanner(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
-        let methodTitle = task.autoMergeMethodEnum?.title ?? "Squash"
+        let methodTitle = task.autoMergeMethodEnum?.title ?? "Merge"
         let hasLocalCommits = artifacts.diffSummary?.hasAheadCommits == true
 
         return HStack(alignment: .center, spacing: 11) {
@@ -579,13 +582,40 @@ struct InspectorView: View {
             case .high: return "flame.fill"
             }
         }()
+        let effectiveVerdict: (text: String, tone: K9StatusTone, symbol: String) = {
+            if task.isPR && conflictState == .conflicting {
+                return (
+                    String(localized: "Resolve Conflicts First"),
+                    .red,
+                    "exclamationmark.triangle.fill"
+                )
+            }
+            if task.isPR && task.ciStatus == .failing
+                && (card.verdict == .merge || card.verdict == .mergeAfterDeviceCheck)
+            {
+                return (
+                    String(localized: "CI Failing · Check Before Merge"),
+                    .red,
+                    "xmark.shield.fill"
+                )
+            }
+            return (card.verdict.displayLabel, card.verdict.tone, card.verdict.symbolName)
+        }()
+        let problemText = nonEmpty(card.problemSolved)
+        let solutionText = nonEmpty(card.solutionSummary)
+        let hasVerificationDetails = !card.verifiedHighlights.isEmpty
+            || !card.unverifiedGaps.isEmpty
+            || !card.reviewCaveats.isEmpty
+        let showHighlights = highlightsExpandedByTaskId[task.id] ?? false
+        let showChangedFiles = changedFilesExpandedByTaskId[task.id] ?? false
+        let isRefreshing = store.refreshingSummaryTaskId == task.id
 
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 K9StatusBadge(
-                    text: card.verdict.displayLabel,
-                    tone: card.verdict.tone,
-                    symbolName: card.verdict.symbolName
+                    text: effectiveVerdict.text,
+                    tone: effectiveVerdict.tone,
+                    symbolName: effectiveVerdict.symbol
                 )
                 K9StatusBadge(
                     text: card.riskLevel.displayLabel,
@@ -598,15 +628,77 @@ struct InspectorView: View {
                 } else if !card.scopeSummary.isEmpty {
                     K9MetaTag(text: card.scopeSummary, symbolName: "doc.text")
                 }
+                Button {
+                    Task { await store.refreshDecisionSummary(for: task) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Refresh"),
+                        symbolName: "arrow.clockwise",
+                        iconSize: 10.5,
+                        fontSize: 11,
+                        weight: .medium,
+                        isLoading: isRefreshing
+                    )
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(!store.connectionState.isConnected || store.refreshingSummaryTaskId != nil)
+                .help(String(localized: "Refresh decision summary"))
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(card.verdict.tone.foregroundColor.opacity(0.08))
+            .background(effectiveVerdict.tone.foregroundColor.opacity(0.08))
 
             Divider()
 
             VStack(alignment: .leading, spacing: 12) {
-                if !card.problemAndImpact.isEmpty {
+                if problemText != nil || solutionText != nil {
+                    if let problemText {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .center, spacing: 6) {
+                                Image(systemName: task.isPR ? "exclamationmark.bubble.fill" : "ladybug.fill")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(Color(nsColor: .systemOrange))
+                                    .frame(width: 14, height: 14, alignment: .center)
+                                Text(task.isPR ? String(localized: "Problem Fixed") : String(localized: "Reported Problem"))
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(problemText)
+                                .font(.system(size: 13))
+                                .lineSpacing(4)
+                                .foregroundStyle(.primary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    if problemText != nil && solutionText != nil {
+                        Divider()
+                            .opacity(0.6)
+                    }
+
+                    if let solutionText {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .center, spacing: 6) {
+                                Image(systemName: task.isPR ? "checkmark.circle.fill" : "magnifyingglass.circle.fill")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(task.isPR ? Color(nsColor: .systemGreen) : Color(nsColor: .systemBlue))
+                                    .frame(width: 14, height: 14, alignment: .center)
+                                Text(task.isPR ? String(localized: "Solution & Effect") : String(localized: "Findings & Outcome"))
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(solutionText)
+                                .font(.system(size: 13))
+                                .lineSpacing(4)
+                                .foregroundStyle(.primary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                } else if !card.problemAndImpact.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(String(localized: "What Changed & Impact").uppercased())
                             .font(.system(size: 10, weight: .bold))
@@ -614,7 +706,7 @@ struct InspectorView: View {
                             .foregroundStyle(.tertiary)
                         Text(card.problemAndImpact)
                             .font(.system(size: 13))
-                            .lineSpacing(3.5)
+                            .lineSpacing(4)
                             .foregroundStyle(.primary)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -628,147 +720,209 @@ struct InspectorView: View {
                     }
                 }
 
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .center, spacing: 5) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(Color(nsColor: .systemGreen))
-                                .frame(width: 14, height: 14, alignment: .center)
-                            Text(String(localized: "Verified").uppercased())
-                                .font(.system(size: 10.5, weight: .bold))
-                                .tracking(0.5)
-                                .foregroundStyle(Color(nsColor: .systemGreen))
-                        }
-                        if card.verifiedHighlights.isEmpty {
-                            Text("No automated verification highlights recorded.")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.tertiary)
-                        } else {
-                            VStack(alignment: .leading, spacing: 5) {
-                                ForEach(Array(card.verifiedHighlights.enumerated()), id: \.offset) { _, item in
-                                    HStack(alignment: .top, spacing: 6) {
-                                        Circle()
-                                            .fill(Color(nsColor: .systemGreen))
-                                            .frame(width: 5, height: 5)
-                                            .frame(width: 10, height: 16, alignment: .center)
-                                        Text(item)
-                                            .font(.system(size: 11.5))
-                                            .foregroundStyle(.primary)
-                                            .lineSpacing(2)
-                                            .textSelection(.enabled)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color(nsColor: .systemGreen).opacity(0.07))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color(nsColor: .systemGreen).opacity(0.22), lineWidth: 0.5)
-                    )
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .center, spacing: 5) {
-                            Image(systemName: card.unverifiedGaps.isEmpty ? "checkmark.shield" : "eye.slash.fill")
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(card.unverifiedGaps.isEmpty ? Color.secondary : Color(nsColor: .systemOrange))
-                                .frame(width: 14, height: 14, alignment: .center)
-                            Text(String(localized: "Unverified / Blind Spots").uppercased())
-                                .font(.system(size: 10.5, weight: .bold))
-                                .tracking(0.5)
-                                .foregroundStyle(card.unverifiedGaps.isEmpty ? Color.secondary : Color(nsColor: .systemOrange))
-                        }
-                        if card.unverifiedGaps.isEmpty {
-                            Text("No unverified blind spots reported.")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                        } else {
-                            VStack(alignment: .leading, spacing: 5) {
-                                ForEach(Array(card.unverifiedGaps.enumerated()), id: \.offset) { _, gap in
-                                    HStack(alignment: .top, spacing: 6) {
-                                        Circle()
-                                            .fill(Color(nsColor: .systemOrange))
-                                            .frame(width: 5, height: 5)
-                                            .frame(width: 10, height: 16, alignment: .center)
-                                        Text(gap)
-                                            .font(.system(size: 11.5))
-                                            .foregroundStyle(.primary)
-                                            .lineSpacing(2)
-                                            .textSelection(.enabled)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(
-                                card.unverifiedGaps.isEmpty
-                                    ? Color.primary.opacity(0.03)
-                                    : Color(nsColor: .systemOrange).opacity(0.08)
-                            )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(
-                                card.unverifiedGaps.isEmpty
-                                    ? Color(nsColor: .separatorColor).opacity(0.45)
-                                    : Color(nsColor: .systemOrange).opacity(0.26),
-                                lineWidth: 0.5
-                            )
-                    )
+                if hasVerificationDetails || !changedFiles.isEmpty {
+                    Divider()
+                        .opacity(0.6)
                 }
-                .fixedSize(horizontal: false, vertical: true)
 
-                if !card.reviewCaveats.isEmpty {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(alignment: .center, spacing: 5) {
-                            Image(systemName: "info.circle.fill")
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(Color(nsColor: .systemPurple))
-                                .frame(width: 14, height: 14, alignment: .center)
-                            Text(String(localized: "Review Caveats").uppercased())
-                                .font(.system(size: 10.5, weight: .bold))
-                                .tracking(0.5)
-                                .foregroundStyle(.secondary)
+                if hasVerificationDetails {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Button {
+                            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                                highlightsExpandedByTaskId[task.id] = !showHighlights
+                            }
+                        } label: {
+                            HStack(alignment: .center, spacing: 6) {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .rotationEffect(.degrees(showHighlights ? 90 : 0))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 12, height: 14, alignment: .center)
+                                Image(systemName: "checklist")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 14, height: 14, alignment: .center)
+                                Text(String(localized: "Verification Highlights & Blind Spots"))
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 8)
+                                HStack(alignment: .center, spacing: 5) {
+                                    if !card.verifiedHighlights.isEmpty {
+                                        K9StatusBadge(
+                                            text: String(localized: "\(String(card.verifiedHighlights.count)) verified"),
+                                            tone: .green
+                                        )
+                                    }
+                                    if !card.unverifiedGaps.isEmpty {
+                                        K9StatusBadge(
+                                            text: card.unverifiedGaps.count == 1
+                                                ? String(localized: "1 blind spot")
+                                                : String(localized: "\(String(card.unverifiedGaps.count)) blind spots"),
+                                            tone: .amber
+                                        )
+                                    }
+                                    if !card.reviewCaveats.isEmpty {
+                                        K9StatusBadge(
+                                            text: card.reviewCaveats.count == 1
+                                                ? String(localized: "1 caveat")
+                                                : String(localized: "\(String(card.reviewCaveats.count)) caveats"),
+                                            tone: .purple
+                                        )
+                                    }
+                                }
+                            }
+                            .contentShape(Rectangle())
                         }
-                        ForEach(Array(card.reviewCaveats.enumerated()), id: \.offset) { _, caveat in
-                            Text(caveat)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
+                        .buttonStyle(.plain)
+
+                        if showHighlights {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(alignment: .top, spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        HStack(alignment: .center, spacing: 5) {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .foregroundStyle(Color(nsColor: .systemGreen))
+                                                .frame(width: 14, height: 14, alignment: .center)
+                                            Text(String(localized: "Verified").uppercased())
+                                                .font(.system(size: 10.5, weight: .bold))
+                                                .tracking(0.5)
+                                                .foregroundStyle(Color(nsColor: .systemGreen))
+                                        }
+                                        if card.verifiedHighlights.isEmpty {
+                                            Text("No automated verification highlights recorded.")
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(.tertiary)
+                                        } else {
+                                            VStack(alignment: .leading, spacing: 5) {
+                                                ForEach(Array(card.verifiedHighlights.enumerated()), id: \.offset) { _, item in
+                                                    HStack(alignment: .top, spacing: 6) {
+                                                        Circle()
+                                                            .fill(Color(nsColor: .systemGreen))
+                                                            .frame(width: 5, height: 5)
+                                                            .frame(width: 10, height: 16, alignment: .center)
+                                                        Text(item)
+                                                            .font(.system(size: 11.5))
+                                                            .foregroundStyle(.primary)
+                                                            .lineSpacing(2)
+                                                            .textSelection(.enabled)
+                                                            .fixedSize(horizontal: false, vertical: true)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(Color(nsColor: .systemGreen).opacity(0.07))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(Color(nsColor: .systemGreen).opacity(0.22), lineWidth: 0.5)
+                                    )
+
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        HStack(alignment: .center, spacing: 5) {
+                                            Image(systemName: card.unverifiedGaps.isEmpty ? "checkmark.shield" : "eye.slash.fill")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .foregroundStyle(card.unverifiedGaps.isEmpty ? Color.secondary : Color(nsColor: .systemOrange))
+                                                .frame(width: 14, height: 14, alignment: .center)
+                                            Text(String(localized: "Unverified / Blind Spots").uppercased())
+                                                .font(.system(size: 10.5, weight: .bold))
+                                                .tracking(0.5)
+                                                .foregroundStyle(card.unverifiedGaps.isEmpty ? Color.secondary : Color(nsColor: .systemOrange))
+                                        }
+                                        if card.unverifiedGaps.isEmpty {
+                                            Text("No unverified blind spots reported.")
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(.secondary)
+                                        } else {
+                                            VStack(alignment: .leading, spacing: 5) {
+                                                ForEach(Array(card.unverifiedGaps.enumerated()), id: \.offset) { _, gap in
+                                                    HStack(alignment: .top, spacing: 6) {
+                                                        Circle()
+                                                            .fill(Color(nsColor: .systemOrange))
+                                                            .frame(width: 5, height: 5)
+                                                            .frame(width: 10, height: 16, alignment: .center)
+                                                        Text(gap)
+                                                            .font(.system(size: 11.5))
+                                                            .foregroundStyle(.primary)
+                                                            .lineSpacing(2)
+                                                            .textSelection(.enabled)
+                                                            .fixedSize(horizontal: false, vertical: true)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(
+                                                card.unverifiedGaps.isEmpty
+                                                    ? Color.primary.opacity(0.03)
+                                                    : Color(nsColor: .systemOrange).opacity(0.08)
+                                            )
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(
+                                                card.unverifiedGaps.isEmpty
+                                                    ? Color(nsColor: .separatorColor).opacity(0.45)
+                                                    : Color(nsColor: .systemOrange).opacity(0.26),
+                                                lineWidth: 0.5
+                                            )
+                                    )
+                                }
                                 .fixedSize(horizontal: false, vertical: true)
+
+                                if !card.reviewCaveats.isEmpty {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        HStack(alignment: .center, spacing: 5) {
+                                            Image(systemName: "info.circle.fill")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .foregroundStyle(Color(nsColor: .systemPurple))
+                                                .frame(width: 14, height: 14, alignment: .center)
+                                            Text(String(localized: "Review Caveats").uppercased())
+                                                .font(.system(size: 10.5, weight: .bold))
+                                                .tracking(0.5)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        ForEach(Array(card.reviewCaveats.enumerated()), id: \.offset) { _, caveat in
+                                            Text(caveat)
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(.secondary)
+                                                .textSelection(.enabled)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(Color(nsColor: .systemPurple).opacity(0.07))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(Color(nsColor: .systemPurple).opacity(0.22), lineWidth: 0.5)
+                                    )
+                                }
+                            }
+                            .transition(.opacity)
                         }
                     }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color(nsColor: .systemPurple).opacity(0.07))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color(nsColor: .systemPurple).opacity(0.22), lineWidth: 0.5)
-                    )
                 }
 
                 if !changedFiles.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Button {
                             withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                                showChangedFiles.toggle()
+                                changedFilesExpandedByTaskId[task.id] = !showChangedFiles
                             }
                         } label: {
                             HStack(alignment: .center, spacing: 6) {
@@ -814,20 +968,27 @@ struct InspectorView: View {
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(card.verdict.tone.borderColor.opacity(0.85), lineWidth: 0.75)
+                .strokeBorder(effectiveVerdict.tone.borderColor.opacity(0.85), lineWidth: 0.75)
         )
     }
 
     private func ciChecksCard(task: TaskRecord) -> some View {
         let status = task.ciStatus ?? .none
-        let checks = task.ciChecks
-        let isExpanded = ciChecksExpandedByTaskId[task.id] ?? !checks.isEmpty
+        let sortedChecks = task.ciChecks.sorted { lhs, rhs in
+            let rank: (CICheckItem) -> Int = { item in
+                if item.isFailing { return 0 }
+                if item.isPending { return 1 }
+                return 2
+            }
+            return rank(lhs) < rank(rhs)
+        }
+        let isExpanded = ciChecksExpandedByTaskId[task.id] ?? (status == .failing)
         let summaryBadgeText: String = {
             switch status {
             case .passing:
-                return String(localized: "CI Passed · \(String(task.ciPassedCount))/\(String(checks.count))")
+                return String(localized: "CI Passed · \(String(task.ciPassedCount))/\(String(sortedChecks.count))")
             case .pending:
-                return String(localized: "CI Running · \(String(task.ciPassedCount))/\(String(checks.count))")
+                return String(localized: "CI Running · \(String(task.ciPassedCount))/\(String(sortedChecks.count))")
             case .failing:
                 return String(localized: "CI Failed · \(String(task.ciFailedCount)) failed")
             case .none:
@@ -835,35 +996,32 @@ struct InspectorView: View {
             }
         }()
 
-        return K9SectionCard(title: String(localized: "GitHub CI Checks"), symbolName: "checkmark.shield") {
-            HStack(spacing: 8) {
-                K9StatusBadge(
-                    text: summaryBadgeText,
-                    tone: status.tone,
-                    symbolName: status.symbolName
-                )
-                if !checks.isEmpty {
-                    Button(isExpanded ? String(localized: "Collapse") : String(localized: "Expand")) {
-                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                            ciChecksExpandedByTaskId[task.id] = !isExpanded
-                        }
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 11, weight: .semibold))
-                }
+        return K9CollapsibleSectionCard(
+            title: String(localized: "GitHub CI Checks"),
+            symbolName: "checkmark.shield",
+            isExpanded: isExpanded,
+            reduceMotion: reduceMotion,
+            onToggle: {
+                ciChecksExpandedByTaskId[task.id] = !isExpanded
             }
+        ) {
+            K9StatusBadge(
+                text: summaryBadgeText,
+                tone: status.tone,
+                symbolName: status.symbolName
+            )
         } content: {
-            if checks.isEmpty {
+            if sortedChecks.isEmpty {
                 Text("No GitHub Actions or status checks reported for this PR.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 10)
-            } else if isExpanded {
+            } else {
                 VStack(spacing: 0) {
-                    ForEach(Array(checks.enumerated()), id: \.element.id) { idx, check in
+                    ForEach(Array(sortedChecks.enumerated()), id: \.element.id) { idx, check in
                         ciCheckRow(check: check)
-                        if idx < checks.count - 1 {
+                        if idx < sortedChecks.count - 1 {
                             Divider()
                                 .padding(.leading, 36)
                         }
@@ -1328,15 +1486,24 @@ struct InspectorView: View {
         }
     }
 
-    private func fixesAppliedCard(fixes: [String]) -> some View {
-        K9SectionCard(title: String(localized: "Agent Fixes Applied"), symbolName: "wrench.and.screwdriver.fill") {
-            Text(
-                fixes.count == 1
+    private func fixesAppliedCard(taskId: String, fixes: [String]) -> some View {
+        let isExpanded = fixesExpandedByTaskId[taskId] ?? false
+
+        return K9CollapsibleSectionCard(
+            title: String(localized: "Agent Fixes Applied"),
+            symbolName: "wrench.and.screwdriver.fill",
+            isExpanded: isExpanded,
+            reduceMotion: reduceMotion,
+            onToggle: {
+                fixesExpandedByTaskId[taskId] = !isExpanded
+            }
+        ) {
+            K9StatusBadge(
+                text: fixes.count == 1
                     ? String(localized: "1 fix")
-                    : String(localized: "\(String(fixes.count)) fixes")
+                    : String(localized: "\(String(fixes.count)) fixes"),
+                tone: .purple
             )
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
         } content: {
             VStack(alignment: .leading, spacing: 9) {
                 ForEach(Array(fixes.enumerated()), id: \.offset) { idx, fix in
@@ -1366,11 +1533,29 @@ struct InspectorView: View {
         simulatorName: String?
     ) -> some View {
         let passedCount = checks.filter(\.passed).count
+        let failedCount = checks.count - passedCount
+        let isExpanded = checksExpandedByTaskId[task.id] ?? false
 
-        return K9SectionCard(title: String(localized: "Verification Checks"), symbolName: "checkmark.seal.fill") {
-            Text(String(localized: "\(String(passedCount)) / \(String(checks.count)) passed"))
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(passedCount == checks.count ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange))
+        return K9CollapsibleSectionCard(
+            title: String(localized: "Verification Checks"),
+            symbolName: "checkmark.seal.fill",
+            isExpanded: isExpanded,
+            reduceMotion: reduceMotion,
+            onToggle: {
+                checksExpandedByTaskId[task.id] = !isExpanded
+            }
+        ) {
+            if failedCount > 0 {
+                K9StatusBadge(
+                    text: String(localized: "\(String(passedCount)) / \(String(checks.count)) passed · \(String(failedCount)) failed"),
+                    tone: .amber
+                )
+            } else {
+                K9StatusBadge(
+                    text: String(localized: "\(String(passedCount)) / \(String(checks.count)) passed"),
+                    tone: .green
+                )
+            }
         } content: {
             VStack(spacing: 0) {
                 ForEach(Array(checks.enumerated()), id: \.element.id) { idx, check in
@@ -1434,26 +1619,27 @@ struct InspectorView: View {
         }
     }
 
-    private func detailsMarkdownCard(markdown: String) -> some View {
-        K9SectionCard(title: String(localized: "Detailed Verification Notes"), symbolName: "doc.plaintext") {
-            Button(showDetailsMarkdown ? String(localized: "Collapse") : String(localized: "Expand")) {
-                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                    showDetailsMarkdown.toggle()
-                }
+    private func detailsMarkdownCard(taskId: String, markdown: String) -> some View {
+        let isExpanded = detailsExpandedByTaskId[taskId] ?? false
+
+        return K9CollapsibleSectionCard(
+            title: String(localized: "Detailed Verification Notes"),
+            symbolName: "doc.plaintext",
+            isExpanded: isExpanded,
+            reduceMotion: reduceMotion,
+            onToggle: {
+                detailsExpandedByTaskId[taskId] = !isExpanded
             }
-            .buttonStyle(.borderless)
-            .font(.system(size: 11, weight: .semibold))
+        ) {
+            EmptyView()
         } content: {
             Text(markdown)
                 .font(.system(size: 12))
-                .foregroundStyle(showDetailsMarkdown ? .primary : .secondary)
+                .foregroundStyle(.primary)
                 .lineSpacing(3)
-                .lineLimit(showDetailsMarkdown ? nil : 3)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(13)
-                .clipped()
-                .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: showDetailsMarkdown)
         }
     }
 

@@ -69,6 +69,23 @@
         }
       }
     },
+    "%@ / %@ passed · %@ failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ / %@ passed · %@ failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ / %2$@ 通过 · %3$@ 项未通过"
+          }
+        }
+      }
+    },
     "%@ Decisions": {
       "extractionState": "manual",
       "localizations": {
@@ -154,6 +171,23 @@
         }
       }
     },
+    "%@ blind spots": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ blind spots"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 项盲区"
+          }
+        }
+      }
+    },
     "%@ captures · Click to inspect": {
       "extractionState": "manual",
       "localizations": {
@@ -167,6 +201,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 张实拍 · 点击放大预览"
+          }
+        }
+      }
+    },
+    "%@ caveats": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ caveats"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 条提示"
           }
         }
       }
@@ -324,6 +375,23 @@
         }
       }
     },
+    "%@ verified": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ verified"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 项已验证"
+          }
+        }
+      }
+    },
     "%@ · Active": {
       "extractionState": "manual",
       "localizations": {
@@ -426,6 +494,23 @@
         }
       }
     },
+    "1 blind spot": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 blind spot"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 项盲区"
+          }
+        }
+      }
+    },
     "1 capture · Click to inspect": {
       "extractionState": "manual",
       "localizations": {
@@ -439,6 +524,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 张实拍 · 点击放大预览"
+          }
+        }
+      }
+    },
+    "1 caveat": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 caveat"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 条提示"
           }
         }
       }
@@ -1170,6 +1272,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "CI 失败"
+          }
+        }
+      }
+    },
+    "CI Failing · Check Before Merge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CI Failing · Check Before Merge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CI 失败 · 暂缓合并"
           }
         }
       }
@@ -2002,7 +2121,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "详细验证报告"
+            "value": "详细验证说明"
           }
         }
       }
@@ -2666,6 +2785,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "筛选日志..."
+          }
+        }
+      }
+    },
+    "Findings & Outcome": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Findings & Outcome"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分析与结论"
           }
         }
       }
@@ -4523,6 +4659,23 @@
         }
       }
     },
+    "Problem Fixed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Problem Fixed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解决的问题"
+          }
+        }
+      }
+    },
     "Publish Draft #%@ to GitHub?": {
       "extractionState": "manual",
       "localizations": {
@@ -4965,6 +5118,23 @@
         }
       }
     },
+    "Refresh": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新"
+          }
+        }
+      }
+    },
     "Refresh Rex capture now": {
       "extractionState": "manual",
       "localizations": {
@@ -4978,6 +5148,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "立即刷新 Rex 屏幕捕获"
+          }
+        }
+      }
+    },
+    "Refresh decision summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh decision summary"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新生成问题与方案摘要"
+          }
+        }
+      }
+    },
+    "Refreshed summary for %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refreshed summary for %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已刷新 %@ 的摘要"
+          }
+        }
+      }
+    },
+    "Refreshing summary for %@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refreshing summary for %@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在刷新 %@ 的摘要..."
           }
         }
       }
@@ -5084,6 +5305,23 @@
         }
       }
     },
+    "Reported Problem": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reported Problem"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "反馈的问题"
+          }
+        }
+      }
+    },
     "Reproduced": {
       "extractionState": "manual",
       "localizations": {
@@ -5182,6 +5420,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "分辨率"
+          }
+        }
+      }
+    },
+    "Resolve Conflicts First": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolve Conflicts First"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需先解决冲突"
           }
         }
       }
@@ -5900,6 +6155,23 @@
         }
       }
     },
+    "Solution & Effect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solution & Effect"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方案与效果"
+          }
+        }
+      }
+    },
     "Squash": {
       "extractionState": "manual",
       "localizations": {
@@ -6558,7 +6830,24 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "自动化验收清单"
+            "value": "自动化验证清单"
+          }
+        }
+      }
+    },
+    "Verification Highlights & Blind Spots": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verification Highlights & Blind Spots"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验证摘要与盲区"
           }
         }
       }
