@@ -328,21 +328,9 @@ struct K9BrandGlyph: View {
         Image("K9BrandIcon")
             .resizable()
             .interpolation(.high)
-            .aspectRatio(contentMode: .fill)
+            .aspectRatio(contentMode: .fit)
             .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.32), Color.white.opacity(0.08)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.5
-                    )
-            )
-            .shadow(color: Color.black.opacity(0.24), radius: 2.5, y: 1)
+            .shadow(color: Color.black.opacity(0.18), radius: 2, y: 1)
     }
 }
 
