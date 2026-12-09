@@ -1559,7 +1559,7 @@ export async function mergePRAction(
   }
 
   const method: MergeMethod =
-    options.method === "merge" || options.method === "rebase" ? options.method : "squash";
+    options.method === "squash" || options.method === "rebase" ? options.method : "merge";
 
   await fetchOriginMain(config.repo_path);
   let localClean: boolean | null =

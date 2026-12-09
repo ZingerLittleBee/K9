@@ -275,16 +275,22 @@ struct MergePRSheet: View {
     let context: MergePRContext
     @Environment(\.dismiss) private var dismiss
 
-    @State private var method: PRMergeMethod = .squash
+    @State private var method: PRMergeMethod = .merge
     @State private var pushFixes: Bool
     @State private var waitForCI: Bool
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
 
+    private let bannerHorizontalPadding: CGFloat = 12
+    private let bannerVerticalPadding: CGFloat = 10
+    private let bannerLeadingWidth: CGFloat = 16
+    private let bannerSpacing: CGFloat = 10
+    private let bannerLineHeight: CGFloat = 17
+
     init(store: K9Store, context: MergePRContext) {
         self.store = store
         self.context = context
-        _method = State(initialValue: context.task.autoMergeMethodEnum ?? .squash)
+        _method = State(initialValue: context.task.autoMergeMethodEnum ?? .merge)
         _pushFixes = State(initialValue: context.pushFixes)
         let defaultWait = context.defaultWaitForCI
             ?? (context.pushFixes || context.task.ciStatus != .passing)
@@ -369,22 +375,22 @@ struct MergePRSheet: View {
             }
 
             if context.task.status == .needsDevice || context.task.needsDevice {
-                HStack(alignment: .top, spacing: 8) {
+                HStack(alignment: .top, spacing: bannerSpacing) {
                     K9LineAlignedIcon(
                         symbolName: "iphone.gen3.radiowaves.left.and.right",
                         color: Color(nsColor: .systemOrange),
                         iconSize: 13,
-                        boxWidth: 16,
-                        lineHeight: 16
+                        boxWidth: bannerLeadingWidth,
+                        lineHeight: bannerLineHeight
                     )
                     Text("This PR recommends physical iPhone verification. Confirm device behavior before merging.")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 9)
+                .padding(.horizontal, bannerHorizontalPadding)
+                .padding(.vertical, bannerVerticalPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -406,21 +412,33 @@ struct MergePRSheet: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                .frame(maxWidth: .infinity)
             }
 
             if context.pushFixes {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Toggle(isOn: $pushFixes) {
-                            Text("Push local Agent fix commits to PR head branch first")
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                        Spacer()
+                    HStack(alignment: .center, spacing: bannerSpacing) {
+                        Toggle("", isOn: $pushFixes)
+                            .toggleStyle(.checkbox)
+                            .labelsHidden()
+                            .frame(width: bannerLeadingWidth, height: bannerLineHeight, alignment: .center)
+                            .accessibilityLabel(Text("Push local Agent fix commits to PR head branch first"))
+
+                        Text("Push local Agent fix commits to PR head branch first")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                pushFixes.toggle()
+                            }
+
+                        Spacer(minLength: 8)
+
                         K9MetaTag(
                             text: commitsToShow.count == 1
                                 ? String(localized: "1 commit")
                                 : String(localized: "\(String(commitsToShow.count)) commits"),
-                            symbolName: "arrow.up.to.line",
+                            symbolName: "arrow.up",
                             tint: Color(nsColor: .systemPurple)
                         )
                     }
@@ -433,8 +451,9 @@ struct MergePRSheet: View {
                                         Text(String(idx + 1))
                                             .font(.system(size: 10, weight: .bold, design: .rounded))
                                             .foregroundStyle(Color(nsColor: .systemPurple))
-                                            .frame(width: 16, height: 16)
+                                            .frame(width: 16, height: 16, alignment: .center)
                                             .background(Circle().fill(Color(nsColor: .systemPurple).opacity(0.15)))
+                                            .frame(width: 18, height: bannerLineHeight, alignment: .center)
                                         Text(item)
                                             .font(.system(size: 11.5, design: .monospaced))
                                             .foregroundStyle(.primary)
@@ -443,7 +462,8 @@ struct MergePRSheet: View {
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
+                            .padding(.horizontal, bannerHorizontalPadding)
+                            .padding(.vertical, bannerVerticalPadding)
                         }
                         .frame(maxHeight: 130)
                         .background(
@@ -458,41 +478,52 @@ struct MergePRSheet: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle(isOn: $waitForCI) {
+            HStack(alignment: .top, spacing: bannerSpacing) {
+                Toggle("", isOn: $waitForCI)
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
+                    .frame(width: bannerLeadingWidth, height: bannerLineHeight, alignment: .center)
+                    .accessibilityLabel(Text("Auto-merge after CI passes"))
+
+                VStack(alignment: .leading, spacing: 4) {
                     Text("Auto-merge after CI passes")
                         .font(.system(size: 12, weight: .semibold))
-                }
+                        .foregroundStyle(.primary)
+                        .frame(minHeight: bannerLineHeight, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            waitForCI.toggle()
+                        }
 
-                if waitForCI {
-                    Text(
-                        pushFixes
-                            ? String(localized: "K9 will push your local commits, check GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
-                            : String(localized: "K9 will monitor GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
-                    )
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 20)
-                } else if pushFixes || context.task.ciStatus != .passing {
-                    HStack(alignment: .top, spacing: 7) {
-                        K9LineAlignedIcon(
-                            symbolName: "exclamationmark.triangle.fill",
-                            color: Color(nsColor: .systemOrange),
-                            iconSize: 12,
-                            boxWidth: 15,
-                            lineHeight: 16
+                    if waitForCI {
+                        Text(
+                            pushFixes
+                                ? String(localized: "K9 will push your local commits, check GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
+                                : String(localized: "K9 will monitor GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
                         )
-                        Text("Will merge immediately without waiting for CI to finish.")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(Color(nsColor: .systemOrange))
-                            .fixedSize(horizontal: false, vertical: true)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    } else if pushFixes || context.task.ciStatus != .passing {
+                        HStack(alignment: .top, spacing: 6) {
+                            K9LineAlignedIcon(
+                                symbolName: "exclamationmark.triangle.fill",
+                                color: Color(nsColor: .systemOrange),
+                                iconSize: 12,
+                                boxWidth: 14,
+                                lineHeight: 16
+                            )
+                            Text("Will merge immediately without waiting for CI to finish.")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color(nsColor: .systemOrange))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    .padding(.leading, 20)
                 }
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 9)
+            .padding(.horizontal, bannerHorizontalPadding)
+            .padding(.vertical, bannerVerticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -503,22 +534,22 @@ struct MergePRSheet: View {
                     .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
             )
 
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: bannerSpacing) {
                 K9LineAlignedIcon(
                     symbolName: "sparkles",
                     color: Color.accentColor,
-                    iconSize: 12.5,
-                    boxWidth: 16,
-                    lineHeight: 16
+                    iconSize: 13,
+                    boxWidth: bannerLeadingWidth,
+                    lineHeight: bannerLineHeight
                 )
                 Text("After merging on GitHub, K9 will automatically stop the Rex session, release the simulator, remove the local worktree and k9/* branch, and archive this task.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 9)
+            .padding(.horizontal, bannerHorizontalPadding)
+            .padding(.vertical, bannerVerticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -530,19 +561,20 @@ struct MergePRSheet: View {
             )
 
             if let submitError {
-                HStack(alignment: .top, spacing: 7) {
+                HStack(alignment: .top, spacing: bannerSpacing) {
                     K9LineAlignedIcon(
                         symbolName: "exclamationmark.triangle.fill",
                         color: Color(nsColor: .systemRed),
-                        iconSize: 12,
-                        boxWidth: 15,
-                        lineHeight: 16
+                        iconSize: 13,
+                        boxWidth: bannerLeadingWidth,
+                        lineHeight: bannerLineHeight
                     )
                     Text(submitError)
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(Color(nsColor: .systemRed))
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(.horizontal, bannerHorizontalPadding)
             }
 
             Divider()
@@ -586,22 +618,22 @@ struct MergePRSheet: View {
             ? String(localized: "This PR has unresolved merge conflicts with the latest origin/main. Resolve conflicts in Rex before merging.")
             : String(localized: "GitHub reports a remote conflict, but your local takeover commit merges cleanly with the latest main. Push to resolve and merge.")
 
-        return HStack(alignment: .top, spacing: 8) {
+        return HStack(alignment: .top, spacing: bannerSpacing) {
             K9LineAlignedIcon(
                 symbolName: symbol,
                 color: tone.foregroundColor,
                 iconSize: 13,
-                boxWidth: 16,
-                lineHeight: 16
+                boxWidth: bannerLeadingWidth,
+                lineHeight: bannerLineHeight
             )
             Text(message)
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
+        .padding(.horizontal, bannerHorizontalPadding)
+        .padding(.vertical, bannerVerticalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -647,22 +679,22 @@ struct MergePRSheet: View {
             }
         }()
 
-        return HStack(alignment: .top, spacing: 8) {
+        return HStack(alignment: .top, spacing: bannerSpacing) {
             K9LineAlignedIcon(
                 symbolName: symbol,
                 color: tone.foregroundColor,
                 iconSize: 13,
-                boxWidth: 16,
-                lineHeight: 16
+                boxWidth: bannerLeadingWidth,
+                lineHeight: bannerLineHeight
             )
             Text(message)
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
+        .padding(.horizontal, bannerHorizontalPadding)
+        .padding(.vertical, bannerVerticalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)

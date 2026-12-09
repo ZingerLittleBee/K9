@@ -430,9 +430,9 @@ export async function runServerDaemon(): Promise<void> {
             case "merge_pr": {
               const cfg = loadConfig();
               const taskId = String(req.payload?.task_id || "");
-              const rawMethod = typeof req.payload?.method === "string" ? req.payload.method : "squash";
+              const rawMethod = typeof req.payload?.method === "string" ? req.payload.method : "merge";
               const method =
-                rawMethod === "merge" || rawMethod === "rebase" ? rawMethod : "squash";
+                rawMethod === "squash" || rawMethod === "rebase" ? rawMethod : "merge";
               const pushFixes = Boolean(req.payload?.push_fixes);
               const waitForCI = req.payload?.wait_for_ci !== false;
               const result = await mergePRAction(cfg, db, taskId, {

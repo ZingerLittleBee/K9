@@ -757,16 +757,16 @@ public enum DecisionRiskLevel: String, Codable, CaseIterable, Hashable, Sendable
 }
 
 public enum PRMergeMethod: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
-    case squash = "squash"
     case merge = "merge"
+    case squash = "squash"
     case rebase = "rebase"
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
-        case .squash: return String(localized: "Squash")
         case .merge: return String(localized: "Merge")
+        case .squash: return String(localized: "Squash")
         case .rebase: return String(localized: "Rebase")
         }
     }

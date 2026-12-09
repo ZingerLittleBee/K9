@@ -352,8 +352,8 @@ export async function getPRPushTarget(repo: string, number: number): Promise<Git
   return JSON.parse(res.stdout) as GitHubPRPushTarget;
 }
 
-export async function mergePR(repo: string, number: number, method: MergeMethod = "squash"): Promise<void> {
-  const flag = method === "merge" ? "--merge" : method === "rebase" ? "--rebase" : "--squash";
+export async function mergePR(repo: string, number: number, method: MergeMethod = "merge"): Promise<void> {
+  const flag = method === "squash" ? "--squash" : method === "rebase" ? "--rebase" : "--merge";
   const res = await runCommand(
     ["gh", "pr", "merge", String(number), "--repo", repo, flag],
     { timeoutMs: 45000 }

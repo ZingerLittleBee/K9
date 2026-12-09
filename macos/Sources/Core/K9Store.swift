@@ -560,7 +560,7 @@ public final class K9Store {
     @discardableResult
     public func mergePR(
         _ task: TaskRecord,
-        method: PRMergeMethod = .squash,
+        method: PRMergeMethod = .merge,
         pushFixes: Bool = false,
         waitForCI: Bool = true
     ) async -> Bool {
