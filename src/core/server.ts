@@ -17,6 +17,7 @@ import {
   killTaskSession,
   mergePRAction,
   reapCompletedAndStalledRuns,
+  regenerateDraftAction,
   reportTaskProgress,
   rerunTaskAction,
   runGC,
@@ -412,6 +413,16 @@ export async function runServerDaemon(): Promise<void> {
               const draftId = Number(req.payload?.id);
               const draft = dismissDraftAction(db, draftId);
               log(`Dismissed draft #${draftId} for ${draft.task_id}`);
+              broadcastSnapshot();
+              sendResp(true, { draft }, undefined, buildSnapshot());
+              break;
+            }
+            case "regenerate_draft": {
+              const cfg = loadConfig();
+              const draftId = Number(req.payload?.id);
+              const instruction =
+                typeof req.payload?.instruction === "string" ? req.payload.instruction : undefined;
+              const draft = await regenerateDraftAction(cfg, db, draftId, instruction, log);
               broadcastSnapshot();
               sendResp(true, { draft }, undefined, buildSnapshot());
               break;

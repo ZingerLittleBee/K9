@@ -6,7 +6,12 @@ import {
   resolveSimDerivedPath,
 } from "./config";
 import type { K9Database } from "./db";
-import { hasSensitiveBuildFiles, screenPRDiff, triageIssueMetadata } from "./dispatcher";
+import {
+  hasSensitiveBuildFiles,
+  regenerateDraftComment,
+  screenPRDiff,
+  triageIssueMetadata,
+} from "./dispatcher";
 import { runCommand } from "./exec";
 import {
   addIssueLabels,
@@ -1380,6 +1385,28 @@ export function dismissDraftAction(db: K9Database, draftId: number): DraftRecord
     throw new Error(`Draft #${draftId} not found`);
   }
   return db.resolveDraft(draftId, "dismissed")!;
+}
+
+export async function regenerateDraftAction(
+  config: K9Config,
+  db: K9Database,
+  draftId: number,
+  instruction?: string | null,
+  log: LogFn = () => {}
+): Promise<DraftRecord> {
+  const draft = db.getDraft(draftId);
+  if (!draft) {
+    throw new Error(`Draft #${draftId} not found`);
+  }
+  const task = db.getTask(draft.task_id);
+  const outcome = await regenerateDraftComment(config, task, draft, instruction);
+  const nextBody = typeof outcome.result?.body === "string" ? outcome.result.body.trim() : "";
+  if (!nextBody) {
+    throw new Error(`Provider ${outcome.provider} returned an empty draft comment`);
+  }
+  const updated = db.updateDraftBody(draftId, nextBody)!;
+  log(`Regenerated draft #${draftId} via ${outcome.provider}`);
+  return updated;
 }
 
 async function cleanupAndArchiveTask(

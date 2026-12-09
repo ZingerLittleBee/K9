@@ -325,6 +325,11 @@ export class K9Database {
       .run(now, taskId);
   }
 
+  updateDraftBody(id: number, body: string): DraftRecord | null {
+    this.db.query("UPDATE drafts SET body = ? WHERE id = ?").run(body, id);
+    return this.getDraft(id);
+  }
+
   syncSimulators(devices: Array<{ udid: string; name: string }>): void {
     const keepUdids = new Set(devices.map((d) => d.udid));
     const existing = this.listSimulators();

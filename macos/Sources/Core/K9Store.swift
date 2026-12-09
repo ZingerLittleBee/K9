@@ -63,6 +63,7 @@ public final class K9Store {
     public var isPerformingAction: Bool = false
     public var activeActionLabel: String?
     public var installingTaskId: String?
+    public var regeneratingDraftId: Int?
     public var liveLogs: [String] = []
     public var artifactsByTaskId: [String: TaskArtifacts] = [:]
 
@@ -452,6 +453,46 @@ public final class K9Store {
             payload: ["id": .int(draftId)],
             successNotice: String(localized: "Dismissed draft #\(draftIdText)")
         )
+    }
+
+    @discardableResult
+    public func regenerateDraft(_ draft: DraftRecord, instruction: String? = nil) async -> Bool {
+        let draftIdText = String(draft.id)
+        var payload: [String: JSONValue] = ["id": .int(draft.id)]
+        if let instruction, !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["instruction"] = .string(instruction.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+
+        errorMessage = nil
+        regeneratingDraftId = draft.id
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Regenerating draft #\(draftIdText)...")
+        defer {
+            regeneratingDraftId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .regenerateDraft,
+                payload: payload,
+                timeoutSeconds: 45.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                noticeMessage = String(localized: "Regenerated draft #\(draftIdText)")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.regenerateDraft.rawValue) failed")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
     }
 
     public func cycleProvider() async {

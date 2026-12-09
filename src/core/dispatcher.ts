@@ -1,6 +1,6 @@
 import { resolveSecret } from "./config";
 import type { GitHubIssue, GitHubPR } from "./github";
-import type { EffortLevel, K9Config, ProviderConfig } from "./types";
+import type { DraftRecord, EffortLevel, K9Config, ProviderConfig, TaskRecord } from "./types";
 
 export interface IssueTriageDecision {
   kind: "bug" | "feature" | "question" | "duplicate";
@@ -379,4 +379,44 @@ export async function screenPRDiff(
   ].join("\n");
 
   return dispatchStructured<PRScreenDecision>(config, systemPrompt, userPrompt);
+}
+
+const REGENERATE_DRAFT_SYSTEM_PROMPT = `You rewrite GitHub comment drafts for a busy open-source maintainer of Heeler (an iOS SwiftUI app).
+Return a single JSON object with the exact key:
+{
+  "body": string
+}
+
+Hard Rules:
+1. Write 1-2 short, natural human sentences (under 35 words total) unless the maintainer's guidance asks otherwise.
+2. Use plain, direct English (unless the maintainer's guidance explicitly requests another language).
+3. Zero AI fluff, zero corporate phrasing, zero internal filenames, zero refactor/implementation play-by-play, zero simulator or test checklists.
+4. Faithfully honor the maintainer's optional guidance if provided.`;
+
+export async function regenerateDraftComment(
+  config: K9Config,
+  task: TaskRecord | null,
+  draft: DraftRecord,
+  instruction?: string | null
+): Promise<DispatchOutcome<{ body: string }>> {
+  const targetLabel = `${draft.target_type === "pr" ? "PR" : "Issue"} #${draft.target_number}`;
+  const trimmedInstruction = (instruction || "").trim();
+  const userPrompt = [
+    `Target: ${targetLabel} (${draft.kind})`,
+    task ? `Title: ${task.title}` : "",
+    task ? `Author: @${task.author}` : "",
+    task ? `Status: ${task.status}` : "",
+    task?.summary ? `Context summary: ${task.summary}` : "",
+    "",
+    "Current draft:",
+    draft.body,
+    "",
+    trimmedInstruction
+      ? `Maintainer guidance: ${trimmedInstruction}`
+      : "Maintainer guidance: Rewrite into a crisp, natural 1-2 sentence human maintainer comment under 35 words.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  return dispatchStructured<{ body: string }>(config, REGENERATE_DRAFT_SYSTEM_PROMPT, userPrompt);
 }

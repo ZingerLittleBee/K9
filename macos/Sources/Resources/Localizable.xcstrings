@@ -4268,6 +4268,23 @@
         }
       }
     },
+    "Optional guidance (e.g. shorter, friendlier)...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional guidance (e.g. shorter, friendlier)..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "补充要求（可选，如：更简短、换个语气）..."
+          }
+        }
+      }
+    },
     "PID %@ · up %@": {
       "extractionState": "manual",
       "localizations": {
@@ -4978,6 +4995,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "立即刷新 Rex 屏幕捕获"
+          }
+        }
+      }
+    },
+    "Regenerate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regenerate"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新生成"
+          }
+        }
+      }
+    },
+    "Regenerated draft #%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regenerated draft #%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已重新生成草稿 #%@"
+          }
+        }
+      }
+    },
+    "Regenerating draft #%@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regenerating draft #%@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重新生成草稿 #%@..."
+          }
+        }
+      }
+    },
+    "Regenerating...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regenerating..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在生成..."
           }
         }
       }

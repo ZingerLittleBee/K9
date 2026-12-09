@@ -254,6 +254,7 @@ export interface IpcRequest {
     | "cycle_engine"
     | "approve_draft"
     | "dismiss_draft"
+    | "regenerate_draft"
     | "merge_pr"
     | "cancel_auto_merge"
     | "close_task"

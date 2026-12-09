@@ -149,7 +149,9 @@ public final class K9SocketClient: @unchecked Sendable {
     ) async throws -> IpcEvent {
         let defaultTimeout: TimeInterval = action == .installOnDevice
             ? 250.0
-            : (Self.longActions.contains(action) ? 60.0 : 15.0)
+            : action == .regenerateDraft
+                ? 45.0
+                : (Self.longActions.contains(action) ? 60.0 : 15.0)
         let effectiveTimeout = timeoutSeconds ?? defaultTimeout
         let requestId = Self.makeRequestId()
         let request = IpcRequest(id: requestId, action: action, payload: payload)

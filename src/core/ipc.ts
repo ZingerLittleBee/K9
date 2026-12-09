@@ -247,6 +247,7 @@ export function subscribeToServer(handlers: {
     "rerun_task",
     "gc",
     "approve_draft",
+    "regenerate_draft",
     "merge_pr",
     "close_task",
   ]);

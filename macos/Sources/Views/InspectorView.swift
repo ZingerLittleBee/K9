@@ -1187,78 +1187,13 @@ struct InspectorView: View {
     }
 
     private func draftCard(draft: DraftRecord, task: TaskRecord?, highlighted: Bool) -> some View {
-        let tone: K9StatusTone = {
-            switch draft.status {
-            case .pending: return .amber
-            case .approved: return .green
-            case .dismissed: return .gray
-            }
-        }()
-        let statusText: String = {
-            switch draft.status {
-            case .pending: return String(localized: "Pending Approval")
-            case .approved: return String(localized: "Published")
-            case .dismissed: return String(localized: "Dismissed")
-            }
-        }()
-
-        return K9SectionCard(
-            title: String(localized: "GitHub Draft #\(String(draft.id)) · \(draft.targetLabel)"),
-            symbolName: "doc.text.fill"
-        ) {
-            K9StatusBadge(text: statusText, tone: tone)
-        } content: {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(draft.body)
-                    .font(.system(size: 12))
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .padding(11)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color(nsColor: .windowBackgroundColor))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(
-                                highlighted ? Color.accentColor.opacity(0.45) : Color(nsColor: .separatorColor).opacity(0.6),
-                                lineWidth: highlighted ? 1 : 0.5
-                            )
-                    )
-
-                if draft.status == .pending {
-                    HStack {
-                        Text(String(localized: "Created \(draft.relativeCreatedAge)"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
-                        Spacer()
-                        Button("Dismiss Draft") {
-                            Task { await store.dismissDraft(draft.id) }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-
-                        Button {
-                            onRequestPublishDraft(draft)
-                        } label: {
-                            K9ActionButtonLabel(
-                                title: String(localized: "Approve & Publish..."),
-                                symbolName: "paperplane.fill",
-                                iconSize: 10.5,
-                                fontSize: 11.5,
-                                weight: .semibold
-                            )
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-                    }
-                }
-            }
-            .padding(12)
-        }
+        DraftReviewCard(
+            store: store,
+            draft: draft,
+            highlighted: highlighted,
+            onRequestPublishDraft: onRequestPublishDraft
+        )
+        .id(draft.id)
     }
 
     private func liveRexConsoleCard(task: TaskRecord) -> some View {
@@ -1838,6 +1773,154 @@ struct InspectorView: View {
         guard let value else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+private struct DraftReviewCard: View {
+    @Bindable var store: K9Store
+    let draft: DraftRecord
+    let highlighted: Bool
+    let onRequestPublishDraft: (DraftRecord) -> Void
+
+    @State private var guidanceText: String = ""
+
+    private var isRegenerating: Bool {
+        store.regeneratingDraftId == draft.id
+    }
+
+    var body: some View {
+        let tone: K9StatusTone = {
+            switch draft.status {
+            case .pending: return .amber
+            case .approved: return .green
+            case .dismissed: return .gray
+            }
+        }()
+        let statusText: String = {
+            switch draft.status {
+            case .pending: return String(localized: "Pending Approval")
+            case .approved: return String(localized: "Published")
+            case .dismissed: return String(localized: "Dismissed")
+            }
+        }()
+
+        return K9SectionCard(
+            title: String(localized: "GitHub Draft #\(String(draft.id)) · \(draft.targetLabel)"),
+            symbolName: "doc.text.fill"
+        ) {
+            K9StatusBadge(text: statusText, tone: tone)
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(draft.body)
+                    .font(.system(size: 12))
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .padding(11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(nsColor: .windowBackgroundColor))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(
+                                highlighted ? Color.accentColor.opacity(0.45) : Color(nsColor: .separatorColor).opacity(0.6),
+                                lineWidth: highlighted ? 1 : 0.5
+                            )
+                    )
+
+                if draft.status == .pending {
+                    HStack(alignment: .center, spacing: 8) {
+                        TextField(
+                            "Optional guidance (e.g. shorter, friendlier)...",
+                            text: $guidanceText
+                        )
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color(nsColor: .windowBackgroundColor))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
+                        )
+                        .disabled(isRegenerating || !store.connectionState.isConnected)
+                        .onSubmit {
+                            triggerRegenerate()
+                        }
+
+                        Button {
+                            triggerRegenerate()
+                        } label: {
+                            if isRegenerating {
+                                HStack(alignment: .center, spacing: 6) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    Text("Regenerating...")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                }
+                            } else {
+                                K9ActionButtonLabel(
+                                    title: String(localized: "Regenerate"),
+                                    symbolName: "sparkles",
+                                    iconSize: 11,
+                                    fontSize: 11.5,
+                                    weight: .medium
+                                )
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(isRegenerating || !store.connectionState.isConnected || store.isPerformingAction)
+                    }
+
+                    HStack(alignment: .center, spacing: 8) {
+                        Text(String(localized: "Created \(draft.relativeCreatedAge)"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                        Spacer()
+                        Button("Dismiss Draft") {
+                            Task { await store.dismissDraft(draft.id) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                        Button {
+                            onRequestPublishDraft(draft)
+                        } label: {
+                            K9ActionButtonLabel(
+                                title: String(localized: "Approve & Publish..."),
+                                symbolName: "paperplane.fill",
+                                iconSize: 10.5,
+                                fontSize: 11.5,
+                                weight: .semibold
+                            )
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                    }
+                }
+            }
+            .padding(12)
+        }
+    }
+
+    private func triggerRegenerate() {
+        guard !isRegenerating, store.connectionState.isConnected, !store.isPerformingAction else { return }
+        let trimmed = guidanceText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let instruction = trimmed.isEmpty ? nil : trimmed
+        Task {
+            let ok = await store.regenerateDraft(draft, instruction: instruction)
+            if ok {
+                guidanceText = ""
+            }
+        }
     }
 }
 

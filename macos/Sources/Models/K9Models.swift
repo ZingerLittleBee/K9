@@ -1023,6 +1023,7 @@ public enum IpcAction: String, Codable, Sendable {
     case cycleEngine = "cycle_engine"
     case approveDraft = "approve_draft"
     case dismissDraft = "dismiss_draft"
+    case regenerateDraft = "regenerate_draft"
     case mergePr = "merge_pr"
     case cancelAutoMerge = "cancel_auto_merge"
     case closeTask = "close_task"
