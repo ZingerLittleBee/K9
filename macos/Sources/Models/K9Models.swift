@@ -775,6 +775,8 @@ public enum PRMergeMethod: String, Codable, CaseIterable, Identifiable, Hashable
 public struct DecisionCard: Codable, Hashable, Sendable {
     public let verdict: DecisionVerdict
     public let riskLevel: DecisionRiskLevel
+    public let problemSolved: String
+    public let solutionSummary: String
     public let problemAndImpact: String
     public let scopeSummary: String
     public let filesChanged: [String]
@@ -785,6 +787,8 @@ public struct DecisionCard: Codable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case verdict
         case riskLevel = "risk_level"
+        case problemSolved = "problem_solved"
+        case solutionSummary = "solution_summary"
         case problemAndImpact = "problem_and_impact"
         case scopeSummary = "scope_summary"
         case filesChanged = "files_changed"
@@ -796,6 +800,8 @@ public struct DecisionCard: Codable, Hashable, Sendable {
     public init(
         verdict: DecisionVerdict,
         riskLevel: DecisionRiskLevel,
+        problemSolved: String = "",
+        solutionSummary: String = "",
         problemAndImpact: String,
         scopeSummary: String,
         filesChanged: [String],
@@ -805,6 +811,8 @@ public struct DecisionCard: Codable, Hashable, Sendable {
     ) {
         self.verdict = verdict
         self.riskLevel = riskLevel
+        self.problemSolved = problemSolved
+        self.solutionSummary = solutionSummary
         self.problemAndImpact = problemAndImpact
         self.scopeSummary = scopeSummary
         self.filesChanged = filesChanged
@@ -817,8 +825,10 @@ public struct DecisionCard: Codable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         verdict = (try? container.decode(DecisionVerdict.self, forKey: .verdict)) ?? .needsReview
         riskLevel = (try? container.decode(DecisionRiskLevel.self, forKey: .riskLevel)) ?? .medium
-        problemAndImpact = (try? container.decode(String.self, forKey: .problemAndImpact)) ?? ""
-        scopeSummary = (try? container.decode(String.self, forKey: .scopeSummary)) ?? ""
+        problemSolved = (try? container.decodeIfPresent(String.self, forKey: .problemSolved)) ?? ""
+        solutionSummary = (try? container.decodeIfPresent(String.self, forKey: .solutionSummary)) ?? ""
+        problemAndImpact = (try? container.decodeIfPresent(String.self, forKey: .problemAndImpact)) ?? ""
+        scopeSummary = (try? container.decodeIfPresent(String.self, forKey: .scopeSummary)) ?? ""
         filesChanged = (try? container.decodeIfPresent([String].self, forKey: .filesChanged)) ?? []
         verifiedHighlights = (try? container.decodeIfPresent([String].self, forKey: .verifiedHighlights)) ?? []
         unverifiedGaps = (try? container.decodeIfPresent([String].self, forKey: .unverifiedGaps)) ?? []
@@ -1024,6 +1034,7 @@ public enum IpcAction: String, Codable, Sendable {
     case approveDraft = "approve_draft"
     case dismissDraft = "dismiss_draft"
     case regenerateDraft = "regenerate_draft"
+    case refreshDecisionSummary = "refresh_decision_summary"
     case mergePr = "merge_pr"
     case cancelAutoMerge = "cancel_auto_merge"
     case closeTask = "close_task"

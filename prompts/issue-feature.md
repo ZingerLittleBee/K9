@@ -47,6 +47,8 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "decision_card": {
     "verdict": "needs_review",
     "risk_level": "low",
+    "problem_solved": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} explaining the user gap or need",
+    "solution_summary": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} explaining the proposed approach and recommendation",
     "problem_and_impact": "Plain-language explanation in {{REPORT_LANGUAGE}} of the feature request and user impact",
     "scope_summary": "Estimated scope and modules in {{REPORT_LANGUAGE}}",
     "files_changed": [],

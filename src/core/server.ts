@@ -17,6 +17,7 @@ import {
   killTaskSession,
   mergePRAction,
   reapCompletedAndStalledRuns,
+  refreshDecisionSummaryAction,
   regenerateDraftAction,
   reportTaskProgress,
   rerunTaskAction,
@@ -425,6 +426,14 @@ export async function runServerDaemon(): Promise<void> {
               const draft = await regenerateDraftAction(cfg, db, draftId, instruction, log);
               broadcastSnapshot();
               sendResp(true, { draft }, undefined, buildSnapshot());
+              break;
+            }
+            case "refresh_decision_summary": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const task = await refreshDecisionSummaryAction(cfg, db, taskId, log);
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
               break;
             }
             case "merge_pr": {

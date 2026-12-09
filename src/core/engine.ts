@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   resolveDeviceDerivedPath,
@@ -10,6 +10,7 @@ import {
   hasSensitiveBuildFiles,
   regenerateDraftComment,
   screenPRDiff,
+  summarizeDecisionCard,
   triageIssueMetadata,
 } from "./dispatcher";
 import { runCommand } from "./exec";
@@ -37,6 +38,9 @@ import { renderHtmlReport } from "./report";
 import { captureRexSessionTail, killRexSession, launchRexAgent, listRexSessionsResult } from "./rex";
 import { discoverSimulators } from "./sim-pool";
 import type {
+  DecisionCard,
+  DecisionRiskLevel,
+  DecisionVerdict,
   DraftRecord,
   K9Config,
   MergeableStatus,
@@ -1407,6 +1411,143 @@ export async function regenerateDraftAction(
   const updated = db.updateDraftBody(draftId, nextBody)!;
   log(`Regenerated draft #${draftId} via ${outcome.provider}`);
   return updated;
+}
+
+function normalizeStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+    .filter(Boolean);
+}
+
+function normalizeDecisionVerdict(value: unknown, fallback: DecisionVerdict): DecisionVerdict {
+  if (
+    value === "merge" ||
+    value === "merge_after_device_check" ||
+    value === "needs_review" ||
+    value === "close"
+  ) {
+    return value;
+  }
+  return fallback;
+}
+
+function normalizeDecisionRisk(value: unknown, fallback: DecisionRiskLevel): DecisionRiskLevel {
+  if (value === "low" || value === "medium" || value === "high") {
+    return value;
+  }
+  return fallback;
+}
+
+export async function refreshDecisionSummaryAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  log: LogFn = () => {}
+): Promise<TaskRecord> {
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+
+  const resultPath = getResultPath(taskId);
+  if (!existsSync(resultPath)) {
+    throw new Error(`No verification result.json found for ${taskId}`);
+  }
+
+  const runResult = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
+
+  let itemTitle = task.title;
+  let itemBody = "";
+  let filesChanged: string[] = runResult.decision_card?.files_changed || [];
+
+  try {
+    if (task.kind === "pr") {
+      const [pr, files] = await Promise.all([
+        getPR(config.repo, task.number),
+        getPRFiles(config.repo, task.number).catch(() => [] as string[]),
+      ]);
+      itemTitle = pr.title || task.title;
+      itemBody = pr.body || "";
+      if (files.length > 0) {
+        filesChanged = files;
+      }
+    } else {
+      const issue = await getIssue(config.repo, task.number);
+      itemTitle = issue.title || task.title;
+      itemBody = issue.body || "";
+    }
+  } catch (err) {
+    log(
+      `Could not fetch GitHub metadata for ${taskId} during summary refresh: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
+  }
+
+  const outcome = await summarizeDecisionCard(config, {
+    task,
+    itemTitle,
+    itemBody,
+    filesChanged,
+    runResult,
+  });
+
+  const raw = outcome.result;
+  const fallbackVerdict: DecisionVerdict =
+    runResult.status === "close_recommended" || runResult.status === "security_blocked"
+      ? "close"
+      : runResult.needs_physical_device || task.needs_device
+        ? "merge_after_device_check"
+        : runResult.status === "ready_to_merge" || runResult.status === "took_over_and_fixed"
+          ? "merge"
+          : "needs_review";
+
+  const problemSolved =
+    typeof raw.problem_solved === "string" ? raw.problem_solved.trim() : "";
+  const solutionSummary =
+    typeof raw.solution_summary === "string" ? raw.solution_summary.trim() : "";
+  const problemAndImpact =
+    (typeof raw.problem_and_impact === "string" && raw.problem_and_impact.trim()) ||
+    [problemSolved, solutionSummary].filter(Boolean).join(" ") ||
+    runResult.summary;
+  const normalizedFiles = normalizeStringList(raw.files_changed);
+
+  const normalizedCard: DecisionCard = {
+    verdict: normalizeDecisionVerdict(raw.verdict, fallbackVerdict),
+    risk_level: normalizeDecisionRisk(raw.risk_level, "medium"),
+    problem_solved: problemSolved,
+    solution_summary: solutionSummary,
+    problem_and_impact: problemAndImpact,
+    scope_summary:
+      (typeof raw.scope_summary === "string" && raw.scope_summary.trim()) ||
+      (filesChanged.length > 0 ? `${filesChanged.length} files changed` : ""),
+    files_changed: normalizedFiles.length > 0 ? normalizedFiles : filesChanged,
+    verified_highlights: normalizeStringList(raw.verified_highlights),
+    unverified_gaps: normalizeStringList(raw.unverified_gaps),
+    review_caveats: normalizeStringList(raw.review_caveats),
+  };
+
+  const updatedResult: RunResult = {
+    ...runResult,
+    decision_card: normalizedCard,
+  };
+
+  const tmpPath = `${resultPath}.tmp`;
+  writeFileSync(tmpPath, `${JSON.stringify(updatedResult, null, 2)}\n`, "utf8");
+  renameSync(tmpPath, resultPath);
+
+  const reportPath = renderHtmlReport(task, updatedResult);
+  const nextSummary = (problemSolved || problemAndImpact || task.summary || "").slice(0, 220);
+  const updatedTask = db.updateTask(taskId, {
+    summary: nextSummary,
+    report_path: reportPath,
+  })!;
+
+  log(`Refreshed decision summary for ${taskId} via ${outcome.provider}`);
+  return updatedTask;
 }
 
 async function cleanupAndArchiveTask(

@@ -165,6 +165,8 @@ export type DecisionRiskLevel = "low" | "medium" | "high";
 export interface DecisionCard {
   verdict: DecisionVerdict;
   risk_level: DecisionRiskLevel;
+  problem_solved: string;
+  solution_summary: string;
   problem_and_impact: string;
   scope_summary: string;
   files_changed: string[];
@@ -255,6 +257,7 @@ export interface IpcRequest {
     | "approve_draft"
     | "dismiss_draft"
     | "regenerate_draft"
+    | "refresh_decision_summary"
     | "merge_pr"
     | "cancel_auto_merge"
     | "close_task"

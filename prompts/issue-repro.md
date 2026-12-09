@@ -36,7 +36,10 @@ Example milestones: `20` (reading code), `50` (building & launching simulator), 
 
 ## Output Contract
 
-Write all human-facing explanation fields (`summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
+Write all human-facing explanation fields (`summary`, `decision_card.problem_solved`, `decision_card.solution_summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
+Decision Card rules:
+- `decision_card.problem_solved`: 1-2 crisp sentences in plain user-facing language explaining the reported bug or pain point BEFORE any fix. NEVER lead with agent mechanics.
+- `decision_card.solution_summary`: 1-2 crisp sentences in plain language summarizing the reproduction result and suspected root cause.
 For `draft_github_comment`: leave it as `""` unless asking the reporter for missing info. When non-empty, write natural English in 1-2 short sentences max (under 35 words), sounding like a real busy maintainer, and NEVER list internal filenames or simulator/test checklists (example: `"Could you share your iOS version, backend (herdr/tmux/rex), and steps to reproduce?"`).
 
 When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}`:
@@ -56,6 +59,8 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "decision_card": {
     "verdict": "needs_review",
     "risk_level": "medium",
+    "problem_solved": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} describing the user-facing bug or symptom",
+    "solution_summary": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} summarizing the reproduction outcome and suspected root cause",
     "problem_and_impact": "Plain-language explanation in {{REPORT_LANGUAGE}} of the bug and user impact",
     "scope_summary": "Suspected affected area in {{REPORT_LANGUAGE}}",
     "files_changed": [],

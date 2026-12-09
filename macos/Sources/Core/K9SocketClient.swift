@@ -79,6 +79,7 @@ public final class K9SocketClient: @unchecked Sendable {
         .rerunTask,
         .gc,
         .approveDraft,
+        .refreshDecisionSummary,
         .mergePr,
         .closeTask
     ]

@@ -64,6 +64,7 @@ public final class K9Store {
     public var activeActionLabel: String?
     public var installingTaskId: String?
     public var regeneratingDraftId: Int?
+    public private(set) var refreshingSummaryTaskId: String?
     public var liveLogs: [String] = []
     public var artifactsByTaskId: [String: TaskArtifacts] = [:]
 
@@ -487,6 +488,41 @@ public final class K9Store {
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Action \(IpcAction.regenerateDraft.rawValue) failed")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func refreshDecisionSummary(for task: TaskRecord) async -> Bool {
+        errorMessage = nil
+        refreshingSummaryTaskId = task.id
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Refreshing summary for \(task.id)...")
+        defer {
+            refreshingSummaryTaskId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .refreshDecisionSummary,
+                payload: ["task_id": .string(task.id)],
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                reloadArtifacts(for: task.id)
+                noticeMessage = String(localized: "Refreshed summary for \(task.id)")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.refreshDecisionSummary.rawValue) failed")
                 return false
             }
         } catch {
@@ -1205,6 +1241,8 @@ public final class K9Store {
             return DecisionCard(
                 verdict: explicit.verdict,
                 riskLevel: explicit.riskLevel,
+                problemSolved: explicit.problemSolved,
+                solutionSummary: explicit.solutionSummary,
                 problemAndImpact: explicit.problemAndImpact,
                 scopeSummary: resolvedScope,
                 filesChanged: resolvedFiles,
@@ -1367,6 +1405,8 @@ public final class K9Store {
         return DecisionCard(
             verdict: verdict,
             riskLevel: riskLevel,
+            problemSolved: "",
+            solutionSummary: "",
             problemAndImpact: problemAndImpact,
             scopeSummary: scopeSummary,
             filesChanged: filesChanged,

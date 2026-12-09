@@ -1,6 +1,14 @@
 import { resolveSecret } from "./config";
 import type { GitHubIssue, GitHubPR } from "./github";
-import type { DraftRecord, EffortLevel, K9Config, ProviderConfig, TaskRecord } from "./types";
+import type {
+  DecisionCard,
+  DraftRecord,
+  EffortLevel,
+  K9Config,
+  ProviderConfig,
+  RunResult,
+  TaskRecord,
+} from "./types";
 
 export interface IssueTriageDecision {
   kind: "bug" | "feature" | "question" | "duplicate";
@@ -419,4 +427,81 @@ export async function regenerateDraftComment(
     .join("\n");
 
   return dispatchStructured<{ body: string }>(config, REGENERATE_DRAFT_SYSTEM_PROMPT, userPrompt);
+}
+
+const SUMMARIZE_DECISION_CARD_SYSTEM_PROMPT = `You distill a GitHub PR or Issue plus its local verification result into a scannable DecisionCard for a busy open-source maintainer of Heeler (an iOS SwiftUI app).
+Return a single JSON object with exact keys:
+{
+  "verdict": "merge" | "merge_after_device_check" | "needs_review" | "close",
+  "risk_level": "low" | "medium" | "high",
+  "problem_solved": string,
+  "solution_summary": string,
+  "problem_and_impact": string,
+  "scope_summary": string,
+  "files_changed": string[],
+  "verified_highlights": string[],
+  "unverified_gaps": string[],
+  "review_caveats": string[]
+}
+
+Strict Content Rules:
+1. problem_solved: 1-2 crisp sentences from the end-user perspective explaining the bug, pain point, or missing capability BEFORE this PR/Issue. NEVER lead with agent chores (no "merged origin/main", "resolved CHANGELOG conflict", "ran 5 simulator checks").
+2. solution_summary: 1-2 crisp sentences explaining what this PR changes and the observable user-facing effect AFTER (for Issues, summarize the reproduction outcome and suspected root cause).
+3. problem_and_impact: concise 1-2 sentence combined overview matching problem_solved + solution_summary.
+4. verified_highlights: 2-5 short, scannable phrases describing verified user flows and checks (no raw simulator UDIDs, no verbose CLI commands).
+5. unverified_gaps: real blind spots only (e.g. physical-device-only timing, hardware features, missing repro steps). Omit harmless noise like uninstalled node_modules/oxlint on Swift-only PRs unless actually blocking.
+6. review_caveats: 0-3 short notes for non-blocking code review observations, local takeover commits to push, or merge conflicts if present.
+7. files_changed: keep exact repository-relative file paths unchanged.
+8. verdict & risk_level: align faithfully with the verification status, physical device flag, check results, and scope.`;
+
+export async function summarizeDecisionCard(
+  config: K9Config,
+  input: {
+    task: TaskRecord;
+    itemTitle: string;
+    itemBody: string;
+    filesChanged: string[];
+    runResult: RunResult;
+  }
+): Promise<DispatchOutcome<DecisionCard>> {
+  const reportLanguage = (config.report_language || "zh-CN").trim() || "zh-CN";
+  const targetLang = reportLanguage.toLowerCase().startsWith("zh")
+    ? "concise, natural Simplified Chinese (zh-CN)"
+    : reportLanguage;
+  const systemPrompt = [
+    SUMMARIZE_DECISION_CARD_SYSTEM_PROMPT,
+    "",
+    "Language Requirements:",
+    `- Write problem_solved, solution_summary, problem_and_impact, scope_summary, verified_highlights, unverified_gaps, and review_caveats in ${targetLang}.`,
+    "- Keep code identifiers, file paths in files_changed, and product names (Heeler, Herdr, Rex, Oh My Pi, Tailscale, Simulator, iPhone) natural and untouched.",
+  ].join("\n");
+
+  const checksText = (input.runResult.checks || [])
+    .map((c) => `[${c.passed ? "PASS" : "FAIL"}] ${c.name}${c.notes ? `: ${c.notes}` : ""}`)
+    .join("\n");
+  const fixesText = (input.runResult.fixes_applied_by_agent || []).map((f) => `- ${f}`).join("\n");
+
+  const userPrompt = [
+    `Task: ${input.task.id} (${input.task.kind}, status=${input.task.status})`,
+    `Title: ${input.itemTitle}`,
+    `Author: @${input.task.author}`,
+    `Result status: ${input.runResult.status}`,
+    `Needs physical device: ${Boolean(input.runResult.needs_physical_device || input.task.needs_device)}`,
+    `Changed files (${input.filesChanged.length}): ${input.filesChanged.join(", ") || "none"}`,
+    "",
+    "GitHub Description:",
+    (input.itemBody || "(empty)").slice(0, 3500),
+    "",
+    "Existing Verification Summary:",
+    input.runResult.summary || "(none)",
+    fixesText ? `\nAgent Takeover Fixes:\n${fixesText}` : "",
+    checksText ? `\nVerification Checks:\n${checksText.slice(0, 2500)}` : "",
+    input.runResult.details_markdown
+      ? `\nDetailed Notes:\n${input.runResult.details_markdown.slice(0, 3500)}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  return dispatchStructured<DecisionCard>(config, systemPrompt, userPrompt);
 }

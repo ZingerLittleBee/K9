@@ -248,6 +248,7 @@ export function subscribeToServer(handlers: {
     "gc",
     "approve_draft",
     "regenerate_draft",
+    "refresh_decision_summary",
     "merge_pr",
     "close_task",
   ]);
