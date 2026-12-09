@@ -69,7 +69,11 @@ export async function preparePRWorktree(config: K9Config, prNumber: number): Pro
   return { worktreePath, branchName };
 }
 
-export async function prepareIssueWorktree(config: K9Config, issueNumber: number): Promise<WorktreeInfo> {
+export async function prepareIssueWorktree(
+  config: K9Config,
+  issueNumber: number,
+  options: { resetIfClean?: boolean } = {}
+): Promise<WorktreeInfo> {
   mkdirSync(config.worktree_root, { recursive: true });
   const branchName = `k9/issue-${issueNumber}`;
   const worktreePath = join(config.worktree_root, `issue-${issueNumber}`);
@@ -82,6 +86,23 @@ export async function prepareIssueWorktree(config: K9Config, issueNumber: number
   }
 
   if (existsSync(worktreePath) && existsSync(join(worktreePath, ".git"))) {
+    if (options.resetIfClean) {
+      const [aheadRes, statusRes] = await Promise.all([
+        runCommand(["git", "-C", worktreePath, "rev-list", "--count", "origin/main..HEAD"], {
+          timeoutMs: 15000,
+        }),
+        runCommand(["git", "-C", worktreePath, "status", "--porcelain"], {
+          timeoutMs: 15000,
+        }),
+      ]);
+      const aheadCount = aheadRes.exitCode === 0 ? Number(aheadRes.stdout.trim() || "0") : 1;
+      const isClean = statusRes.exitCode === 0 && statusRes.stdout.trim().length === 0;
+      if (aheadCount === 0 && isClean) {
+        await runCommand(["git", "-C", worktreePath, "checkout", "-B", branchName, "origin/main"], {
+          timeoutMs: 20000,
+        });
+      }
+    }
     linkSourcePackagesCache(config.repo_path, worktreePath);
     return { worktreePath, branchName };
   }

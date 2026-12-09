@@ -363,3 +363,47 @@ export async function mergePR(repo: string, number: number, method: MergeMethod 
     throw new Error(`gh pr merge #${number} failed: ${detail}`);
   }
 }
+
+export async function createPullRequest(
+  repo: string,
+  input: {
+    head: string;
+    base?: string;
+    title: string;
+    body: string;
+    draft?: boolean;
+  }
+): Promise<{ number: number; url: string }> {
+  const args = [
+    "gh",
+    "pr",
+    "create",
+    "--repo",
+    repo,
+    "--base",
+    input.base || "main",
+    "--head",
+    input.head,
+    "--title",
+    input.title,
+    "--body",
+    input.body,
+  ];
+  if (input.draft) {
+    args.push("--draft");
+  }
+  const res = await runCommand(args, { timeoutMs: 30000 });
+  if (res.exitCode !== 0) {
+    const detail = res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
+    throw new Error(`gh pr create failed: ${detail}`);
+  }
+  const output = `${res.stdout}\n${res.stderr}`.trim();
+  const urlMatch = output.match(/https:\/\/github\.com\/[^\s]+\/pull\/(\d+)/);
+  if (!urlMatch || !urlMatch[1]) {
+    throw new Error(`gh pr create succeeded but could not parse PR URL from output: ${output}`);
+  }
+  return {
+    number: Number(urlMatch[1]),
+    url: urlMatch[0],
+  };
+}

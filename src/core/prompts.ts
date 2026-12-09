@@ -20,9 +20,13 @@ export function getProgressPath(taskId: string): string {
   return join(getRunDir(taskId), "progress.json");
 }
 
+export function getImplementRequestPath(taskId: string): string {
+  return join(getRunDir(taskId), "implement_request.json");
+}
+
 export function renderPromptFile(
   taskId: string,
-  templateName: "pr-qa.md" | "issue-repro.md" | "issue-feature.md",
+  templateName: "pr-qa.md" | "issue-repro.md" | "issue-feature.md" | "issue-fix.md",
   vars: Record<string, string>
 ): string {
   const templatePath = join(PROMPTS_DIR, templateName);

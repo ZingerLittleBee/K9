@@ -57,6 +57,8 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
     case tookOverAndFixed = "took_over_and_fixed"
     case needsDevice = "needs_device"
     case reproduced = "reproduced"
+    case fixReadyForPr = "fix_ready_for_pr"
+    case prCreated = "pr_created"
     case needsInfo = "needs_info"
     case needsReview = "needs_review"
     case closeRecommended = "close_recommended"
@@ -92,6 +94,8 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         case .tookOverAndFixed: return String(localized: "fixed+ready")
         case .needsDevice: return String(localized: "needs-dev")
         case .reproduced: return String(localized: "reproduced")
+        case .fixReadyForPr: return String(localized: "pr-ready")
+        case .prCreated: return String(localized: "pr-opened")
         case .needsInfo: return String(localized: "needs-info")
         case .needsReview: return String(localized: "review")
         case .closeRecommended: return String(localized: "close-rec")
@@ -114,6 +118,8 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         case .tookOverAndFixed: return String(localized: "Fixed & Ready")
         case .needsDevice: return String(localized: "Needs Device")
         case .reproduced: return String(localized: "Reproduced")
+        case .fixReadyForPr: return String(localized: "Ready for PR")
+        case .prCreated: return String(localized: "PR Created")
         case .needsInfo: return String(localized: "Needs Info")
         case .needsReview: return String(localized: "Needs Review")
         case .closeRecommended: return String(localized: "Close Recommended")
@@ -133,6 +139,8 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         case .triaging: return "sparkle.magnifyingglass"
         case .readyToMerge: return "checkmark.circle.fill"
         case .reproduced: return "checkmark.seal.fill"
+        case .fixReadyForPr: return "arrow.up.doc.fill"
+        case .prCreated: return "arrow.triangle.pull"
         case .tookOverAndFixed: return "wand.and.stars"
         case .needsDecision: return "diamond.fill"
         case .needsDevice: return "iphone"
@@ -149,9 +157,9 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
 
     public var tone: K9StatusTone {
         switch self {
-        case .readyToMerge, .tookOverAndFixed, .reproduced:
+        case .readyToMerge, .tookOverAndFixed, .reproduced, .fixReadyForPr:
             return .green
-        case .running, .queued, .triaging:
+        case .running, .queued, .triaging, .prCreated:
             return .blue
         case .needsDecision:
             return .purple
@@ -175,7 +183,7 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
 
     public var isReadyLike: Bool {
         switch self {
-        case .readyToMerge, .tookOverAndFixed, .reproduced:
+        case .readyToMerge, .tookOverAndFixed, .reproduced, .fixReadyForPr:
             return true
         default:
             return false
@@ -389,6 +397,8 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let holdReason: String?
     public let holdPreviousStatus: String?
     public let holdCommentCount: Int?
+    public let linkedPrNumber: Int?
+    public let linkedPrUrl: String?
     public let lastActivityAt: String?
     public let createdAt: String
     public let updatedAt: String
@@ -430,6 +440,8 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         case holdReason = "hold_reason"
         case holdPreviousStatus = "hold_previous_status"
         case holdCommentCount = "hold_comment_count"
+        case linkedPrNumber = "linked_pr_number"
+        case linkedPrUrl = "linked_pr_url"
         case lastActivityAt = "last_activity_at"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
@@ -485,6 +497,8 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         holdReason = try container.decodeIfPresent(String.self, forKey: .holdReason)
         holdPreviousStatus = try container.decodeIfPresent(String.self, forKey: .holdPreviousStatus)
         holdCommentCount = try? container.decodeIfPresent(Int.self, forKey: .holdCommentCount)
+        linkedPrNumber = try? container.decodeIfPresent(Int.self, forKey: .linkedPrNumber)
+        linkedPrUrl = try container.decodeIfPresent(String.self, forKey: .linkedPrUrl)
         lastActivityAt = try container.decodeIfPresent(String.self, forKey: .lastActivityAt)
         createdAt = try container.decode(String.self, forKey: .createdAt)
         updatedAt = try container.decode(String.self, forKey: .updatedAt)
@@ -878,6 +892,8 @@ public struct RunResult: Codable, Hashable, Sendable {
     public let engine: String?
     public let status: String
     public let simulatorUdid: String?
+    public let prTitle: String?
+    public let prBody: String?
     public let fixesAppliedByAgent: [String]?
     public let checks: [RunCheckItem]?
     public let needsPhysicalDevice: Bool?
@@ -893,6 +909,8 @@ public struct RunResult: Codable, Hashable, Sendable {
         case engine
         case status
         case simulatorUdid = "simulator_udid"
+        case prTitle = "pr_title"
+        case prBody = "pr_body"
         case fixesAppliedByAgent = "fixes_applied_by_agent"
         case checks
         case needsPhysicalDevice = "needs_physical_device"
@@ -1035,6 +1053,8 @@ public enum IpcAction: String, Codable, Sendable {
     case dismissDraft = "dismiss_draft"
     case regenerateDraft = "regenerate_draft"
     case refreshDecisionSummary = "refresh_decision_summary"
+    case implementIssue = "implement_issue"
+    case createPrFromIssue = "create_pr_from_issue"
     case mergePr = "merge_pr"
     case cancelAutoMerge = "cancel_auto_merge"
     case closeTask = "close_task"
@@ -1217,7 +1237,7 @@ public enum K9FilterMode: String, CaseIterable, Identifiable, Hashable, Sendable
         case .running:
             return task.status == .running || task.status == .awaitingInput || task.status == .queued || task.status == .triaging
         case .ready:
-            return task.status == .readyToMerge || task.status == .tookOverAndFixed || task.status == .reproduced
+            return task.status == .readyToMerge || task.status == .tookOverAndFixed || task.status == .reproduced || task.status == .fixReadyForPr
         case .onHold:
             return task.status == .onHold
         case .archived:

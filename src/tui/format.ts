@@ -10,12 +10,14 @@ export function statusColor(status: string): string {
   switch (status) {
     case "ready_to_merge":
     case "took_over_and_fixed":
+    case "fix_ready_for_pr":
     case "reproduced":
       return "green";
     case "running":
       return "cyan";
     case "queued":
     case "triaging":
+    case "pr_created":
       return "blueBright";
     case "needs_decision":
       return "magenta";
@@ -47,8 +49,11 @@ export function statusGlyph(status: string): string {
     case "triaging":
       return "◐";
     case "ready_to_merge":
+    case "fix_ready_for_pr":
     case "reproduced":
       return "✓";
+    case "pr_created":
+      return "↗";
     case "took_over_and_fixed":
       return "✦";
     case "needs_decision":
@@ -106,6 +111,10 @@ export function statusShortLabel(status: string): string {
       return "ready";
     case "took_over_and_fixed":
       return "fixed+ready";
+    case "fix_ready_for_pr":
+      return "pr-ready";
+    case "pr_created":
+      return "pr-opened";
     case "needs_decision":
       return "decision";
     case "needs_device":

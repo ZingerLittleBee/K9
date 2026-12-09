@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   resolveDeviceDerivedPath,
@@ -17,6 +17,7 @@ import { runCommand } from "./exec";
 import {
   addIssueLabels,
   closeItem,
+  createPullRequest,
   getIssue,
   getItemState,
   getPR,
@@ -33,7 +34,13 @@ import {
   type MergeMethod,
 } from "./github";
 import { notifyMacOS } from "./notify";
-import { getProgressPath, getResultPath, getRunDir, renderPromptFile } from "./prompts";
+import {
+  getImplementRequestPath,
+  getProgressPath,
+  getResultPath,
+  getRunDir,
+  renderPromptFile,
+} from "./prompts";
 import { renderHtmlReport } from "./report";
 import { captureRexSessionTail, killRexSession, launchRexAgent, listRexSessionsResult } from "./rex";
 import { discoverSimulators } from "./sim-pool";
@@ -681,7 +688,9 @@ export async function dispatchQueuedTasks(
       break;
     }
 
-    const needsSim = task.kind === "pr" || task.kind === "issue_bug";
+    const implementReqPath = getImplementRequestPath(task.id);
+    const isImplementMode = task.kind !== "pr" && existsSync(implementReqPath);
+    const needsSim = task.kind === "pr" || task.kind === "issue_bug" || isImplementMode;
     let simUdid = task.simulator_udid;
 
     if (needsSim) {
@@ -697,6 +706,8 @@ export async function dispatchQueuedTasks(
       let worktreePath = config.repo_path;
       let branchName: string | null = null;
       let body = "";
+      let priorFindings = "(none)";
+      let maintainerGuidance = "(none)";
 
       if (task.kind === "pr") {
         const pr = await getPR(config.repo, task.number);
@@ -704,6 +715,24 @@ export async function dispatchQueuedTasks(
         const wt = await preparePRWorktree(config, task.number);
         worktreePath = wt.worktreePath;
         branchName = wt.branchName;
+      } else if (isImplementMode) {
+        const issue = await getIssue(config.repo, task.number);
+        body = issue.body || "(no description)";
+        const wt = await prepareIssueWorktree(config, task.number, { resetIfClean: true });
+        worktreePath = wt.worktreePath;
+        branchName = wt.branchName;
+        try {
+          const reqData = JSON.parse(readFileSync(implementReqPath, "utf8")) as {
+            guidance?: string;
+            prior_findings?: string;
+          };
+          if (reqData.prior_findings && reqData.prior_findings.trim()) {
+            priorFindings = reqData.prior_findings.trim();
+          }
+          if (reqData.guidance && reqData.guidance.trim()) {
+            maintainerGuidance = reqData.guidance.trim();
+          }
+        } catch {}
       } else if (task.kind === "issue_bug") {
         const issue = await getIssue(config.repo, task.number);
         body = issue.body || "(no description)";
@@ -728,9 +757,11 @@ export async function dispatchQueuedTasks(
       const templateName =
         task.kind === "pr"
           ? "pr-qa.md"
-          : task.kind === "issue_bug"
-            ? "issue-repro.md"
-            : "issue-feature.md";
+          : isImplementMode
+            ? "issue-fix.md"
+            : task.kind === "issue_bug"
+              ? "issue-repro.md"
+              : "issue-feature.md";
 
       const chosenEngine = task.engine || config.executor.active_engine;
       const simDerivedPath =
@@ -750,6 +781,7 @@ export async function dispatchQueuedTasks(
         URL: task.url,
         BODY: body.slice(0, 8000),
         WORKTREE_PATH: worktreePath,
+        BRANCH_NAME: branchName || `k9/issue-${task.number}`,
         SIMULATOR_UDID: simUdid || "NONE",
         RUN_DIR: runDir,
         RESULT_PATH: resultPath,
@@ -759,6 +791,8 @@ export async function dispatchQueuedTasks(
         DEVICE_DERIVED_PATH: deviceDerivedPath,
         ENGINE: chosenEngine,
         REPORT_LANGUAGE: config.report_language,
+        PRIOR_FINDINGS: priorFindings.slice(0, 6000),
+        MAINTAINER_GUIDANCE: maintainerGuidance.slice(0, 2000),
       });
 
       const rex = await launchRexAgent({
@@ -976,13 +1010,19 @@ export async function reapCompletedAndStalledRuns(
       try {
         const result = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
         const reportPath = renderHtmlReport(task, result);
+        const implementReqPath = getImplementRequestPath(task.id);
+        if (existsSync(implementReqPath)) {
+          try {
+            unlinkSync(implementReqPath);
+          } catch {}
+        }
         db.releaseSimulator(task.id);
         notifiedInputForTask.delete(task.id);
         lastTailHash.delete(task.id);
         db.updateTask(task.id, {
           status: result.status,
           engine: result.engine || task.engine,
-          summary: result.summary,
+          summary: result.decision_card?.problem_solved || result.summary,
           report_path: reportPath,
           fixes_json: result.fixes_applied_by_agent
             ? JSON.stringify(result.fixes_applied_by_agent)
@@ -1550,6 +1590,287 @@ export async function refreshDecisionSummaryAction(
   return updatedTask;
 }
 
+export async function implementIssueAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: { guidance?: string | null; preferredEngine?: string | null; log?: LogFn } = {}
+): Promise<TaskRecord> {
+  const log = options.log || (() => {});
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (task.kind === "pr") {
+    throw new Error(`Task ${taskId} is a pull request, not an issue`);
+  }
+
+  const runDir = getRunDir(taskId);
+  const resultPath = getResultPath(taskId);
+  const progressPath = getProgressPath(taskId);
+  const implementReqPath = getImplementRequestPath(taskId);
+
+  const priorParts: string[] = [];
+  if (existsSync(resultPath)) {
+    try {
+      const prior = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
+      if (prior.decision_card?.problem_solved) {
+        priorParts.push(`Problem: ${prior.decision_card.problem_solved}`);
+      }
+      if (prior.decision_card?.solution_summary) {
+        priorParts.push(`Prior Findings: ${prior.decision_card.solution_summary}`);
+      }
+      if (prior.summary && !prior.decision_card?.problem_solved) {
+        priorParts.push(`Summary: ${prior.summary}`);
+      }
+      if (prior.decision_card?.review_caveats && prior.decision_card.review_caveats.length > 0) {
+        priorParts.push(
+          `Notes:\n${prior.decision_card.review_caveats.map((c) => `- ${c}`).join("\n")}`
+        );
+      }
+      if (prior.details_markdown) {
+        priorParts.push(`Details:\n${prior.details_markdown.slice(0, 4000)}`);
+      }
+    } catch {}
+    try {
+      copyFileSync(resultPath, join(runDir, "result-prior.json"));
+      unlinkSync(resultPath);
+    } catch {}
+  } else if (task.summary) {
+    priorParts.push(task.summary);
+  }
+
+  if (existsSync(progressPath)) {
+    try {
+      unlinkSync(progressPath);
+    } catch {}
+  }
+
+  const requestPayload = {
+    guidance: (options.guidance || "").trim(),
+    prior_findings: priorParts.join("\n\n").trim() || "(none)",
+    requested_at: new Date().toISOString(),
+  };
+  writeFileSync(implementReqPath, `${JSON.stringify(requestPayload, null, 2)}\n`, "utf8");
+
+  await stopOwnedRexSession(task);
+  db.releaseSimulator(taskId);
+  notifiedInputForTask.delete(taskId);
+  lastTailHash.delete(taskId);
+
+  const nextEngine = options.preferredEngine || task.engine || config.executor.active_engine;
+  db.updateTask(taskId, {
+    status: "queued",
+    engine: nextEngine,
+    rex_session_id: null,
+    simulator_udid: null,
+    progress_percent: 0,
+    progress_step: "Queued for fix & PR preparation",
+    live_activity: null,
+    screenshot_count: 0,
+    last_activity_at: null,
+    finished_at: null,
+    hold_by: null,
+    hold_reason: null,
+    hold_previous_status: null,
+    hold_comment_count: null,
+    summary: "Queued for fix & PR preparation",
+  });
+
+  log(`Queued ${taskId} for implementation & PR preparation (${nextEngine})`);
+  await dispatchQueuedTasks(config, db, log);
+  return db.getTask(taskId) || task;
+}
+
+export async function createPRFromIssueAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: { title: string; body: string; draft?: boolean; log?: LogFn }
+): Promise<{
+  pr_number: number;
+  pr_url: string;
+  pr_task_id: string;
+  issue_task: TaskRecord;
+  pr_task: TaskRecord;
+}> {
+  const log = options.log || (() => {});
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (task.kind === "pr") {
+    throw new Error(`Task ${taskId} is already a pull request`);
+  }
+
+  const title = options.title.trim();
+  const body = options.body.trim();
+  if (!title) {
+    throw new Error("PR title is required");
+  }
+  if (!task.worktree_path || !existsSync(task.worktree_path)) {
+    throw new Error(`Worktree not found for ${taskId}; implement the fix first`);
+  }
+  const branchName = task.branch_name || `k9/issue-${task.number}`;
+
+  await fetchOriginMain(config.repo_path);
+  const aheadRes = await runCommand(
+    ["git", "-C", task.worktree_path, "rev-list", "--count", "origin/main..HEAD"],
+    { timeoutMs: 15000 }
+  );
+  if (aheadRes.exitCode !== 0) {
+    throw new Error(`Could not inspect commits in ${task.worktree_path}: ${aheadRes.stderr.trim()}`);
+  }
+  const aheadCount = Number(aheadRes.stdout.trim() || "0");
+  if (aheadCount <= 0) {
+    throw new Error(`Branch ${branchName} has no commits ahead of origin/main to open a PR`);
+  }
+
+  log(`Pushing ${branchName} (${aheadCount} commit(s)) to origin for ${taskId}...`);
+  const pushRes = await runCommand(["git", "-C", task.worktree_path, "push", "-u", "origin", branchName], {
+    timeoutMs: 45000,
+  });
+  if (pushRes.exitCode !== 0) {
+    const detail = pushRes.stderr.trim() || pushRes.stdout.trim() || `exit ${pushRes.exitCode}`;
+    throw new Error(`Failed to push branch ${branchName}: ${detail}`);
+  }
+
+  const revRes = await runCommand(["git", "-C", task.worktree_path, "rev-parse", "HEAD"], {
+    timeoutMs: 10000,
+  });
+  const localHeadSha = revRes.exitCode === 0 ? revRes.stdout.trim() : null;
+
+  log(`Creating GitHub PR from ${branchName}...`);
+  const created = await createPullRequest(config.repo, {
+    head: branchName,
+    base: "main",
+    title,
+    body,
+    draft: Boolean(options.draft),
+  });
+
+  const prTaskId = `pr-${created.number}`;
+  const worktreePath = task.worktree_path;
+  const rexSessionId = task.rex_session_id;
+  const rexSessionLabel = task.rex_session_label;
+  const engine = task.engine;
+  const summary = task.summary || title;
+  const needsDevice = task.needs_device;
+  const screenshotCount = task.screenshot_count;
+  const fixesJson = task.fixes_json;
+
+  const updatedIssue = db.updateTask(taskId, {
+    status: "pr_created",
+    linked_pr_number: created.number,
+    linked_pr_url: created.url,
+    worktree_path: null,
+    rex_session_id: null,
+    rex_session_label: null,
+    summary: `PR #${created.number} created: ${title}`,
+  })!;
+
+  let fetchedPR: GitHubPR | null = null;
+  try {
+    fetchedPR = await getPR(config.repo, created.number);
+  } catch {}
+
+  const handoffStatus: TaskStatus = needsDevice ? "needs_device" : "ready_to_merge";
+  const nowIso = new Date().toISOString();
+
+  const prTaskBase = db.upsertTask({
+    id: prTaskId,
+    kind: "pr",
+    number: created.number,
+    title: fetchedPR?.title || title,
+    url: fetchedPR?.url || created.url,
+    author: fetchedPR?.author?.login || task.author,
+    head_sha: fetchedPR?.headRefOid || localHeadSha,
+    status: handoffStatus,
+    engine,
+    summary,
+  });
+
+  const issueRunDir = getRunDir(taskId);
+  const prRunDir = getRunDir(prTaskId);
+  let prReportPath: string | null = null;
+
+  try {
+    for (const file of readdirSync(issueRunDir)) {
+      if (file === "implement_request.json" || file === "result-prior.json" || file === "progress.json") {
+        continue;
+      }
+      const src = join(issueRunDir, file);
+      const dst = join(prRunDir, file);
+      if (file === "result.json") {
+        try {
+          const parsed = JSON.parse(readFileSync(src, "utf8")) as RunResult;
+          const rewritten: RunResult = {
+            ...parsed,
+            task_id: prTaskId,
+            kind: "pr_qa",
+            status: handoffStatus,
+          };
+          writeFileSync(dst, `${JSON.stringify(rewritten, null, 2)}\n`, "utf8");
+          prReportPath = renderHtmlReport(prTaskBase, rewritten);
+        } catch {
+          copyFileSync(src, dst);
+        }
+      } else if (file !== "index.html") {
+        try {
+          copyFileSync(src, dst);
+        } catch {}
+      }
+    }
+    if (!prReportPath && existsSync(join(issueRunDir, "index.html"))) {
+      copyFileSync(join(issueRunDir, "index.html"), join(prRunDir, "index.html"));
+      prReportPath = join(prRunDir, "index.html");
+    }
+  } catch {}
+
+  db.updateTask(prTaskId, {
+    worktree_path: worktreePath,
+    branch_name: branchName,
+    rex_session_id: rexSessionId,
+    rex_session_label: rexSessionLabel,
+    needs_device: needsDevice,
+    fixes_json: fixesJson,
+    screenshot_count: screenshotCount,
+    progress_percent: 100,
+    progress_step: `Finished (${handoffStatus})`,
+    live_activity: null,
+    report_path: prReportPath,
+    last_activity_at: nowIso,
+    finished_at: nowIso,
+  });
+
+  if (fetchedPR) {
+    const ci = summarizePRChecks(fetchedPR.statusCheckRollup);
+    db.updateTaskCI(prTaskId, ci.ciStatus, JSON.stringify(ci.checks));
+    await syncPRMergeState(config, db, prTaskId, fetchedPR);
+  } else {
+    db.updateTaskCI(prTaskId, "pending", "[]");
+    await syncPRMergeState(config, db, prTaskId, {
+      number: created.number,
+      mergeable: "MERGEABLE",
+      mergeStateStatus: "CLEAN",
+    });
+  }
+
+  const updatedPR = db.getTask(prTaskId) || prTaskBase;
+  log(`Created PR #${created.number} from ${taskId} and handed off to ${prTaskId}`);
+  if (config.notifications.macos_popup) {
+    notifyMacOS(`K9 · Created PR #${created.number}`, `Handed off ${taskId} to PR queue`, title);
+  }
+
+  return {
+    pr_number: created.number,
+    pr_url: created.url,
+    pr_task_id: prTaskId,
+    issue_task: updatedIssue,
+    pr_task: updatedPR,
+  };
+}
+
 async function cleanupAndArchiveTask(
   config: K9Config,
   db: K9Database,
@@ -1594,6 +1915,8 @@ async function cleanupAndArchiveTask(
 const SAFE_RESTORE_STATUSES = new Set<TaskStatus>([
   "ready_to_merge",
   "took_over_and_fixed",
+  "fix_ready_for_pr",
+  "pr_created",
   "needs_device",
   "reproduced",
   "needs_info",

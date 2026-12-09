@@ -8,11 +8,13 @@ import {
   cancelAutoMergeAction,
   checkArmedAutoMerges,
   closeTaskAction,
+  createPRFromIssueAction,
   dismissDraftAction,
   dispatchQueuedTasks,
   enqueueIssue,
   enqueuePR,
   holdTaskAction,
+  implementIssueAction,
   installOnDeviceAction,
   killTaskSession,
   mergePRAction,
@@ -434,6 +436,51 @@ export async function runServerDaemon(): Promise<void> {
               const task = await refreshDecisionSummaryAction(cfg, db, taskId, log);
               broadcastSnapshot();
               sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "implement_issue": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const guidance =
+                typeof req.payload?.guidance === "string" ? req.payload.guidance : undefined;
+              const preferredEngine =
+                typeof req.payload?.engine === "string" ? req.payload.engine : null;
+              const task = await implementIssueAction(cfg, db, taskId, {
+                guidance,
+                preferredEngine,
+                log,
+              });
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "create_pr_from_issue": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const title = String(req.payload?.title || "");
+              const body = String(req.payload?.body || "");
+              const draft = Boolean(req.payload?.draft);
+              const result = await createPRFromIssueAction(cfg, db, taskId, {
+                title,
+                body,
+                draft,
+                log,
+              });
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(
+                true,
+                {
+                  pr_number: result.pr_number,
+                  pr_url: result.pr_url,
+                  pr_task_id: result.pr_task_id,
+                  issue_task: result.issue_task,
+                  pr_task: result.pr_task,
+                },
+                undefined,
+                buildSnapshot()
+              );
               break;
             }
             case "merge_pr": {

@@ -249,6 +249,8 @@ export function subscribeToServer(handlers: {
     "approve_draft",
     "regenerate_draft",
     "refresh_decision_summary",
+    "implement_issue",
+    "create_pr_from_issue",
     "merge_pr",
     "close_task",
   ]);

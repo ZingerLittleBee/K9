@@ -80,6 +80,8 @@ public final class K9SocketClient: @unchecked Sendable {
         .gc,
         .approveDraft,
         .refreshDecisionSummary,
+        .implementIssue,
+        .createPrFromIssue,
         .mergePr,
         .closeTask
     ]

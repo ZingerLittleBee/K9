@@ -94,6 +94,8 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN hold_reason TEXT",
       "ALTER TABLE tasks ADD COLUMN hold_previous_status TEXT",
       "ALTER TABLE tasks ADD COLUMN hold_comment_count INTEGER",
+      "ALTER TABLE tasks ADD COLUMN linked_pr_number INTEGER",
+      "ALTER TABLE tasks ADD COLUMN linked_pr_url TEXT",
     ];
     for (const sql of additions) {
       try {

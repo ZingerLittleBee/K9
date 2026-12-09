@@ -68,6 +68,8 @@ export type TaskStatus =
   | "took_over_and_fixed"
   | "needs_device"
   | "reproduced"
+  | "fix_ready_for_pr"
+  | "pr_created"
   | "needs_info"
   | "needs_review"
   | "close_recommended"
@@ -123,6 +125,8 @@ export interface TaskRecord {
   hold_reason: string | null;
   hold_previous_status: string | null;
   hold_comment_count: number | null;
+  linked_pr_number: number | null;
+  linked_pr_url: string | null;
   last_activity_at: string | null;
   created_at: string;
   updated_at: string;
@@ -177,11 +181,12 @@ export interface DecisionCard {
 
 export interface RunResult {
   task_id: string;
-  kind: "pr_qa" | "issue_repro" | "issue_feature";
+  kind: "pr_qa" | "issue_repro" | "issue_feature" | "issue_fix";
   engine?: string;
   status:
     | "ready_to_merge"
     | "took_over_and_fixed"
+    | "fix_ready_for_pr"
     | "needs_device"
     | "reproduced"
     | "needs_info"
@@ -190,6 +195,8 @@ export interface RunResult {
     | "security_blocked"
     | "failed";
   simulator_udid?: string;
+  pr_title?: string;
+  pr_body?: string;
   fixes_applied_by_agent?: string[];
   checks?: RunCheckItem[];
   needs_physical_device?: boolean;
@@ -258,6 +265,8 @@ export interface IpcRequest {
     | "dismiss_draft"
     | "regenerate_draft"
     | "refresh_decision_summary"
+    | "implement_issue"
+    | "create_pr_from_issue"
     | "merge_pr"
     | "cancel_auto_merge"
     | "close_task"

@@ -65,6 +65,8 @@ public final class K9Store {
     public var installingTaskId: String?
     public var regeneratingDraftId: Int?
     public private(set) var refreshingSummaryTaskId: String?
+    public private(set) var implementingTaskId: String?
+    public private(set) var creatingPRTaskId: String?
     public var liveLogs: [String] = []
     public var artifactsByTaskId: [String: TaskArtifacts] = [:]
 
@@ -528,6 +530,123 @@ public final class K9Store {
         } catch {
             errorMessage = error.localizedDescription
             return false
+        }
+    }
+
+    @discardableResult
+    public func implementIssue(
+        _ task: TaskRecord,
+        guidance: String? = nil,
+        engine: String? = nil
+    ) async -> Bool {
+        var payload: [String: JSONValue] = ["task_id": .string(task.id)]
+        if let guidance, !guidance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["guidance"] = .string(guidance.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if let engine, !engine.isEmpty {
+            payload["engine"] = .string(engine)
+        }
+
+        errorMessage = nil
+        implementingTaskId = task.id
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Dispatching \(task.id) for fix & PR...")
+        defer {
+            implementingTaskId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .implementIssue,
+                payload: payload,
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                noticeMessage = String(localized: "Dispatched \(task.id) to Rex for implementation")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.implementIssue.rawValue) failed")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func createPRFromIssue(
+        _ task: TaskRecord,
+        title: String,
+        body: String,
+        isDraft: Bool = false
+    ) async -> String? {
+        let payload: [String: JSONValue] = [
+            "task_id": .string(task.id),
+            "title": .string(title),
+            "body": .string(body),
+            "draft": .bool(isDraft)
+        ]
+
+        errorMessage = nil
+        creatingPRTaskId = task.id
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Creating PR from \(task.id)...")
+        defer {
+            creatingPRTaskId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .createPrFromIssue,
+                payload: payload,
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                let prTaskId = response.data?["pr_task_id"]?.stringValue
+                if let prNumber = response.data?["pr_number"]?.intValue {
+                    let numberText = String(prNumber)
+                    noticeMessage = String(localized: "Created PR #\(numberText) and handed off to PR queue")
+                } else {
+                    noticeMessage = String(localized: "Created PR and handed off to PR queue")
+                }
+                if let prTaskId {
+                    selectedTab = .prs
+                    selectTask(prTaskId)
+                    reloadArtifacts(for: prTaskId)
+                }
+                return prTaskId
+            } else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.createPrFromIssue.rawValue) failed")
+                return nil
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func openLinkedPR(for task: TaskRecord) {
+        if let prNumber = task.linkedPrNumber {
+            let prTaskId = "pr-\(String(prNumber))"
+            if self.task(for: prTaskId) != nil {
+                selectedTab = .prs
+                selectTask(prTaskId)
+                return
+            }
+        }
+        if let url = task.linkedPrUrl, !url.isEmpty {
+            openURL(url)
         }
     }
 
@@ -1185,16 +1304,15 @@ public final class K9Store {
         }
 
         var aheadCommits: [String] = []
-        if let headSha, !headSha.isEmpty {
-            if let logOut = runGit(
-                in: worktreePath,
-                args: ["log", "--oneline", "--first-parent", "\(headSha)..HEAD"]
-            ) {
-                aheadCommits = logOut
-                    .split(separator: "\n")
-                    .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-            }
+        let baseRef = (headSha != nil && !(headSha?.isEmpty ?? true)) ? headSha! : "origin/main"
+        if let logOut = runGit(
+            in: worktreePath,
+            args: ["log", "--oneline", "--first-parent", "\(baseRef)..HEAD"]
+        ) {
+            aheadCommits = logOut
+                .split(separator: "\n")
+                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
         }
 
         if files.isEmpty && aheadCommits.isEmpty {
