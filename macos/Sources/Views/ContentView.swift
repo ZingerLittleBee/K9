@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ContentView: View {
@@ -7,6 +8,7 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lightboxContext: ScreenshotLightboxContext?
     @State private var pendingPublishDraft: DraftRecord?
+    @State private var sidebarShortcutMonitor: Any?
 
     private var isServerStopped: Bool {
         store.connectionState == .serverStopped
@@ -212,6 +214,39 @@ struct ContentView: View {
                     store.clearNotice()
                 }
             }
+        }
+        .onAppear {
+            installSidebarShortcutMonitor()
+        }
+        .onDisappear {
+            removeSidebarShortcutMonitor()
+        }
+    }
+
+    private func installSidebarShortcutMonitor() {
+        guard sidebarShortcutMonitor == nil else { return }
+        sidebarShortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let isSidebarKey = event.charactersIgnoringModifiers?.lowercased() == "s" || event.keyCode == 1
+            guard flags == [.command, .option], isSidebarKey else {
+                return event
+            }
+            guard NSApp.keyWindow?.attachedSheet == nil else {
+                return event
+            }
+            MainActor.assumeIsolated {
+                withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                    store.toggleSidebar()
+                }
+            }
+            return nil
+        }
+    }
+
+    private func removeSidebarShortcutMonitor() {
+        if let sidebarShortcutMonitor {
+            NSEvent.removeMonitor(sidebarShortcutMonitor)
+            self.sidebarShortcutMonitor = nil
         }
     }
 
