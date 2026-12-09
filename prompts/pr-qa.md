@@ -9,6 +9,7 @@ You are verifying Pull Request #{{NUMBER}} for `{{REPO}}` in an isolated worktre
 - **Dedicated Simulator UDID:** `{{SIMULATOR_UDID}}`
 - **Run Artifact Directory:** `{{RUN_DIR}}`
 - **Shared SwiftPM Cache:** `{{SOURCE_PACKAGES_PATH}}`
+- **Report Language:** `{{REPORT_LANGUAGE}}`
 
 ## PR Description
 
@@ -55,6 +56,8 @@ If the PR is valuable and has build errors, failing invariants, missing localiza
 
 ## Output Contract
 
+Write all human-facing explanation fields (`summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`. Keep `draft_github_comment` in clear, polite English.
+
 When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}` with this exact JSON schema:
 
 ```json
@@ -70,11 +73,23 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
     { "name": "Affected UI flow", "passed": true, "screenshot": "step-1.png", "notes": "Verified cleanly" }
   ],
   "needs_physical_device": false,
-  "summary": "Concise 1-2 sentence verdict",
+  "summary": "Concise 1-2 sentence verdict in {{REPORT_LANGUAGE}}",
+  "decision_card": {
+    "verdict": "merge",
+    "risk_level": "low",
+    "problem_and_impact": "Plain-language explanation in {{REPORT_LANGUAGE}} of what problem this solves and the before/after impact",
+    "scope_summary": "Brief scope summary in {{REPORT_LANGUAGE}}",
+    "files_changed": ["Sources/Example.swift"],
+    "verified_highlights": ["Key checks and user flows verified in {{REPORT_LANGUAGE}}"],
+    "unverified_gaps": ["Explicit blind spots or physical-device gaps in {{REPORT_LANGUAGE}}"],
+    "review_caveats": ["Non-blocking observations or risks in {{REPORT_LANGUAGE}}"]
+  },
   "details_markdown": "Detailed findings and verification notes",
   "draft_github_comment": ""
 }
 ```
 
 Valid `status` values: `"ready_to_merge"`, `"took_over_and_fixed"`, `"needs_device"`, `"close_recommended"`, `"security_blocked"`, `"failed"`.
+Valid `decision_card.verdict` values: `"merge"`, `"merge_after_device_check"`, `"needs_review"`, `"close"`.
+Valid `decision_card.risk_level` values: `"low"`, `"medium"`, `"high"`.
 Do NOT push to GitHub, do NOT merge, and do NOT post comments directly.

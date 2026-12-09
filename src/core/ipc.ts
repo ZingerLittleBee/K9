@@ -247,11 +247,17 @@ export function subscribeToServer(handlers: {
     "rerun_task",
     "gc",
     "approve_draft",
+    "merge_pr",
+    "close_task",
   ]);
 
   return {
     send: (action, payload) =>
-      sendIpcRequest(action, payload, longActions.has(action) ? 60000 : 15000),
+      sendIpcRequest(
+        action,
+        payload,
+        action === "install_on_device" ? 250000 : longActions.has(action) ? 60000 : 15000
+      ),
     close: () => {
       closed = true;
       socket.end();

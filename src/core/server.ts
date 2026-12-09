@@ -5,11 +5,14 @@ import { K9Database } from "./db";
 import {
   approveDraftAction,
   approveTaskForExecution,
+  closeTaskAction,
   dismissDraftAction,
   dispatchQueuedTasks,
   enqueueIssue,
   enqueuePR,
+  installOnDeviceAction,
   killTaskSession,
+  mergePRAction,
   reapCompletedAndStalledRuns,
   reportTaskProgress,
   rerunTaskAction,
@@ -350,6 +353,37 @@ export async function runServerDaemon(): Promise<void> {
               log(`Dismissed draft #${draftId} for ${draft.task_id}`);
               broadcastSnapshot();
               sendResp(true, { draft }, undefined, buildSnapshot());
+              break;
+            }
+            case "merge_pr": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const rawMethod = typeof req.payload?.method === "string" ? req.payload.method : "squash";
+              const method =
+                rawMethod === "merge" || rawMethod === "rebase" ? rawMethod : "squash";
+              const pushFixes = Boolean(req.payload?.push_fixes);
+              const task = await mergePRAction(cfg, db, taskId, { method, pushFixes, log });
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "close_task": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const comment =
+                typeof req.payload?.comment === "string" ? req.payload.comment : undefined;
+              const task = await closeTaskAction(cfg, db, taskId, { comment, log });
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "install_on_device": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const result = await installOnDeviceAction(cfg, db, taskId, { log });
+              sendResp(true, { output: result.output });
               break;
             }
             case "shutdown": {

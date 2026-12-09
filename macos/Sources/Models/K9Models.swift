@@ -294,6 +294,10 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         status == .running || status == .awaitingInput
     }
 
+    public var isFinishedForDecisionCard: Bool {
+        !(status == .running || status == .queued || status == .triaging || status == .awaitingInput)
+    }
+
     public var clampedProgress: Int {
         min(100, max(0, progressPercent))
     }
@@ -398,6 +402,163 @@ public struct RunCheckItem: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+public enum DecisionVerdict: String, Codable, CaseIterable, Hashable, Sendable {
+    case merge = "merge"
+    case mergeAfterDeviceCheck = "merge_after_device_check"
+    case needsReview = "needs_review"
+    case close = "close"
+
+    public var displayLabel: String {
+        switch self {
+        case .merge: return "Recommended to Merge"
+        case .mergeAfterDeviceCheck: return "Verify on Device First"
+        case .needsReview: return "Needs Decision"
+        case .close: return "Close Recommended"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .merge: return "checkmark.seal.fill"
+        case .mergeAfterDeviceCheck: return "iphone.radiowaves.left.and.right"
+        case .needsReview: return "diamond.fill"
+        case .close: return "xmark.octagon.fill"
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .merge: return .green
+        case .mergeAfterDeviceCheck: return .amber
+        case .needsReview: return .purple
+        case .close: return .red
+        }
+    }
+}
+
+public enum DecisionRiskLevel: String, Codable, CaseIterable, Hashable, Sendable {
+    case low = "low"
+    case medium = "medium"
+    case high = "high"
+
+    public var displayLabel: String {
+        switch self {
+        case .low: return "Low Risk"
+        case .medium: return "Medium Risk"
+        case .high: return "High Risk"
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .low: return .green
+        case .medium: return .amber
+        case .high: return .red
+        }
+    }
+}
+
+public enum PRMergeMethod: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case squash = "squash"
+    case merge = "merge"
+    case rebase = "rebase"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .squash: return "Squash"
+        case .merge: return "Merge"
+        case .rebase: return "Rebase"
+        }
+    }
+}
+
+public struct DecisionCard: Codable, Hashable, Sendable {
+    public let verdict: DecisionVerdict
+    public let riskLevel: DecisionRiskLevel
+    public let problemAndImpact: String
+    public let scopeSummary: String
+    public let filesChanged: [String]
+    public let verifiedHighlights: [String]
+    public let unverifiedGaps: [String]
+    public let reviewCaveats: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case verdict
+        case riskLevel = "risk_level"
+        case problemAndImpact = "problem_and_impact"
+        case scopeSummary = "scope_summary"
+        case filesChanged = "files_changed"
+        case verifiedHighlights = "verified_highlights"
+        case unverifiedGaps = "unverified_gaps"
+        case reviewCaveats = "review_caveats"
+    }
+
+    public init(
+        verdict: DecisionVerdict,
+        riskLevel: DecisionRiskLevel,
+        problemAndImpact: String,
+        scopeSummary: String,
+        filesChanged: [String],
+        verifiedHighlights: [String],
+        unverifiedGaps: [String],
+        reviewCaveats: [String]
+    ) {
+        self.verdict = verdict
+        self.riskLevel = riskLevel
+        self.problemAndImpact = problemAndImpact
+        self.scopeSummary = scopeSummary
+        self.filesChanged = filesChanged
+        self.verifiedHighlights = verifiedHighlights
+        self.unverifiedGaps = unverifiedGaps
+        self.reviewCaveats = reviewCaveats
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        verdict = (try? container.decode(DecisionVerdict.self, forKey: .verdict)) ?? .needsReview
+        riskLevel = (try? container.decode(DecisionRiskLevel.self, forKey: .riskLevel)) ?? .medium
+        problemAndImpact = (try? container.decode(String.self, forKey: .problemAndImpact)) ?? ""
+        scopeSummary = (try? container.decode(String.self, forKey: .scopeSummary)) ?? ""
+        filesChanged = (try? container.decodeIfPresent([String].self, forKey: .filesChanged)) ?? []
+        verifiedHighlights = (try? container.decodeIfPresent([String].self, forKey: .verifiedHighlights)) ?? []
+        unverifiedGaps = (try? container.decodeIfPresent([String].self, forKey: .unverifiedGaps)) ?? []
+        reviewCaveats = (try? container.decodeIfPresent([String].self, forKey: .reviewCaveats)) ?? []
+    }
+}
+
+public struct WorktreeDiffSummary: Hashable, Sendable {
+    public let fileCount: Int
+    public let insertions: Int
+    public let deletions: Int
+    public let files: [String]
+    public let aheadCommits: [String]
+
+    public var statLabel: String {
+        let unit = fileCount == 1 ? "file" : "files"
+        return "\(String(fileCount)) \(unit) · +\(String(insertions)) / -\(String(deletions))"
+    }
+
+    public var hasAheadCommits: Bool {
+        !aheadCommits.isEmpty
+    }
+
+    public init(
+        fileCount: Int,
+        insertions: Int,
+        deletions: Int,
+        files: [String],
+        aheadCommits: [String]
+    ) {
+        self.fileCount = fileCount
+        self.insertions = insertions
+        self.deletions = deletions
+        self.files = files
+        self.aheadCommits = aheadCommits
+    }
+}
+
 public struct RunResult: Codable, Hashable, Sendable {
     public let taskId: String
     public let kind: String
@@ -411,6 +572,7 @@ public struct RunResult: Codable, Hashable, Sendable {
     public let detailsMarkdown: String?
     public let draftGithubComment: String?
     public let recommendation: String?
+    public let decisionCard: DecisionCard?
 
     enum CodingKeys: String, CodingKey {
         case taskId = "task_id"
@@ -425,6 +587,7 @@ public struct RunResult: Codable, Hashable, Sendable {
         case detailsMarkdown = "details_markdown"
         case draftGithubComment = "draft_github_comment"
         case recommendation
+        case decisionCard = "decision_card"
     }
 }
 
@@ -448,6 +611,8 @@ public struct TaskArtifacts: Hashable, Sendable {
     public let runResult: RunResult?
     public let screenshots: [TaskScreenshot]
     public let reportURL: URL?
+    public let diffSummary: WorktreeDiffSummary?
+    public let decisionCard: DecisionCard?
 
     public var hasReport: Bool {
         reportURL != nil
@@ -458,13 +623,17 @@ public struct TaskArtifacts: Hashable, Sendable {
         runDirectoryURL: URL,
         runResult: RunResult?,
         screenshots: [TaskScreenshot],
-        reportURL: URL?
+        reportURL: URL?,
+        diffSummary: WorktreeDiffSummary? = nil,
+        decisionCard: DecisionCard? = nil
     ) {
         self.taskId = taskId
         self.runDirectoryURL = runDirectoryURL
         self.runResult = runResult
         self.screenshots = screenshots
         self.reportURL = reportURL
+        self.diffSummary = diffSummary
+        self.decisionCard = decisionCard
     }
 }
 
@@ -548,6 +717,9 @@ public enum IpcAction: String, Codable, Sendable {
     case cycleEngine = "cycle_engine"
     case approveDraft = "approve_draft"
     case dismissDraft = "dismiss_draft"
+    case mergePr = "merge_pr"
+    case closeTask = "close_task"
+    case installOnDevice = "install_on_device"
     case shutdown = "shutdown"
 }
 

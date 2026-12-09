@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from
 import { join, resolve } from "node:path";
 import type { K9Database } from "./db";
 import { hasSensitiveBuildFiles, screenPRDiff, triageIssueMetadata } from "./dispatcher";
+import { runCommand } from "./exec";
 import {
   addIssueLabels,
   closeItem,
@@ -10,9 +11,12 @@ import {
   getPR,
   getPRDiff,
   getPRFiles,
+  getPRPushTarget,
   listOpenIssues,
   listOpenPRs,
+  mergePR,
   postComment,
+  type MergeMethod,
 } from "./github";
 import { notifyMacOS } from "./notify";
 import { getProgressPath, getResultPath, getRunDir, renderPromptFile } from "./prompts";
@@ -597,6 +601,7 @@ export async function dispatchQueuedTasks(
         RESULT_PATH: resultPath,
         SOURCE_PACKAGES_PATH: join(config.repo_path, ".ci", "source-packages"),
         ENGINE: chosenEngine,
+        REPORT_LANGUAGE: config.report_language,
       });
 
       const rex = await launchRexAgent({
@@ -1160,4 +1165,189 @@ export function dismissDraftAction(db: K9Database, draftId: number): DraftRecord
     throw new Error(`Draft #${draftId} not found`);
   }
   return db.resolveDraft(draftId, "dismissed")!;
+}
+
+async function cleanupAndArchiveTask(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  summary: string,
+  log: LogFn
+): Promise<TaskRecord> {
+  await stopOwnedRexSession(task);
+  db.releaseSimulator(task.id);
+  db.dismissPendingDraftsForTask(task.id);
+  notifiedInputForTask.delete(task.id);
+  lastTailHash.delete(task.id);
+
+  const resolvedRepoPath = resolve(config.repo_path);
+  if (
+    task.worktree_path &&
+    resolve(task.worktree_path) !== resolvedRepoPath &&
+    isPathInsideWorktreeRoot(config.worktree_root, task.worktree_path)
+  ) {
+    await removeWorktree(config.repo_path, task.worktree_path, task.branch_name);
+  }
+
+  const nowIso = new Date().toISOString();
+  const updated = db.updateTask(task.id, {
+    status: "archived",
+    rex_session_id: null,
+    simulator_udid: null,
+    live_activity: null,
+    summary,
+    finished_at: task.finished_at || nowIso,
+  })!;
+  log(`Archived ${task.id}: ${summary}`);
+  return updated;
+}
+
+export async function mergePRAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: { method?: MergeMethod; pushFixes?: boolean; log?: LogFn } = {}
+): Promise<TaskRecord> {
+  const log = options.log || (() => {});
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (task.kind !== "pr") {
+    throw new Error(`Task ${taskId} is not a pull request`);
+  }
+
+  const method: MergeMethod =
+    options.method === "merge" || options.method === "rebase" ? options.method : "squash";
+
+  if (options.pushFixes) {
+    if (!task.worktree_path || !existsSync(task.worktree_path)) {
+      throw new Error(`Worktree not found for ${taskId}; cannot push local fixes`);
+    }
+    const target = await getPRPushTarget(config.repo, task.number);
+    const aheadRes = await runCommand(
+      ["git", "-C", task.worktree_path, "rev-list", "--count", "--first-parent", `${target.headRefOid}..HEAD`],
+      { timeoutMs: 15000 }
+    );
+    if (aheadRes.exitCode !== 0) {
+      throw new Error(
+        `PR #${task.number} head (${target.headRefOid.slice(0, 7)}) is not an ancestor of local HEAD; rerun before pushing fixes.`
+      );
+    }
+    const aheadCount = Number(aheadRes.stdout.trim() || "0");
+    if (aheadCount > 0) {
+      let pushRemote = "origin";
+      if (target.isCrossRepository) {
+        if (!target.maintainerCanModify) {
+          throw new Error(
+            `Maintainer edits are disabled on fork PR #${task.number}; push fixes manually or ask the contributor to update the branch.`
+          );
+        }
+        const owner = target.headRepositoryOwner?.login;
+        const repoName = target.headRepository?.name;
+        if (!owner || !repoName) {
+          throw new Error(`Could not resolve fork repository for PR #${task.number}`);
+        }
+        const originUrlRes = await runCommand(["git", "-C", config.repo_path, "remote", "get-url", "origin"], {
+          timeoutMs: 10000,
+        });
+        const useSsh = originUrlRes.stdout.trim().startsWith("git@");
+        pushRemote = useSsh
+          ? `git@github.com:${owner}/${repoName}.git`
+          : `https://github.com/${owner}/${repoName}.git`;
+      }
+
+      log(`Pushing ${aheadCount} local fix commit(s) for ${taskId} to ${target.headRefName}...`);
+      const pushRes = await runCommand(
+        ["git", "-C", task.worktree_path, "push", pushRemote, `HEAD:refs/heads/${target.headRefName}`],
+        { timeoutMs: 45000 }
+      );
+      if (pushRes.exitCode !== 0) {
+        const detail = pushRes.stderr.trim() || pushRes.stdout.trim() || `exit ${pushRes.exitCode}`;
+        throw new Error(`Failed to push local fixes for PR #${task.number}: ${detail}`);
+      }
+      log(`Pushed ${aheadCount} local fix commit(s) for ${taskId}`);
+      await Bun.sleep(1000);
+    }
+  }
+
+  log(`Merging PR #${task.number} via ${method}...`);
+  await mergePR(config.repo, task.number, method);
+  const updated = await cleanupAndArchiveTask(config, db, task, `Merged via K9 (${method})`, log);
+  if (config.notifications.macos_popup) {
+    notifyMacOS(`K9 · Merged PR #${task.number}`, `Merged (${method}) and cleaned up worktree`, task.title);
+  }
+  return updated;
+}
+
+export async function closeTaskAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: { comment?: string; log?: LogFn } = {}
+): Promise<TaskRecord> {
+  const log = options.log || (() => {});
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  const targetType = task.kind === "pr" ? "pr" : "issue";
+  log(`Closing ${targetType} #${task.number} on GitHub...`);
+  await closeItem(config.repo, targetType, task.number, options.comment);
+  const updated = await cleanupAndArchiveTask(config, db, task, "Closed via K9", log);
+  if (config.notifications.macos_popup) {
+    notifyMacOS(`K9 · Closed ${task.id}`, "Closed on GitHub and cleaned up worktree", task.title);
+  }
+  return updated;
+}
+
+export async function installOnDeviceAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: { log?: LogFn } = {}
+): Promise<{ output: string }> {
+  const log = options.log || (() => {});
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (!task.worktree_path || !existsSync(task.worktree_path)) {
+    throw new Error(`Worktree not found for ${taskId}; rerun task to recreate worktree`);
+  }
+
+  log(`Installing ${taskId} on physical iOS device (make install)...`);
+  const res = await runCommand(["make", "install"], {
+    cwd: task.worktree_path,
+    timeoutMs: 240000,
+  });
+
+  const combined = stripAnsi(`${res.stdout}\n${res.stderr}`).trim();
+  const tailLines = combined
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .filter(Boolean)
+    .slice(-40)
+    .join("\n");
+
+  if (res.exitCode !== 0) {
+    log(`make install failed for ${taskId} (exit ${res.exitCode})`);
+    if (res.exitCode === 124) {
+      throw new Error("make install timed out after 240s; unlock your iPhone and check USB/Wi-Fi connection.");
+    }
+    if (/no connected|no eligible|unable to find a destination|not connected/i.test(combined)) {
+      throw new Error("No unlocked physical iPhone detected. Connect and unlock your device, then retry.");
+    }
+    if (/locked|passcode/i.test(combined)) {
+      throw new Error("Physical iPhone appears locked. Unlock your device and retry make install.");
+    }
+    const shortErr = tailLines.split("\n").slice(-6).join(" | ");
+    throw new Error(`make install failed (exit ${res.exitCode}): ${shortErr || "unknown build/install error"}`);
+  }
+
+  log(`Installed ${taskId} on physical iOS device`);
+  if (config.notifications.macos_popup) {
+    notifyMacOS(`K9 · Installed ${taskId}`, "make install succeeded on iPhone", task.title);
+  }
+  return { output: tailLines };
 }

@@ -9,6 +9,7 @@ You are attempting to reproduce Issue #{{NUMBER}} for `{{REPO}}` in an isolated 
 - **Dedicated Simulator UDID:** `{{SIMULATOR_UDID}}`
 - **Run Artifact Directory:** `{{RUN_DIR}}`
 - **Shared SwiftPM Cache:** `{{SOURCE_PACKAGES_PATH}}`
+- **Report Language:** `{{REPORT_LANGUAGE}}`
 
 ## Issue Description
 
@@ -34,6 +35,8 @@ Example milestones: `20` (reading code), `50` (building & launching simulator), 
 
 ## Output Contract
 
+Write all human-facing explanation fields (`summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`. Keep `draft_github_comment` in clear, polite English.
+
 When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}`:
 
 ```json
@@ -47,11 +50,23 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
     { "name": "Build and launch on simulator", "passed": true },
     { "name": "Reproduce reported behavior", "passed": true, "screenshot": "repro-1.png", "notes": "Crash / bug observed" }
   ],
-  "summary": "Concise 1-2 sentence outcome",
+  "summary": "Concise 1-2 sentence outcome in {{REPORT_LANGUAGE}}",
+  "decision_card": {
+    "verdict": "needs_review",
+    "risk_level": "medium",
+    "problem_and_impact": "Plain-language explanation in {{REPORT_LANGUAGE}} of the bug and user impact",
+    "scope_summary": "Suspected affected area in {{REPORT_LANGUAGE}}",
+    "files_changed": [],
+    "verified_highlights": ["Reproduction steps verified in {{REPORT_LANGUAGE}}"],
+    "unverified_gaps": ["Missing reproduction conditions or device gaps in {{REPORT_LANGUAGE}}"],
+    "review_caveats": ["Suspected root cause or caveats in {{REPORT_LANGUAGE}}"]
+  },
   "details_markdown": "Steps tried, observations, suspected root cause",
   "draft_github_comment": ""
 }
 ```
 
 Valid `status` values: `"reproduced"`, `"needs_info"`, `"failed"`.
+Valid `decision_card.verdict` values: `"merge"`, `"merge_after_device_check"`, `"needs_review"`, `"close"`.
+Valid `decision_card.risk_level` values: `"low"`, `"medium"`, `"high"`.
 Do NOT post comments directly to GitHub.

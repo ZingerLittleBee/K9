@@ -75,7 +75,9 @@ public final class K9SocketClient: @unchecked Sendable {
         .dispatchTask,
         .rerunTask,
         .gc,
-        .approveDraft
+        .approveDraft,
+        .mergePr,
+        .closeTask
     ]
 
     public init(k9Home: String? = nil) {
@@ -142,7 +144,10 @@ public final class K9SocketClient: @unchecked Sendable {
         payload: [String: JSONValue]? = nil,
         timeoutSeconds: TimeInterval? = nil
     ) async throws -> IpcEvent {
-        let effectiveTimeout = timeoutSeconds ?? (Self.longActions.contains(action) ? 60.0 : 15.0)
+        let defaultTimeout: TimeInterval = action == .installOnDevice
+            ? 250.0
+            : (Self.longActions.contains(action) ? 60.0 : 15.0)
+        let effectiveTimeout = timeoutSeconds ?? defaultTimeout
         let requestId = Self.makeRequestId()
         let request = IpcRequest(id: requestId, action: action, payload: payload)
         let encoded = try Self.encodeNDJSON(request)

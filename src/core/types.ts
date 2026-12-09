@@ -26,6 +26,7 @@ export interface K9Config {
   stall_timeout_minutes: number;
   draft_only: boolean;
   auto_poll_github: boolean;
+  report_language: string;
   notifications: {
     macos_popup: boolean;
   };
@@ -127,6 +128,20 @@ export interface RunCheckItem {
   screenshot?: string;
 }
 
+export type DecisionVerdict = "merge" | "merge_after_device_check" | "needs_review" | "close";
+export type DecisionRiskLevel = "low" | "medium" | "high";
+
+export interface DecisionCard {
+  verdict: DecisionVerdict;
+  risk_level: DecisionRiskLevel;
+  problem_and_impact: string;
+  scope_summary: string;
+  files_changed: string[];
+  verified_highlights: string[];
+  unverified_gaps: string[];
+  review_caveats: string[];
+}
+
 export interface RunResult {
   task_id: string;
   kind: "pr_qa" | "issue_repro" | "issue_feature";
@@ -149,6 +164,7 @@ export interface RunResult {
   details_markdown?: string;
   draft_github_comment?: string;
   recommendation?: "accept" | "defer" | "reject";
+  decision_card?: DecisionCard;
 }
 
 export interface RexSessionInfo {
@@ -204,6 +220,9 @@ export interface IpcRequest {
     | "cycle_engine"
     | "approve_draft"
     | "dismiss_draft"
+    | "merge_pr"
+    | "close_task"
+    | "install_on_device"
     | "shutdown";
   payload?: Record<string, unknown>;
 }

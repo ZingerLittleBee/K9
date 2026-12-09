@@ -7,6 +7,7 @@ You are performing a read-only architectural evaluation of Feature Request #{{NU
 - **URL:** {{URL}}
 - **Repository Path (Read-Only):** `{{WORKTREE_PATH}}`
 - **Run Artifact Directory:** `{{RUN_DIR}}`
+- **Report Language:** `{{REPORT_LANGUAGE}}`
 
 ## Issue Description
 
@@ -30,6 +31,8 @@ Example milestones: `30` (reading codebase), `80` (writing evaluation).
 
 ## Output Contract
 
+Write all human-facing explanation fields (`summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`. Keep `draft_github_comment` in clear, polite English.
+
 When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}`:
 
 ```json
@@ -39,10 +42,22 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "engine": "{{ENGINE}}",
   "status": "needs_review",
   "recommendation": "accept",
-  "summary": "Concise 1-2 sentence recommendation and scope",
+  "summary": "Concise 1-2 sentence recommendation and scope in {{REPORT_LANGUAGE}}",
+  "decision_card": {
+    "verdict": "needs_review",
+    "risk_level": "low",
+    "problem_and_impact": "Plain-language explanation in {{REPORT_LANGUAGE}} of the feature request and user impact",
+    "scope_summary": "Estimated scope and modules in {{REPORT_LANGUAGE}}",
+    "files_changed": [],
+    "verified_highlights": ["Codebase and architecture checks in {{REPORT_LANGUAGE}}"],
+    "unverified_gaps": ["Open product or technical questions in {{REPORT_LANGUAGE}}"],
+    "review_caveats": ["Tradeoffs or architectural caveats in {{REPORT_LANGUAGE}}"]
+  },
   "details_markdown": "## Value\n...\n\n## Scope & Effort\n...\n\n## Risks\n...\n\n## Open Questions\n...",
   "draft_github_comment": "Optional polite reply draft for maintainer approval"
 }
 ```
 
+Valid `decision_card.verdict` values: `"merge"`, `"merge_after_device_check"`, `"needs_review"`, `"close"`.
+Valid `decision_card.risk_level` values: `"low"`, `"medium"`, `"high"`.
 Do NOT modify any repository files and do NOT post comments to GitHub.

@@ -1,5 +1,17 @@
 import { runCommand } from "./exec";
 
+export type MergeMethod = "squash" | "merge" | "rebase";
+
+export interface GitHubPRPushTarget {
+  number: number;
+  headRefName: string;
+  headRefOid: string;
+  isCrossRepository: boolean;
+  maintainerCanModify: boolean;
+  headRepository?: { name: string } | null;
+  headRepositoryOwner?: { login: string } | null;
+}
+
 export interface GitHubPR {
   number: number;
   title: string;
@@ -184,5 +196,37 @@ export async function closeItem(repo: string, type: "pr" | "issue", number: numb
   const res = await runCommand(args, { timeoutMs: 20000 });
   if (res.exitCode !== 0) {
     throw new Error(`gh ${type} close #${number} failed: ${res.stderr.trim()}`);
+  }
+}
+
+export async function getPRPushTarget(repo: string, number: number): Promise<GitHubPRPushTarget> {
+  const res = await runCommand(
+    [
+      "gh",
+      "pr",
+      "view",
+      String(number),
+      "--repo",
+      repo,
+      "--json",
+      "number,headRefName,headRefOid,isCrossRepository,maintainerCanModify,headRepository,headRepositoryOwner",
+    ],
+    { timeoutMs: 20000 }
+  );
+  if (res.exitCode !== 0) {
+    throw new Error(`gh pr view #${number} failed: ${res.stderr.trim()}`);
+  }
+  return JSON.parse(res.stdout) as GitHubPRPushTarget;
+}
+
+export async function mergePR(repo: string, number: number, method: MergeMethod = "squash"): Promise<void> {
+  const flag = method === "merge" ? "--merge" : method === "rebase" ? "--rebase" : "--squash";
+  const res = await runCommand(
+    ["gh", "pr", "merge", String(number), "--repo", repo, flag],
+    { timeoutMs: 45000 }
+  );
+  if (res.exitCode !== 0) {
+    const detail = res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
+    throw new Error(`gh pr merge #${number} failed: ${detail}`);
   }
 }

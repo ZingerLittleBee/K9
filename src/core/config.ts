@@ -10,6 +10,7 @@ poll_interval_seconds = 120
 stall_timeout_minutes = 30
 draft_only = true
 auto_poll_github = true
+report_language = "zh-CN"
 
 [notifications]
 macos_popup = true
@@ -84,6 +85,10 @@ export function loadConfig(): K9Config {
     stall_timeout_minutes: Math.max(5, Number(parsed.stall_timeout_minutes || 30)),
     draft_only: parsed.draft_only !== false,
     auto_poll_github: parsed.auto_poll_github !== false,
+    report_language:
+      typeof parsed.report_language === "string" && parsed.report_language.trim()
+        ? parsed.report_language.trim()
+        : "zh-CN",
     notifications: {
       macos_popup: parsed.notifications?.macos_popup !== false,
     },

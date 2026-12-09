@@ -62,14 +62,17 @@ public final class K9Store {
     public var isSidebarCollapsed: Bool = false
     public var isPerformingAction: Bool = false
     public var activeActionLabel: String?
+    public var installingTaskId: String?
     public var liveLogs: [String] = []
     public var artifactsByTaskId: [String: TaskArtifacts] = [:]
 
     public let client: K9SocketClient
 
-    private var hasStarted = false
-    private var liveRexPollingTask: Task<Void, Never>?
-    private var lastLoadedSignatureByTaskId: [String: String] = [:]
+    @ObservationIgnored private var hasStarted = false
+    @ObservationIgnored private var liveRexPollingTask: Task<Void, Never>?
+    @ObservationIgnored private var lastLoadedSignatureByTaskId: [String: String] = [:]
+    @ObservationIgnored private var diffSummaryByTaskId: [String: WorktreeDiffSummary] = [:]
+    @ObservationIgnored private var diffLoadingSignatures: Set<String> = []
 
     public init(client: K9SocketClient = K9SocketClient()) {
         self.client = client
@@ -279,18 +282,27 @@ public final class K9Store {
 
     public func artifacts(for taskId: String) -> TaskArtifacts {
         if let cached = artifactsByTaskId[taskId] {
+            if let task = task(for: taskId) {
+                scheduleWorktreeDiffLoadIfNeeded(for: task)
+            }
             return cached
         }
-        let loaded = loadArtifactsFromDisk(taskId: taskId)
+        let taskRecord = task(for: taskId)
+        let loaded = loadArtifactsFromDisk(taskId: taskId, task: taskRecord)
         artifactsByTaskId[taskId] = loaded
+        if let taskRecord {
+            scheduleWorktreeDiffLoadIfNeeded(for: taskRecord)
+        }
         return loaded
     }
 
     public func reloadArtifacts(for taskId: String) {
-        let loaded = loadArtifactsFromDisk(taskId: taskId)
+        let taskRecord = task(for: taskId)
+        let loaded = loadArtifactsFromDisk(taskId: taskId, task: taskRecord)
         artifactsByTaskId[taskId] = loaded
-        if let task = task(for: taskId) {
-            lastLoadedSignatureByTaskId[taskId] = artifactSignature(for: task)
+        if let taskRecord {
+            lastLoadedSignatureByTaskId[taskId] = artifactSignature(for: taskRecord)
+            scheduleWorktreeDiffLoadIfNeeded(for: taskRecord)
         }
     }
 
@@ -454,6 +466,112 @@ public final class K9Store {
             payload: nil,
             successNotice: "GC completed"
         )
+    }
+
+    @discardableResult
+    public func mergePR(
+        _ task: TaskRecord,
+        method: PRMergeMethod = .squash,
+        pushFixes: Bool = false
+    ) async -> Bool {
+        let payload: [String: JSONValue] = [
+            "task_id": .string(task.id),
+            "method": .string(method.rawValue),
+            "push_fixes": .bool(pushFixes)
+        ]
+        let label = pushFixes
+            ? "Pushing fixes and merging PR #\(String(task.number))..."
+            : "Merging PR #\(String(task.number))..."
+        let notice = "Merged PR #\(String(task.number)) (\(method.title.lowercased()))"
+        return await performIPCAction(
+            label: label,
+            action: .mergePr,
+            payload: payload,
+            successNotice: notice
+        )
+    }
+
+    @discardableResult
+    public func closeTask(_ task: TaskRecord, comment: String? = nil) async -> Bool {
+        var payload: [String: JSONValue] = ["task_id": .string(task.id)]
+        if let comment, !comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["comment"] = .string(comment.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return await performIPCAction(
+            label: "Closing \(task.id) on GitHub...",
+            action: .closeTask,
+            payload: payload,
+            successNotice: "Closed \(task.id) on GitHub"
+        )
+    }
+
+    @discardableResult
+    public func installOnDevice(_ task: TaskRecord) async -> Bool {
+        errorMessage = nil
+        installingTaskId = task.id
+        isPerformingAction = true
+        activeActionLabel = "Installing \(task.id) on iPhone..."
+        defer {
+            installingTaskId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .installOnDevice,
+                payload: ["task_id": .string(task.id)],
+                timeoutSeconds: 250.0
+            )
+            if response.ok == true {
+                noticeMessage = "Installed \(task.id) on iPhone"
+                return true
+            } else {
+                errorMessage = response.error ?? "Failed to install \(task.id) on iPhone"
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    public func openInRex(for task: TaskRecord) {
+        let sessionRef = task.rexSessionLabel ?? task.rexSessionId ?? task.id
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(sessionRef, forType: .string)
+
+        let workspace = NSWorkspace.shared
+        let appURL = workspace.urlForApplication(withBundleIdentifier: "com.superlogical.rex")
+            ?? (FileManager.default.fileExists(atPath: "/Applications/Rex.app")
+                ? URL(fileURLWithPath: "/Applications/Rex.app")
+                : nil)
+
+        if let appURL {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            workspace.openApplication(at: appURL, configuration: config) { [weak self] _, error in
+                Task { @MainActor [weak self] in
+                    if let error {
+                        self?.errorMessage = "Failed to open Rex: \(error.localizedDescription)"
+                    } else {
+                        self?.noticeMessage = "Opened Rex (copied session \"\(sessionRef)\")"
+                    }
+                }
+            }
+            return
+        }
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        proc.arguments = ["-a", "Rex"]
+        do {
+            try proc.run()
+            noticeMessage = "Opened Rex (copied session \"\(sessionRef)\")"
+        } catch {
+            errorMessage = "Could not launch Rex app: \(error.localizedDescription)"
+        }
     }
 
     public func startServer() async {
@@ -754,7 +872,7 @@ public final class K9Store {
         }
     }
 
-    private func loadArtifactsFromDisk(taskId: String) -> TaskArtifacts {
+    private func loadArtifactsFromDisk(taskId: String, task: TaskRecord?) -> TaskArtifacts {
         let fm = FileManager.default
         let runDir = client.runsDirectoryURL.appendingPathComponent(taskId, isDirectory: true)
         let resultURL = runDir.appendingPathComponent("result.json")
@@ -804,13 +922,340 @@ public final class K9Store {
         }
 
         let resolvedReportURL: URL? = fm.fileExists(atPath: reportFileURL.path) ? reportFileURL : nil
+        let diffSummary = diffSummaryByTaskId[taskId]
+        let decisionCard = Self.resolveDecisionCard(
+            task: task,
+            runResult: parsedResult,
+            screenshots: screenshots,
+            diffSummary: diffSummary
+        )
+
         return TaskArtifacts(
             taskId: taskId,
             runDirectoryURL: runDir,
             runResult: parsedResult,
             screenshots: screenshots,
-            reportURL: resolvedReportURL
+            reportURL: resolvedReportURL,
+            diffSummary: diffSummary,
+            decisionCard: decisionCard
         )
+    }
+
+    private func scheduleWorktreeDiffLoadIfNeeded(for task: TaskRecord) {
+        guard let worktreePath = task.worktreePath,
+              !worktreePath.isEmpty,
+              FileManager.default.fileExists(atPath: worktreePath) else {
+            return
+        }
+        let sig = "\(task.id)|\(worktreePath)|\(task.updatedAt)|\(task.headSha ?? "")"
+        if diffLoadingSignatures.contains(sig) {
+            return
+        }
+        diffLoadingSignatures.insert(sig)
+
+        let taskId = task.id
+        let headSha = task.headSha
+        Task.detached(priority: .utility) { [weak self] in
+            let summary = Self.computeWorktreeDiffSummary(worktreePath: worktreePath, headSha: headSha)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                if let summary {
+                    self.diffSummaryByTaskId[taskId] = summary
+                    if let existing = self.artifactsByTaskId[taskId] {
+                        let updatedCard = Self.resolveDecisionCard(
+                            task: self.task(for: taskId),
+                            runResult: existing.runResult,
+                            screenshots: existing.screenshots,
+                            diffSummary: summary
+                        )
+                        self.artifactsByTaskId[taskId] = TaskArtifacts(
+                            taskId: existing.taskId,
+                            runDirectoryURL: existing.runDirectoryURL,
+                            runResult: existing.runResult,
+                            screenshots: existing.screenshots,
+                            reportURL: existing.reportURL,
+                            diffSummary: summary,
+                            decisionCard: updatedCard
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private nonisolated static func computeWorktreeDiffSummary(
+        worktreePath: String,
+        headSha: String?
+    ) -> WorktreeDiffSummary? {
+        let numstat = runGit(in: worktreePath, args: ["diff", "--numstat", "origin/main...HEAD"])
+            ?? runGit(in: worktreePath, args: ["diff", "--numstat", "FETCH_HEAD...HEAD"])
+
+        var files: [String] = []
+        var insertions = 0
+        var deletions = 0
+
+        if let numstat {
+            for rawLine in numstat.split(separator: "\n") {
+                let parts = rawLine.split(separator: "\t", maxSplits: 2)
+                guard parts.count == 3 else { continue }
+                let ins = Int(parts[0]) ?? 0
+                let del = Int(parts[1]) ?? 0
+                let path = String(parts[2]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !path.isEmpty {
+                    insertions += ins
+                    deletions += del
+                    files.append(path)
+                }
+            }
+        }
+
+        var aheadCommits: [String] = []
+        if let headSha, !headSha.isEmpty {
+            if let logOut = runGit(
+                in: worktreePath,
+                args: ["log", "--oneline", "--first-parent", "\(headSha)..HEAD"]
+            ) {
+                aheadCommits = logOut
+                    .split(separator: "\n")
+                    .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+            }
+        }
+
+        if files.isEmpty && aheadCommits.isEmpty {
+            return nil
+        }
+
+        return WorktreeDiffSummary(
+            fileCount: files.count,
+            insertions: insertions,
+            deletions: deletions,
+            files: files,
+            aheadCommits: aheadCommits
+        )
+    }
+
+    private nonisolated static func runGit(in directory: String, args: [String]) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["-C", directory] + args
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+        do {
+            try process.run()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { return nil }
+            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            return String(data: data, encoding: .utf8)
+        } catch {
+            return nil
+        }
+    }
+
+    private static func resolveDecisionCard(
+        task: TaskRecord?,
+        runResult: RunResult?,
+        screenshots: [TaskScreenshot],
+        diffSummary: WorktreeDiffSummary?
+    ) -> DecisionCard? {
+        if let explicit = runResult?.decisionCard {
+            let resolvedFiles = explicit.filesChanged.isEmpty ? (diffSummary?.files ?? []) : explicit.filesChanged
+            let resolvedScope = explicit.scopeSummary.isEmpty ? (diffSummary?.statLabel ?? "") : explicit.scopeSummary
+            return DecisionCard(
+                verdict: explicit.verdict,
+                riskLevel: explicit.riskLevel,
+                problemAndImpact: explicit.problemAndImpact,
+                scopeSummary: resolvedScope,
+                filesChanged: resolvedFiles,
+                verifiedHighlights: explicit.verifiedHighlights,
+                unverifiedGaps: explicit.unverifiedGaps,
+                reviewCaveats: explicit.reviewCaveats
+            )
+        }
+
+        guard let task, task.isFinishedForDecisionCard else {
+            return nil
+        }
+        guard runResult != nil || !(task.summary ?? "").isEmpty else {
+            return nil
+        }
+
+        let needsDevice = runResult?.needsPhysicalDevice == true || task.needsDevice
+        let verdict: DecisionVerdict
+        if task.status == .closeRecommended
+            || task.status == .securityBlocked
+            || runResult?.status == "close_recommended"
+            || runResult?.status == "security_blocked" {
+            verdict = .close
+        } else if needsDevice && (task.status == .readyToMerge || task.status == .tookOverAndFixed || task.status == .needsDevice) {
+            verdict = .mergeAfterDeviceCheck
+        } else if task.status == .readyToMerge || task.status == .tookOverAndFixed {
+            verdict = .merge
+        } else {
+            verdict = .needsReview
+        }
+
+        let checks = runResult?.checks ?? []
+        let nonLintFailures = checks.filter { check in
+            guard !check.passed else { return false }
+            let lowerName = check.name.lowercased()
+            let lowerNotes = (check.notes ?? "").lowercased()
+            if lowerName.contains("lint") && (lowerNotes.contains("no js/ts") || lowerNotes.contains("not installed")) {
+                return false
+            }
+            return true
+        }
+
+        let totalLinesChanged = (diffSummary?.insertions ?? 0) + (diffSummary?.deletions ?? 0)
+        let riskLevel: DecisionRiskLevel
+        if task.status == .securityBlocked
+            || task.status == .failed
+            || task.status == .closeRecommended
+            || nonLintFailures.count >= 2 {
+            riskLevel = .high
+        } else if nonLintFailures.count == 1
+            || task.status == .tookOverAndFixed
+            || task.status == .needsDecision
+            || task.status == .needsReview
+            || (diffSummary?.fileCount ?? 0) >= 10
+            || totalLinesChanged >= 500 {
+            riskLevel = .medium
+        } else {
+            riskLevel = .low
+        }
+
+        let problemAndImpact: String
+        if let summary = runResult?.summary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            problemAndImpact = summary
+        } else if let summary = task.summary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            problemAndImpact = summary
+        } else {
+            problemAndImpact = task.title
+        }
+
+        let scopeSummary: String
+        if let diffSummary, diffSummary.fileCount > 0 {
+            scopeSummary = diffSummary.statLabel
+        } else if !checks.isEmpty {
+            let passedCount = checks.filter(\.passed).count
+            scopeSummary = "\(String(passedCount))/\(String(checks.count)) verification checks passed"
+        } else {
+            scopeSummary = task.kind.displayLabel
+        }
+
+        let filesChanged: [String]
+        if let diffFiles = diffSummary?.files, !diffFiles.isEmpty {
+            filesChanged = diffFiles
+        } else {
+            filesChanged = extractMentionedFiles(from: runResult?.detailsMarkdown)
+        }
+
+        var verifiedHighlights: [String] = []
+        let passedChecks = checks.filter(\.passed)
+        let prioritizedChecks = passedChecks.filter {
+            $0.screenshot != nil
+                || $0.name.lowercased().contains("e2e")
+                || $0.name.lowercased().contains("simulator")
+                || $0.name.lowercased().contains("suite")
+                || $0.name.lowercased().contains("sim-id")
+        }
+        let orderedChecks = prioritizedChecks + passedChecks.filter { candidate in
+            !prioritizedChecks.contains(where: { $0.id == candidate.id })
+        }
+        for check in orderedChecks.prefix(5) {
+            verifiedHighlights.append(check.name)
+        }
+        if verifiedHighlights.isEmpty && !screenshots.isEmpty {
+            verifiedHighlights.append("Captured \(String(screenshots.count)) Simulator verification screenshot(s)")
+        }
+
+        var unverifiedGaps: [String] = []
+        for check in checks where !check.passed {
+            if let notes = check.notes, !notes.isEmpty {
+                let firstSentence = notes.split(separator: ".").first.map(String.init) ?? notes
+                unverifiedGaps.append("\(check.name): \(firstSentence)")
+            } else {
+                unverifiedGaps.append("\(check.name) did not pass")
+            }
+        }
+        if needsDevice {
+            if let deviceNote = extractMarkdownLine(matching: "Physical Device Note", from: runResult?.detailsMarkdown) {
+                unverifiedGaps.append(deviceNote)
+            } else {
+                unverifiedGaps.append("Physical iOS device verification not yet run (Simulator only)")
+            }
+        }
+        if (task.kind == .pr || task.kind == .issueBug)
+            && screenshots.isEmpty
+            && task.status != .needsDecision
+            && task.status != .skipped {
+            unverifiedGaps.append("No Simulator UI screenshots captured")
+        }
+
+        var reviewCaveats: [String] = []
+        if let observation = extractMarkdownLine(matching: "Minor", from: runResult?.detailsMarkdown) {
+            reviewCaveats.append(observation)
+        }
+        if task.status == .tookOverAndFixed {
+            if let ahead = diffSummary?.aheadCommits, !ahead.isEmpty {
+                let unit = ahead.count == 1 ? "commit" : "commits"
+                reviewCaveats.append("Includes \(String(ahead.count)) local Agent takeover \(unit) ready to push before merge")
+            } else {
+                let fixCount = runResult?.fixesAppliedByAgent?.count ?? task.fixes.count
+                if fixCount > 0 {
+                    reviewCaveats.append("Agent applied \(String(fixCount)) takeover fix(es) on this branch")
+                }
+            }
+        }
+
+        return DecisionCard(
+            verdict: verdict,
+            riskLevel: riskLevel,
+            problemAndImpact: problemAndImpact,
+            scopeSummary: scopeSummary,
+            filesChanged: filesChanged,
+            verifiedHighlights: verifiedHighlights,
+            unverifiedGaps: unverifiedGaps,
+            reviewCaveats: reviewCaveats
+        )
+    }
+
+    private static func extractMarkdownLine(matching keyword: String, from markdown: String?) -> String? {
+        guard let markdown, !markdown.isEmpty else { return nil }
+        for rawLine in markdown.split(separator: "\n") {
+            let trimmed = String(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.localizedCaseInsensitiveContains(keyword) {
+                var cleaned = trimmed
+                if cleaned.hasPrefix("- ") || cleaned.hasPrefix("* ") {
+                    cleaned = String(cleaned.dropFirst(2))
+                }
+                cleaned = cleaned.replacingOccurrences(of: "**", with: "")
+                cleaned = cleaned.replacingOccurrences(of: "`", with: "")
+                return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return nil
+    }
+
+    private static func extractMentionedFiles(from markdown: String?) -> [String] {
+        guard let markdown, !markdown.isEmpty else { return [] }
+        let pattern = #"`([A-Za-z0-9_.\-/]+\.[A-Za-z0-9]+)`"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let nsText = markdown as NSString
+        let matches = regex.matches(in: markdown, range: NSRange(location: 0, length: nsText.length))
+        var seen = Set<String>()
+        var files: [String] = []
+        for match in matches {
+            guard match.numberOfRanges >= 2 else { continue }
+            let value = nsText.substring(with: match.range(at: 1))
+            if (value.contains("/") || value == "CHANGELOG.md") && !seen.contains(value) {
+                seen.insert(value)
+                files.append(value)
+            }
+        }
+        return Array(files.prefix(20))
     }
 
     private func artifactSignature(for task: TaskRecord) -> String {
