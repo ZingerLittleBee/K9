@@ -20,12 +20,12 @@ fallback_providers = ["gemini"]
 
 [dispatcher.providers.claude]
 type = "anthropic"
-model = "claude-sonnet-4-5"
+model = "claude-opus-5-5"
 api_key_env = "ANTHROPIC_API_KEY"
 
 [dispatcher.providers.gemini]
 type = "gemini"
-model = "gemini-2.5-flash"
+model = "gemini-4-neon"
 api_key_env = "GEMINI_API_KEY"
 
 [executor]

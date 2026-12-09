@@ -69,11 +69,12 @@ async function callGemini(
   userPrompt: string
 ): Promise<string> {
   const base = provider.base_url || "https://generativelanguage.googleapis.com/v1beta";
-  const endpoint = `${base}/models/${encodeURIComponent(provider.model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const endpoint = `${base}/models/${encodeURIComponent(provider.model)}:generateContent`;
   const res = await fetch(endpoint, {
     method: "POST",
     headers: {
       "content-type": "application/json",
+      "x-goog-api-key": apiKey,
     },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemPrompt }] },
