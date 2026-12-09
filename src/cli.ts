@@ -24,8 +24,9 @@ Usage:
   k9 server stop                  Stop server (connected TUI boards exit automatically)
   k9 server status                Show server and queue status
   k9 server logs                  Print recent server logs
-  k9 pr <number> [--engine NAME]  Enqueue PR verification and takeover workflow
-  k9 issue <number> [--engine N]  Enqueue issue triage, bug repro, or feature eval
+  k9 pr <number> [--engine NAME]  Screen and enqueue PR verification and takeover workflow
+  k9 issue <number> [--engine N]  Screen and enqueue issue triage / bug repro
+  k9 run <task_id> [--engine N]   Approve a needs_decision/skipped task to run in Rex
   k9 open <task_id>               Open HTML report for a task (e.g. pr-456)
   k9 approve <draft_id>           Approve and publish a pending GitHub draft
   k9 gc                           Clean up Rex sessions and worktrees for merged/closed items
@@ -159,6 +160,23 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     console.log(`Enqueued Issue #${num}`);
+    return;
+  }
+
+  if (cmd === "run") {
+    const taskId = args[1];
+    if (!taskId) {
+      console.error("Usage: k9 run <task_id> [--engine agy|claude]");
+      process.exit(1);
+    }
+    const engine = parseFlag(args, "--engine");
+    await startServerDetached();
+    const res = await sendIpcRequest("dispatch_task", { task_id: taskId, engine }, 60000);
+    if (!res.ok) {
+      console.error(`Failed to dispatch ${taskId}: ${res.error}`);
+      process.exit(1);
+    }
+    console.log(`Dispatched ${taskId} to Rex execution`);
     return;
   }
 

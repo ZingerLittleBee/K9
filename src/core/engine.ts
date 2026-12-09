@@ -33,7 +33,7 @@ export async function enqueuePR(
   config: K9Config,
   db: K9Database,
   prNumber: number,
-  options: { preferredEngine?: string | null; log?: LogFn } = {}
+  options: { preferredEngine?: string | null; force?: boolean; log?: LogFn } = {}
 ): Promise<TaskRecord> {
   const log = options.log || (() => {});
   const pr = await getPR(config.repo, prNumber);
@@ -42,6 +42,22 @@ export async function enqueuePR(
 
   if (existing && existing.status === "running" && existing.head_sha === pr.headRefOid) {
     return existing;
+  }
+
+  if (pr.isDraft && !options.force) {
+    const task = db.upsertTask({
+      id: taskId,
+      kind: "pr",
+      number: pr.number,
+      title: pr.title,
+      url: pr.url,
+      author: pr.author?.login || "unknown",
+      head_sha: pr.headRefOid,
+      status: "skipped",
+      summary: "Skipped: Draft PR (waiting until ready for review)",
+    });
+    log(`Skipped ${taskId} (Draft PR)`);
+    return task;
   }
 
   let files: string[] = [];
@@ -56,77 +72,104 @@ export async function enqueuePR(
   }
 
   let screenSummary = "Queued for PR verification";
-  try {
-    const outcome = await screenPRDiff(config, pr, files, diff);
-    const screen = outcome.result;
-    screenSummary = `[${outcome.provider}] ${screen.summary}`;
-    log(`Screened ${taskId} -> ${screen.decision} via ${outcome.provider}`);
+  if (!options.force) {
+    try {
+      const outcome = await screenPRDiff(config, pr, files, diff);
+      const screen = outcome.result;
+      screenSummary = `[${outcome.provider}] ${screen.summary}`;
+      log(`Screened ${taskId} -> ${screen.decision} via ${outcome.provider}`);
 
-    if (screen.decision === "security_blocked" || screen.decision === "close_recommended") {
-      const task = db.upsertTask({
-        id: taskId,
-        kind: "pr",
-        number: pr.number,
-        title: pr.title,
-        url: pr.url,
-        author: pr.author?.login || "unknown",
-        head_sha: pr.headRefOid,
-        status: screen.decision,
-        summary: screenSummary,
-      });
+      if (screen.decision !== "proceed") {
+        const mappedStatus =
+          screen.decision === "skip"
+            ? "skipped"
+            : screen.decision === "needs_decision"
+              ? "needs_decision"
+              : screen.decision;
 
-      const reportPath = renderHtmlReport(task, {
-        task_id: taskId,
-        kind: "pr_qa",
-        engine: outcome.provider,
-        status: screen.decision,
-        summary: screenSummary,
-        details_markdown:
-          screen.security_findings.length > 0
-            ? `## Security Findings\n${screen.security_findings.map((f) => `- ${f}`).join("\n")}`
-            : `Pre-screen decision: ${screen.decision}`,
-        draft_github_comment: screen.draft_comment || "",
-      });
+        const detailText =
+          screen.decision === "needs_decision"
+            ? `Needs decision: ${screen.decision_reason || screen.summary}`
+            : screenSummary;
 
-      db.updateTask(taskId, {
-        report_path: reportPath,
-        finished_at: new Date().toISOString(),
-      });
-
-      if (screen.decision === "close_recommended" && screen.draft_comment.trim()) {
-        db.createDraft({
-          task_id: taskId,
-          target_type: "pr",
-          target_number: pr.number,
-          kind: "close",
-          body: screen.draft_comment.trim(),
+        const task = db.upsertTask({
+          id: taskId,
+          kind: "pr",
+          number: pr.number,
+          title: pr.title,
+          url: pr.url,
+          author: pr.author?.login || "unknown",
+          head_sha: pr.headRefOid,
+          status: mappedStatus,
+          summary: detailText,
         });
-      }
 
-      if (config.notifications.macos_popup) {
-        notifyMacOS(`K9 · ${taskId} (${screen.decision})`, screen.summary, pr.title);
+        const reportStatus =
+          screen.decision === "security_blocked"
+            ? "security_blocked"
+            : screen.decision === "close_recommended"
+              ? "close_recommended"
+              : "needs_review";
+
+        const reportPath = renderHtmlReport(task, {
+          task_id: taskId,
+          kind: "pr_qa",
+          engine: outcome.provider,
+          status: reportStatus,
+          summary: detailText,
+          details_markdown: [
+            `Decision: ${screen.decision}`,
+            screen.decision_reason ? `\n## Why Maintainer Decision Is Needed\n${screen.decision_reason}` : "",
+            screen.security_findings.length > 0
+              ? `\n## Security Findings\n${screen.security_findings.map((f) => `- ${f}`).join("\n")}`
+              : "",
+            files.length > 0 ? `\n## Changed Files (${files.length})\n${files.map((f) => `- ${f}`).join("\n")}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+          draft_github_comment: screen.draft_comment || "",
+        });
+
+        db.updateTask(taskId, {
+          report_path: reportPath,
+          finished_at: new Date().toISOString(),
+        });
+
+        if (screen.decision === "close_recommended" && screen.draft_comment.trim()) {
+          db.createDraft({
+            task_id: taskId,
+            target_type: "pr",
+            target_number: pr.number,
+            kind: "close",
+            body: screen.draft_comment.trim(),
+          });
+        }
+
+        if (config.notifications.macos_popup && screen.decision !== "skip") {
+          notifyMacOS(`K9 · ${taskId} (${screen.decision})`, detailText, pr.title);
+        }
+        return db.getTask(taskId) || task;
       }
-      return db.getTask(taskId) || task;
-    }
-  } catch (err) {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    log(`PR pre-screen error for ${taskId}: ${errMsg}`);
-    if (hasSensitiveBuildFiles(files)) {
-      const task = db.upsertTask({
-        id: taskId,
-        kind: "pr",
-        number: pr.number,
-        title: pr.title,
-        url: pr.url,
-        author: pr.author?.login || "unknown",
-        head_sha: pr.headRefOid,
-        status: "security_blocked",
-        summary: `Blocked: touches build/script files and API pre-screen failed (${errMsg.slice(0, 90)})`,
-      });
-      if (config.notifications.macos_popup) {
-        notifyMacOS(`K9 · ${taskId} Blocked`, "Build/script changes could not be pre-screened", pr.title);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      log(`PR pre-screen error for ${taskId}: ${errMsg}`);
+      if (hasSensitiveBuildFiles(files)) {
+        const task = db.upsertTask({
+          id: taskId,
+          kind: "pr",
+          number: pr.number,
+          title: pr.title,
+          url: pr.url,
+          author: pr.author?.login || "unknown",
+          head_sha: pr.headRefOid,
+          status: "security_blocked",
+          summary: `Blocked: touches build/script files and API pre-screen failed (${errMsg.slice(0, 90)})`,
+        });
+        if (config.notifications.macos_popup) {
+          notifyMacOS(`K9 · ${taskId} Blocked`, "Build/script changes could not be pre-screened", pr.title);
+        }
+        return task;
       }
-      return task;
     }
   }
 
@@ -152,7 +195,7 @@ export async function enqueueIssue(
   config: K9Config,
   db: K9Database,
   issueNumber: number,
-  options: { preferredEngine?: string | null; log?: LogFn } = {}
+  options: { preferredEngine?: string | null; force?: boolean; log?: LogFn } = {}
 ): Promise<TaskRecord> {
   const log = options.log || (() => {});
   const issue = await getIssue(config.repo, issueNumber);
@@ -163,23 +206,25 @@ export async function enqueueIssue(
   }
 
   let kind: TaskKind = "issue_bug";
-  let summary = "Queued for issue processing";
-  let hasEnoughInfo = true;
+  let action: "dispatch_repro" | "needs_info" | "needs_decision" | "skip" = "needs_decision";
+  let summary = "Awaiting screening";
+  let decisionReason = "";
   let draftFollowup = "";
+  let providerName = "manual";
 
-  const labelNames = new Set((issue.labels || []).map((l) => l.name.toLowerCase()));
-  if (labelNames.has("enhancement")) {
-    kind = "issue_feature";
-  } else if (labelNames.has("question")) {
-    kind = "issue_question";
-  } else if (labelNames.has("bug")) {
-    kind = "issue_bug";
+  if (options.force) {
+    const labelNames = new Set((issue.labels || []).map((l) => l.name.toLowerCase()));
+    kind = labelNames.has("enhancement") ? "issue_feature" : "issue_bug";
+    action = "dispatch_repro";
+    summary = "Approved by maintainer for execution";
   } else {
     try {
       const outcome = await triageIssueMetadata(config, issue);
       const decision = outcome.result;
+      providerName = outcome.provider;
       summary = `[${outcome.provider}] ${decision.summary}`;
-      hasEnoughInfo = decision.has_enough_info;
+      action = decision.action;
+      decisionReason = decision.decision_reason || "";
       draftFollowup = decision.draft_followup || "";
 
       if (decision.kind === "feature") {
@@ -195,13 +240,17 @@ export async function enqueueIssue(
         kind = "issue_bug";
         await addIssueLabels(config.repo, issue.number, ["bug"]);
       }
-      log(`Triaged ${taskId} as ${decision.kind} via ${outcome.provider}`);
+      log(`Triaged ${taskId} -> ${decision.kind} / ${decision.action} via ${outcome.provider}`);
     } catch (err) {
-      log(`API triage skipped for ${taskId}: ${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      log(`API triage failed for ${taskId}: ${msg}`);
+      action = "needs_decision";
+      decisionReason = `API screening unavailable (${msg.slice(0, 100)})`;
+      summary = decisionReason;
     }
   }
 
-  if (kind === "issue_bug" && !hasEnoughInfo) {
+  if (action === "needs_info") {
     const task = db.upsertTask({
       id: taskId,
       kind,
@@ -228,17 +277,64 @@ export async function enqueueIssue(
     return task;
   }
 
-  if (kind === "issue_question") {
-    return db.upsertTask({
+  if (action === "needs_decision") {
+    const detail = decisionReason ? `Needs decision: ${decisionReason}` : summary;
+    const task = db.upsertTask({
       id: taskId,
       kind,
       number: issue.number,
       title: issue.title,
       url: issue.url,
       author: issue.author?.login || "unknown",
+      status: "needs_decision",
+      summary: detail,
+    });
+    const reportPath = renderHtmlReport(task, {
+      task_id: taskId,
+      kind: kind === "issue_feature" ? "issue_feature" : "issue_repro",
+      engine: providerName,
       status: "needs_review",
+      summary: detail,
+      details_markdown: [
+        `## Issue Summary\n${summary}`,
+        decisionReason ? `\n## Why Maintainer Decision Is Needed\n${decisionReason}` : "",
+        `\n## Next Step\nPress [y] in K9 board (or run \`k9 run ${taskId}\`) to dispatch to Rex, or press [x] to skip.`,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      draft_github_comment: draftFollowup || "",
+    });
+    db.updateTask(taskId, { report_path: reportPath });
+    if (kind === "issue_feature") {
+      await addIssueLabels(config.repo, issue.number, ["needs-review"]);
+    }
+    if (config.notifications.macos_popup) {
+      notifyMacOS("K9 · Needs Decision", `#${issue.number} ${issue.title}`, decisionReason || summary);
+    }
+    return db.getTask(taskId) || task;
+  }
+
+  if (action === "skip") {
+    const task = db.upsertTask({
+      id: taskId,
+      kind,
+      number: issue.number,
+      title: issue.title,
+      url: issue.url,
+      author: issue.author?.login || "unknown",
+      status: "skipped",
       summary,
     });
+    if (draftFollowup.trim()) {
+      db.createDraft({
+        task_id: taskId,
+        target_type: "issue",
+        target_number: issue.number,
+        kind: "comment",
+        body: draftFollowup.trim(),
+      });
+    }
+    return task;
   }
 
   const task = db.upsertTask({
@@ -256,6 +352,41 @@ export async function enqueueIssue(
   log(`Queued ${taskId} (${kind})`);
   await dispatchQueuedTasks(config, db, log);
   return db.getTask(taskId) || task;
+}
+
+export async function approveTaskForExecution(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: { preferredEngine?: string | null; log?: LogFn } = {}
+): Promise<TaskRecord> {
+  const log = options.log || (() => {});
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (task.status === "running") {
+    return task;
+  }
+  db.updateTask(taskId, {
+    status: "queued",
+    engine: options.preferredEngine || task.engine || null,
+    summary: "Approved by maintainer, queued for Rex execution",
+  });
+  log(`Approved ${taskId} for Rex execution`);
+  await dispatchQueuedTasks(config, db, log);
+  return db.getTask(taskId) || task;
+}
+
+export function skipTaskAction(db: K9Database, taskId: string): TaskRecord {
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  return db.updateTask(taskId, {
+    status: "archived",
+    summary: "Skipped and archived by maintainer",
+  })!;
 }
 
 export async function dispatchQueuedTasks(

@@ -16,6 +16,10 @@ function statusColor(status: string): string {
     case "queued":
     case "triaging":
       return "cyan";
+    case "needs_decision":
+      return "magenta";
+    case "skipped":
+      return "gray";
     case "needs_device":
     case "needs_info":
     case "needs_review":
@@ -201,6 +205,20 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
       void fireAction("dismiss_draft", { id: selectedItem.id }, `Dismissed draft #${selectedItem.id}`);
       return;
     }
+
+    if (input === "y" && tab !== "inbox" && selectedItem && "status" in selectedItem) {
+      void fireAction(
+        "dispatch_task",
+        { task_id: selectedItem.id },
+        `Approved ${selectedItem.id} for Rex execution`
+      );
+      return;
+    }
+
+    if (input === "x" && tab !== "inbox" && selectedItem && "status" in selectedItem) {
+      void fireAction("skip_task", { task_id: selectedItem.id }, `Skipped ${selectedItem.id}`);
+      return;
+    }
   });
 
   if (!snapshot) {
@@ -347,8 +365,8 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
 
       <Box paddingX={1}>
         <Text dimColor>
-          [↑/↓] Move [Tab/1-3] View [o] Report [a] Approve [d] Dismiss [p] API [e] Engine [Space] Pause [t]
-          Sync [g] GC [q] Quit
+          [↑/↓] Move [Tab/1-3] View [y] Approve→Rex [x] Skip [o] Report [a/d] Draft [p] API [e] Engine
+          [Space] Pause [t] Sync [g] GC [q] Quit
         </Text>
       </Box>
     </Box>

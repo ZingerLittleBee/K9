@@ -4,15 +4,18 @@ import type { EffortLevel, K9Config, ProviderConfig } from "./types";
 
 export interface IssueTriageDecision {
   kind: "bug" | "feature" | "question" | "duplicate";
+  action: "dispatch_repro" | "needs_info" | "needs_decision" | "skip";
   has_enough_info: boolean;
   missing_info: string[];
+  decision_reason: string;
   summary: string;
   draft_followup: string;
 }
 
 export interface PRScreenDecision {
-  decision: "proceed" | "close_recommended" | "security_blocked";
+  decision: "proceed" | "needs_decision" | "close_recommended" | "security_blocked" | "skip";
   touches_build_scripts: boolean;
+  decision_reason: string;
   summary: string;
   security_findings: string[];
   draft_comment: string;
@@ -205,21 +208,27 @@ export async function dispatchStructured<T>(
   throw new Error(`All dispatcher providers failed (${errors.join(" | ")})`);
 }
 
-const TRIAGE_SYSTEM_PROMPT = `You are the metadata-only dispatcher for Heeler, a native iOS (SwiftUI) companion app for herdr, herdr-core, tmux, and Rex over SSH.
-You ONLY classify and route GitHub issues from their title and body. You do NOT access local source code.
+const TRIAGE_SYSTEM_PROMPT = `You are the strict gatekeeper dispatcher for Heeler, a native iOS (SwiftUI) companion app for herdr, herdr-core, tmux, and Rex over SSH.
+Your job is to filter incoming GitHub issues BEFORE spinning up local Mac worktrees, simulators, or execution agents.
+You ONLY read issue metadata (title, body, labels). You do NOT access local source code.
+
 Return a single JSON object with exact keys:
 {
   "kind": "bug" | "feature" | "question" | "duplicate",
+  "action": "dispatch_repro" | "needs_info" | "needs_decision" | "skip",
   "has_enough_info": boolean,
   "missing_info": string[],
+  "decision_reason": string,
   "summary": string,
   "draft_followup": string
 }
-Rules:
-- For "bug", set has_enough_info=false if the report lacks concrete reproduction steps, expected vs actual behavior, or basic environment context (iOS/app version or backend type when relevant).
-- When has_enough_info=false, draft_followup should be a polite, concise English GitHub comment asking specifically for the missing_info items.
-- For "feature" or "question", set has_enough_info=true and draft_followup="".
-- Keep summary under 120 characters.`;
+
+Strict Gatekeeping Rules:
+1. "dispatch_repro": ONLY for concrete, actionable bugs that have enough reproduction steps/context AND can plausibly be reproduced in a local iOS Simulator / local environment.
+2. "needs_info": For bugs missing concrete reproduction steps, expected vs actual behavior, or required environment details (iOS/app version, backend type). Provide a concise English draft_followup asking for missing_info.
+3. "needs_decision": For ALL feature requests / enhancements, product/UX/architecture proposals, breaking-change suggestions, or bugs requiring maintainer product judgment or hardware/external environments that cannot be reproduced locally. Explain clearly in decision_reason what the maintainer needs to decide.
+4. "skip": For spam, off-topic issues, duplicate reports, empty posts, or simple usage questions that do not need an execution agent (optionally put a concise English answer in draft_followup).
+5. Keep summary under 120 characters and decision_reason under 180 characters.`;
 
 export async function triageIssueMetadata(
   config: K9Config,
@@ -287,24 +296,30 @@ function prioritizeDiffForScreening(diff: string, maxChars = 24000): string {
   return output;
 }
 
-const PR_SCREEN_SYSTEM_PROMPT = `You are the pre-execution PR screener for Heeler, a native iOS (SwiftUI) app built locally on the maintainer's Mac.
-Before K9 checks out a PR worktree or runs xcodebuild locally, screen the public PR diff for:
-1. Build/script supply-chain security risks (hidden shell execution, exfiltration, suspicious curl/wget/env access, unauthorized remote package URLs, malicious build phases in Makefile, project.yml, Package.swift, scripts/, .github/, ci_scripts/).
-2. Whether the PR has real engineering value (fixes a real bug, improves UX, or adds useful functionality). Note: minor missing changelog/localization/lint issues are STILL valuable ("proceed"), because our local agent will take over and fix them. Only use "close_recommended" for spam, empty/nonsense edits, or clearly harmful/off-scope changes.
+const PR_SCREEN_SYSTEM_PROMPT = `You are the strict pre-execution gatekeeper for Heeler, a native iOS (SwiftUI) app built locally on the maintainer's Mac.
+Do NOT blindly send every PR to the local worktree and Simulator execution layer. Screen the public PR diff across four gates:
+
+1. SECURITY ("security_blocked"): Hidden shell execution, exfiltration, suspicious curl/wget/env access, unauthorized remote package URLs, or malicious build phases in Makefile, project.yml, Package.swift, scripts/, .github/, ci_scripts/.
+2. HUMAN DECISION REQUIRED ("needs_decision"): Stop BEFORE local execution whenever a PR requires maintainer judgment first, including:
+   - Adding or changing third-party dependencies (Package.swift / Package.resolved / package.json)
+   - Broad architectural refactors, breaking protocol/UX changes, or large multi-module rewrites (>15 code files)
+   - New product features or visible UX direction changes not pre-approved in an issue
+   - Changes to release/signing/CI/privacy/licensing files (release.yml, PRIVACY.md, LICENSE, entitlements)
+   Explain concretely in decision_reason what the maintainer must decide before execution.
+3. NO VALUE ("close_recommended"): Spam, empty/nonsense edits, or clearly off-scope PRs. Provide a polite concise English draft_comment.
+4. SKIP LOCAL SIMULATOR ("skip"): Trivial docs-only or typo-only PRs (README/docs only, zero app/code changes) that do not need a Simulator build.
+5. PROCEED ("proceed"): Safe, well-scoped bugfixes or clear, aligned improvements ready for local Simulator verification and agent takeover polish (note: minor missing changelog/localization/lint issues are fine to "proceed" because our local agent fixes them).
 
 Return a single JSON object with exact keys:
 {
-  "decision": "proceed" | "close_recommended" | "security_blocked",
+  "decision": "proceed" | "needs_decision" | "close_recommended" | "security_blocked" | "skip",
   "touches_build_scripts": boolean,
+  "decision_reason": string,
   "summary": string,
   "security_findings": string[],
   "draft_comment": string
 }
-Rules:
-- Use "security_blocked" if ANY suspicious or unsafe execution exists in build/script/config files, and list concrete findings in security_findings.
-- Use "close_recommended" only if the PR clearly has no value, and provide a polite concise English draft_comment.
-- Otherwise use "proceed" and set draft_comment="".
-- Keep summary under 140 characters.`;
+Keep summary under 140 characters and decision_reason under 180 characters.`;
 
 export async function screenPRDiff(
   config: K9Config,

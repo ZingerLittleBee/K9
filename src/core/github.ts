@@ -6,6 +6,7 @@ export interface GitHubPR {
   body: string;
   url: string;
   state: string;
+  isDraft: boolean;
   author: { login: string };
   headRefOid: string;
   headRefName: string;
@@ -45,7 +46,7 @@ export async function listOpenPRs(repo: string, limit = 20): Promise<GitHubPR[]>
       "--limit",
       String(limit),
       "--json",
-      "number,title,body,url,state,author,headRefOid,headRefName,baseRefName",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName",
     ],
     { timeoutMs: 20000 }
   );
@@ -88,7 +89,7 @@ export async function getPR(repo: string, number: number): Promise<GitHubPR> {
       "--repo",
       repo,
       "--json",
-      "number,title,body,url,state,author,headRefOid,headRefName,baseRefName",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName",
     ],
     { timeoutMs: 20000 }
   );

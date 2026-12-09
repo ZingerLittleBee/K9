@@ -4,11 +4,13 @@ import { ensureK9Home, loadConfig, updateConfigKey } from "./config";
 import { K9Database } from "./db";
 import {
   approveDraftAction,
+  approveTaskForExecution,
   dismissDraftAction,
   enqueueIssue,
   enqueuePR,
   runGC,
   runTick,
+  skipTaskAction,
   syncSimulatorPool,
 } from "./engine";
 import { LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
@@ -176,6 +178,24 @@ export async function runServerDaemon(): Promise<void> {
               const preferredEngine =
                 typeof req.payload?.engine === "string" ? req.payload.engine : null;
               const task = await enqueueIssue(cfg, db, num, { preferredEngine, log });
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "dispatch_task": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const preferredEngine =
+                typeof req.payload?.engine === "string" ? req.payload.engine : null;
+              const task = await approveTaskForExecution(cfg, db, taskId, { preferredEngine, log });
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "skip_task": {
+              const taskId = String(req.payload?.task_id || "");
+              const task = skipTaskAction(db, taskId);
+              log(`Skipped and archived ${taskId}`);
               broadcastSnapshot();
               sendResp(true, { task }, undefined, buildSnapshot());
               break;
