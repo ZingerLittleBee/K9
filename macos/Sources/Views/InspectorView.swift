@@ -628,7 +628,7 @@ struct InspectorView: View {
                     }
                 }
 
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .center, spacing: 5) {
                             Image(systemName: "checkmark.circle.fill")
@@ -662,9 +662,10 @@ struct InspectorView: View {
                                 }
                             }
                         }
+                        Spacer(minLength: 0)
                     }
                     .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(Color(nsColor: .systemGreen).opacity(0.07))
@@ -707,9 +708,10 @@ struct InspectorView: View {
                                 }
                             }
                         }
+                        Spacer(minLength: 0)
                     }
                     .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(
@@ -728,6 +730,7 @@ struct InspectorView: View {
                             )
                     )
                 }
+                .fixedSize(horizontal: false, vertical: true)
 
                 if !card.reviewCaveats.isEmpty {
                     VStack(alignment: .leading, spacing: 5) {
@@ -1148,26 +1151,18 @@ struct InspectorView: View {
             Button {
                 Task { await store.installOnDevice(task) }
             } label: {
-                if isInstalling {
-                    HStack(alignment: .center, spacing: 6) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Installing...")
-                            .font(.system(size: 11.5, weight: .semibold))
-                    }
-                } else {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Install on iPhone"),
-                        symbolName: "iphone.and.arrow.forward",
-                        iconSize: 11.5,
-                        fontSize: 11.5,
-                        weight: .semibold
-                    )
-                }
+                K9ActionButtonLabel(
+                    title: String(localized: "Install on iPhone"),
+                    symbolName: "iphone.and.arrow.forward",
+                    iconSize: 11.5,
+                    fontSize: 11.5,
+                    weight: .semibold,
+                    isLoading: isInstalling
+                )
             }
             .buttonStyle(.bordered)
             .controlSize(.regular)
-            .fixedSize()
+            .fixedSize(horizontal: true, vertical: false)
             .disabled(!hasWorktree || !store.connectionState.isConnected || store.isPerformingAction)
             .help(
                 hasWorktree
@@ -1837,8 +1832,8 @@ private struct DraftReviewCard: View {
                         )
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
                         .background(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 .fill(Color(nsColor: .windowBackgroundColor))
@@ -1855,25 +1850,27 @@ private struct DraftReviewCard: View {
                         Button {
                             triggerRegenerate()
                         } label: {
-                            if isRegenerating {
-                                HStack(alignment: .center, spacing: 6) {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                    Text("Regenerating...")
-                                        .font(.system(size: 11.5, weight: .medium))
-                                }
-                            } else {
-                                K9ActionButtonLabel(
-                                    title: String(localized: "Regenerate"),
-                                    symbolName: "sparkles",
-                                    iconSize: 11,
-                                    fontSize: 11.5,
-                                    weight: .medium
-                                )
-                            }
+                            K9ActionButtonLabel(
+                                title: String(localized: "Regenerate"),
+                                symbolName: "sparkles",
+                                iconSize: 11,
+                                fontSize: 11.5,
+                                weight: .medium,
+                                isLoading: isRegenerating
+                            )
+                            .padding(.horizontal, 11)
+                            .frame(height: 30)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color(nsColor: .controlBackgroundColor))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.75), lineWidth: 0.5)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.regular)
+                        .buttonStyle(K9PressableStyle())
                         .fixedSize(horizontal: true, vertical: false)
                         .disabled(isRegenerating || !store.connectionState.isConnected || store.isPerformingAction)
                     }

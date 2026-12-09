@@ -14,10 +14,11 @@ struct RuntimeView: View {
                 telemetryGrid
                 HStack(alignment: .top, spacing: 14) {
                     simulatorsCard
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     rexSessionsCard
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
+                .fixedSize(horizontal: false, vertical: true)
                 logsConsoleCard
             }
             .padding(20)
@@ -179,7 +180,7 @@ struct RuntimeView: View {
     }
 
     private var simulatorsCard: some View {
-        K9SectionCard(title: String(localized: "iOS Simulator Pool"), symbolName: "iphone") {
+        K9SectionCard(title: String(localized: "iOS Simulator Pool"), symbolName: "iphone", expandVertically: true) {
             Text(String(localized: "\(String(store.busySimulatorCount)) / \(String(store.simulators.count)) leased"))
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)
@@ -244,7 +245,7 @@ struct RuntimeView: View {
     }
 
     private var rexSessionsCard: some View {
-        K9SectionCard(title: String(localized: "Active Rex Sessions"), symbolName: "terminal") {
+        K9SectionCard(title: String(localized: "Active Rex Sessions"), symbolName: "terminal", expandVertically: true) {
             Text(String(localized: "\(String(store.rexSessions.count)) active"))
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)

@@ -99,15 +99,17 @@ struct EnqueueTaskSheet: View {
                 Button {
                     submit()
                 } label: {
-                    if isSubmitting {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(width: 64)
-                    } else {
-                        Text("Enqueue")
-                    }
+                    K9ActionButtonLabel(
+                        title: String(localized: "Enqueue"),
+                        symbolName: "plus.circle.fill",
+                        iconSize: 11.5,
+                        fontSize: 12,
+                        weight: .semibold,
+                        isLoading: isSubmitting
+                    )
                 }
                 .buttonStyle(.borderedProminent)
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(isSubmitting || parsedNumber == nil)
                 .keyboardShortcut(.defaultAction)
             }
@@ -244,12 +246,21 @@ struct DraftPublishConfirmationSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
 
-                Button("Publish to GitHub") {
+                Button {
                     let finalBody = trimmedBody
                     dismiss()
                     onConfirm(finalBody)
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Publish to GitHub"),
+                        symbolName: "paperplane.fill",
+                        iconSize: 11,
+                        fontSize: 12,
+                        weight: .semibold
+                    )
                 }
                 .buttonStyle(.borderedProminent)
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(trimmedBody.isEmpty)
                 .keyboardShortcut(.defaultAction)
             }
@@ -289,6 +300,13 @@ struct MergePRSheet: View {
         return pushFixes
             ? String(localized: "Push & Merge Now")
             : String(localized: "Merge Now")
+    }
+
+    private var primaryButtonSymbol: String {
+        if waitForCI {
+            return pushFixes ? "arrow.up.circle.fill" : "clock.badge.checkmark"
+        }
+        return pushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge"
     }
 
     private var commitsToShow: [String] {
@@ -540,16 +558,18 @@ struct MergePRSheet: View {
                 Button {
                     submit()
                 } label: {
-                    if isSubmitting {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(width: 96)
-                    } else {
-                        Text(primaryButtonTitle)
-                    }
+                    K9ActionButtonLabel(
+                        title: primaryButtonTitle,
+                        symbolName: primaryButtonSymbol,
+                        iconSize: 11.5,
+                        fontSize: 12,
+                        weight: .semibold,
+                        isLoading: isSubmitting
+                    )
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemGreen))
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(isSubmitting || conflictState == .conflicting)
                 .keyboardShortcut(.defaultAction)
             }
@@ -779,16 +799,18 @@ struct CloseTaskSheet: View {
                 Button(role: .destructive) {
                     submit()
                 } label: {
-                    if isSubmitting {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(width: 96)
-                    } else {
-                        Text("Close on GitHub")
-                    }
+                    K9ActionButtonLabel(
+                        title: String(localized: "Close on GitHub"),
+                        symbolName: "xmark.octagon.fill",
+                        iconSize: 11.5,
+                        fontSize: 12,
+                        weight: .semibold,
+                        isLoading: isSubmitting
+                    )
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemRed))
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(isSubmitting)
                 .keyboardShortcut(.defaultAction)
             }

@@ -3129,23 +3129,6 @@
         }
       }
     },
-    "Installing...": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Installing..."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在安装..."
-          }
-        }
-      }
-    },
     "Invalid URL: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -5046,23 +5029,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在重新生成草稿 #%@..."
-          }
-        }
-      }
-    },
-    "Regenerating...": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Regenerating..."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在生成..."
           }
         }
       }

@@ -70,12 +70,22 @@ struct K9ActionButtonLabel: View {
     var iconSize: CGFloat = 11.5
     var fontSize: CGFloat = 12
     var weight: Font.Weight = .medium
+    var isLoading: Bool = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 5) {
-            Image(systemName: symbolName)
-                .font(.system(size: iconSize, weight: .semibold))
-                .frame(width: 14, height: 14, alignment: .center)
+            ZStack {
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.68)
+                } else {
+                    Image(systemName: symbolName)
+                        .font(.system(size: iconSize, weight: .semibold))
+                }
+            }
+            .frame(width: 14, height: 14, alignment: .center)
+
             Text(title)
                 .font(.system(size: fontSize, weight: weight))
                 .lineLimit(1)
@@ -179,6 +189,7 @@ struct K9MetaTag: View {
 struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
     let title: String
     let symbolName: String
+    var expandVertically: Bool = false
     @ViewBuilder let headerTrailing: () -> HeaderTrailing
     @ViewBuilder let content: () -> Content
 
@@ -205,7 +216,12 @@ struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
             Divider()
 
             content()
+
+            if expandVertically {
+                Spacer(minLength: 0)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: expandVertically ? .infinity : nil, alignment: .topLeading)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.38))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
