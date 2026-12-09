@@ -4,9 +4,12 @@ struct InspectorView: View {
     @Bindable var store: K9Store
     var onOpenLightbox: (ScreenshotLightboxContext) -> Void
     var onRequestPublishDraft: (DraftRecord) -> Void
+    var onRequestMergePR: (MergePRContext) -> Void
+    var onRequestCloseTask: (CloseTaskContext) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showDetailsMarkdown: Bool = false
+    @State private var showChangedFiles: Bool = false
     @State private var isLiveRexButtonHovered: Bool = false
 
     var body: some View {
@@ -38,6 +41,8 @@ struct InspectorView: View {
         let taskDrafts = mergedDrafts(taskId: task.id, focusedDraft: focusedDraft)
         let effectiveSummary = nonEmpty(task.summary) ?? nonEmpty(runResult?.summary)
         let needsDevice = task.needsDevice || (runResult?.needsPhysicalDevice == true)
+        let showDecisionCard = task.isFinishedForDecisionCard && artifacts.decisionCard != nil
+        let hasWorktree = worktreeExists(for: task)
 
         return VStack(spacing: 0) {
             inspectorSubHeader(task: task, simulator: simulator)
@@ -47,11 +52,16 @@ struct InspectorView: View {
                 VStack(alignment: .leading, spacing: 15) {
                     heroSection(
                         task: task,
-                        simulator: simulator,
-                        summary: effectiveSummary
+                        summary: showDecisionCard ? nil : effectiveSummary
                     )
 
-                    if task.isRunningInRex || (task.clampedProgress > 0 && task.status != .needsDecision) {
+                    if let card = artifacts.decisionCard, showDecisionCard {
+                        decisionCardView(
+                            task: task,
+                            card: card,
+                            diffSummary: artifacts.diffSummary
+                        )
+                    } else if !task.isFinishedForDecisionCard {
                         progressCard(task: task, artifacts: artifacts)
                     }
 
@@ -64,7 +74,7 @@ struct InspectorView: View {
                     }
 
                     if needsDevice {
-                        physicalDeviceBanner(task: task)
+                        physicalDeviceBanner(task: task, hasWorktree: hasWorktree)
                     }
 
                     ForEach(taskDrafts) { draft in
@@ -119,7 +129,7 @@ struct InspectorView: View {
             .id(task.id)
 
             Divider()
-            bottomActionBar(task: task, artifacts: artifacts)
+            bottomActionBar(task: task, artifacts: artifacts, hasWorktree: hasWorktree)
         }
     }
 
@@ -222,7 +232,7 @@ struct InspectorView: View {
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
     }
 
-    private func heroSection(task: TaskRecord, simulator: SimulatorLease?, summary: String?) -> some View {
+    private func heroSection(task: TaskRecord, summary: String?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 K9StatusBadge(
@@ -283,6 +293,250 @@ struct InspectorView: View {
         }
     }
 
+    private func decisionCardView(
+        task: TaskRecord,
+        card: DecisionCard,
+        diffSummary: WorktreeDiffSummary?
+    ) -> some View {
+        let changedFiles = mergedChangedFiles(card: card, diffSummary: diffSummary)
+        let riskSymbol: String = {
+            switch card.riskLevel {
+            case .low: return "shield.lefthalf.filled.badge.checkmark"
+            case .medium: return "exclamationmark.shield.fill"
+            case .high: return "flame.fill"
+            }
+        }()
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                K9StatusBadge(
+                    text: card.verdict.displayLabel,
+                    tone: card.verdict.tone,
+                    symbolName: card.verdict.symbolName
+                )
+                K9StatusBadge(
+                    text: card.riskLevel.displayLabel,
+                    tone: card.riskLevel.tone,
+                    symbolName: riskSymbol
+                )
+                Spacer(minLength: 8)
+                if let statLabel = diffSummary?.statLabel {
+                    K9MetaTag(text: statLabel, symbolName: "doc.badge.plus", monospaced: true)
+                } else if !card.scopeSummary.isEmpty {
+                    K9MetaTag(text: card.scopeSummary, symbolName: "doc.text")
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(card.verdict.tone.foregroundColor.opacity(0.08))
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 12) {
+                if !card.problemAndImpact.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("WHAT CHANGED & IMPACT")
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(0.5)
+                            .foregroundStyle(.tertiary)
+                        Text(card.problemAndImpact)
+                            .font(.system(size: 13))
+                            .lineSpacing(3.5)
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let scope = nonEmpty(card.scopeSummary), scope != diffSummary?.statLabel {
+                            Text(scope)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, 1)
+                        }
+                    }
+                }
+
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(Color(nsColor: .systemGreen))
+                            Text("VERIFIED")
+                                .font(.system(size: 10, weight: .bold))
+                                .tracking(0.5)
+                                .foregroundStyle(Color(nsColor: .systemGreen))
+                        }
+                        if card.verifiedHighlights.isEmpty {
+                            Text("No automated verification highlights recorded.")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.tertiary)
+                        } else {
+                            VStack(alignment: .leading, spacing: 5) {
+                                ForEach(Array(card.verifiedHighlights.enumerated()), id: \.offset) { _, item in
+                                    HStack(alignment: .top, spacing: 6) {
+                                        Circle()
+                                            .fill(Color(nsColor: .systemGreen))
+                                            .frame(width: 4.5, height: 4.5)
+                                            .padding(.top, 5.5)
+                                        Text(item)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(.primary)
+                                            .lineSpacing(2)
+                                            .textSelection(.enabled)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(nsColor: .systemGreen).opacity(0.07))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color(nsColor: .systemGreen).opacity(0.22), lineWidth: 0.5)
+                    )
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 5) {
+                            Image(systemName: card.unverifiedGaps.isEmpty ? "checkmark.shield" : "eye.slash.fill")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(card.unverifiedGaps.isEmpty ? Color.secondary : Color(nsColor: .systemOrange))
+                            Text("UNVERIFIED / BLIND SPOTS")
+                                .font(.system(size: 10, weight: .bold))
+                                .tracking(0.5)
+                                .foregroundStyle(card.unverifiedGaps.isEmpty ? Color.secondary : Color(nsColor: .systemOrange))
+                        }
+                        if card.unverifiedGaps.isEmpty {
+                            Text("No unverified blind spots reported.")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        } else {
+                            VStack(alignment: .leading, spacing: 5) {
+                                ForEach(Array(card.unverifiedGaps.enumerated()), id: \.offset) { _, gap in
+                                    HStack(alignment: .top, spacing: 6) {
+                                        Circle()
+                                            .fill(Color(nsColor: .systemOrange))
+                                            .frame(width: 4.5, height: 4.5)
+                                            .padding(.top, 5.5)
+                                        Text(gap)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(.primary)
+                                            .lineSpacing(2)
+                                            .textSelection(.enabled)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(
+                                card.unverifiedGaps.isEmpty
+                                    ? Color.primary.opacity(0.03)
+                                    : Color(nsColor: .systemOrange).opacity(0.08)
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(
+                                card.unverifiedGaps.isEmpty
+                                    ? Color(nsColor: .separatorColor).opacity(0.45)
+                                    : Color(nsColor: .systemOrange).opacity(0.26),
+                                lineWidth: 0.5
+                            )
+                    )
+                }
+
+                if !card.reviewCaveats.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "info.circle.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color(nsColor: .systemPurple))
+                            Text("REVIEW CAVEATS")
+                                .font(.system(size: 10, weight: .bold))
+                                .tracking(0.5)
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(Array(card.reviewCaveats.enumerated()), id: \.offset) { _, caveat in
+                            Text(caveat)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(nsColor: .systemPurple).opacity(0.07))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color(nsColor: .systemPurple).opacity(0.22), lineWidth: 0.5)
+                    )
+                }
+
+                if !changedFiles.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button {
+                            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                                showChangedFiles.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .rotationEffect(.degrees(showChangedFiles ? 90 : 0))
+                                    .foregroundStyle(.secondary)
+                                Image(systemName: "doc.on.doc")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                Text("Changed Files (\(String(changedFiles.count)))")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if showChangedFiles {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(changedFiles, id: \.self) { filePath in
+                                        K9MetaTag(
+                                            text: URL(fileURLWithPath: filePath).lastPathComponent,
+                                            symbolName: "doc.text",
+                                            monospaced: true
+                                        )
+                                        .help(filePath)
+                                    }
+                                }
+                            }
+                            .transition(.opacity)
+                        }
+                    }
+                }
+            }
+            .padding(14)
+        }
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(card.verdict.tone.borderColor.opacity(0.85), lineWidth: 0.75)
+        )
+    }
+
     private func progressCard(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
         let accent: Color = {
             if task.status == .awaitingInput {
@@ -298,9 +552,9 @@ struct InspectorView: View {
         return K9SectionCard(title: "Execution Progress", symbolName: "gauge.with.dots.needle.67percent") {
             HStack(spacing: 8) {
                 if shotCount > 0 {
-                    K9MetaTag(text: "\(shotCount) \(shotCount == 1 ? "shot" : "shots")", symbolName: "photo")
+                    K9MetaTag(text: "\(String(shotCount)) \(shotCount == 1 ? "shot" : "shots")", symbolName: "photo")
                 }
-                Text("\(task.clampedProgress)%")
+                Text("\(String(task.clampedProgress))%")
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(accent)
@@ -377,6 +631,16 @@ struct InspectorView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+
+                    Button {
+                        store.openInRex(for: task)
+                    } label: {
+                        Label("Open in Rex", systemImage: "arrow.up.right.square")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemOrange))
+                    .controlSize(.small)
                 }
                 .padding(.top, 2)
             }
@@ -446,21 +710,45 @@ struct InspectorView: View {
         )
     }
 
-    private func physicalDeviceBanner(task: TaskRecord) -> some View {
-        HStack(alignment: .top, spacing: 11) {
-            Image(systemName: "iphone.gen3.radiowaves.left.and.right")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color(nsColor: .systemOrange))
-                .padding(.top, 1)
+    private func physicalDeviceBanner(task: TaskRecord, hasWorktree: Bool) -> some View {
+        let isInstalling = store.installingTaskId == task.id
 
-            VStack(alignment: .leading, spacing: 4) {
+        return HStack(alignment: .center, spacing: 11) {
+            Image(systemName: "iphone.gen3.radiowaves.left.and.right")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color(nsColor: .systemOrange))
+
+            VStack(alignment: .leading, spacing: 3) {
                 Text("Physical Device Verification Recommended")
                     .font(.system(size: 12.5, weight: .bold))
                 Text("Simulator verification completed, but hardware-dependent behavior should be verified on a real iPhone via `make install` from the task worktree.")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 4)
+
+            Spacer(minLength: 8)
+
+            Button {
+                Task { await store.installOnDevice(task) }
+            } label: {
+                if isInstalling {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Installing...")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                } else {
+                    Label("Install on iPhone", systemImage: "iphone.and.arrow.forward")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
+            .fixedSize()
+            .disabled(!hasWorktree || !store.connectionState.isConnected || store.isPerformingAction)
+            .help(hasWorktree ? "Run `make install` in this task's worktree to deploy to connected iPhone" : "Worktree not available on disk")
         }
         .padding(12)
         .background(
@@ -637,7 +925,7 @@ struct InspectorView: View {
         simulatorName: String?
     ) -> some View {
         K9SectionCard(title: "Simulator Screenshot Gallery", symbolName: "iphone") {
-            Text("\(screenshots.count) \(screenshots.count == 1 ? "capture" : "captures") · Click to inspect")
+            Text("\(String(screenshots.count)) \(screenshots.count == 1 ? "capture" : "captures") · Click to inspect")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
         } content: {
@@ -661,21 +949,24 @@ struct InspectorView: View {
                         }
                     }
                 }
-                .padding(13)
+                .padding(.horizontal, 13)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func fixesAppliedCard(fixes: [String]) -> some View {
         K9SectionCard(title: "Agent Fixes Applied", symbolName: "wrench.and.screwdriver.fill") {
-            Text("\(fixes.count) \(fixes.count == 1 ? "fix" : "fixes")")
+            Text("\(String(fixes.count)) \(fixes.count == 1 ? "fix" : "fixes")")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
         } content: {
             VStack(alignment: .leading, spacing: 9) {
                 ForEach(Array(fixes.enumerated()), id: \.offset) { idx, fix in
                     HStack(alignment: .top, spacing: 9) {
-                        Text("\(idx + 1)")
+                        Text(String(idx + 1))
                             .font(.system(size: 10, weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(Color(nsColor: .systemPurple))
@@ -702,7 +993,7 @@ struct InspectorView: View {
         let passedCount = checks.filter(\.passed).count
 
         return K9SectionCard(title: "Verification Checks", symbolName: "checkmark.seal.fill") {
-            Text("\(passedCount) / \(checks.count) passed")
+            Text("\(String(passedCount)) / \(String(checks.count)) passed")
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .foregroundStyle(passedCount == checks.count ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange))
         } content: {
@@ -784,7 +1075,11 @@ struct InspectorView: View {
         }
     }
 
-    private func bottomActionBar(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
+    private func bottomActionBar(
+        task: TaskRecord,
+        artifacts: TaskArtifacts,
+        hasWorktree: Bool
+    ) -> some View {
         let hasReport: Bool = {
             if artifacts.hasReport {
                 return true
@@ -794,12 +1089,7 @@ struct InspectorView: View {
             }
             return false
         }()
-        let hasWorktree: Bool = {
-            if let path = nonEmpty(task.worktreePath) {
-                return FileManager.default.fileExists(atPath: path)
-            }
-            return false
-        }()
+        let hasRexSession = nonEmpty(task.rexSessionLabel) != nil || nonEmpty(task.rexSessionId) != nil
 
         return HStack(spacing: 8) {
             Button {
@@ -828,6 +1118,17 @@ struct InspectorView: View {
             .controlSize(.regular)
             .disabled(!hasWorktree)
 
+            if hasRexSession {
+                Button {
+                    store.openInRex(for: task)
+                } label: {
+                    Label("Open in Rex", systemImage: "terminal")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .help("Activate Rex app and copy session reference")
+            }
+
             Spacer(minLength: 8)
 
             if task.isRunningInRex {
@@ -849,9 +1150,82 @@ struct InspectorView: View {
                 Button {
                     Task { await store.approveAndRunTask(task.id) }
                 } label: {
-                    Label("Approve & Run in Rex", systemImage: "play.fill")
+                    Label("Approve → Rex", systemImage: "play.fill")
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemPurple))
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            } else if task.isPR && task.status == .readyToMerge {
+                Button {
+                    Task { await store.rerunTask(task.id) }
+                } label: {
+                    Label("Rerun", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button {
+                    onRequestMergePR(
+                        MergePRContext(
+                            task: task,
+                            decisionCard: artifacts.decisionCard,
+                            diffSummary: artifacts.diffSummary,
+                            pushFixes: false
+                        )
+                    )
+                } label: {
+                    Label("Merge PR", systemImage: "arrow.triangle.merge")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemGreen))
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            } else if task.isPR && task.status == .tookOverAndFixed {
+                Button {
+                    Task { await store.rerunTask(task.id) }
+                } label: {
+                    Label("Rerun", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button {
+                    onRequestMergePR(
+                        MergePRContext(
+                            task: task,
+                            decisionCard: artifacts.decisionCard,
+                            diffSummary: artifacts.diffSummary,
+                            pushFixes: true
+                        )
+                    )
+                } label: {
+                    Label("Push & Merge", systemImage: "arrow.up.circle.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemGreen))
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            } else if task.status == .closeRecommended {
+                Button {
+                    Task { await store.rerunTask(task.id) }
+                } label: {
+                    Label("Rerun", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button(role: .destructive) {
+                    onRequestCloseTask(
+                        CloseTaskContext(
+                            task: task,
+                            defaultComment: nonEmpty(artifacts.runResult?.draftGithubComment)
+                                ?? nonEmpty(task.summary)
+                                ?? ""
+                        )
+                    )
+                } label: {
+                    Label(task.isPR ? "Close PR" : "Close Issue", systemImage: "xmark.octagon.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemRed))
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else {
                 Button {
@@ -890,11 +1264,23 @@ struct InspectorView: View {
         return repo.split(separator: "/").last.map(String.init) ?? repo
     }
 
+    private func worktreeExists(for task: TaskRecord) -> Bool {
+        guard let path = nonEmpty(task.worktreePath) else { return false }
+        return FileManager.default.fileExists(atPath: path)
+    }
+
     private func mergedFixes(task: TaskRecord, runResult: RunResult?) -> [String] {
         if let resultFixes = runResult?.fixesAppliedByAgent, !resultFixes.isEmpty {
             return resultFixes
         }
         return task.fixes
+    }
+
+    private func mergedChangedFiles(card: DecisionCard, diffSummary: WorktreeDiffSummary?) -> [String] {
+        if let files = diffSummary?.files, !files.isEmpty {
+            return files
+        }
+        return card.filesChanged
     }
 
     private func mergedDrafts(taskId: String, focusedDraft: DraftRecord?) -> [DraftRecord] {
@@ -924,32 +1310,37 @@ private struct ScreenshotThumbnailCard: View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 6) {
                 K9AsyncThumbnailImage(url: shot.url)
-                    .frame(width: 122, height: 264)
-                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .frame(width: 112, height: 236)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(4)
                     .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
                             .fill(Color(red: 0.09, green: 0.095, blue: 0.11))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
                     )
 
-                Text("\(index + 1). \(shot.caption ?? shot.filename)")
+                Text("\(String(index + 1)). \(shot.caption ?? shot.filename)")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .topLeading)
 
                 Text(shot.filename)
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(width: 130, alignment: .leading)
-            .padding(7)
+            .frame(width: 120, alignment: .topLeading)
+            .padding(.horizontal, 7)
+            .padding(.top, 7)
+            .padding(.bottom, 10)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(Color(nsColor: .windowBackgroundColor))

@@ -218,3 +218,17 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
     let simulatorName: String?
     let initialIndex: Int
 }
+
+struct MergePRContext: Identifiable, Equatable {
+    let id = UUID()
+    let task: TaskRecord
+    let decisionCard: DecisionCard?
+    let diffSummary: WorktreeDiffSummary?
+    let pushFixes: Bool
+}
+
+struct CloseTaskContext: Identifiable, Equatable {
+    let id = UUID()
+    let task: TaskRecord
+    let defaultComment: String
+}

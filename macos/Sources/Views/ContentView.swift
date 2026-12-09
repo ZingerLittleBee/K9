@@ -8,6 +8,8 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lightboxContext: ScreenshotLightboxContext?
     @State private var pendingPublishDraft: DraftRecord?
+    @State private var mergePRContext: MergePRContext?
+    @State private var closeTaskContext: CloseTaskContext?
     @State private var sidebarShortcutMonitor: Any?
 
     private var isServerStopped: Bool {
@@ -56,6 +58,12 @@ struct ContentView: View {
                             },
                             onRequestPublishDraft: { draft in
                                 pendingPublishDraft = draft
+                            },
+                            onRequestMergePR: { context in
+                                mergePRContext = context
+                            },
+                            onRequestCloseTask: { context in
+                                closeTaskContext = context
                             }
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -205,6 +213,12 @@ struct ContentView: View {
                     Task { await store.approveDraft(draft.id) }
                 }
             )
+        }
+        .sheet(item: $mergePRContext) { context in
+            MergePRSheet(store: store, context: context)
+        }
+        .sheet(item: $closeTaskContext) { context in
+            CloseTaskSheet(store: store, context: context)
         }
         .task(id: store.noticeMessage) {
             guard store.noticeMessage != nil else { return }

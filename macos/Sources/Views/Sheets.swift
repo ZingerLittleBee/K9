@@ -216,6 +216,318 @@ struct DraftPublishConfirmationSheet: View {
     }
 }
 
+struct MergePRSheet: View {
+    @Bindable var store: K9Store
+    let context: MergePRContext
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var method: PRMergeMethod = .squash
+    @State private var pushFixes: Bool
+    @State private var isSubmitting: Bool = false
+    @State private var submitError: String?
+
+    init(store: K9Store, context: MergePRContext) {
+        self.store = store
+        self.context = context
+        _pushFixes = State(initialValue: context.pushFixes)
+    }
+
+    private var commitsToShow: [String] {
+        if let commits = context.diffSummary?.aheadCommits, !commits.isEmpty {
+            return commits
+        }
+        return context.task.fixes
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            HStack(alignment: .top, spacing: 11) {
+                Image(systemName: context.pushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: .systemGreen))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(
+                        context.pushFixes
+                            ? "Push Fixes & Merge PR #\(String(context.task.number))"
+                            : "Merge PR #\(String(context.task.number))"
+                    )
+                    .font(.system(size: 15, weight: .bold))
+                    Text(context.task.title)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer()
+            }
+
+            HStack(spacing: 6) {
+                if let card = context.decisionCard {
+                    K9StatusBadge(
+                        text: card.verdict.displayLabel,
+                        tone: card.verdict.tone,
+                        symbolName: card.verdict.symbolName
+                    )
+                    K9StatusBadge(
+                        text: card.riskLevel.displayLabel,
+                        tone: card.riskLevel.tone
+                    )
+                }
+                if let stat = context.diffSummary?.statLabel {
+                    K9MetaTag(text: stat, symbolName: "doc.badge.plus", monospaced: true)
+                }
+                Spacer()
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Merge Strategy")
+                    .font(.system(size: 12, weight: .semibold))
+                Picker("Merge Strategy", selection: $method) {
+                    ForEach(PRMergeMethod.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+
+            if context.pushFixes {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Toggle(isOn: $pushFixes) {
+                            Text("Push local Agent fix commits to PR head branch first")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        Spacer()
+                        K9MetaTag(
+                            text: "\(String(commitsToShow.count)) \(commitsToShow.count == 1 ? "commit" : "commits")",
+                            symbolName: "arrow.up.to.line",
+                            tint: Color(nsColor: .systemPurple)
+                        )
+                    }
+
+                    if !commitsToShow.isEmpty {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(Array(commitsToShow.enumerated()), id: \.offset) { idx, item in
+                                    HStack(alignment: .top, spacing: 8) {
+                                        Text(String(idx + 1))
+                                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                                            .foregroundStyle(Color(nsColor: .systemPurple))
+                                            .frame(width: 16, height: 16)
+                                            .background(Circle().fill(Color(nsColor: .systemPurple).opacity(0.15)))
+                                        Text(item)
+                                            .font(.system(size: 11.5, design: .monospaced))
+                                            .foregroundStyle(.primary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                        }
+                        .frame(maxHeight: 130)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color(nsColor: .controlBackgroundColor))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
+                        )
+                    }
+                }
+            }
+
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.top, 1)
+                Text("After merging on GitHub, K9 will automatically stop the Rex session, release the simulator, remove the local worktree and k9/* branch, and archive this task.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.09))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 0.5)
+            )
+
+            if let submitError {
+                Label(submitError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color(nsColor: .systemRed))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .disabled(isSubmitting)
+
+                Button {
+                    submit()
+                } label: {
+                    if isSubmitting {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(width: 96)
+                    } else {
+                        Text(pushFixes ? "Push & Merge" : "Confirm Merge")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemGreen))
+                .disabled(isSubmitting)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+    }
+
+    private func submit() {
+        submitError = nil
+        isSubmitting = true
+        Task {
+            let ok = await store.mergePR(context.task, method: method, pushFixes: pushFixes)
+            isSubmitting = false
+            if ok {
+                dismiss()
+            } else {
+                submitError = store.errorMessage ?? "Failed to merge PR #\(String(context.task.number))."
+            }
+        }
+    }
+}
+
+struct CloseTaskSheet: View {
+    @Bindable var store: K9Store
+    let context: CloseTaskContext
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var commentText: String
+    @State private var isSubmitting: Bool = false
+    @State private var submitError: String?
+
+    init(store: K9Store, context: CloseTaskContext) {
+        self.store = store
+        self.context = context
+        _commentText = State(initialValue: context.defaultComment)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "xmark.octagon.fill")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: .systemRed))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Close \(context.task.isPR ? "PR" : "Issue") #\(String(context.task.number)) on GitHub?")
+                        .font(.system(size: 15, weight: .bold))
+                    Text(context.task.title)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer()
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Closing Comment (Optional)")
+                    .font(.system(size: 12, weight: .semibold))
+                TextEditor(text: $commentText)
+                    .font(.system(size: 12.5))
+                    .frame(minHeight: 110, maxHeight: 190)
+                    .padding(6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(nsColor: .controlBackgroundColor))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
+                    )
+            }
+
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Color(nsColor: .systemOrange))
+                Text("Closing will update GitHub and automatically clean up the local K9 worktree and Rex session.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(nsColor: .systemOrange).opacity(0.12))
+            )
+
+            if let submitError {
+                Label(submitError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color(nsColor: .systemRed))
+            }
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .disabled(isSubmitting)
+
+                Button(role: .destructive) {
+                    submit()
+                } label: {
+                    if isSubmitting {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(width: 96)
+                    } else {
+                        Text("Close on GitHub")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemRed))
+                .disabled(isSubmitting)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+    }
+
+    private func submit() {
+        submitError = nil
+        isSubmitting = true
+        Task {
+            let trimmed = commentText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let ok = await store.closeTask(context.task, comment: trimmed.isEmpty ? nil : trimmed)
+            isSubmitting = false
+            if ok {
+                dismiss()
+            } else {
+                submitError = store.errorMessage ?? "Failed to close \(context.task.id)."
+            }
+        }
+    }
+}
+
 struct ScreenshotLightboxSheet: View {
     let context: ScreenshotLightboxContext
     @Environment(\.dismiss) private var dismiss
