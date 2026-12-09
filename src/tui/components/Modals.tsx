@@ -9,7 +9,7 @@ export function EnqueueModal(props: {
   activeEngine: string;
   maxWidth: number;
 }): React.ReactElement {
-  const modalWidth = Math.min(props.maxWidth, 68);
+  const modalWidth = Math.min(props.maxWidth, 72);
   return (
     <Box
       borderStyle="double"
@@ -42,7 +42,7 @@ export function EnqueueModal(props: {
       </Box>
       <Box marginTop={1}>
         <Text dimColor wrap="truncate-end">
-          [Enter] Screen & Enqueue   [Tab] Toggle PR/Issue   [Esc] Cancel
+          [Enter] Screen & Enqueue  [Tab] Toggle PR/Issue  [Esc] Cancel
         </Text>
       </Box>
     </Box>

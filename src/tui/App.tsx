@@ -309,7 +309,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
 
   const contentWidth = Math.max(40, columns - 2);
   const bodyHeight = Math.max(8, rows - 8);
-  const readerPageSize = Math.max(6, bodyHeight - 5);
+  const readerPageSize = Math.max(4, bodyHeight - 6);
 
   useInput((input, key) => {
     if (modal.type === "help") {
@@ -630,7 +630,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
           </Text>
         </Box>
 
-        <Box gap={1}>
+        <Box gap={1} flexShrink={0}>
           {tab !== "runtime" && tab !== "inbox" && (
             <Text dimColor wrap="truncate-end">
               {compactTabs ? "F:" : "Filter[f]: "}
@@ -639,8 +639,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
           )}
           {(searchMode || searchQuery) && (
             <Text color="yellow" wrap="truncate-end">
-              /{truncate(searchQuery, 16)}
-              {searchMode ? "█" : ""}
+              {`/${truncate(searchQuery, 16)}${searchMode ? "█" : ""}`}
             </Text>
           )}
         </Box>
