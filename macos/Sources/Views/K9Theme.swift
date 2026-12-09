@@ -1,6 +1,34 @@
 import AppKit
 import SwiftUI
 
+enum K9Motion {
+    static func sidebarSpring(reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeInOut(duration: 0.14) : .spring(response: 0.28, dampingFraction: 0.88)
+    }
+
+    static func selectionSpring(reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeInOut(duration: 0.12) : .spring(response: 0.24, dampingFraction: 0.86)
+    }
+
+    static func revealSpring(reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeInOut(duration: 0.14) : .spring(response: 0.26, dampingFraction: 0.90)
+    }
+
+    static let hoverEase: Animation = .easeOut(duration: 0.12)
+}
+
+struct K9PressableStyle: ButtonStyle {
+    var pressedScale: CGFloat = 0.975
+    var pressedOpacity: Double = 0.92
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? pressedScale : 1.0)
+            .opacity(configuration.isPressed ? pressedOpacity : 1.0)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+    }
+}
+
 extension K9StatusTone {
     var foregroundColor: Color {
         switch self {
@@ -136,6 +164,7 @@ struct K9AsyncThumbnailImage: View {
                 Image(nsImage: loadedImage)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
+                    .transition(.opacity.animation(.easeOut(duration: 0.16)))
             } else {
                 ZStack {
                     Color.primary.opacity(0.06)

@@ -4,6 +4,11 @@ struct TaskListView: View {
     @Bindable var store: K9Store
     var onEnqueueTap: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var filterPillNamespace
+    @State private var hoveredRowId: String?
+    @State private var hoveredFilterMode: K9FilterMode?
+
     var body: some View {
         VStack(spacing: 0) {
             listHeader
@@ -20,7 +25,7 @@ struct TaskListView: View {
                     .font(.system(size: 13.5, weight: .semibold))
                     .tracking(-0.15)
                 Spacer()
-                K9MetaTag(text: "\(displayedCount) \(displayedCount == 1 ? "item" : "items")")
+                K9MetaTag(text: "\(String(displayedCount)) \(displayedCount == 1 ? "item" : "items")")
                 if store.selectedTab == .prs || store.selectedTab == .issues {
                     Button(action: onEnqueueTap) {
                         Image(systemName: "plus")
@@ -31,7 +36,7 @@ struct TaskListView: View {
                                     .fill(Color.primary.opacity(0.06))
                             )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(K9PressableStyle())
                     .help("Enqueue PR or Issue (⌘N)")
                 }
             }
@@ -52,6 +57,7 @@ struct TaskListView: View {
                             .foregroundStyle(.tertiary)
                     }
                     .buttonStyle(.plain)
+                    .transition(.opacity)
                 }
             }
             .padding(.horizontal, 8)
@@ -67,21 +73,22 @@ struct TaskListView: View {
 
             if store.selectedTab == .prs || store.selectedTab == .issues {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3) {
                         ForEach(K9FilterMode.allCases) { mode in
                             filterPill(mode)
                         }
                     }
+                    .padding(.vertical, 1)
                 }
             } else if store.selectedTab == .inbox {
                 HStack(spacing: 6) {
                     K9MetaTag(
-                        text: "\(store.decisionCount) Decisions",
+                        text: "\(String(store.decisionCount)) \(store.decisionCount == 1 ? "Decision" : "Decisions")",
                         symbolName: "diamond.fill",
                         tint: store.decisionCount > 0 ? Color(nsColor: .systemPurple) : nil
                     )
                     K9MetaTag(
-                        text: "\(store.pendingDraftCount) Drafts",
+                        text: "\(String(store.pendingDraftCount)) \(store.pendingDraftCount == 1 ? "Draft" : "Drafts")",
                         symbolName: "doc.text",
                         tint: store.pendingDraftCount > 0 ? Color(nsColor: .systemOrange) : nil
                     )
@@ -94,30 +101,45 @@ struct TaskListView: View {
 
     private func filterPill(_ mode: K9FilterMode) -> some View {
         let isActive = store.filterMode == mode
+        let isHovered = hoveredFilterMode == mode
         let count = filterCount(mode)
 
         return Button {
-            store.filterMode = mode
+            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                store.filterMode = mode
+            }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 Text(mode.title)
-                    .font(.system(size: 11, weight: isActive ? .semibold : .medium))
+                    .font(.system(size: 10.5, weight: isActive ? .semibold : .medium))
                 if count > 0 {
-                    Text("\(count)")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    Text(String(count))
+                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .opacity(isActive ? 0.9 : 0.7)
                 }
             }
-            .foregroundStyle(isActive ? Color.white : Color.secondary)
-            .padding(.horizontal, 8.5)
+            .foregroundStyle(isActive ? Color.white : (isHovered ? Color.primary : Color.secondary))
+            .padding(.horizontal, 6.5)
             .padding(.vertical, 3.5)
-            .background(
-                Capsule()
-                    .fill(isActive ? Color.accentColor : Color.primary.opacity(0.06))
-            )
+            .background {
+                ZStack {
+                    Capsule()
+                        .fill(isHovered && !isActive ? Color.primary.opacity(0.1) : Color.primary.opacity(0.06))
+                    if isActive {
+                        Capsule()
+                            .fill(Color.accentColor)
+                            .matchedGeometryEffect(id: "activeFilterPill", in: filterPillNamespace)
+                    }
+                }
+            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(K9PressableStyle(pressedScale: 0.96))
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredFilterMode = hovering ? mode : (hoveredFilterMode == mode ? nil : hoveredFilterMode)
+            }
+        }
     }
 
     @ViewBuilder
@@ -165,6 +187,7 @@ struct TaskListView: View {
 
     private func taskRow(_ task: TaskRecord) -> some View {
         let isSelected = store.selectedTaskId == task.id && store.selectedDraftId == nil
+        let isHovered = hoveredRowId == task.id
         let pendingDrafts = store.drafts(for: task.id)
         let statusLabel: String = {
             if task.status == .awaitingInput {
@@ -177,7 +200,9 @@ struct TaskListView: View {
         }()
 
         return Button {
-            store.selectTask(task.id)
+            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                store.selectTask(task.id)
+            }
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
@@ -185,7 +210,7 @@ struct TaskListView: View {
                         Image(systemName: task.status.symbolName)
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(isSelected ? Color.white : task.status.tone.foregroundColor)
-                        Text("\(task.kind.shortLabel) #\(task.number)")
+                        Text("\(task.kind.shortLabel) #\(String(task.number))")
                             .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(isSelected ? Color.white.opacity(0.92) : Color.secondary)
                     }
@@ -273,11 +298,20 @@ struct TaskListView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                    .fill(isSelected ? Color.accentColor : Color.clear)
+                    .fill(
+                        isSelected
+                            ? Color.accentColor
+                            : (isHovered ? Color.primary.opacity(0.055) : Color.clear)
+                    )
             )
             .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(K9PressableStyle(pressedScale: 0.99))
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredRowId = hovering ? task.id : (hoveredRowId == task.id ? nil : hoveredRowId)
+            }
+        }
     }
 
     private func inboxRow(_ item: K9InboxItem) -> some View {
@@ -289,9 +323,12 @@ struct TaskListView: View {
                 return store.selectedDraftId == draft.id
             }
         }()
+        let isHovered = hoveredRowId == item.id
 
         return Button {
-            store.selectInboxItem(item)
+            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                store.selectInboxItem(item)
+            }
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 switch item {
@@ -300,7 +337,7 @@ struct TaskListView: View {
                         Image(systemName: "diamond.fill")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(isSelected ? Color.white : Color(nsColor: .systemPurple))
-                        Text("\(task.kind.shortLabel) #\(task.number)")
+                        Text("\(task.kind.shortLabel) #\(String(task.number))")
                             .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(isSelected ? Color.white.opacity(0.9) : Color.secondary)
                         Spacer()
@@ -320,7 +357,7 @@ struct TaskListView: View {
                         Image(systemName: "doc.text.fill")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(isSelected ? Color.white : Color(nsColor: .systemOrange))
-                        Text("Draft #\(draft.id) · \(draft.targetLabel)")
+                        Text("Draft #\(String(draft.id)) · \(draft.targetLabel)")
                             .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(isSelected ? Color.white.opacity(0.9) : Color.secondary)
                         Spacer()
@@ -342,11 +379,20 @@ struct TaskListView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                    .fill(isSelected ? Color.accentColor : Color.clear)
+                    .fill(
+                        isSelected
+                            ? Color.accentColor
+                            : (isHovered ? Color.primary.opacity(0.055) : Color.clear)
+                    )
             )
             .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(K9PressableStyle(pressedScale: 0.99))
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredRowId = hovering ? item.id : (hoveredRowId == item.id ? nil : hoveredRowId)
+            }
+        }
     }
 
     private func rowMiniPill(text: String, symbol: String, color: Color, inverted: Bool) -> some View {
@@ -382,8 +428,10 @@ struct TaskListView: View {
                 .padding(.horizontal, 20)
             if !store.searchQuery.isEmpty || store.filterMode != .active {
                 Button("Reset Filters") {
-                    store.searchQuery = ""
-                    store.filterMode = .active
+                    withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                        store.searchQuery = ""
+                        store.filterMode = .active
+                    }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)

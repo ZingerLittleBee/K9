@@ -144,7 +144,7 @@ struct DraftPublishConfirmationSheet: View {
                     .font(.system(size: 28))
                     .foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Publish Draft #\(draft.id) to GitHub?")
+                    Text("Publish Draft #\(String(draft.id)) to GitHub?")
                         .font(.system(size: 15, weight: .bold))
                     Text("\(draft.targetLabel) · \(draft.kind.rawValue.capitalized)")
                         .font(.system(size: 12, design: .monospaced))
@@ -219,10 +219,13 @@ struct DraftPublishConfirmationSheet: View {
 struct ScreenshotLightboxSheet: View {
     let context: ScreenshotLightboxContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var currentIndex: Int
+    @State private var navigationDirection: Int = 1
     @State private var zoomScale: CGFloat = 1.0
     @State private var loadedImage: NSImage?
+    @State private var hoveredThumbIndex: Int?
 
     init(context: ScreenshotLightboxContext) {
         self.context = context
@@ -246,7 +249,7 @@ struct ScreenshotLightboxSheet: View {
                 Image(systemName: "iphone")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.secondary)
-                Text("\(context.task.kind.shortLabel) #\(context.task.number) · \(currentShot?.filename ?? "Screenshot")")
+                Text("\(context.task.kind.shortLabel) #\(String(context.task.number)) · \(currentShot?.filename ?? "Screenshot")")
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -257,20 +260,17 @@ struct ScreenshotLightboxSheet: View {
 
                 HStack(spacing: 4) {
                     Button {
-                        withAnimation(.snappy(duration: 0.18)) {
-                            zoomScale = max(0.75, zoomScale - 0.25)
-                        }
+                        adjustZoom(to: max(0.75, zoomScale - 0.25))
                     } label: {
                         Image(systemName: "minus.magnifyingglass")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(zoomScale <= 0.75)
+                    .keyboardShortcut("-", modifiers: [])
 
                     Button {
-                        withAnimation(.snappy(duration: 0.18)) {
-                            zoomScale = 1.0
-                        }
+                        adjustZoom(to: 1.0)
                     } label: {
                         Text("\(Int(zoomScale * 100))%")
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -278,17 +278,17 @@ struct ScreenshotLightboxSheet: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .keyboardShortcut("0", modifiers: [])
 
                     Button {
-                        withAnimation(.snappy(duration: 0.18)) {
-                            zoomScale = min(3.0, zoomScale + 0.25)
-                        }
+                        adjustZoom(to: min(3.0, zoomScale + 0.25))
                     } label: {
                         Image(systemName: "plus.magnifyingglass")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(zoomScale >= 3.0)
+                    .keyboardShortcut("=", modifiers: [])
                 }
 
                 HStack(spacing: 4) {
@@ -351,10 +351,10 @@ struct ScreenshotLightboxSheet: View {
                                         RoundedRectangle(cornerRadius: 28, style: .continuous)
                                             .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
                                     )
+                                    .id(currentIndex)
+                                    .transition(imageSlideTransition)
                                     .onTapGesture {
-                                        withAnimation(.snappy(duration: 0.2)) {
-                                            zoomScale = zoomScale > 1.01 ? 1.0 : 1.75
-                                        }
+                                        adjustZoom(to: zoomScale > 1.01 ? 1.0 : 1.75)
                                     }
                             }
                             .frame(minWidth: 500, minHeight: 520)
@@ -365,6 +365,7 @@ struct ScreenshotLightboxSheet: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
 
                 Divider()
 
@@ -398,7 +399,7 @@ struct ScreenshotLightboxSheet: View {
                         VStack(alignment: .leading, spacing: 7) {
                             metadataRow("File", currentShot?.filename ?? "-")
                             if let img = loadedImage {
-                                metadataRow("Resolution", "\(Int(img.size.width)) × \(Int(img.size.height))")
+                                metadataRow("Resolution", "\(String(Int(img.size.width))) × \(String(Int(img.size.height)))")
                             }
                             if let simName = context.simulatorName {
                                 metadataRow("Simulator", simName)
@@ -432,7 +433,7 @@ struct ScreenshotLightboxSheet: View {
 
                     Spacer()
 
-                    Text("Use Left/Right arrow keys to navigate, click image to toggle zoom, or press Esc to close.")
+                    Text("Use Left/Right arrow keys to navigate, +/-/0 or click image to zoom, or press Esc to close.")
                         .font(.system(size: 11))
                         .foregroundStyle(.tertiary)
                 }
@@ -446,9 +447,11 @@ struct ScreenshotLightboxSheet: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(Array(context.screenshots.enumerated()), id: \.element.id) { idx, shot in
+                            let isCurrent = idx == currentIndex
+                            let isHovered = hoveredThumbIndex == idx
+
                             Button {
-                                currentIndex = idx
-                                zoomScale = 1.0
+                                jump(to: idx)
                             } label: {
                                 VStack(spacing: 3) {
                                     K9AsyncThumbnailImage(url: shot.url)
@@ -457,16 +460,24 @@ struct ScreenshotLightboxSheet: View {
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                                 .strokeBorder(
-                                                    idx == currentIndex ? Color.accentColor : Color(nsColor: .separatorColor),
-                                                    lineWidth: idx == currentIndex ? 2 : 0.5
+                                                    isCurrent
+                                                        ? Color.accentColor
+                                                        : (isHovered ? Color.accentColor.opacity(0.5) : Color(nsColor: .separatorColor)),
+                                                    lineWidth: isCurrent ? 2 : 0.75
                                                 )
                                         )
+                                        .scaleEffect(isHovered && !isCurrent ? 1.04 : 1.0)
                                     Text("\(idx + 1)")
-                                        .font(.system(size: 10, weight: idx == currentIndex ? .bold : .medium, design: .monospaced))
-                                        .foregroundStyle(idx == currentIndex ? Color.accentColor : .secondary)
+                                        .font(.system(size: 10, weight: isCurrent ? .bold : .medium, design: .monospaced))
+                                        .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(K9PressableStyle(pressedScale: 0.96))
+                            .onHover { hovering in
+                                withAnimation(K9Motion.hoverEase) {
+                                    hoveredThumbIndex = hovering ? idx : (hoveredThumbIndex == idx ? nil : hoveredThumbIndex)
+                                }
+                            }
                         }
                     }
                     .padding(.horizontal, 16)
@@ -485,16 +496,42 @@ struct ScreenshotLightboxSheet: View {
                 NSImage(contentsOf: url)
             }.value
             await MainActor.run {
-                loadedImage = image
+                withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                    loadedImage = image
+                }
             }
         }
     }
 
+    private var imageSlideTransition: AnyTransition {
+        if reduceMotion {
+            return .opacity
+        }
+        let insertionEdge: Edge = navigationDirection >= 0 ? .trailing : .leading
+        let removalEdge: Edge = navigationDirection >= 0 ? .leading : .trailing
+        return .asymmetric(
+            insertion: .move(edge: insertionEdge).combined(with: .opacity),
+            removal: .move(edge: removalEdge).combined(with: .opacity)
+        )
+    }
+
+    private func adjustZoom(to value: CGFloat) {
+        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+            zoomScale = value
+        }
+    }
+
     private func step(_ delta: Int) {
-        let next = currentIndex + delta
-        guard next >= 0 && next < context.screenshots.count else { return }
-        currentIndex = next
-        zoomScale = 1.0
+        jump(to: currentIndex + delta)
+    }
+
+    private func jump(to index: Int) {
+        guard index >= 0 && index < context.screenshots.count && index != currentIndex else { return }
+        navigationDirection = index > currentIndex ? 1 : -1
+        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+            currentIndex = index
+            zoomScale = 1.0
+        }
     }
 
     private func metadataRow(_ key: String, _ value: String) -> some View {

@@ -3,185 +3,462 @@ import SwiftUI
 struct SidebarView: View {
     @Bindable var store: K9Store
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var sidebarSelectionNamespace
+    @State private var hoveredTab: K9Tab?
+    @State private var hoveredSimulatorId: String?
+    @State private var hoveredControlId: String?
+    @State private var isServerFooterHovered: Bool = false
+
+    private let iconSlotWidth: CGFloat = 38
+    private let horizontalInset: CGFloat = 10
+
+    private var collapsed: Bool {
+        store.isSidebarCollapsed
+    }
+
     var body: some View {
         ZStack {
             VisualEffectView(material: .sidebar, blendingMode: .behindWindow)
                 .ignoresSafeArea()
 
-            if store.isSidebarCollapsed {
-                collapsedRailContent
-                    .transition(.opacity)
-            } else {
-                expandedSidebarContent
-                    .transition(.opacity)
+            VStack(alignment: .leading, spacing: 0) {
+                brandHeader
+                    .padding(.horizontal, horizontalInset)
+                    .padding(.top, 10)
+                    .padding(.bottom, 10)
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: collapsed ? 10 : 14) {
+                        queuesSection
+                        if collapsed {
+                            Divider()
+                                .padding(.horizontal, 4)
+                                .opacity(0.55)
+                        }
+                        simulatorsSection
+                        if collapsed {
+                            Divider()
+                                .padding(.horizontal, 4)
+                                .opacity(0.55)
+                        }
+                        controlsSection
+                    }
+                    .padding(.horizontal, horizontalInset)
+                    .padding(.bottom, 12)
+                }
+
+                Divider()
+                    .opacity(0.65)
+
+                serverFooter
+                    .padding(.horizontal, horizontalInset)
+                    .padding(.vertical, 10)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .clipped()
     }
 
-    private var expandedSidebarContent: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 9) {
-                K9BrandGlyph(size: 24)
+    private var brandHeader: some View {
+        HStack(spacing: 0) {
+            ZStack {
+                K9BrandGlyph(size: 26)
+            }
+            .frame(width: iconSlotWidth, height: 30)
+
+            HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("K9")
                         .font(.system(size: 13.5, weight: .bold))
                         .tracking(-0.2)
+                        .fixedSize(horizontal: true, vertical: false)
                     Text(shortRepoName)
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 Spacer(minLength: 4)
                 if store.snapshot?.paused == true {
                     K9StatusBadge(text: "Paused", tone: .amber)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 10)
-            .padding(.bottom, 10)
+            .padding(.leading, 6)
+            .opacity(collapsed ? 0 : 1)
+            .frame(width: collapsed ? 0 : 164, alignment: .leading)
+            .clipped()
+            .allowsHitTesting(!collapsed)
+        }
+        .help("K9 (\(shortRepoName)): \(store.connectionState.label)")
+    }
 
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        sectionHeader("Queues")
-                        ForEach(K9Tab.allCases) { tab in
-                            expandedTabRow(tab)
-                        }
-                    }
+    private var queuesSection: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            sectionHeader("Queues")
 
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            sectionHeader("Simulators")
-                            Spacer()
-                            if !store.simulators.isEmpty {
-                                Text("\(store.busySimulatorCount)/\(store.simulators.count)")
-                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(.tertiary)
-                                    .padding(.trailing, 8)
-                            }
-                        }
-
-                        if store.simulators.isEmpty {
-                            Text("No simulators configured")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.tertiary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                        } else {
-                            VStack(spacing: 5) {
-                                ForEach(store.simulators) { sim in
-                                    expandedSimulatorRow(sim)
-                                }
-                            }
-                            .padding(.horizontal, 2)
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        sectionHeader("Controls")
-                        expandedControlCard(
-                            label: "API Provider",
-                            activeValue: store.snapshot?.activeProvider ?? "-",
-                            effort: store.snapshot?.providerEffort,
-                            chain: store.snapshot?.providerChainLabel ?? "Connecting...",
-                            symbolName: "cpu",
-                            action: {
-                                Task { await store.cycleProvider() }
-                            }
-                        )
-                        expandedControlCard(
-                            label: "Rex Engine",
-                            activeValue: store.snapshot?.activeEngine ?? "-",
-                            effort: store.snapshot?.engineEffort,
-                            chain: store.snapshot?.engineChainLabel ?? "Connecting...",
-                            symbolName: "bolt.horizontal.circle",
-                            action: {
-                                Task { await store.cycleEngine() }
-                            }
-                        )
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 12)
+            ForEach(K9Tab.allCases) { tab in
+                tabRow(tab)
             }
-
-            Divider()
-                .opacity(0.65)
-
-            expandedServerFooter
-                .padding(10)
         }
     }
 
-    private var collapsedRailContent: some View {
-        VStack(spacing: 0) {
-            K9BrandGlyph(size: 28)
-                .help("K9 (\(shortRepoName)): \(store.connectionState.label)")
-                .padding(.top, 10)
-                .padding(.bottom, 12)
-
-            VStack(spacing: 6) {
-                ForEach(K9Tab.allCases) { tab in
-                    collapsedTabButton(tab)
+    private var simulatorsSection: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                sectionHeader("Simulators")
+                Spacer(minLength: 4)
+                if !store.simulators.isEmpty {
+                    Text("\(store.busySimulatorCount)/\(store.simulators.count)")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .padding(.trailing, 4)
+                        .opacity(collapsed ? 0 : 1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
+            .frame(height: collapsed ? 0 : 18)
+            .clipped()
 
-            Divider()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .opacity(0.65)
-
-            if !store.simulators.isEmpty {
-                VStack(spacing: 7) {
+            if store.simulators.isEmpty {
+                if !collapsed {
+                    Text("No simulators configured")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .transition(.opacity)
+                }
+            } else {
+                VStack(spacing: 5) {
                     ForEach(store.simulators) { sim in
-                        collapsedSimulatorDot(sim)
+                        simulatorRow(sim)
                     }
                 }
-                .padding(.bottom, 8)
             }
+        }
+    }
 
-            Spacer(minLength: 8)
+    private var controlsSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            sectionHeader("Controls")
 
-            VStack(spacing: 6) {
-                Button {
+            controlRow(
+                id: "api",
+                label: "API Provider",
+                activeValue: store.snapshot?.activeProvider ?? "-",
+                effort: store.snapshot?.providerEffort,
+                chain: store.snapshot?.providerChainLabel ?? "Connecting...",
+                symbolName: "cpu",
+                tooltip: providerTooltip,
+                action: {
                     Task { await store.cycleProvider() }
-                } label: {
-                    Image(systemName: "cpu")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .frame(width: 34, height: 30)
-                        .foregroundStyle(.secondary)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color.primary.opacity(0.055))
-                        )
                 }
-                .buttonStyle(.plain)
-                .disabled(!store.connectionState.isConnected || store.isPerformingAction)
-                .help(providerTooltip)
+            )
 
-                Button {
+            controlRow(
+                id: "engine",
+                label: "Rex Engine",
+                activeValue: store.snapshot?.activeEngine ?? "-",
+                effort: store.snapshot?.engineEffort,
+                chain: store.snapshot?.engineChainLabel ?? "Connecting...",
+                symbolName: "bolt.horizontal.circle",
+                tooltip: engineTooltip,
+                action: {
                     Task { await store.cycleEngine() }
-                } label: {
-                    Image(systemName: "bolt.horizontal.circle")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .frame(width: 34, height: 30)
-                        .foregroundStyle(.secondary)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color.primary.opacity(0.055))
-                        )
                 }
-                .buttonStyle(.plain)
-                .disabled(!store.connectionState.isConnected || store.isPerformingAction)
-                .help(engineTooltip)
+            )
+        }
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(.system(size: 10.5, weight: .semibold))
+            .tracking(0.5)
+            .foregroundStyle(.tertiary)
+            .padding(.horizontal, 8)
+            .fixedSize(horizontal: true, vertical: false)
+            .opacity(collapsed ? 0 : 1)
+            .frame(height: collapsed ? 0 : 18, alignment: .bottomLeading)
+            .clipped()
+    }
+
+    private func tabRow(_ tab: K9Tab) -> some View {
+        let isSelected = store.selectedTab == tab
+        let isHovered = hoveredTab == tab
+        let badgeCount = count(for: tab)
+        let badgeTone = badgeStyle(for: tab)
+        let isDarkSelected = isSelected && colorScheme == .dark
+        let selectedForeground: Color = isDarkSelected ? .white : Color.accentColor
+
+        return Button {
+            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                store.selectTab(tab)
             }
+        } label: {
+            HStack(spacing: 0) {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: tab.symbolName)
+                        .font(.system(size: collapsed ? 15 : 13.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? selectedForeground : Color.primary.opacity(isHovered ? 0.95 : 0.72))
+                        .frame(width: iconSlotWidth, height: 32)
 
-            Divider()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .opacity(0.65)
+                    if badgeCount > 0 {
+                        Text(badgeCount > 99 ? "99+" : String(badgeCount))
+                            .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(badgeTone.compactForeground)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(badgeTone.compactBackground))
+                            .offset(x: 2, y: -1)
+                            .opacity(collapsed ? 1 : 0)
+                            .scaleEffect(collapsed ? 1 : 0.65)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .frame(width: iconSlotWidth, height: 32)
 
+                HStack(spacing: 6) {
+                    Text(tab.title)
+                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? selectedForeground : Color.primary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+
+                    Spacer(minLength: 4)
+
+                    if badgeCount > 0 {
+                        Text(String(badgeCount))
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(isDarkSelected ? Color.white.opacity(0.95) : badgeTone.foreground)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(isDarkSelected ? Color.white.opacity(0.2) : badgeTone.background))
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+                .padding(.leading, 2)
+                .padding(.trailing, 8)
+                .opacity(collapsed ? 0 : 1)
+                .frame(width: collapsed ? 0 : 170, alignment: .leading)
+                .clipped()
+                .allowsHitTesting(!collapsed)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                ZStack {
+                    if isHovered && !isSelected {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(0.06))
+                    }
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.36 : 0.16))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(
+                                        Color.accentColor.opacity(colorScheme == .dark ? 0.58 : 0.24),
+                                        lineWidth: 0.75
+                                    )
+                            )
+                            .matchedGeometryEffect(id: "sidebarSelection", in: sidebarSelectionNamespace)
+                    }
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(K9PressableStyle())
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredTab = hovering ? tab : (hoveredTab == tab ? nil : hoveredTab)
+            }
+        }
+        .help("\(tab.title)\(badgeCount > 0 ? " (\(badgeCount))" : "")")
+    }
+
+    private func simulatorRow(_ sim: SimulatorLease) -> some View {
+        let friendlyName = sim.name.replacingOccurrences(of: "Heeler ", with: "")
+        let shortId = String(sim.udid.prefix(8))
+        let dotColor: Color = sim.isBusy ? Color(nsColor: .systemBlue) : Color(nsColor: .systemGreen)
+        let isHovered = hoveredSimulatorId == sim.id
+
+        return Button {
+            if let taskId = sim.taskId, let task = store.task(for: taskId) {
+                withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                    store.selectTab(task.isPR ? .prs : .issues)
+                    store.selectTask(taskId)
+                }
+            } else {
+                withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                    store.selectTab(.runtime)
+                }
+            }
+        } label: {
+            HStack(spacing: 0) {
+                ZStack(alignment: .bottomTrailing) {
+                    Image(systemName: "iphone")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(sim.isBusy ? Color.accentColor : Color.secondary)
+                        .frame(width: iconSlotWidth, height: 32)
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 6.5, height: 6.5)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(Color(nsColor: .windowBackgroundColor).opacity(0.8), lineWidth: 1)
+                        )
+                        .offset(x: -7, y: -5)
+                }
+                .frame(width: iconSlotWidth, height: 32)
+
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(friendlyName)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text(sim.isBusy ? "\(sim.taskId ?? "Busy") · Active" : "\(shortId) · Ready")
+                            .font(.system(size: 10, weight: .regular, design: .monospaced))
+                            .foregroundStyle(sim.isBusy ? Color.accentColor : .secondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    Spacer(minLength: 4)
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 7, height: 7)
+                        .shadow(color: dotColor.opacity(0.4), radius: 2)
+                }
+                .padding(.leading, 2)
+                .padding(.trailing, 9)
+                .opacity(collapsed ? 0 : 1)
+                .frame(width: collapsed ? 0 : 170, alignment: .leading)
+                .clipped()
+                .allowsHitTesting(!collapsed)
+            }
+            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        isHovered
+                            ? Color(nsColor: .controlBackgroundColor).opacity(0.85)
+                            : Color(nsColor: .controlBackgroundColor).opacity(0.55)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        isHovered ? Color.accentColor.opacity(0.35) : Color(nsColor: .separatorColor).opacity(0.55),
+                        lineWidth: 0.5
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(K9PressableStyle())
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredSimulatorId = hovering ? sim.id : (hoveredSimulatorId == sim.id ? nil : hoveredSimulatorId)
+            }
+        }
+        .help("\(sim.name) (\(sim.udid)): \(sim.isBusy ? "Busy on \(sim.taskId ?? "task")" : "Ready")")
+    }
+
+    private func controlRow(
+        id: String,
+        label: String,
+        activeValue: String,
+        effort: String?,
+        chain: String,
+        symbolName: String,
+        tooltip: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isHovered = hoveredControlId == id
+
+        return Button(action: action) {
+            HStack(alignment: .center, spacing: 0) {
+                Image(systemName: symbolName)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(isHovered ? Color.accentColor : Color.secondary)
+                    .frame(width: iconSlotWidth, height: collapsed ? 32 : 44)
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    HStack(spacing: 4) {
+                        Text(label.uppercased())
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .tracking(0.4)
+                            .foregroundStyle(.tertiary)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 4)
+                        if let effort, !effort.isEmpty {
+                            Text(effort)
+                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+
+                    Text(activeValue)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+
+                    Text(chain)
+                        .font(.system(size: 10, weight: .regular, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.leading, 2)
+                .padding(.trailing, 9)
+                .padding(.vertical, 6)
+                .opacity(collapsed ? 0 : 1)
+                .frame(width: collapsed ? 0 : 170, alignment: .leading)
+                .clipped()
+                .allowsHitTesting(!collapsed)
+            }
+            .frame(maxWidth: .infinity, minHeight: collapsed ? 32 : 52, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        isHovered
+                            ? Color(nsColor: .controlBackgroundColor).opacity(0.88)
+                            : Color(nsColor: .controlBackgroundColor).opacity(0.55)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        isHovered ? Color.accentColor.opacity(0.38) : Color(nsColor: .separatorColor).opacity(0.55),
+                        lineWidth: 0.5
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(K9PressableStyle())
+        .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredControlId = hovering ? id : (hoveredControlId == id ? nil : hoveredControlId)
+            }
+        }
+        .help(tooltip)
+    }
+
+    private var serverFooter: some View {
+        HStack(spacing: 0) {
             Button {
                 Task {
                     if store.connectionState.isConnected {
@@ -192,286 +469,78 @@ struct SidebarView: View {
                 }
             } label: {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.primary.opacity(0.06))
-                        .frame(width: 36, height: 32)
+                    Circle()
+                        .fill(serverStatusColor.opacity(0.22))
+                        .frame(width: 17, height: 17)
                     Circle()
                         .fill(serverStatusColor)
-                        .frame(width: 9, height: 9)
-                        .shadow(color: serverStatusColor.opacity(0.45), radius: 3)
+                        .frame(width: 8, height: 8)
+                        .shadow(color: serverStatusColor.opacity(0.45), radius: 2.5)
                 }
+                .frame(width: iconSlotWidth, height: 32)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(K9PressableStyle())
             .disabled(store.isPerformingAction)
-            .help(serverTooltip)
-            .padding(.bottom, 10)
-        }
-        .frame(maxWidth: .infinity)
-    }
 
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.system(size: 10.5, weight: .semibold))
-            .tracking(0.5)
-            .foregroundStyle(.tertiary)
-            .padding(.horizontal, 8)
-            .padding(.top, 4)
-    }
-
-    private func expandedTabRow(_ tab: K9Tab) -> some View {
-        let isSelected = store.selectedTab == tab
-        let badgeCount = count(for: tab)
-        let badgeTone = badgeStyle(for: tab)
-
-        return Button {
-            store.selectTab(tab)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: tab.symbolName)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                    .frame(width: 18)
-
-                Text(tab.title)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                if badgeCount > 0 {
-                    Text("\(badgeCount)")
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(badgeTone.foreground)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(badgeTone.background))
-                }
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6.5)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.clear)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func collapsedTabButton(_ tab: K9Tab) -> some View {
-        let isSelected = store.selectedTab == tab
-        let badgeCount = count(for: tab)
-        let badgeTone = badgeStyle(for: tab)
-
-        return Button {
-            store.selectTab(tab)
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
-                    .frame(width: 38, height: 34)
-                    .overlay(
-                        Image(systemName: tab.symbolName)
-                            .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? Color.accentColor : Color.primary.opacity(0.78))
-                    )
-
-                if badgeCount > 0 {
-                    Text(badgeCount > 99 ? "99+" : "\(badgeCount)")
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(badgeTone.compactForeground)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(badgeTone.compactBackground))
-                        .offset(x: 4, y: -3)
-                }
-            }
-            .frame(width: 44, height: 36)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("\(tab.title)\(badgeCount > 0 ? " (\(badgeCount))" : "")")
-    }
-
-    private func expandedSimulatorRow(_ sim: SimulatorLease) -> some View {
-        let friendlyName = sim.name.replacingOccurrences(of: "Heeler ", with: "")
-        let shortId = String(sim.udid.prefix(8))
-        let dotColor: Color = sim.isBusy ? Color(nsColor: .systemBlue) : Color(nsColor: .systemGreen)
-
-        return Button {
-            if let taskId = sim.taskId, let task = store.task(for: taskId) {
-                store.selectTab(task.isPR ? .prs : .issues)
-                store.selectTask(taskId)
-            }
-        } label: {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text(friendlyName)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(sim.isBusy ? "\(sim.taskId ?? "Busy") · Active" : "\(shortId) · Ready")
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("k9 server")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .fixedSize(horizontal: true, vertical: false)
+                    Text(serverSubtitle)
                         .font(.system(size: 10, weight: .regular, design: .monospaced))
-                        .foregroundStyle(sim.isBusy ? Color.accentColor : .secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 7, height: 7)
-                    .shadow(color: dotColor.opacity(0.4), radius: 2)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6.5)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.55))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 0.5)
-            )
-        }
-        .buttonStyle(.plain)
-        .help("\(sim.name) (\(sim.udid)): \(sim.isBusy ? "Busy on \(sim.taskId ?? "task")" : "Ready")")
-    }
-
-    private func collapsedSimulatorDot(_ sim: SimulatorLease) -> some View {
-        let dotColor: Color = sim.isBusy ? Color(nsColor: .systemBlue) : Color(nsColor: .systemGreen)
-        return Button {
-            if let taskId = sim.taskId, let task = store.task(for: taskId) {
-                store.selectTab(task.isPR ? .prs : .issues)
-                store.selectTask(taskId)
-            } else {
-                store.selectTab(.runtime)
-            }
-        } label: {
-            HStack(spacing: 3) {
-                Image(systemName: "iphone")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 6.5, height: 6.5)
-            }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
-            .background(
-                Capsule()
-                    .fill(Color.primary.opacity(0.055))
-            )
-        }
-        .buttonStyle(.plain)
-        .help("\(sim.name): \(sim.isBusy ? "Busy on \(sim.taskId ?? "task")" : "Ready")")
-    }
-
-    private func expandedControlCard(
-        label: String,
-        activeValue: String,
-        effort: String?,
-        chain: String,
-        symbolName: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Image(systemName: symbolName)
-                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.secondary)
-                    Text(label.uppercased())
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .tracking(0.4)
-                        .foregroundStyle(.tertiary)
-                    Spacer()
-                    if let effort, !effort.isEmpty {
-                        Text(effort)
-                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Color.accentColor)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(Color.accentColor.opacity(0.12)))
-                    }
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
 
-                Text(activeValue)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
+                Spacer(minLength: 4)
 
-                Text(chain)
-                    .font(.system(size: 10, weight: .regular, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.55))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 0.5)
-            )
-        }
-        .buttonStyle(.plain)
-        .disabled(!store.connectionState.isConnected || store.isPerformingAction)
-        .help("Click to switch \(label.lowercased()). Fallback chain: \(chain)")
-    }
-
-    private var expandedServerFooter: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(serverStatusColor)
-                .frame(width: 7.5, height: 7.5)
-                .shadow(color: serverStatusColor.opacity(0.4), radius: 2.5)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("k9 server")
-                    .font(.system(size: 11.5, weight: .semibold))
-                Text(serverSubtitle)
-                    .font(.system(size: 10, weight: .regular, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 4)
-
-            Button {
-                Task {
-                    if store.connectionState.isConnected {
-                        await store.stopServer()
-                    } else {
-                        await store.startServer()
+                Button {
+                    Task {
+                        if store.connectionState.isConnected {
+                            await store.stopServer()
+                        } else {
+                            await store.startServer()
+                        }
                     }
+                } label: {
+                    Text(store.connectionState.isConnected ? "Stop" : "Start")
+                        .font(.system(size: 11, weight: .semibold))
                 }
-            } label: {
-                Text(store.connectionState.isConnected ? "Stop" : "Start")
-                    .font(.system(size: 11, weight: .semibold))
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(store.isPerformingAction)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(store.isPerformingAction)
+            .padding(.leading, 2)
+            .padding(.trailing, 8)
+            .opacity(collapsed ? 0 : 1)
+            .frame(width: collapsed ? 0 : 170, alignment: .leading)
+            .clipped()
+            .allowsHitTesting(!collapsed)
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.6))
+                .fill(
+                    isServerFooterHovered
+                        ? Color(nsColor: .controlBackgroundColor).opacity(0.85)
+                        : Color(nsColor: .controlBackgroundColor).opacity(0.6)
+                )
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.5)
+                .strokeBorder(
+                    isServerFooterHovered ? Color.accentColor.opacity(0.32) : Color(nsColor: .separatorColor).opacity(0.6),
+                    lineWidth: 0.5
+                )
         )
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isServerFooterHovered = hovering
+            }
+        }
+        .help(serverTooltip)
     }
 
     private var shortRepoName: String {
@@ -496,7 +565,7 @@ struct SidebarView: View {
         switch store.connectionState {
         case .connected:
             if let pid = store.snapshot?.pid {
-                return "pid \(pid)"
+                return "pid \(String(pid))"
             }
             return "connected"
         case .connecting:
@@ -520,7 +589,7 @@ struct SidebarView: View {
 
     private var serverTooltip: String {
         if store.connectionState.isConnected {
-            let pidText = store.snapshot.map { "pid \($0.pid)" } ?? "running"
+            let pidText = store.snapshot.map { "pid \(String($0.pid))" } ?? "running"
             return "k9 server: Running (\(pidText)). Click to stop."
         }
         return "k9 server: \(store.connectionState.label). Click to start."

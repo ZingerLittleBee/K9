@@ -5,7 +5,9 @@ struct InspectorView: View {
     var onOpenLightbox: (ScreenshotLightboxContext) -> Void
     var onRequestPublishDraft: (DraftRecord) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showDetailsMarkdown: Bool = false
+    @State private var isLiveRexButtonHovered: Bool = false
 
     var body: some View {
         Group {
@@ -69,9 +71,21 @@ struct InspectorView: View {
                         draftCard(draft: draft, task: task, highlighted: focusedDraft?.id == draft.id)
                     }
 
-                    if store.liveRexMode {
-                        liveRexConsoleCard(task: task)
+                    VStack(spacing: 0) {
+                        if store.liveRexMode {
+                            liveRexConsoleCard(task: task)
+                                .transition(
+                                    reduceMotion
+                                        ? .opacity
+                                        : .asymmetric(
+                                            insertion: .move(edge: .top).combined(with: .opacity),
+                                            removal: .opacity
+                                        )
+                                )
+                        }
                     }
+                    .clipped()
+                    .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: store.liveRexMode)
 
                     if !artifacts.screenshots.isEmpty {
                         screenshotGalleryCard(
@@ -102,6 +116,7 @@ struct InspectorView: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 16)
             }
+            .id(task.id)
 
             Divider()
             bottomActionBar(task: task, artifacts: artifacts)
@@ -115,7 +130,7 @@ struct InspectorView: View {
                     .font(.system(size: 12, weight: .semibold))
                 Text("/")
                     .foregroundStyle(.tertiary)
-                Text("Draft #\(draft.id)")
+                Text("Draft #\(String(draft.id))")
                     .font(.system(size: 12, weight: .semibold))
                 K9MetaTag(text: draft.targetLabel, monospaced: true)
                 Spacer()
@@ -143,7 +158,7 @@ struct InspectorView: View {
                     .foregroundStyle(.secondary)
                 Text("/")
                     .foregroundStyle(.tertiary)
-                Text("\(task.isPR ? "PR" : "Issue") #\(task.number)")
+                Text("\(task.isPR ? "PR" : "Issue") #\(String(task.number))")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.primary)
 
@@ -171,7 +186,9 @@ struct InspectorView: View {
                 }
 
                 Button {
-                    store.toggleLiveRexMode()
+                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                        store.toggleLiveRexMode()
+                    }
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "terminal")
@@ -184,10 +201,19 @@ struct InspectorView: View {
                     .padding(.vertical, 4)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(store.liveRexMode ? Color.accentColor : Color.primary.opacity(0.07))
+                            .fill(
+                                store.liveRexMode
+                                    ? Color.accentColor
+                                    : (isLiveRexButtonHovered ? Color.primary.opacity(0.11) : Color.primary.opacity(0.07))
+                            )
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(K9PressableStyle())
+                .onHover { hovering in
+                    withAnimation(K9Motion.hoverEase) {
+                        isLiveRexButtonHovered = hovering
+                    }
+                }
                 .help("Toggle Live Rex Output Pane (⌘L)")
             }
         }
@@ -221,7 +247,7 @@ struct InspectorView: View {
                             monospaced: true
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(K9PressableStyle())
                     .help("Reveal worktree in Finder: \(worktree)")
                 }
                 Spacer(minLength: 4)
@@ -288,7 +314,7 @@ struct InspectorView: View {
                         Capsule()
                             .fill(accent)
                             .frame(width: max(8, geo.size.width * CGFloat(task.clampedProgress) / 100.0))
-                            .animation(.snappy(duration: 0.28), value: task.clampedProgress)
+                            .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: task.clampedProgress)
                     }
                 }
                 .frame(height: 6)
@@ -341,7 +367,9 @@ struct InspectorView: View {
                         K9MetaTag(text: "rex session: \(label)", symbolName: "terminal", monospaced: true)
                     }
                     Button {
-                        store.setLiveRexMode(true)
+                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                            store.setLiveRexMode(true)
+                        }
                         Task { await store.fetchLiveRexCapture(for: task.id) }
                     } label: {
                         Label("Inspect Live Output", systemImage: "terminal")
@@ -462,7 +490,7 @@ struct InspectorView: View {
         }()
 
         return K9SectionCard(
-            title: "GitHub \(draft.kind.rawValue.capitalized) Draft #\(draft.id) · \(draft.targetLabel)",
+            title: "GitHub \(draft.kind.rawValue.capitalized) Draft #\(String(draft.id)) · \(draft.targetLabel)",
             symbolName: "doc.text.fill"
         ) {
             K9StatusBadge(text: statusText, tone: tone)
@@ -541,17 +569,19 @@ struct InspectorView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.85))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(K9PressableStyle())
                 .help("Refresh Rex capture now")
 
                 Button {
-                    store.setLiveRexMode(false)
+                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                        store.setLiveRexMode(false)
+                    }
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.7))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(K9PressableStyle())
                 .help("Hide Live Rex Output")
             }
             .padding(.horizontal, 12)
@@ -561,19 +591,34 @@ struct InspectorView: View {
             Divider()
                 .overlay(Color.white.opacity(0.1))
 
-            ScrollView([.vertical, .horizontal]) {
-                Text(
-                    store.liveRexOutput.isEmpty
-                        ? (task.rexSessionId == nil
-                            ? "No active Rex session attached to this task."
-                            : "Waiting for Rex pane output...")
-                        : store.liveRexOutput
-                )
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(Color(red: 0.85, green: 0.87, blue: 0.91))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(
+                            store.liveRexOutput.isEmpty
+                                ? (task.rexSessionId == nil
+                                    ? "No active Rex session attached to this task."
+                                    : "Waiting for Rex pane output...")
+                                : store.liveRexOutput
+                        )
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Color(red: 0.85, green: 0.87, blue: 0.91))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+
+                        Color.clear
+                            .frame(height: 1)
+                            .id("rex-output-bottom")
+                    }
+                }
+                .onAppear {
+                    proxy.scrollTo("rex-output-bottom", anchor: .bottom)
+                }
+                .onChange(of: store.liveRexOutput) {
+                    proxy.scrollTo("rex-output-bottom", anchor: .bottom)
+                }
             }
             .frame(minHeight: 160, maxHeight: 280)
             .background(Color(red: 0.095, green: 0.105, blue: 0.125))
@@ -599,7 +644,11 @@ struct InspectorView: View {
             ScrollView(.horizontal, showsIndicators: true) {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(Array(screenshots.enumerated()), id: \.element.id) { index, shot in
-                        Button {
+                        ScreenshotThumbnailCard(
+                            index: index,
+                            shot: shot,
+                            reduceMotion: reduceMotion
+                        ) {
                             onOpenLightbox(
                                 ScreenshotLightboxContext(
                                     task: task,
@@ -609,45 +658,7 @@ struct InspectorView: View {
                                     initialIndex: index
                                 )
                             )
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                K9AsyncThumbnailImage(url: shot.url)
-                                    .frame(width: 122, height: 264)
-                                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-                                    .padding(4)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                            .fill(Color(red: 0.09, green: 0.095, blue: 0.11))
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
-                                    )
-
-                                Text("\(index + 1). \(shot.caption ?? shot.filename)")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-
-                                Text(shot.filename)
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                            .frame(width: 130, alignment: .leading)
-                            .padding(7)
-                            .background(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .fill(Color(nsColor: .windowBackgroundColor))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
-                            )
                         }
-                        .buttonStyle(.plain)
                     }
                 }
                 .padding(13)
@@ -753,34 +764,42 @@ struct InspectorView: View {
     private func detailsMarkdownCard(markdown: String) -> some View {
         K9SectionCard(title: "Detailed Verification Notes", symbolName: "doc.plaintext") {
             Button(showDetailsMarkdown ? "Collapse" : "Expand") {
-                withAnimation(.snappy(duration: 0.2)) {
+                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                     showDetailsMarkdown.toggle()
                 }
             }
             .buttonStyle(.borderless)
             .font(.system(size: 11, weight: .semibold))
         } content: {
-            if showDetailsMarkdown {
-                Text(markdown)
-                    .font(.system(size: 12))
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(13)
-            } else {
-                Text(markdown)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(13)
-            }
+            Text(markdown)
+                .font(.system(size: 12))
+                .foregroundStyle(showDetailsMarkdown ? .primary : .secondary)
+                .lineSpacing(3)
+                .lineLimit(showDetailsMarkdown ? nil : 3)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(13)
+                .clipped()
+                .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: showDetailsMarkdown)
         }
     }
 
     private func bottomActionBar(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
-        let hasReport = artifacts.hasReport || nonEmpty(task.reportPath) != nil
-        let hasWorktree = nonEmpty(task.worktreePath) != nil
+        let hasReport: Bool = {
+            if artifacts.hasReport {
+                return true
+            }
+            if let path = nonEmpty(task.reportPath) {
+                return FileManager.default.fileExists(atPath: path)
+            }
+            return false
+        }()
+        let hasWorktree: Bool = {
+            if let path = nonEmpty(task.worktreePath) {
+                return FileManager.default.fileExists(atPath: path)
+            }
+            return false
+        }()
 
         return HStack(spacing: 8) {
             Button {
@@ -890,5 +909,66 @@ struct InspectorView: View {
         guard let value else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+private struct ScreenshotThumbnailCard: View {
+    let index: Int
+    let shot: TaskScreenshot
+    let reduceMotion: Bool
+    let onTap: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 6) {
+                K9AsyncThumbnailImage(url: shot.url)
+                    .frame(width: 122, height: 264)
+                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .padding(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color(red: 0.09, green: 0.095, blue: 0.11))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                    )
+
+                Text("\(index + 1). \(shot.caption ?? shot.filename)")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                Text(shot.filename)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(width: 130, alignment: .leading)
+            .padding(7)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(Color(nsColor: .windowBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(
+                        isHovered ? Color.accentColor.opacity(0.48) : Color(nsColor: .separatorColor).opacity(0.65),
+                        lineWidth: isHovered ? 1 : 0.5
+                    )
+            )
+            .shadow(color: Color.black.opacity(isHovered ? 0.12 : 0.03), radius: isHovered ? 8 : 2, y: isHovered ? 4 : 1)
+            .offset(y: (!reduceMotion && isHovered) ? -2 : 0)
+        }
+        .buttonStyle(K9PressableStyle(pressedScale: 0.98))
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
     }
 }

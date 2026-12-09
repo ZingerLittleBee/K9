@@ -2,7 +2,10 @@ import SwiftUI
 
 struct RuntimeView: View {
     @Bindable var store: K9Store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var logFilter: String = ""
+    @State private var hoveredSimId: String?
+    @State private var hoveredSessionId: String?
 
     var body: some View {
         ScrollView {
@@ -65,7 +68,7 @@ struct RuntimeView: View {
                 symbol: "server.rack",
                 value: store.connectionState.label,
                 tone: serverTone,
-                detail: store.snapshot.map { "PID \($0.pid) · up \(K9Formatter.formatAge($0.startedAt))" } ?? "Not connected",
+                detail: store.snapshot.map { "PID \(String($0.pid)) · up \(K9Formatter.formatAge($0.startedAt))" } ?? "Not connected",
                 actionTitle: store.connectionState.isConnected ? "Stop Server" : "Start Server"
             ) {
                 Task {
@@ -175,6 +178,7 @@ struct RuntimeView: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(store.simulators.enumerated()), id: \.element.id) { idx, sim in
+                        let isHovered = hoveredSimId == sim.id
                         HStack(spacing: 10) {
                             Image(systemName: "iphone")
                                 .font(.system(size: 14, weight: .medium))
@@ -192,19 +196,27 @@ struct RuntimeView: View {
                             if let taskId = sim.taskId {
                                 Button {
                                     if let task = store.task(for: taskId) {
-                                        store.selectTab(task.isPR ? .prs : .issues)
-                                        store.selectTask(task.id)
+                                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                            store.selectTab(task.isPR ? .prs : .issues)
+                                            store.selectTask(task.id)
+                                        }
                                     }
                                 } label: {
                                     K9StatusBadge(text: taskId, tone: .blue)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(K9PressableStyle())
                             } else {
                                 K9StatusBadge(text: "Ready", tone: .green)
                             }
                         }
                         .padding(.horizontal, 13)
                         .padding(.vertical, 10)
+                        .background(isHovered ? Color.primary.opacity(0.04) : Color.clear)
+                        .onHover { hovering in
+                            withAnimation(K9Motion.hoverEase) {
+                                hoveredSimId = hovering ? sim.id : (hoveredSimId == sim.id ? nil : hoveredSimId)
+                            }
+                        }
 
                         if idx < store.simulators.count - 1 {
                             Divider()
@@ -233,6 +245,7 @@ struct RuntimeView: View {
                         let linkedTask = store.tasks.first {
                             $0.rexSessionId == session.sessionId || $0.rexSessionLabel == session.label
                         }
+                        let isHovered = hoveredSessionId == session.id
                         HStack(spacing: 10) {
                             Image(systemName: "terminal.fill")
                                 .font(.system(size: 13))
@@ -240,16 +253,18 @@ struct RuntimeView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(session.label)
                                     .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                                Text("session \(String(session.sessionId.prefix(10)))")
+                                Text("id \(shortSessionId(session.sessionId))")
                                     .font(.system(size: 10.5, design: .monospaced))
                                     .foregroundStyle(.tertiary)
                             }
                             Spacer()
                             if let linkedTask {
                                 Button {
-                                    store.selectTab(linkedTask.isPR ? .prs : .issues)
-                                    store.selectTask(linkedTask.id)
-                                    store.setLiveRexMode(true)
+                                    withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                        store.selectTab(linkedTask.isPR ? .prs : .issues)
+                                        store.selectTask(linkedTask.id)
+                                        store.setLiveRexMode(true)
+                                    }
                                 } label: {
                                     Label("Inspect", systemImage: "arrow.right.circle")
                                         .font(.system(size: 11, weight: .medium))
@@ -260,6 +275,12 @@ struct RuntimeView: View {
                         }
                         .padding(.horizontal, 13)
                         .padding(.vertical, 10)
+                        .background(isHovered ? Color.primary.opacity(0.04) : Color.clear)
+                        .onHover { hovering in
+                            withAnimation(K9Motion.hoverEase) {
+                                hoveredSessionId = hovering ? session.id : (hoveredSessionId == session.id ? nil : hoveredSessionId)
+                            }
+                        }
 
                         if idx < store.rexSessions.count - 1 {
                             Divider()
@@ -315,17 +336,29 @@ struct RuntimeView: View {
                     .frame(maxWidth: .infinity, minHeight: 180)
                     .background(Color(red: 0.095, green: 0.105, blue: 0.125))
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(filteredLogs.enumerated()), id: \.offset) { _, line in
-                            Text(line)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(logLineColor(line))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(filteredLogs.enumerated()), id: \.offset) { idx, line in
+                                Text(line)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(logLineColor(line))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .id(idx)
+                            }
+                            Color.clear
+                                .frame(height: 1)
+                                .id("logs-bottom")
                         }
+                        .padding(12)
                     }
-                    .padding(12)
+                    .onAppear {
+                        proxy.scrollTo("logs-bottom", anchor: .bottom)
+                    }
+                    .onChange(of: filteredLogs.count) {
+                        proxy.scrollTo("logs-bottom", anchor: .bottom)
+                    }
                 }
                 .frame(minHeight: 240, maxHeight: 380)
                 .background(Color(red: 0.095, green: 0.105, blue: 0.125))
@@ -350,6 +383,11 @@ struct RuntimeView: View {
         guard let snap = store.snapshot else { return "Waiting for snapshot" }
         let last = snap.lastTickAt.map { K9Formatter.formatAge($0) } ?? "never"
         return "every \(snap.pollIntervalSeconds)s · last \(last)"
+    }
+
+    private func shortSessionId(_ raw: String) -> String {
+        let stripped = raw.hasPrefix("session:") ? String(raw.dropFirst("session:".count)) : raw
+        return String(stripped.prefix(12))
     }
 
     private func logLineColor(_ line: String) -> Color {

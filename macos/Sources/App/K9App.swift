@@ -35,9 +35,9 @@ struct K9App: App {
                 .keyboardShortcut("n", modifiers: [.command])
             }
 
-            CommandGroup(after: .sidebar) {
+            CommandGroup(replacing: .sidebar) {
                 Button(store.isSidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar to Icons") {
-                    withAnimation(.snappy(duration: 0.22)) {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
                         store.toggleSidebar()
                     }
                 }
@@ -46,29 +46,39 @@ struct K9App: App {
                 Divider()
 
                 Button("Pull Requests") {
-                    store.selectTab(.prs)
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        store.selectTab(.prs)
+                    }
                 }
                 .keyboardShortcut("1", modifiers: [.command])
 
                 Button("Issues") {
-                    store.selectTab(.issues)
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        store.selectTab(.issues)
+                    }
                 }
                 .keyboardShortcut("2", modifiers: [.command])
 
                 Button("Decisions & Inbox") {
-                    store.selectTab(.inbox)
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        store.selectTab(.inbox)
+                    }
                 }
                 .keyboardShortcut("3", modifiers: [.command])
 
                 Button("Runtime & Logs") {
-                    store.selectTab(.runtime)
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        store.selectTab(.runtime)
+                    }
                 }
                 .keyboardShortcut("4", modifiers: [.command])
 
                 Divider()
 
                 Button("Toggle Live Rex Output") {
-                    store.toggleLiveRexMode()
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.90)) {
+                        store.toggleLiveRexMode()
+                    }
                 }
                 .keyboardShortcut("l", modifiers: [.command])
             }

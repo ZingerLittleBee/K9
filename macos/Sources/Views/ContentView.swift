@@ -8,13 +8,26 @@ struct ContentView: View {
     @State private var lightboxContext: ScreenshotLightboxContext?
     @State private var pendingPublishDraft: DraftRecord?
 
+    private var isServerStopped: Bool {
+        store.connectionState == .serverStopped
+    }
+
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) {
-                if store.connectionState == .serverStopped {
-                    serverStoppedBanner
-                    Divider()
+                VStack(spacing: 0) {
+                    if isServerStopped {
+                        serverStoppedBanner
+                            .transition(
+                                reduceMotion
+                                    ? .opacity
+                                    : .move(edge: .top).combined(with: .opacity)
+                            )
+                        Divider()
+                    }
                 }
+                .clipped()
+                .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: isServerStopped)
 
                 HStack(spacing: 0) {
                     SidebarView(store: store)
@@ -30,7 +43,7 @@ struct ContentView: View {
                             store: store,
                             onEnqueueTap: { isEnqueueSheetPresented = true }
                         )
-                        .frame(minWidth: 288, idealWidth: 322, maxWidth: 368)
+                        .frame(minWidth: 304, idealWidth: 334, maxWidth: 378)
 
                         Divider()
 
@@ -47,7 +60,7 @@ struct ContentView: View {
                     }
                 }
                 .animation(
-                    reduceMotion ? .easeInOut(duration: 0.12) : .snappy(duration: 0.22),
+                    K9Motion.sidebarSpring(reduceMotion: reduceMotion),
                     value: store.isSidebarCollapsed
                 )
             }
@@ -58,7 +71,7 @@ struct ContentView: View {
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button {
-                    withAnimation(reduceMotion ? .easeInOut(duration: 0.12) : .snappy(duration: 0.22)) {
+                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                         store.toggleSidebar()
                     }
                 } label: {
@@ -125,9 +138,9 @@ struct ContentView: View {
                 }
                 .disabled(!store.connectionState.isConnected || store.isPerformingAction)
                 .help("Rex Engine: \(store.snapshot?.engineChainLabel ?? "-") (Click to cycle)")
+            }
 
-                Divider()
-
+            ToolbarItemGroup(placement: .primaryAction) {
                 Button {
                     isEnqueueSheetPresented = true
                 } label: {
@@ -195,7 +208,7 @@ struct ContentView: View {
             guard store.noticeMessage != nil else { return }
             try? await Task.sleep(for: .seconds(4))
             if !Task.isCancelled {
-                withAnimation(.easeOut(duration: 0.2)) {
+                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                     store.clearNotice()
                 }
             }
@@ -235,13 +248,15 @@ struct ContentView: View {
                         .font(.system(size: 12, weight: .medium))
                         .lineLimit(2)
                     Button {
-                        store.clearError()
+                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                            store.clearError()
+                        }
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(K9PressableStyle())
                 }
                 .padding(.horizontal, 13)
                 .padding(.vertical, 9)
@@ -251,7 +266,7 @@ struct ContentView: View {
                         .strokeBorder(Color(nsColor: .systemRed).opacity(0.4), lineWidth: 0.75)
                 )
                 .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
 
             if let notice = store.noticeMessage, store.errorMessage == nil {
@@ -270,12 +285,13 @@ struct ContentView: View {
                         .strokeBorder(Color(nsColor: .separatorColor).opacity(0.7), lineWidth: 0.5)
                 )
                 .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .padding(16)
-        .animation(.snappy(duration: 0.22), value: store.errorMessage)
-        .animation(.snappy(duration: 0.22), value: store.noticeMessage)
+        .padding(.trailing, 18)
+        .padding(.bottom, 58)
+        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: store.errorMessage)
+        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: store.noticeMessage)
     }
 
     private var connectionDotColor: Color {
