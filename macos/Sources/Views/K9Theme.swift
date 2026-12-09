@@ -29,6 +29,60 @@ struct K9PressableStyle: ButtonStyle {
     }
 }
 
+struct K9LineAlignedIcon: View {
+    let symbolName: String
+    let color: Color
+    var iconSize: CGFloat = 13
+    var boxWidth: CGFloat = 16
+    var lineHeight: CGFloat = 16
+    var weight: Font.Weight = .semibold
+
+    var body: some View {
+        Image(systemName: symbolName)
+            .font(.system(size: iconSize, weight: weight))
+            .foregroundStyle(color)
+            .frame(width: boxWidth, height: lineHeight, alignment: .center)
+    }
+}
+
+struct K9SheetHeaderIcon: View {
+    let symbolName: String
+    let color: Color
+    var size: CGFloat = 36
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(color.opacity(0.15))
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(color.opacity(0.32), lineWidth: 0.5)
+            Image(systemName: symbolName)
+                .font(.system(size: size * 0.48, weight: .semibold))
+                .foregroundStyle(color)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+struct K9ActionButtonLabel: View {
+    let title: String
+    let symbolName: String
+    var iconSize: CGFloat = 11.5
+    var fontSize: CGFloat = 12
+    var weight: Font.Weight = .medium
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 5) {
+            Image(systemName: symbolName)
+                .font(.system(size: iconSize, weight: .semibold))
+                .frame(width: 14, height: 14, alignment: .center)
+            Text(title)
+                .font(.system(size: fontSize, weight: weight))
+                .lineLimit(1)
+        }
+    }
+}
+
 extension K9StatusTone {
     var foregroundColor: Color {
         switch self {
@@ -63,22 +117,23 @@ struct K9StatusBadge: View {
     var inverted: Bool = false
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(alignment: .center, spacing: 4.5) {
             if let symbolName {
                 Image(systemName: symbolName)
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .frame(height: 14, alignment: .center)
             } else {
                 Circle()
                     .fill(inverted ? Color.white : tone.foregroundColor)
                     .frame(width: 6, height: 6)
             }
             Text(text)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(size: 11, weight: .semibold))
                 .lineLimit(1)
         }
         .foregroundStyle(inverted ? Color.white : tone.foregroundColor)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2.5)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
         .background(
             Capsule()
                 .fill(inverted ? Color.white.opacity(0.22) : tone.softBackgroundColor)
@@ -100,10 +155,11 @@ struct K9MetaTag: View {
     var tint: Color? = nil
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(alignment: .center, spacing: 4.5) {
             if let symbolName {
                 Image(systemName: symbolName)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .frame(height: 14, alignment: .center)
             }
             Text(text)
                 .font(monospaced ? .system(size: 10.5, weight: .medium, design: .monospaced) : .system(size: 11, weight: .medium))
@@ -111,10 +167,10 @@ struct K9MetaTag: View {
                 .truncationMode(.middle)
         }
         .foregroundStyle(tint ?? Color.secondary)
-        .padding(.horizontal, 7)
+        .padding(.horizontal, 7.5)
         .padding(.vertical, 3)
         .background(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
+            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                 .fill(tint?.opacity(0.12) ?? Color.primary.opacity(0.06))
         )
     }
@@ -128,11 +184,17 @@ struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Label(title, systemImage: symbolName)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.primary)
-                    .lineLimit(1)
+            HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: symbolName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 15, height: 15, alignment: .center)
+                    Text(title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 8)
                 headerTrailing()
             }

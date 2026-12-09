@@ -253,8 +253,8 @@ struct SidebarView: View {
                             .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(isDarkSelected ? Color.white.opacity(0.95) : badgeTone.foreground)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
+                            .frame(minWidth: 18, minHeight: 16)
+                            .padding(.horizontal, 5)
                             .background(Capsule().fill(isDarkSelected ? Color.white.opacity(0.2) : badgeTone.background))
                             .fixedSize()
                     }
@@ -415,7 +415,7 @@ struct SidebarView: View {
                     .frame(width: iconSlotWidth, height: collapsed ? 32 : 44)
 
                 VStack(alignment: .leading, spacing: 2.5) {
-                    HStack(spacing: 4) {
+                    HStack(alignment: .center, spacing: 4) {
                         Text(label.uppercased())
                             .font(.system(size: 9.5, weight: .semibold))
                             .tracking(0.4)
@@ -426,16 +426,18 @@ struct SidebarView: View {
                             Text(effort)
                                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(Color.accentColor)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
                                 .background(Capsule().fill(Color.accentColor.opacity(0.12)))
                                 .fixedSize()
                         }
                         Image(systemName: "arrow.triangle.2.circlepath")
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(.tertiary)
+                            .frame(width: 12, height: 12, alignment: .center)
                             .fixedSize()
                     }
+                    .frame(height: 15)
 
                     Text(activeValue)
                         .font(.system(size: 12, weight: .semibold))

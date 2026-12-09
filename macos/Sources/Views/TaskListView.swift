@@ -45,10 +45,11 @@ struct TaskListView: View {
                 }
             }
 
-            HStack(spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.tertiary)
+                    .frame(width: 14, height: 14, alignment: .center)
                 TextField("Filter by #number, title, author...", text: $store.searchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
@@ -59,6 +60,7 @@ struct TaskListView: View {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 12))
                             .foregroundStyle(.tertiary)
+                            .frame(width: 14, height: 14, alignment: .center)
                     }
                     .buttonStyle(.plain)
                     .transition(.opacity)
@@ -117,7 +119,7 @@ struct TaskListView: View {
                 store.filterMode = mode
             }
         } label: {
-            HStack(spacing: 3) {
+            HStack(alignment: .center, spacing: 3.5) {
                 Text(mode.title)
                     .font(.system(size: 10.5, weight: isActive ? .semibold : .medium))
                 if count > 0 {
@@ -127,8 +129,9 @@ struct TaskListView: View {
                         .opacity(isActive ? 0.9 : 0.7)
                 }
             }
+            .frame(minHeight: 14)
             .foregroundStyle(isActive ? Color.white : (isHovered ? Color.primary : Color.secondary))
-            .padding(.horizontal, 6.5)
+            .padding(.horizontal, 7)
             .padding(.vertical, 3.5)
             .background {
                 ZStack {
@@ -215,11 +218,12 @@ struct TaskListView: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    HStack(spacing: 5) {
+                HStack(alignment: .center, spacing: 6) {
+                    HStack(alignment: .center, spacing: 5) {
                         Image(systemName: task.status.symbolName)
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(isSelected ? Color.white : task.status.tone.foregroundColor)
+                            .frame(width: 14, height: 14, alignment: .center)
                         Text("\(task.kind.shortLabel) #\(String(task.number))")
                             .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(isSelected ? Color.white.opacity(0.92) : Color.secondary)
@@ -353,10 +357,11 @@ struct TaskListView: View {
             VStack(alignment: .leading, spacing: 5) {
                 switch item {
                 case .decision(let task):
-                    HStack(spacing: 6) {
+                    HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "diamond.fill")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(isSelected ? Color.white : Color(nsColor: .systemPurple))
+                            .frame(width: 14, height: 14, alignment: .center)
                         Text("\(task.kind.shortLabel) #\(String(task.number))")
                             .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(isSelected ? Color.white.opacity(0.9) : Color.secondary)
@@ -373,10 +378,11 @@ struct TaskListView: View {
                         .foregroundStyle(isSelected ? Color.white.opacity(0.8) : Color.secondary)
 
                 case .draft(let draft, let relatedTask):
-                    HStack(spacing: 6) {
+                    HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "doc.text.fill")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(isSelected ? Color.white : Color(nsColor: .systemOrange))
+                            .frame(width: 14, height: 14, alignment: .center)
                         Text(String(localized: "Draft #\(String(draft.id)) · \(draft.targetLabel)"))
                             .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(isSelected ? Color.white.opacity(0.9) : Color.secondary)
@@ -416,16 +422,18 @@ struct TaskListView: View {
     }
 
     private func rowMiniPill(text: String, symbol: String, color: Color, inverted: Bool) -> some View {
-        HStack(spacing: 2.5) {
+        HStack(alignment: .center, spacing: 3) {
             Image(systemName: symbol)
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: 9.5, weight: .semibold))
+                .frame(height: 12, alignment: .center)
             Text(text)
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
                 .monospacedDigit()
+                .lineLimit(1)
         }
         .foregroundStyle(inverted ? Color.white.opacity(0.92) : color)
-        .padding(.horizontal, 5)
-        .padding(.vertical, 1.5)
+        .padding(.horizontal, 5.5)
+        .padding(.vertical, 2)
         .background(
             Capsule()
                 .fill(inverted ? Color.white.opacity(0.2) : color.opacity(0.13))

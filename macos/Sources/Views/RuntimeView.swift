@@ -39,7 +39,7 @@ struct RuntimeView: View {
             Button {
                 Task { await store.runGC() }
             } label: {
-                Label("Run GC", systemImage: "trash")
+                K9ActionButtonLabel(title: String(localized: "Run GC"), symbolName: "trash")
             }
             .buttonStyle(.bordered)
             .disabled(!store.connectionState.isConnected || store.isPerformingAction)
@@ -47,7 +47,7 @@ struct RuntimeView: View {
             Button {
                 store.openServerLog()
             } label: {
-                Label("Open server.log", systemImage: "doc.text")
+                K9ActionButtonLabel(title: String(localized: "Open server.log"), symbolName: "doc.text")
             }
             .buttonStyle(.bordered)
         }
@@ -132,10 +132,17 @@ struct RuntimeView: View {
         action: @escaping () -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label(title, systemImage: symbol)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
+            HStack(alignment: .center, spacing: 6) {
+                HStack(alignment: .center, spacing: 5) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 14, height: 14, alignment: .center)
+                    Text(title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 Spacer()
                 Circle()
                     .fill(tone.foregroundColor)
@@ -186,10 +193,11 @@ struct RuntimeView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(store.simulators.enumerated()), id: \.element.id) { idx, sim in
                         let isHovered = hoveredSimId == sim.id
-                        HStack(spacing: 10) {
+                        HStack(alignment: .center, spacing: 10) {
                             Image(systemName: "iphone")
                                 .font(.system(size: 14, weight: .medium))
                                 .foregroundStyle(sim.isBusy ? Color.accentColor : Color(nsColor: .systemGreen))
+                                .frame(width: 18, height: 18, alignment: .center)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(sim.name)
                                     .font(.system(size: 12.5, weight: .semibold))
@@ -253,10 +261,11 @@ struct RuntimeView: View {
                             $0.rexSessionId == session.sessionId || $0.rexSessionLabel == session.label
                         }
                         let isHovered = hoveredSessionId == session.id
-                        HStack(spacing: 10) {
+                        HStack(alignment: .center, spacing: 10) {
                             Image(systemName: "terminal.fill")
                                 .font(.system(size: 13))
                                 .foregroundStyle(Color.accentColor)
+                                .frame(width: 18, height: 18, alignment: .center)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(session.label)
                                     .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
@@ -273,8 +282,12 @@ struct RuntimeView: View {
                                         store.setLiveRexMode(true)
                                     }
                                 } label: {
-                                    Label("Inspect", systemImage: "arrow.right.circle")
-                                        .font(.system(size: 11, weight: .medium))
+                                    K9ActionButtonLabel(
+                                        title: String(localized: "Inspect"),
+                                        symbolName: "arrow.right.circle",
+                                        iconSize: 11,
+                                        fontSize: 11
+                                    )
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
@@ -307,18 +320,25 @@ struct RuntimeView: View {
         }()
 
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Label("Server Logs", systemImage: "text.alignleft")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
+            HStack(alignment: .center, spacing: 10) {
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: "text.alignleft")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 14, height: 14, alignment: .center)
+                    Text("Server Logs")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
                 Text(String(localized: "\(String(filteredLogs.count)) lines"))
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(0.6))
                 Spacer()
-                HStack(spacing: 5) {
+                HStack(alignment: .center, spacing: 5) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 10.5))
                         .foregroundStyle(Color.white.opacity(0.5))
+                        .frame(width: 12, height: 12, alignment: .center)
                     TextField("Filter logs...", text: $logFilter)
                         .textFieldStyle(.plain)
                         .font(.system(size: 11.5))

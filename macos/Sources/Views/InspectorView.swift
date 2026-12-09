@@ -205,9 +205,10 @@ struct InspectorView: View {
                         store.toggleLiveRexMode()
                     }
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(alignment: .center, spacing: 5) {
                         Image(systemName: "terminal")
                             .font(.system(size: 10.5, weight: .semibold))
+                            .frame(width: 13, height: 14, alignment: .center)
                         Text("Live Rex")
                             .font(.system(size: 11, weight: .semibold))
                     }
@@ -362,12 +363,13 @@ struct InspectorView: View {
 
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 5) {
+                        HStack(alignment: .center, spacing: 5) {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(Color(nsColor: .systemGreen))
+                                .frame(width: 14, height: 14, alignment: .center)
                             Text(String(localized: "Verified").uppercased())
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.system(size: 10.5, weight: .bold))
                                 .tracking(0.5)
                                 .foregroundStyle(Color(nsColor: .systemGreen))
                         }
@@ -381,8 +383,8 @@ struct InspectorView: View {
                                     HStack(alignment: .top, spacing: 6) {
                                         Circle()
                                             .fill(Color(nsColor: .systemGreen))
-                                            .frame(width: 4.5, height: 4.5)
-                                            .padding(.top, 5.5)
+                                            .frame(width: 5, height: 5)
+                                            .frame(width: 10, height: 16, alignment: .center)
                                         Text(item)
                                             .font(.system(size: 11.5))
                                             .foregroundStyle(.primary)
@@ -406,12 +408,13 @@ struct InspectorView: View {
                     )
 
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 5) {
+                        HStack(alignment: .center, spacing: 5) {
                             Image(systemName: card.unverifiedGaps.isEmpty ? "checkmark.shield" : "eye.slash.fill")
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(card.unverifiedGaps.isEmpty ? Color.secondary : Color(nsColor: .systemOrange))
+                                .frame(width: 14, height: 14, alignment: .center)
                             Text(String(localized: "Unverified / Blind Spots").uppercased())
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.system(size: 10.5, weight: .bold))
                                 .tracking(0.5)
                                 .foregroundStyle(card.unverifiedGaps.isEmpty ? Color.secondary : Color(nsColor: .systemOrange))
                         }
@@ -425,8 +428,8 @@ struct InspectorView: View {
                                     HStack(alignment: .top, spacing: 6) {
                                         Circle()
                                             .fill(Color(nsColor: .systemOrange))
-                                            .frame(width: 4.5, height: 4.5)
-                                            .padding(.top, 5.5)
+                                            .frame(width: 5, height: 5)
+                                            .frame(width: 10, height: 16, alignment: .center)
                                         Text(gap)
                                             .font(.system(size: 11.5))
                                             .foregroundStyle(.primary)
@@ -461,12 +464,13 @@ struct InspectorView: View {
 
                 if !card.reviewCaveats.isEmpty {
                     VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 5) {
+                        HStack(alignment: .center, spacing: 5) {
                             Image(systemName: "info.circle.fill")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(Color(nsColor: .systemPurple))
+                                .frame(width: 14, height: 14, alignment: .center)
                             Text(String(localized: "Review Caveats").uppercased())
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.system(size: 10.5, weight: .bold))
                                 .tracking(0.5)
                                 .foregroundStyle(.secondary)
                         }
@@ -497,14 +501,16 @@ struct InspectorView: View {
                                 showChangedFiles.toggle()
                             }
                         } label: {
-                            HStack(spacing: 6) {
+                            HStack(alignment: .center, spacing: 6) {
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 10, weight: .bold))
                                     .rotationEffect(.degrees(showChangedFiles ? 90 : 0))
                                     .foregroundStyle(.secondary)
+                                    .frame(width: 12, height: 14, alignment: .center)
                                 Image(systemName: "doc.on.doc")
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(.secondary)
+                                    .frame(width: 14, height: 14, alignment: .center)
                                 Text(String(localized: "Changed Files (\(String(changedFiles.count)))"))
                                     .font(.system(size: 11.5, weight: .semibold))
                                     .foregroundStyle(.secondary)
@@ -716,10 +722,13 @@ struct InspectorView: View {
 
     private func awaitingInputCallout(task: TaskRecord) -> some View {
         HStack(alignment: .top, spacing: 11) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Color(nsColor: .systemOrange))
-                .padding(.top, 1)
+            K9LineAlignedIcon(
+                symbolName: "exclamationmark.triangle.fill",
+                color: Color(nsColor: .systemOrange),
+                iconSize: 15,
+                boxWidth: 18,
+                lineHeight: 18
+            )
 
             VStack(alignment: .leading, spacing: 5) {
                 Text("Action Needed in Rex")
@@ -742,8 +751,13 @@ struct InspectorView: View {
                         }
                         Task { await store.fetchLiveRexCapture(for: task.id) }
                     } label: {
-                        Label("Inspect Live Output", systemImage: "terminal")
-                            .font(.system(size: 11.5, weight: .semibold))
+                        K9ActionButtonLabel(
+                            title: String(localized: "Inspect Live Output"),
+                            symbolName: "terminal",
+                            iconSize: 11,
+                            fontSize: 11.5,
+                            weight: .semibold
+                        )
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -751,8 +765,13 @@ struct InspectorView: View {
                     Button {
                         store.openInRex(for: task)
                     } label: {
-                        Label("Open in Rex", systemImage: "arrow.up.right.square")
-                            .font(.system(size: 11.5, weight: .semibold))
+                        K9ActionButtonLabel(
+                            title: String(localized: "Open in Rex"),
+                            symbolName: "arrow.up.right.square",
+                            iconSize: 11,
+                            fontSize: 11.5,
+                            weight: .semibold
+                        )
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Color(nsColor: .systemOrange))
@@ -777,10 +796,13 @@ struct InspectorView: View {
         let engineLabel = store.snapshot?.activeEngine ?? "Rex"
 
         return HStack(alignment: .top, spacing: 11) {
-            Image(systemName: "diamond.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color(nsColor: .systemPurple))
-                .padding(.top, 2)
+            K9LineAlignedIcon(
+                symbolName: "diamond.fill",
+                color: Color(nsColor: .systemPurple),
+                iconSize: 14,
+                boxWidth: 18,
+                lineHeight: 18
+            )
 
             VStack(alignment: .leading, spacing: 7) {
                 Text("Maintainer Decision Needed")
@@ -793,8 +815,13 @@ struct InspectorView: View {
                     Button {
                         Task { await store.approveAndRunTask(task.id) }
                     } label: {
-                        Label("Approve & Run in Rex", systemImage: "play.fill")
-                            .font(.system(size: 12, weight: .semibold))
+                        K9ActionButtonLabel(
+                            title: String(localized: "Approve & Run in Rex"),
+                            symbolName: "play.fill",
+                            iconSize: 10.5,
+                            fontSize: 12,
+                            weight: .semibold
+                        )
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Color(nsColor: .systemPurple))
@@ -830,9 +857,11 @@ struct InspectorView: View {
         let isInstalling = store.installingTaskId == task.id
 
         return HStack(alignment: .center, spacing: 11) {
-            Image(systemName: "iphone.gen3.radiowaves.left.and.right")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Color(nsColor: .systemOrange))
+            K9SheetHeaderIcon(
+                symbolName: "iphone.gen3.radiowaves.left.and.right",
+                color: Color(nsColor: .systemOrange),
+                size: 32
+            )
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("Physical Device Verification Recommended")
@@ -849,15 +878,20 @@ struct InspectorView: View {
                 Task { await store.installOnDevice(task) }
             } label: {
                 if isInstalling {
-                    HStack(spacing: 6) {
+                    HStack(alignment: .center, spacing: 6) {
                         ProgressView()
                             .controlSize(.small)
                         Text("Installing...")
                             .font(.system(size: 11.5, weight: .semibold))
                     }
                 } else {
-                    Label("Install on iPhone", systemImage: "iphone.and.arrow.forward")
-                        .font(.system(size: 11.5, weight: .semibold))
+                    K9ActionButtonLabel(
+                        title: String(localized: "Install on iPhone"),
+                        symbolName: "iphone.and.arrow.forward",
+                        iconSize: 11.5,
+                        fontSize: 11.5,
+                        weight: .semibold
+                    )
                 }
             }
             .buttonStyle(.bordered)
@@ -938,7 +972,13 @@ struct InspectorView: View {
                         Button {
                             onRequestPublishDraft(draft)
                         } label: {
-                            Label("Approve & Publish...", systemImage: "paperplane.fill")
+                            K9ActionButtonLabel(
+                                title: String(localized: "Approve & Publish..."),
+                                symbolName: "paperplane.fill",
+                                iconSize: 10.5,
+                                fontSize: 11.5,
+                                weight: .semibold
+                            )
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
@@ -952,10 +992,16 @@ struct InspectorView: View {
 
     private func liveRexConsoleCard(task: TaskRecord) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Label("Live Rex Output", systemImage: "terminal.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
+            HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: "terminal.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 14, height: 14, alignment: .center)
+                    Text("Live Rex Output")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
                 if let label = nonEmpty(task.rexSessionLabel) {
                     Text(label)
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
@@ -1128,10 +1174,13 @@ struct InspectorView: View {
             VStack(spacing: 0) {
                 ForEach(Array(checks.enumerated()), id: \.element.id) { idx, check in
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: check.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(check.passed ? Color(nsColor: .systemGreen) : Color(nsColor: .systemRed))
-                            .padding(.top, 1)
+                        K9LineAlignedIcon(
+                            symbolName: check.passed ? "checkmark.circle.fill" : "xmark.circle.fill",
+                            color: check.passed ? Color(nsColor: .systemGreen) : Color(nsColor: .systemRed),
+                            iconSize: 14,
+                            boxWidth: 16,
+                            lineHeight: 17
+                        )
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text(check.name)
@@ -1161,8 +1210,12 @@ struct InspectorView: View {
                                     )
                                 )
                             } label: {
-                                Label("Shot", systemImage: "photo")
-                                    .font(.system(size: 11, weight: .medium))
+                                K9ActionButtonLabel(
+                                    title: String(localized: "Shot"),
+                                    symbolName: "photo",
+                                    iconSize: 10.5,
+                                    fontSize: 11
+                                )
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
@@ -1219,11 +1272,11 @@ struct InspectorView: View {
         }()
         let hasRexSession = nonEmpty(task.rexSessionLabel) != nil || nonEmpty(task.rexSessionId) != nil
 
-        return HStack(spacing: 6) {
+        return HStack(alignment: .center, spacing: 6) {
             Button {
                 store.openHTMLReport(for: task)
             } label: {
-                Label("Report", systemImage: "doc.text.magnifyingglass")
+                K9ActionButtonLabel(title: String(localized: "Report"), symbolName: "doc.text.magnifyingglass")
             }
             .buttonStyle(.bordered)
             .controlSize(.regular)
@@ -1234,7 +1287,7 @@ struct InspectorView: View {
             Button {
                 store.openGitHubURL(for: task)
             } label: {
-                Label("GitHub", systemImage: "safari")
+                K9ActionButtonLabel(title: String(localized: "GitHub"), symbolName: "safari")
             }
             .buttonStyle(.bordered)
             .controlSize(.regular)
@@ -1244,7 +1297,7 @@ struct InspectorView: View {
             Button {
                 store.revealWorktreeInFinder(for: task)
             } label: {
-                Label("Worktree", systemImage: "folder")
+                K9ActionButtonLabel(title: String(localized: "Worktree"), symbolName: "folder")
             }
             .buttonStyle(.bordered)
             .controlSize(.regular)
@@ -1256,7 +1309,7 @@ struct InspectorView: View {
                 Button {
                     store.openInRex(for: task)
                 } label: {
-                    Label("Rex", systemImage: "terminal")
+                    K9ActionButtonLabel(title: String(localized: "Rex"), symbolName: "terminal")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
@@ -1270,7 +1323,7 @@ struct InspectorView: View {
                 Button(role: .destructive) {
                     Task { await store.killTask(task.id) }
                 } label: {
-                    Label("Stop Rex", systemImage: "stop.fill")
+                    K9ActionButtonLabel(title: String(localized: "Stop Rex"), symbolName: "stop.fill", weight: .semibold)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemRed))
@@ -1287,7 +1340,7 @@ struct InspectorView: View {
                 Button {
                     Task { await store.approveAndRunTask(task.id) }
                 } label: {
-                    Label("Approve → Rex", systemImage: "play.fill")
+                    K9ActionButtonLabel(title: String(localized: "Approve → Rex"), symbolName: "play.fill", iconSize: 10.5, weight: .semibold)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemPurple))
@@ -1300,7 +1353,7 @@ struct InspectorView: View {
                 Button {
                     Task { await store.rerunTask(task.id) }
                 } label: {
-                    Label("Rerun", systemImage: "arrow.clockwise")
+                    K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
                 }
                 .buttonStyle(.bordered)
                 .fixedSize(horizontal: true, vertical: false)
@@ -1316,9 +1369,10 @@ struct InspectorView: View {
                         )
                     )
                 } label: {
-                    Label(
-                        shouldPushFixes ? String(localized: "Push & Merge") : String(localized: "Merge PR"),
-                        systemImage: shouldPushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge"
+                    K9ActionButtonLabel(
+                        title: shouldPushFixes ? String(localized: "Push & Merge") : String(localized: "Merge PR"),
+                        symbolName: shouldPushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge",
+                        weight: .semibold
                     )
                 }
                 .buttonStyle(.borderedProminent)
@@ -1329,7 +1383,7 @@ struct InspectorView: View {
                 Button {
                     Task { await store.rerunTask(task.id) }
                 } label: {
-                    Label("Rerun", systemImage: "arrow.clockwise")
+                    K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
                 }
                 .buttonStyle(.bordered)
                 .fixedSize(horizontal: true, vertical: false)
@@ -1345,7 +1399,11 @@ struct InspectorView: View {
                         )
                     )
                 } label: {
-                    Label(task.isPR ? String(localized: "Close PR") : String(localized: "Close Issue"), systemImage: "xmark.octagon.fill")
+                    K9ActionButtonLabel(
+                        title: task.isPR ? String(localized: "Close PR") : String(localized: "Close Issue"),
+                        symbolName: "xmark.octagon.fill",
+                        weight: .semibold
+                    )
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemRed))
@@ -1355,7 +1413,7 @@ struct InspectorView: View {
                 Button {
                     Task { await store.rerunTask(task.id) }
                 } label: {
-                    Label("Rerun", systemImage: "arrow.clockwise")
+                    K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise", weight: .semibold)
                 }
                 .buttonStyle(.borderedProminent)
                 .fixedSize(horizontal: true, vertical: false)

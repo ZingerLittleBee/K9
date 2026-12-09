@@ -30,14 +30,15 @@ struct EnqueueTaskSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                K9BrandGlyph(size: 28)
+            HStack(alignment: .center, spacing: 12) {
+                K9BrandGlyph(size: 34)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Enqueue PR or Issue")
                         .font(.system(size: 15, weight: .bold))
                     Text("Fetch from GitHub and run through K9's verification pipeline.")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
             }
@@ -71,9 +72,19 @@ struct EnqueueTaskSheet: View {
             }
 
             if let validationError {
-                Label(validationError, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color(nsColor: .systemRed))
+                HStack(alignment: .top, spacing: 7) {
+                    K9LineAlignedIcon(
+                        symbolName: "exclamationmark.triangle.fill",
+                        color: Color(nsColor: .systemRed),
+                        iconSize: 12,
+                        boxWidth: 15,
+                        lineHeight: 16
+                    )
+                    Text(validationError)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(nsColor: .systemRed))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             Divider()
@@ -145,10 +156,11 @@ struct DraftPublishConfirmationSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Image(systemName: "paperplane.circle.fill")
-                    .font(.system(size: 28))
-                    .foregroundStyle(Color.accentColor)
+            HStack(alignment: .center, spacing: 12) {
+                K9SheetHeaderIcon(
+                    symbolName: "paperplane.fill",
+                    color: Color.accentColor
+                )
                 VStack(alignment: .leading, spacing: 2) {
                     Text(String(localized: "Publish Draft #\(String(draft.id)) to GitHub?"))
                         .font(.system(size: 15, weight: .bold))
@@ -165,12 +177,19 @@ struct DraftPublishConfirmationSheet: View {
                     .lineLimit(2)
             }
 
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(Color(nsColor: .systemOrange))
+            HStack(alignment: .top, spacing: 8) {
+                K9LineAlignedIcon(
+                    symbolName: "exclamationmark.triangle.fill",
+                    color: Color(nsColor: .systemOrange),
+                    iconSize: 13,
+                    boxWidth: 16,
+                    lineHeight: 17
+                )
                 Text("This action posts publicly to GitHub and cannot be undone from K9.")
                     .font(.system(size: 12))
                     .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -247,10 +266,11 @@ struct MergePRSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            HStack(alignment: .top, spacing: 11) {
-                Image(systemName: context.pushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge")
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(Color(nsColor: .systemGreen))
+            HStack(alignment: .center, spacing: 12) {
+                K9SheetHeaderIcon(
+                    symbolName: context.pushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge",
+                    color: Color(nsColor: .systemGreen)
+                )
                 VStack(alignment: .leading, spacing: 3) {
                     Text(
                         context.pushFixes
@@ -266,7 +286,7 @@ struct MergePRSheet: View {
                 Spacer()
             }
 
-            HStack(spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
                 if let card = context.decisionCard {
                     K9StatusBadge(
                         text: card.verdict.displayLabel,
@@ -290,17 +310,21 @@ struct MergePRSheet: View {
 
             if context.task.status == .needsDevice || context.task.needsDevice {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "iphone.gen3.radiowaves.left.and.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color(nsColor: .systemOrange))
-                        .padding(.top, 1)
+                    K9LineAlignedIcon(
+                        symbolName: "iphone.gen3.radiowaves.left.and.right",
+                        color: Color(nsColor: .systemOrange),
+                        iconSize: 13,
+                        boxWidth: 16,
+                        lineHeight: 16
+                    )
                     Text("This PR recommends physical iPhone verification. Confirm device behavior before merging.")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                 }
-                .padding(10)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -375,16 +399,21 @@ struct MergePRSheet: View {
             }
 
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .padding(.top, 1)
+                K9LineAlignedIcon(
+                    symbolName: "sparkles",
+                    color: Color.accentColor,
+                    iconSize: 12.5,
+                    boxWidth: 16,
+                    lineHeight: 16
+                )
                 Text("After merging on GitHub, K9 will automatically stop the Rex session, release the simulator, remove the local worktree and k9/* branch, and archive this task.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
             }
-            .padding(10)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -396,10 +425,19 @@ struct MergePRSheet: View {
             )
 
             if let submitError {
-                Label(submitError, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color(nsColor: .systemRed))
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 7) {
+                    K9LineAlignedIcon(
+                        symbolName: "exclamationmark.triangle.fill",
+                        color: Color(nsColor: .systemRed),
+                        iconSize: 12,
+                        boxWidth: 15,
+                        lineHeight: 16
+                    )
+                    Text(submitError)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(nsColor: .systemRed))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             Divider()
@@ -468,17 +506,21 @@ struct MergePRSheet: View {
         }()
 
         return HStack(alignment: .top, spacing: 8) {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(tone.foregroundColor)
-                .padding(.top, 1)
+            K9LineAlignedIcon(
+                symbolName: symbol,
+                color: tone.foregroundColor,
+                iconSize: 13,
+                boxWidth: 16,
+                lineHeight: 16
+            )
             Text(message)
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
         }
-        .padding(10)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -522,10 +564,11 @@ struct CloseTaskSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "xmark.octagon.fill")
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(Color(nsColor: .systemRed))
+            HStack(alignment: .center, spacing: 12) {
+                K9SheetHeaderIcon(
+                    symbolName: "xmark.octagon.fill",
+                    color: Color(nsColor: .systemRed)
+                )
                 VStack(alignment: .leading, spacing: 3) {
                     Text(
                         context.task.isPR
@@ -559,13 +602,21 @@ struct CloseTaskSheet: View {
             }
 
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(Color(nsColor: .systemOrange))
+                K9LineAlignedIcon(
+                    symbolName: "exclamationmark.triangle.fill",
+                    color: Color(nsColor: .systemOrange),
+                    iconSize: 13,
+                    boxWidth: 16,
+                    lineHeight: 16
+                )
                 Text("Closing will update GitHub and automatically clean up the local K9 worktree and Rex session.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
             }
-            .padding(10)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -573,9 +624,19 @@ struct CloseTaskSheet: View {
             )
 
             if let submitError {
-                Label(submitError, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color(nsColor: .systemRed))
+                HStack(alignment: .top, spacing: 7) {
+                    K9LineAlignedIcon(
+                        symbolName: "exclamationmark.triangle.fill",
+                        color: Color(nsColor: .systemRed),
+                        iconSize: 12,
+                        boxWidth: 15,
+                        lineHeight: 16
+                    )
+                    Text(submitError)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(nsColor: .systemRed))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             Divider()
@@ -654,10 +715,11 @@ struct ScreenshotLightboxSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
                 Image(systemName: "iphone")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16, alignment: .center)
                 Text("\(context.task.kind.shortLabel) #\(String(context.task.number)) · \(currentShot?.filename ?? "Screenshot")")
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
@@ -825,7 +887,7 @@ struct ScreenshotLightboxSheet: View {
                             Button {
                                 NSWorkspace.shared.activateFileViewerSelecting([shot.url])
                             } label: {
-                                Label("Reveal PNG", systemImage: "folder")
+                                K9ActionButtonLabel(title: String(localized: "Reveal PNG"), symbolName: "folder", iconSize: 11, fontSize: 11.5)
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
@@ -833,7 +895,7 @@ struct ScreenshotLightboxSheet: View {
                             Button {
                                 NSWorkspace.shared.open(shot.url)
                             } label: {
-                                Label("Open in Preview", systemImage: "arrow.up.right.square")
+                                K9ActionButtonLabel(title: String(localized: "Open in Preview"), symbolName: "arrow.up.right.square", iconSize: 11, fontSize: 11.5)
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)

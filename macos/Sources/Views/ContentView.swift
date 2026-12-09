@@ -126,9 +126,10 @@ struct ContentView: View {
                 Button {
                     Task { await store.cycleProvider() }
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(alignment: .center, spacing: 4.5) {
                         Image(systemName: "cpu")
-                            .font(.system(size: 11))
+                            .font(.system(size: 11, weight: .medium))
+                            .frame(width: 13, height: 13, alignment: .center)
                         Text(store.snapshot?.activeProvider ?? "API")
                             .font(.system(size: 11.5, weight: .medium))
                     }
@@ -139,9 +140,10 @@ struct ContentView: View {
                 Button {
                     Task { await store.cycleEngine() }
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(alignment: .center, spacing: 4.5) {
                         Image(systemName: "bolt.horizontal.circle")
-                            .font(.system(size: 11))
+                            .font(.system(size: 11, weight: .medium))
+                            .frame(width: 13, height: 13, alignment: .center)
                         Text(store.snapshot?.activeEngine ?? String(localized: "Engine"))
                             .font(.system(size: 11.5, weight: .medium))
                     }
@@ -265,17 +267,27 @@ struct ContentView: View {
     }
 
     private var serverStoppedBanner: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "bolt.slash.circle.fill")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color(nsColor: .systemOrange))
+        HStack(alignment: .center, spacing: 10) {
+            K9LineAlignedIcon(
+                symbolName: "bolt.slash.circle.fill",
+                color: Color(nsColor: .systemOrange),
+                iconSize: 14,
+                boxWidth: 16,
+                lineHeight: 16
+            )
             Text("K9 server is stopped. Start the daemon to resume live polling, Rex monitoring, and IPC actions.")
                 .font(.system(size: 12, weight: .medium))
             Spacer()
             Button {
                 Task { await store.startServer() }
             } label: {
-                Label("Start K9 Server", systemImage: "play.fill")
+                K9ActionButtonLabel(
+                    title: String(localized: "Start K9 Server"),
+                    symbolName: "play.fill",
+                    iconSize: 10,
+                    fontSize: 11.5,
+                    weight: .semibold
+                )
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
@@ -290,9 +302,14 @@ struct ContentView: View {
     private var toastOverlay: some View {
         VStack(alignment: .trailing, spacing: 8) {
             if let error = store.errorMessage {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(Color(nsColor: .systemRed))
+                HStack(alignment: .center, spacing: 8) {
+                    K9LineAlignedIcon(
+                        symbolName: "exclamationmark.triangle.fill",
+                        color: Color(nsColor: .systemRed),
+                        iconSize: 13,
+                        boxWidth: 15,
+                        lineHeight: 16
+                    )
                     Text(error)
                         .font(.system(size: 12, weight: .medium))
                         .lineLimit(2)
@@ -304,6 +321,7 @@ struct ContentView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.secondary)
+                            .frame(width: 14, height: 14, alignment: .center)
                     }
                     .buttonStyle(K9PressableStyle())
                 }
@@ -319,9 +337,14 @@ struct ContentView: View {
             }
 
             if let notice = store.noticeMessage, store.errorMessage == nil {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Color(nsColor: .systemGreen))
+                HStack(alignment: .center, spacing: 8) {
+                    K9LineAlignedIcon(
+                        symbolName: "checkmark.circle.fill",
+                        color: Color(nsColor: .systemGreen),
+                        iconSize: 13,
+                        boxWidth: 15,
+                        lineHeight: 16
+                    )
                     Text(notice)
                         .font(.system(size: 12, weight: .medium))
                         .lineLimit(1)
