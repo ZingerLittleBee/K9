@@ -75,6 +75,7 @@ export type TaskStatus =
   | "security_blocked"
   | "stalled"
   | "failed"
+  | "on_hold"
   | "archived";
 
 export type CIStatus = "passing" | "pending" | "failing" | "none";
@@ -119,6 +120,9 @@ export interface TaskRecord {
   conflict_files_json: string | null;
   auto_merge_method: "squash" | "merge" | "rebase" | null;
   auto_merge_sha: string | null;
+  hold_reason: string | null;
+  hold_previous_status: string | null;
+  hold_comment_count: number | null;
   last_activity_at: string | null;
   created_at: string;
   updated_at: string;
@@ -244,6 +248,8 @@ export interface IpcRequest {
     | "focus_rex"
     | "report_progress"
     | "skip_task"
+    | "hold_task"
+    | "unhold_task"
     | "cycle_provider"
     | "cycle_engine"
     | "approve_draft"

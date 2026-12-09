@@ -39,6 +39,8 @@ export interface GitHubPR {
   statusCheckRollup?: GitHubStatusCheckEntry[];
   mergeable?: MergeableStatus;
   mergeStateStatus?: string;
+  comments?: Array<{ id?: string }>;
+  commentsCount: number;
 }
 
 export interface GitHubIssue {
@@ -49,6 +51,8 @@ export interface GitHubIssue {
   state: string;
   author: { login: string };
   labels: Array<{ name: string }>;
+  comments?: Array<{ id?: string }>;
+  commentsCount: number;
 }
 
 const ALLOWED_ISSUE_LABELS = new Set([
@@ -74,14 +78,18 @@ export async function listOpenPRs(repo: string, limit = 20): Promise<GitHubPR[]>
       "--limit",
       String(limit),
       "--json",
-      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup,mergeable,mergeStateStatus",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup,mergeable,mergeStateStatus,comments",
     ],
     { timeoutMs: 20000 }
   );
   if (res.exitCode !== 0) {
     throw new Error(`gh pr list failed: ${res.stderr.trim()}`);
   }
-  return JSON.parse(res.stdout || "[]") as GitHubPR[];
+  const items = JSON.parse(res.stdout || "[]") as Array<Omit<GitHubPR, "commentsCount">>;
+  return items.map((item) => ({
+    ...item,
+    commentsCount: Array.isArray(item.comments) ? item.comments.length : 0,
+  }));
 }
 
 export async function listOpenIssues(repo: string, limit = 20): Promise<GitHubIssue[]> {
@@ -97,14 +105,18 @@ export async function listOpenIssues(repo: string, limit = 20): Promise<GitHubIs
       "--limit",
       String(limit),
       "--json",
-      "number,title,body,url,state,author,labels",
+      "number,title,body,url,state,author,labels,comments",
     ],
     { timeoutMs: 20000 }
   );
   if (res.exitCode !== 0) {
     throw new Error(`gh issue list failed: ${res.stderr.trim()}`);
   }
-  return JSON.parse(res.stdout || "[]") as GitHubIssue[];
+  const items = JSON.parse(res.stdout || "[]") as Array<Omit<GitHubIssue, "commentsCount">>;
+  return items.map((item) => ({
+    ...item,
+    commentsCount: Array.isArray(item.comments) ? item.comments.length : 0,
+  }));
 }
 
 export async function getPR(repo: string, number: number): Promise<GitHubPR> {
@@ -117,14 +129,18 @@ export async function getPR(repo: string, number: number): Promise<GitHubPR> {
       "--repo",
       repo,
       "--json",
-      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup,mergeable,mergeStateStatus",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup,mergeable,mergeStateStatus,comments",
     ],
     { timeoutMs: 20000 }
   );
   if (res.exitCode !== 0) {
     throw new Error(`gh pr view #${number} failed: ${res.stderr.trim()}`);
   }
-  return JSON.parse(res.stdout) as GitHubPR;
+  const item = JSON.parse(res.stdout) as Omit<GitHubPR, "commentsCount">;
+  return {
+    ...item,
+    commentsCount: Array.isArray(item.comments) ? item.comments.length : 0,
+  };
 }
 
 export async function getPRMergeInfo(
@@ -234,14 +250,18 @@ export async function getIssue(repo: string, number: number): Promise<GitHubIssu
       "--repo",
       repo,
       "--json",
-      "number,title,body,url,state,author,labels",
+      "number,title,body,url,state,author,labels,comments",
     ],
     { timeoutMs: 20000 }
   );
   if (res.exitCode !== 0) {
     throw new Error(`gh issue view #${number} failed: ${res.stderr.trim()}`);
   }
-  return JSON.parse(res.stdout) as GitHubIssue;
+  const item = JSON.parse(res.stdout) as Omit<GitHubIssue, "commentsCount">;
+  return {
+    ...item,
+    commentsCount: Array.isArray(item.comments) ? item.comments.length : 0,
+  };
 }
 
 export async function getPRDiff(repo: string, number: number): Promise<string> {

@@ -119,7 +119,7 @@ struct TaskListView: View {
                 store.filterMode = mode
             }
         } label: {
-            HStack(alignment: .center, spacing: 3.5) {
+            HStack(alignment: .center, spacing: 3) {
                 Text(mode.title)
                     .font(.system(size: 10.5, weight: isActive ? .semibold : .medium))
                 if count > 0 {
@@ -131,8 +131,8 @@ struct TaskListView: View {
             }
             .frame(minHeight: 14)
             .foregroundStyle(isActive ? Color.white : (isHovered ? Color.primary : Color.secondary))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3.5)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
             .background {
                 ZStack {
                     Capsule()
@@ -254,7 +254,7 @@ struct TaskListView: View {
 
                     if task.isPR && task.isAutoMergeArmed {
                         rowMiniPill(
-                            text: String(localized: "Auto-Merge"),
+                            text: String(localized: "automerge.pill", defaultValue: "Auto"),
                             symbol: "clock.badge.checkmark",
                             color: Color(nsColor: .systemCyan),
                             inverted: isSelected
@@ -362,6 +362,38 @@ struct TaskListView: View {
             withAnimation(K9Motion.hoverEase) {
                 hoveredRowId = hovering ? task.id : (hoveredRowId == task.id ? nil : hoveredRowId)
             }
+        }
+        .contextMenu {
+            if task.status == .onHold {
+                Button {
+                    Task { await store.unholdTask(task) }
+                } label: {
+                    Label("Resume Processing", systemImage: "play.circle")
+                }
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            } else if task.status != .archived {
+                Button {
+                    Task { await store.holdTask(task) }
+                } label: {
+                    Label("Put on Hold", systemImage: "pause.circle")
+                }
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            }
+
+            Divider()
+
+            Button {
+                store.openGitHubURL(for: task)
+            } label: {
+                Label("Open on GitHub", systemImage: "safari")
+            }
+
+            Button {
+                Task { await store.rerunTask(task.id) }
+            } label: {
+                Label("Rerun", systemImage: "arrow.clockwise")
+            }
+            .disabled(store.isPerformingAction || !store.connectionState.isConnected)
         }
     }
 

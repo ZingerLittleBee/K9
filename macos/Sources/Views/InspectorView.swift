@@ -58,6 +58,10 @@ struct InspectorView: View {
                         summary: showDecisionCard ? nil : effectiveSummary
                     )
 
+                    if task.status == .onHold {
+                        onHoldBanner(task: task)
+                    }
+
                     if task.isPR && task.isAutoMergeArmed {
                         autoMergeArmedBanner(task: task, artifacts: artifacts)
                     }
@@ -322,6 +326,56 @@ struct InspectorView: View {
                     )
             }
         }
+    }
+
+    private func onHoldBanner(task: TaskRecord) -> some View {
+        HStack(alignment: .center, spacing: 11) {
+            K9SheetHeaderIcon(
+                symbolName: "pause.circle.fill",
+                color: Color(nsColor: .systemIndigo),
+                size: 32
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("On Hold")
+                    .font(.system(size: 12.5, weight: .bold))
+                Text(
+                    nonEmpty(task.holdReason)
+                        ?? String(localized: "Parked out of active queues. K9 will automatically wake this item when a new reply or commit arrives on GitHub.")
+                )
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                Task { await store.unholdTask(task) }
+            } label: {
+                K9ActionButtonLabel(
+                    title: String(localized: "Resume Processing"),
+                    symbolName: "play.circle.fill",
+                    iconSize: 11.5,
+                    fontSize: 11.5,
+                    weight: .semibold
+                )
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color(nsColor: .systemIndigo))
+            .controlSize(.regular)
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .systemIndigo).opacity(0.11))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .systemIndigo).opacity(0.32), lineWidth: 0.75)
+        )
     }
 
     private func autoMergeArmedBanner(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
@@ -1496,9 +1550,45 @@ struct InspectorView: View {
                 .help(String(localized: "Open in Rex and copy session reference"))
             }
 
+            if task.status != .archived && task.status != .onHold {
+                Button {
+                    Task { await store.holdTask(task) }
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Hold"), symbolName: "pause.circle")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                .help(String(localized: "Put on hold (auto-wakes on new reply or commit)"))
+            }
+
             Spacer(minLength: 6)
 
-            if task.isRunningInRex {
+            if task.status == .onHold {
+                Button {
+                    Task { await store.rerunTask(task.id) }
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button {
+                    Task { await store.unholdTask(task) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Resume Processing"),
+                        symbolName: "play.circle.fill",
+                        weight: .semibold
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemIndigo))
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            } else if task.isRunningInRex {
                 Button(role: .destructive) {
                     Task { await store.killTask(task.id) }
                 } label: {

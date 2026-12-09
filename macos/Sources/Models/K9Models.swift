@@ -64,6 +64,7 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
     case securityBlocked = "security_blocked"
     case stalled = "stalled"
     case failed = "failed"
+    case onHold = "on_hold"
     case archived = "archived"
 
     public var shortLabel: String {
@@ -84,6 +85,7 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         case .securityBlocked: return String(localized: "sec-block")
         case .stalled: return String(localized: "stalled")
         case .failed: return String(localized: "failed")
+        case .onHold: return String(localized: "on-hold")
         case .archived: return String(localized: "archived")
         }
     }
@@ -106,6 +108,7 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         case .securityBlocked: return String(localized: "Security Blocked")
         case .stalled: return String(localized: "Stalled")
         case .failed: return String(localized: "Failed")
+        case .onHold: return String(localized: "On Hold")
         case .archived: return String(localized: "Archived")
         }
     }
@@ -128,6 +131,7 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         case .stalled: return "hourglass.bottomhalf.filled"
         case .failed: return "xmark.circle.fill"
         case .skipped: return "forward.circle"
+        case .onHold: return "pause.circle.fill"
         case .archived: return "archivebox"
         }
     }
@@ -144,7 +148,7 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
             return .amber
         case .closeRecommended, .securityBlocked, .stalled, .failed:
             return .red
-        case .skipped, .archived:
+        case .skipped, .onHold, .archived:
             return .gray
         }
     }
@@ -370,6 +374,9 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let conflictFilesJson: String?
     public let autoMergeMethod: String?
     public let autoMergeSha: String?
+    public let holdReason: String?
+    public let holdPreviousStatus: String?
+    public let holdCommentCount: Int?
     public let lastActivityAt: String?
     public let createdAt: String
     public let updatedAt: String
@@ -407,6 +414,9 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         case conflictFilesJson = "conflict_files_json"
         case autoMergeMethod = "auto_merge_method"
         case autoMergeSha = "auto_merge_sha"
+        case holdReason = "hold_reason"
+        case holdPreviousStatus = "hold_previous_status"
+        case holdCommentCount = "hold_comment_count"
         case lastActivityAt = "last_activity_at"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
@@ -458,6 +468,9 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         conflictFilesJson = try container.decodeIfPresent(String.self, forKey: .conflictFilesJson)
         autoMergeMethod = try container.decodeIfPresent(String.self, forKey: .autoMergeMethod)
         autoMergeSha = try container.decodeIfPresent(String.self, forKey: .autoMergeSha)
+        holdReason = try container.decodeIfPresent(String.self, forKey: .holdReason)
+        holdPreviousStatus = try container.decodeIfPresent(String.self, forKey: .holdPreviousStatus)
+        holdCommentCount = try? container.decodeIfPresent(Int.self, forKey: .holdCommentCount)
         lastActivityAt = try container.decodeIfPresent(String.self, forKey: .lastActivityAt)
         createdAt = try container.decode(String.self, forKey: .createdAt)
         updatedAt = try container.decode(String.self, forKey: .updatedAt)
@@ -986,6 +999,8 @@ public enum IpcAction: String, Codable, Sendable {
     case focusRex = "focus_rex"
     case reportProgress = "report_progress"
     case skipTask = "skip_task"
+    case holdTask = "hold_task"
+    case unholdTask = "unhold_task"
     case cycleProvider = "cycle_provider"
     case cycleEngine = "cycle_engine"
     case approveDraft = "approve_draft"
@@ -1147,6 +1162,7 @@ public enum K9FilterMode: String, CaseIterable, Identifiable, Hashable, Sendable
     case needsDecision = "needs_decision"
     case running = "running"
     case ready = "ready"
+    case onHold = "on_hold"
     case archived = "archived"
 
     public var id: String { rawValue }
@@ -1157,6 +1173,7 @@ public enum K9FilterMode: String, CaseIterable, Identifiable, Hashable, Sendable
         case .needsDecision: return String(localized: "Decision")
         case .running: return String(localized: "Running")
         case .ready: return String(localized: "Ready")
+        case .onHold: return String(localized: "On Hold")
         case .archived: return String(localized: "Archived")
         }
     }
@@ -1164,13 +1181,15 @@ public enum K9FilterMode: String, CaseIterable, Identifiable, Hashable, Sendable
     public func matches(_ task: TaskRecord) -> Bool {
         switch self {
         case .active:
-            return task.status != .archived
+            return task.status != .archived && task.status != .onHold
         case .needsDecision:
             return task.status == .needsDecision || task.status == .needsReview
         case .running:
             return task.status == .running || task.status == .awaitingInput || task.status == .queued || task.status == .triaging
         case .ready:
             return task.status == .readyToMerge || task.status == .tookOverAndFixed || task.status == .reproduced
+        case .onHold:
+            return task.status == .onHold
         case .archived:
             return task.status == .archived
         }

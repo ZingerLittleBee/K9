@@ -2857,6 +2857,23 @@
         }
       }
     },
+    "Hold": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搁置"
+          }
+        }
+      }
+    },
     "INPUT!": {
       "extractionState": "manual",
       "localizations": {
@@ -4013,6 +4030,23 @@
         }
       }
     },
+    "On Hold": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On Hold"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已搁置"
+          }
+        }
+      }
+    },
     "Open CI job on GitHub": {
       "extractionState": "manual",
       "localizations": {
@@ -4162,6 +4196,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "PR"
+          }
+        }
+      }
+    },
+    "Parked out of active queues. K9 will automatically wake this item when a new reply or commit arrives on GitHub.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parked out of active queues. K9 will automatically wake this item when a new reply or commit arrives on GitHub."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移出活跃队列，等待回复或更新。收到新的 GitHub 评论或提交后将自动唤醒。"
           }
         }
       }
@@ -4608,6 +4659,74 @@
         }
       }
     },
+    "Put %@ on hold": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put %@ on hold"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已搁置 %@"
+          }
+        }
+      }
+    },
+    "Put on Hold": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put on Hold"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搁置"
+          }
+        }
+      }
+    },
+    "Put on hold (auto-wakes on new reply or commit)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put on hold (auto-wakes on new reply or commit)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时搁置此任务 (收到新回复或提交后自动唤醒)"
+          }
+        }
+      }
+    },
+    "Putting %@ on hold...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Putting %@ on hold..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在搁置 %@..."
+          }
+        }
+      }
+    },
     "Question Issue": {
       "extractionState": "manual",
       "localizations": {
@@ -4995,6 +5114,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "恢复轮询 (⌘P)"
+          }
+        }
+      }
+    },
+    "Resume Processing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume Processing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复处理"
+          }
+        }
+      }
+    },
+    "Resumed %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resumed %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已恢复处理 %@"
+          }
+        }
+      }
+    },
+    "Resuming %@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resuming %@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在恢复处理 %@..."
           }
         }
       }
@@ -6461,6 +6631,23 @@
         }
       }
     },
+    "automerge.pill": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动合"
+          }
+        }
+      }
+    },
     "close": {
       "extractionState": "manual",
       "localizations": {
@@ -6780,6 +6967,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "从未"
+          }
+        }
+      }
+    },
+    "on-hold": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "on-hold"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已搁置"
           }
         }
       }

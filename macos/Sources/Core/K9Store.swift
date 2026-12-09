@@ -121,6 +121,9 @@ public final class K9Store {
         }
         for draft in drafts {
             let relatedTask = lookup[draft.taskId]
+            if relatedTask?.status == .onHold {
+                continue
+            }
             let haystack = "\(draft.taskId) #\(draft.targetNumber) \(draft.body) \(relatedTask?.title ?? "")"
             if matchesSearch(haystack) {
                 result.append(.draft(draft, relatedTask))
@@ -130,11 +133,19 @@ public final class K9Store {
     }
 
     public var prActiveCount: Int {
-        tasks.filter { $0.kind == .pr && $0.status != .archived }.count
+        tasks.filter { $0.kind == .pr && $0.status != .archived && $0.status != .onHold }.count
     }
 
     public var issueActiveCount: Int {
-        tasks.filter { $0.kind != .pr && $0.status != .archived }.count
+        tasks.filter { $0.kind != .pr && $0.status != .archived && $0.status != .onHold }.count
+    }
+
+    public var prOnHoldCount: Int {
+        tasks.filter { $0.kind == .pr && $0.status == .onHold }.count
+    }
+
+    public var issueOnHoldCount: Int {
+        tasks.filter { $0.kind != .pr && $0.status == .onHold }.count
     }
 
     public var decisionCount: Int {
@@ -142,7 +153,8 @@ public final class K9Store {
     }
 
     public var pendingDraftCount: Int {
-        drafts.count
+        let onHoldIds = Set(tasks.filter { $0.status == .onHold }.map(\.id))
+        return drafts.filter { !onHoldIds.contains($0.taskId) }.count
     }
 
     public var inboxCount: Int {
@@ -387,6 +399,30 @@ public final class K9Store {
             action: .skipTask,
             payload: ["task_id": .string(taskId)],
             successNotice: String(localized: "Skipped \(taskId)")
+        )
+    }
+
+    @discardableResult
+    public func holdTask(_ task: TaskRecord, reason: String? = nil) async -> Bool {
+        var payload: [String: JSONValue] = ["task_id": .string(task.id)]
+        if let reason, !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["reason"] = .string(reason.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return await performIPCAction(
+            label: String(localized: "Putting \(task.id) on hold..."),
+            action: .holdTask,
+            payload: payload,
+            successNotice: String(localized: "Put \(task.id) on hold")
+        )
+    }
+
+    @discardableResult
+    public func unholdTask(_ task: TaskRecord) async -> Bool {
+        return await performIPCAction(
+            label: String(localized: "Resuming \(task.id)..."),
+            action: .unholdTask,
+            payload: ["task_id": .string(task.id)],
+            successNotice: String(localized: "Resumed \(task.id)")
         )
     }
 

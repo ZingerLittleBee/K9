@@ -12,6 +12,7 @@ import {
   dispatchQueuedTasks,
   enqueueIssue,
   enqueuePR,
+  holdTaskAction,
   installOnDeviceAction,
   killTaskSession,
   mergePRAction,
@@ -22,6 +23,7 @@ import {
   runTick,
   skipTaskAction,
   syncSimulatorPool,
+  unholdTaskAction,
 } from "./engine";
 import { isServerAlive } from "./ipc";
 import { LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
@@ -347,6 +349,24 @@ export async function runServerDaemon(): Promise<void> {
               const taskId = String(req.payload?.task_id || "");
               const task = await skipTaskAction(db, taskId, log);
               await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "hold_task": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const reason =
+                typeof req.payload?.reason === "string" ? req.payload.reason : undefined;
+              const task = await holdTaskAction(cfg, db, taskId, reason, log);
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "unhold_task": {
+              const taskId = String(req.payload?.task_id || "");
+              const task = unholdTaskAction(db, taskId, log);
               broadcastSnapshot();
               sendResp(true, { task }, undefined, buildSnapshot());
               break;

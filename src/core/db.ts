@@ -90,6 +90,9 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN conflict_files_json TEXT",
       "ALTER TABLE tasks ADD COLUMN auto_merge_method TEXT",
       "ALTER TABLE tasks ADD COLUMN auto_merge_sha TEXT",
+      "ALTER TABLE tasks ADD COLUMN hold_reason TEXT",
+      "ALTER TABLE tasks ADD COLUMN hold_previous_status TEXT",
+      "ALTER TABLE tasks ADD COLUMN hold_comment_count INTEGER",
     ];
     for (const sql of additions) {
       try {

@@ -47,7 +47,7 @@ struct ContentView: View {
                             store: store,
                             onEnqueueTap: { isEnqueueSheetPresented = true }
                         )
-                        .frame(minWidth: 304, idealWidth: 334, maxWidth: 378)
+                        .frame(minWidth: 314, idealWidth: 344, maxWidth: 386)
 
                         Divider()
 

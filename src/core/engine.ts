@@ -31,7 +31,15 @@ import { getProgressPath, getResultPath, getRunDir, renderPromptFile } from "./p
 import { renderHtmlReport } from "./report";
 import { captureRexSessionTail, killRexSession, launchRexAgent, listRexSessionsResult } from "./rex";
 import { discoverSimulators } from "./sim-pool";
-import type { DraftRecord, K9Config, MergeableStatus, RunResult, TaskKind, TaskRecord } from "./types";
+import type {
+  DraftRecord,
+  K9Config,
+  MergeableStatus,
+  RunResult,
+  TaskKind,
+  TaskRecord,
+  TaskStatus,
+} from "./types";
 import {
   checkWorktreeMergeability,
   fetchOriginMain,
@@ -497,6 +505,9 @@ export async function approveTaskForExecution(
     screenshot_count: 0,
     last_activity_at: null,
     finished_at: null,
+    hold_reason: null,
+    hold_previous_status: null,
+    hold_comment_count: null,
     summary: "Approved by maintainer, queued for Rex execution",
   });
   log(`Approved ${taskId} for Rex execution`);
@@ -581,6 +592,9 @@ export async function rerunTaskAction(
     screenshot_count: 0,
     last_activity_at: null,
     finished_at: null,
+    hold_reason: null,
+    hold_previous_status: null,
+    hold_comment_count: null,
     summary: `Re-queued with engine ${nextEngine}`,
   });
   log(`Re-running ${taskId} with engine ${nextEngine}`);
@@ -1194,6 +1208,36 @@ export async function pollGitHubNewItems(
       if (existing) {
         await syncPRMergeState(config, db, taskId, pr);
       }
+      if (existing?.status === "on_hold") {
+        if (existing.head_sha && existing.head_sha !== pr.headRefOid) {
+          db.updateTask(taskId, {
+            hold_reason: null,
+            hold_previous_status: null,
+            hold_comment_count: null,
+          });
+          await enqueuePR(config, db, pr.number, { log });
+          if (config.notifications.macos_popup) {
+            notifyMacOS(
+              "K9 · Resumed from On Hold",
+              `PR #${pr.number} updated with new commits; resumed from On Hold`,
+              pr.title
+            );
+          }
+        } else if (
+          typeof existing.hold_comment_count === "number" &&
+          pr.commentsCount > existing.hold_comment_count
+        ) {
+          unholdTaskAction(db, taskId, log);
+          if (config.notifications.macos_popup) {
+            notifyMacOS(
+              "K9 · Resumed from On Hold",
+              `PR #${pr.number} received a new comment; resumed from On Hold`,
+              pr.title
+            );
+          }
+        }
+        continue;
+      }
       const becameReadyFromDraft =
         existing &&
         existing.status === "skipped" &&
@@ -1216,6 +1260,22 @@ export async function pollGitHubNewItems(
     for (const issue of issues) {
       const taskId = `issue-${issue.number}`;
       const existing = db.getTask(taskId);
+      if (existing?.status === "on_hold") {
+        if (
+          typeof existing.hold_comment_count === "number" &&
+          issue.commentsCount > existing.hold_comment_count
+        ) {
+          unholdTaskAction(db, taskId, log, { promoteNeedsInfoToDecision: true });
+          if (config.notifications.macos_popup) {
+            notifyMacOS(
+              "K9 · Resumed from On Hold",
+              `Issue #${issue.number} received a new reply; resumed from On Hold`,
+              issue.title
+            );
+          }
+        }
+        continue;
+      }
       if (!existing) {
         await enqueueIssue(config, db, issue.number, { log });
       }
@@ -1297,10 +1357,105 @@ async function cleanupAndArchiveTask(
     live_activity: null,
     auto_merge_method: null,
     auto_merge_sha: null,
+    hold_reason: null,
+    hold_previous_status: null,
+    hold_comment_count: null,
     summary,
     finished_at: task.finished_at || nowIso,
   })!;
   log(`Archived ${task.id}: ${summary}`);
+  return updated;
+}
+
+const SAFE_RESTORE_STATUSES = new Set<TaskStatus>([
+  "ready_to_merge",
+  "took_over_and_fixed",
+  "needs_device",
+  "reproduced",
+  "needs_info",
+  "needs_review",
+  "needs_decision",
+  "close_recommended",
+  "security_blocked",
+  "skipped",
+  "stalled",
+  "failed",
+]);
+
+export async function holdTaskAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  reason?: string | null,
+  log: LogFn = () => {}
+): Promise<TaskRecord> {
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+
+  let commentsCount: number | null = task.hold_comment_count ?? null;
+  try {
+    if (task.kind === "pr") {
+      const pr = await getPR(config.repo, task.number);
+      commentsCount = pr.commentsCount;
+    } else {
+      const issue = await getIssue(config.repo, task.number);
+      commentsCount = issue.commentsCount;
+    }
+  } catch {}
+
+  if (task.rex_session_id || task.status === "running" || task.status === "awaiting_input") {
+    await stopOwnedRexSession(task);
+    db.releaseSimulator(taskId);
+  }
+  notifiedInputForTask.delete(taskId);
+  lastTailHash.delete(taskId);
+
+  const prevStatus = task.status === "on_hold" ? task.hold_previous_status : task.status;
+  const trimmedReason = reason && reason.trim() ? reason.trim() : null;
+
+  const updated = db.updateTask(taskId, {
+    status: "on_hold",
+    hold_reason: trimmedReason,
+    hold_previous_status: prevStatus,
+    hold_comment_count: commentsCount,
+    rex_session_id: null,
+    simulator_udid: null,
+    live_activity: null,
+    auto_merge_method: null,
+    auto_merge_sha: null,
+  })!;
+  log(`Put ${taskId} on hold${trimmedReason ? ` (${trimmedReason})` : ""}`);
+  return updated;
+}
+
+export function unholdTaskAction(
+  db: K9Database,
+  taskId: string,
+  log: LogFn = () => {},
+  options: { promoteNeedsInfoToDecision?: boolean } = {}
+): TaskRecord {
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+
+  const prev = task.hold_previous_status as TaskStatus | null;
+  let restoredStatus: TaskStatus = "needs_decision";
+  if (options.promoteNeedsInfoToDecision && prev === "needs_info") {
+    restoredStatus = "needs_decision";
+  } else if (prev && SAFE_RESTORE_STATUSES.has(prev)) {
+    restoredStatus = prev;
+  }
+
+  const updated = db.updateTask(taskId, {
+    status: restoredStatus,
+    hold_reason: null,
+    hold_previous_status: null,
+    hold_comment_count: null,
+  })!;
+  log(`Resumed ${taskId} from on hold -> ${restoredStatus}`);
   return updated;
 }
 
