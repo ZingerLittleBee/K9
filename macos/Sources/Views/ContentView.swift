@@ -209,7 +209,7 @@ struct ContentView: View {
             EnqueueTaskSheet(store: store, initialTab: store.selectedTab)
         }
         .sheet(item: $lightboxContext) { context in
-            ScreenshotLightboxSheet(context: context)
+            ScreenshotLightboxSheet(store: store, context: context)
         }
         .sheet(item: $pendingPublishDraft) { draft in
             DraftPublishConfirmationSheet(

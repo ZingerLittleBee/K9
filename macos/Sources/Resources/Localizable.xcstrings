@@ -885,6 +885,23 @@
         }
       }
     },
+    "Add to chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add to chat"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加入对话"
+          }
+        }
+      }
+    },
     "After merging on GitHub, K9 will automatically stop the Rex session, release the simulator, remove the local worktree and k9/* branch, and archive this task.": {
       "extractionState": "manual",
       "localizations": {
@@ -949,6 +966,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Agent 在当前分支应用了 %@ 项接管修复"
+          }
+        }
+      }
+    },
+    "Agent will inspect the selected screenshots, continue in the worktree, and update the report (⌘↩ to send).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent will inspect the selected screenshots, continue in the worktree, and update the report (⌘↩ to send)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 会先查看所选截图，在 worktree 中继续处理并更新报告（⌘↩ 发送）。"
           }
         }
       }
@@ -1119,6 +1153,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在为 PR #%@ 开启 CI 自动合并..."
+          }
+        }
+      }
+    },
+    "Attached Screenshots (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attached Screenshots (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已附带截图 (%@)"
           }
         }
       }
@@ -2143,6 +2194,23 @@
         }
       }
     },
+    "Current Only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current Only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅当前"
+          }
+        }
+      }
+    },
     "Cycle API": {
       "extractionState": "manual",
       "localizations": {
@@ -2258,6 +2326,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "默认 (%@)"
+          }
+        }
+      }
+    },
+    "Describe an issue in the selected screenshots, ask a question, or request a UI fix and new simulator capture...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Describe an issue in the selected screenshots, ask a question, or request a UI fix and new simulator capture..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "描述选中截图里的问题、提出疑问，或要求修改 UI 并重新在模拟器截图验证..."
+          }
+        }
+      }
+    },
+    "Deselect screenshot %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deselect screenshot %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消选择第 %@ 张截图"
           }
         }
       }
@@ -2993,6 +3095,23 @@
         }
       }
     },
+    "Failed to send follow-up to %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to send follow-up to %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向 %@ 发送追问失败。"
+          }
+        }
+      }
+    },
     "Feature Issue": {
       "extractionState": "manual",
       "localizations": {
@@ -3159,6 +3278,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "在 Rex（k9 会话）中聚焦 %@ 标签页"
+          }
+        }
+      }
+    },
+    "Follow Up with Agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow Up with Agent"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与 Agent 继续对话"
+          }
+        }
+      }
+    },
+    "Follow-up message cannot be empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow-up message cannot be empty"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "追问内容不能为空"
           }
         }
       }
@@ -3499,6 +3652,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "收件箱已清空"
+          }
+        }
+      }
+    },
+    "Included in chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Included in chat"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已加入对话"
           }
         }
       }
@@ -4336,6 +4506,23 @@
         }
       }
     },
+    "Next Screenshot (⌘])": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next Screenshot (⌘])"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一张截图 (⌘])"
+          }
+        }
+      }
+    },
     "No CI": {
       "extractionState": "manual",
       "localizations": {
@@ -4591,6 +4778,23 @@
         }
       }
     },
+    "No screenshots attached (text-only follow-up)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No screenshots attached (text-only follow-up)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未附带截图（仅文字追问）"
+          }
+        }
+      }
+    },
     "No server logs available yet.": {
       "extractionState": "manual",
       "localizations": {
@@ -4825,6 +5029,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "在 Rex 中打开"
+          }
+        }
+      }
+    },
+    "Open in Rex after sending": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Rex after sending"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送后打开 Rex"
           }
         }
       }
@@ -5233,6 +5454,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "已恢复轮询"
+          }
+        }
+      }
+    },
+    "Previous Screenshot (⌘[)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous Screenshot (⌘[)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上一张截图 (⌘[)"
           }
         }
       }
@@ -5917,6 +6155,23 @@
         }
       }
     },
+    "Remove %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除 %@"
+          }
+        }
+      }
+    },
     "Report": {
       "extractionState": "manual",
       "localizations": {
@@ -6066,6 +6321,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "重置筛选"
+          }
+        }
+      }
+    },
+    "Reset Zoom (⌘0)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset Zoom (⌘0)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重置缩放 (⌘0)"
           }
         }
       }
@@ -6614,6 +6886,23 @@
         }
       }
     },
+    "Screenshot": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screenshot"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "截图"
+          }
+        }
+      }
+    },
     "Security Blocked": {
       "extractionState": "manual",
       "localizations": {
@@ -6631,6 +6920,23 @@
         }
       }
     },
+    "Select All": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全选"
+          }
+        }
+      }
+    },
     "Select a Task or Draft": {
       "extractionState": "manual",
       "localizations": {
@@ -6644,6 +6950,108 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择一个任务或草稿"
+          }
+        }
+      }
+    },
+    "Select screenshot %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select screenshot %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择第 %@ 张截图"
+          }
+        }
+      }
+    },
+    "Send to Agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send to Agent"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送给 Agent"
+          }
+        }
+      }
+    },
+    "Sending follow-up to %@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending follow-up to %@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在向 %@ 发送追问..."
+          }
+        }
+      }
+    },
+    "Sent follow-up to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent follow-up to %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已向 %@ 发送追问"
+          }
+        }
+      }
+    },
+    "Sent follow-up with %@ screenshots to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent follow-up with %@ screenshots to %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已附带 %1$@ 张截图向 %2$@ 发送追问"
+          }
+        }
+      }
+    },
+    "Sent follow-up with 1 screenshot to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent follow-up with 1 screenshot to %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已附带 1 张截图向 %@ 发送追问"
           }
         }
       }
@@ -6712,6 +7120,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "截图"
+          }
+        }
+      }
+    },
+    "Shot %@ · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shot %@ · %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "图 %1$@ · %2$@"
           }
         }
       }
@@ -7226,6 +7651,23 @@
         }
       }
     },
+    "Task is currently running in Rex. Wait for it to finish before sending a follow-up.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task is currently running in Rex. Wait for it to finish before sending a follow-up."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务正在 Rex 中运行，请等待完成后再发送追问。"
+          }
+        }
+      }
+    },
     "The active Rex session is paused waiting for interactive confirmation or folder trust.": {
       "extractionState": "manual",
       "localizations": {
@@ -7715,6 +8157,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Worktree、模拟器截图和 CI 监控已无缝交接至 PR #%@。"
+          }
+        }
+      }
+    },
+    "Zoom In (⌘=)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom In (⌘=)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放大 (⌘=)"
+          }
+        }
+      }
+    },
+    "Zoom Out (⌘-)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom Out (⌘-)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缩小 (⌘-)"
           }
         }
       }

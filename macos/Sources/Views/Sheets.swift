@@ -1156,6 +1156,7 @@ struct CloseTaskSheet: View {
 }
 
 struct ScreenshotLightboxSheet: View {
+    @Bindable var store: K9Store
     let context: ScreenshotLightboxContext
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1165,11 +1166,22 @@ struct ScreenshotLightboxSheet: View {
     @State private var zoomScale: CGFloat = 1.0
     @State private var loadedImage: NSImage?
     @State private var hoveredThumbIndex: Int?
+    @State private var selectedFilenames: Set<String>
+    @State private var hasManualSelection: Bool = false
+    @State private var messageText: String = ""
+    @State private var openInRex: Bool = false
+    @State private var submitError: String?
+    @FocusState private var isComposerFocused: Bool
 
-    init(context: ScreenshotLightboxContext) {
+    init(store: K9Store, context: ScreenshotLightboxContext) {
+        self.store = store
         self.context = context
         let clamped = min(max(0, context.initialIndex), max(0, context.screenshots.count - 1))
         _currentIndex = State(initialValue: clamped)
+        let initialSelected: Set<String> = context.screenshots.indices.contains(clamped)
+            ? [context.screenshots[clamped].filename]
+            : []
+        _selectedFilenames = State(initialValue: initialSelected)
     }
 
     private var currentShot: TaskScreenshot? {
@@ -1182,251 +1194,50 @@ struct ScreenshotLightboxSheet: View {
         return context.checks.first { $0.screenshot == shot.filename }
     }
 
+    private var selectedOrderedShots: [(index: Int, shot: TaskScreenshot)] {
+        context.screenshots.enumerated()
+            .filter { selectedFilenames.contains($0.element.filename) }
+            .map { (index: $0.offset, shot: $0.element) }
+    }
+
+    private var isCurrentSelected: Bool {
+        guard let shot = currentShot else { return false }
+        return selectedFilenames.contains(shot.filename)
+    }
+
+    private var isSending: Bool {
+        store.sendingFollowupTaskId == context.task.id
+    }
+
+    private var trimmedMessage: String {
+        messageText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var liveTask: TaskRecord {
+        store.task(for: context.task.id) ?? context.task
+    }
+
+    private var canSend: Bool {
+        !trimmedMessage.isEmpty && !isSending && store.connectionState.isConnected && !liveTask.isRunningInRex
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: "iphone")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16, height: 16, alignment: .center)
-                Text("\(context.task.kind.shortLabel) #\(String(context.task.number)) · \(currentShot?.filename ?? "Screenshot")")
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                Spacer()
-
-                K9MetaTag(text: "\(currentIndex + 1) / \(max(1, context.screenshots.count))", monospaced: true)
-
-                HStack(spacing: 4) {
-                    Button {
-                        adjustZoom(to: max(0.75, zoomScale - 0.25))
-                    } label: {
-                        Image(systemName: "minus.magnifyingglass")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(zoomScale <= 0.75)
-                    .keyboardShortcut("-", modifiers: [])
-
-                    Button {
-                        adjustZoom(to: 1.0)
-                    } label: {
-                        Text("\(Int(zoomScale * 100))%")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .frame(width: 42)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .keyboardShortcut("0", modifiers: [])
-
-                    Button {
-                        adjustZoom(to: min(3.0, zoomScale + 0.25))
-                    } label: {
-                        Image(systemName: "plus.magnifyingglass")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(zoomScale >= 3.0)
-                    .keyboardShortcut("=", modifiers: [])
-                }
-
-                HStack(spacing: 4) {
-                    Button {
-                        step(-1)
-                    } label: {
-                        Image(systemName: "chevron.left")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(currentIndex <= 0)
-                    .keyboardShortcut(.leftArrow, modifiers: [])
-
-                    Button {
-                        step(1)
-                    } label: {
-                        Image(systemName: "chevron.right")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(currentIndex >= context.screenshots.count - 1)
-                    .keyboardShortcut(.rightArrow, modifiers: [])
-                }
-
-                Button("Done") {
-                    dismiss()
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .keyboardShortcut(.cancelAction)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.8))
-
+            topToolbar
             Divider()
 
             HStack(spacing: 0) {
-                ZStack {
-                    Color(nsColor: .underPageBackgroundColor)
-
-                    if let loadedImage {
-                        ScrollView([.horizontal, .vertical]) {
-                            VStack {
-                                Image(nsImage: loadedImage)
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fit)
-                                    .frame(
-                                        maxWidth: 330 * zoomScale,
-                                        maxHeight: 540 * zoomScale
-                                    )
-                                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                                    .padding(7)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 28, style: .continuous)
-                                            .fill(Color(red: 0.08, green: 0.085, blue: 0.1))
-                                            .shadow(color: .black.opacity(0.32), radius: 22, y: 10)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 28, style: .continuous)
-                                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
-                                    )
-                                    .id(currentIndex)
-                                    .transition(imageSlideTransition)
-                                    .onTapGesture {
-                                        adjustZoom(to: zoomScale > 1.01 ? 1.0 : 1.75)
-                                    }
-                            }
-                            .frame(minWidth: 500, minHeight: 520)
-                            .padding(24)
-                        }
-                    } else {
-                        ProgressView()
-                    }
+                if context.screenshots.count > 1 {
+                    leftThumbnailRail
+                    Divider()
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
 
+                centerPreviewStage
                 Divider()
-
-                VStack(alignment: .leading, spacing: 14) {
-                    if let check = matchingCheck {
-                        K9StatusBadge(
-                            text: check.passed ? String(localized: "Check Passed") : String(localized: "Check Flagged"),
-                            tone: check.passed ? .green : .amber,
-                            symbolName: check.passed ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-                        )
-                        Text(check.name)
-                            .font(.system(size: 15, weight: .bold))
-                        if let notes = check.notes, !notes.isEmpty {
-                            Text(notes)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                        }
-                    } else if let caption = currentShot?.caption, !caption.isEmpty {
-                        Text(caption)
-                            .font(.system(size: 14, weight: .semibold))
-                            .textSelection(.enabled)
-                    } else {
-                        Text(currentShot?.filename ?? String(localized: "Simulator Capture"))
-                            .font(.system(size: 15, weight: .bold))
-                    }
-
-                    K9SectionCard(title: String(localized: "Capture Metadata"), symbolName: "info.circle") {
-                        EmptyView()
-                    } content: {
-                        VStack(alignment: .leading, spacing: 7) {
-                            metadataRow(String(localized: "File"), currentShot?.filename ?? "-")
-                            if let img = loadedImage {
-                                metadataRow(String(localized: "Resolution"), "\(String(Int(img.size.width))) × \(String(Int(img.size.height)))")
-                            }
-                            if let simName = context.simulatorName {
-                                metadataRow(String(localized: "Simulator"), simName)
-                            }
-                            if let simUdid = context.task.simulatorUdid {
-                                metadataRow("UDID", String(simUdid.prefix(12)))
-                            }
-                        }
-                        .padding(12)
-                    }
-
-                    if let shot = currentShot {
-                        HStack(spacing: 8) {
-                            Button {
-                                NSWorkspace.shared.activateFileViewerSelecting([shot.url])
-                            } label: {
-                                K9ActionButtonLabel(title: String(localized: "Reveal PNG"), symbolName: "folder", iconSize: 11, fontSize: 11.5)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-
-                            Button {
-                                NSWorkspace.shared.open(shot.url)
-                            } label: {
-                                K9ActionButtonLabel(title: String(localized: "Open in Preview"), symbolName: "arrow.up.right.square", iconSize: 11, fontSize: 11.5)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                    }
-
-                    Spacer()
-
-                    Text("Use Left/Right arrow keys to navigate, +/-/0 or click image to zoom, or press Esc to close.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(18)
-                .frame(width: 310)
-                .background(Color(nsColor: .windowBackgroundColor))
-            }
-
-            if context.screenshots.count > 1 {
-                Divider()
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Array(context.screenshots.enumerated()), id: \.element.id) { idx, shot in
-                            let isCurrent = idx == currentIndex
-                            let isHovered = hoveredThumbIndex == idx
-
-                            Button {
-                                jump(to: idx)
-                            } label: {
-                                VStack(spacing: 3) {
-                                    K9AsyncThumbnailImage(url: shot.url)
-                                        .frame(width: 38, height: 80)
-                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                .strokeBorder(
-                                                    isCurrent
-                                                        ? Color.accentColor
-                                                        : (isHovered ? Color.accentColor.opacity(0.5) : Color(nsColor: .separatorColor)),
-                                                    lineWidth: isCurrent ? 2 : 0.75
-                                                )
-                                        )
-                                        .scaleEffect(isHovered && !isCurrent ? 1.04 : 1.0)
-                                    Text("\(idx + 1)")
-                                        .font(.system(size: 10, weight: isCurrent ? .bold : .medium, design: .monospaced))
-                                        .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
-                                }
-                            }
-                            .buttonStyle(K9PressableStyle(pressedScale: 0.96))
-                            .onHover { hovering in
-                                withAnimation(K9Motion.hoverEase) {
-                                    hoveredThumbIndex = hovering ? idx : (hoveredThumbIndex == idx ? nil : hoveredThumbIndex)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                }
-                .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
+                rightInspectorAndComposer
             }
         }
-        .frame(minWidth: 920, minHeight: 680)
+        .frame(minWidth: 980, idealWidth: 1080, minHeight: 700, idealHeight: 740)
         .task(id: currentShot?.url) {
             guard let url = currentShot?.url else {
                 loadedImage = nil
@@ -1441,6 +1252,581 @@ struct ScreenshotLightboxSheet: View {
                 }
             }
         }
+    }
+
+    private var topToolbar: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Image(systemName: "iphone")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 16, height: 16, alignment: .center)
+            Text("\(context.task.kind.shortLabel) #\(String(context.task.number)) · \(currentShot?.filename ?? String(localized: "Screenshot"))")
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            K9MetaTag(
+                text: "\(String(currentIndex + 1)) / \(String(max(1, context.screenshots.count)))",
+                monospaced: true
+            )
+
+            Spacer(minLength: 8)
+
+            if let shot = currentShot {
+                HStack(spacing: 4) {
+                    Button {
+                        NSWorkspace.shared.activateFileViewerSelecting([shot.url])
+                    } label: {
+                        Image(systemName: "folder")
+                            .frame(width: 14, height: 14)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(String(localized: "Reveal PNG"))
+
+                    Button {
+                        NSWorkspace.shared.open(shot.url)
+                    } label: {
+                        Image(systemName: "arrow.up.right.square")
+                            .frame(width: 14, height: 14)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(String(localized: "Open in Preview"))
+                }
+            }
+
+            HStack(spacing: 4) {
+                Button {
+                    adjustZoom(to: max(0.75, zoomScale - 0.25))
+                } label: {
+                    Image(systemName: "minus.magnifyingglass")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(zoomScale <= 0.75)
+                .keyboardShortcut("-", modifiers: .command)
+                .help(String(localized: "Zoom Out (⌘-)"))
+
+                Button {
+                    adjustZoom(to: 1.0)
+                } label: {
+                    Text("\(String(Int(zoomScale * 100)))%")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .frame(width: 40)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .keyboardShortcut("0", modifiers: .command)
+                .help(String(localized: "Reset Zoom (⌘0)"))
+
+                Button {
+                    adjustZoom(to: min(3.0, zoomScale + 0.25))
+                } label: {
+                    Image(systemName: "plus.magnifyingglass")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(zoomScale >= 3.0)
+                .keyboardShortcut("=", modifiers: .command)
+                .help(String(localized: "Zoom In (⌘=)"))
+            }
+
+            HStack(spacing: 4) {
+                Button {
+                    step(-1)
+                } label: {
+                    Image(systemName: "chevron.left")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(currentIndex <= 0)
+                .keyboardShortcut("[", modifiers: .command)
+                .help(String(localized: "Previous Screenshot (⌘[)"))
+
+                Button {
+                    step(1)
+                } label: {
+                    Image(systemName: "chevron.right")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(currentIndex >= context.screenshots.count - 1)
+                .keyboardShortcut("]", modifiers: .command)
+                .help(String(localized: "Next Screenshot (⌘])"))
+            }
+
+            Button("Done") {
+                dismiss()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.8))
+    }
+
+    private var leftThumbnailRail: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Text(
+                    context.screenshots.count == 1
+                        ? String(localized: "1 shot")
+                        : String(localized: "\(String(context.screenshots.count)) shots")
+                )
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .frame(height: 28)
+
+            Divider()
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 10) {
+                    ForEach(Array(context.screenshots.enumerated()), id: \.element.id) { idx, shot in
+                        let isCurrent = idx == currentIndex
+                        let isSelected = selectedFilenames.contains(shot.filename)
+                        let isHovered = hoveredThumbIndex == idx
+
+                        VStack(spacing: 4) {
+                            ZStack(alignment: .topTrailing) {
+                                Button {
+                                    jump(to: idx)
+                                } label: {
+                                    K9AsyncThumbnailImage(url: shot.url)
+                                        .frame(width: 54, height: 112)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .strokeBorder(
+                                                    isCurrent
+                                                        ? Color.accentColor
+                                                        : (isSelected
+                                                            ? Color.accentColor.opacity(0.65)
+                                                            : (isHovered ? Color.primary.opacity(0.32) : Color(nsColor: .separatorColor))),
+                                                    lineWidth: isCurrent ? 2 : (isSelected ? 1.25 : 0.75)
+                                                )
+                                        )
+                                        .shadow(
+                                            color: isCurrent ? Color.accentColor.opacity(0.24) : .clear,
+                                            radius: 5,
+                                            y: 2
+                                        )
+                                }
+                                .buttonStyle(K9PressableStyle(pressedScale: 0.97))
+
+                                Button {
+                                    toggleSelection(for: shot.filename)
+                                } label: {
+                                    ZStack {
+                                        if isSelected {
+                                            Circle()
+                                                .fill(Color.accentColor)
+                                                .frame(width: 18, height: 18)
+                                                .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 9.5, weight: .bold))
+                                                .foregroundStyle(.white)
+                                        } else {
+                                            Circle()
+                                                .fill(Color.black.opacity(0.42))
+                                                .frame(width: 18, height: 18)
+                                            Circle()
+                                                .strokeBorder(Color.white.opacity(0.88), lineWidth: 1.25)
+                                                .frame(width: 18, height: 18)
+                                        }
+                                    }
+                                    .frame(width: 22, height: 22, alignment: .center)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .padding(2)
+                                .accessibilityLabel(
+                                    isSelected
+                                        ? String(localized: "Deselect screenshot \(String(idx + 1))")
+                                        : String(localized: "Select screenshot \(String(idx + 1))")
+                                )
+                            }
+
+                            Text(String(idx + 1))
+                                .font(.system(size: 10, weight: isCurrent ? .bold : .medium, design: .monospaced))
+                                .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
+                        }
+                        .onHover { hovering in
+                            withAnimation(K9Motion.hoverEase) {
+                                hoveredThumbIndex = hovering ? idx : (hoveredThumbIndex == idx ? nil : hoveredThumbIndex)
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 12)
+            }
+        }
+        .frame(width: 88)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
+    }
+
+    private var centerPreviewStage: some View {
+        ZStack(alignment: .bottom) {
+            Color(nsColor: .underPageBackgroundColor)
+
+            if let loadedImage {
+                GeometryReader { geo in
+                    ScrollView([.horizontal, .vertical]) {
+                        VStack {
+                            Image(nsImage: loadedImage)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(
+                                    maxWidth: 380 * zoomScale,
+                                    maxHeight: 620 * zoomScale
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                                .padding(7)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 30, style: .continuous)
+                                        .fill(Color(red: 0.08, green: 0.085, blue: 0.1))
+                                        .shadow(color: .black.opacity(0.32), radius: 22, y: 10)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 30, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                                )
+                                .id(currentIndex)
+                                .transition(imageSlideTransition)
+                                .onTapGesture {
+                                    adjustZoom(to: zoomScale > 1.01 ? 1.0 : 1.75)
+                                }
+                        }
+                        .padding(.horizontal, 24)
+                        .padding(.top, 20)
+                        .padding(.bottom, 54)
+                        .frame(minWidth: geo.size.width, minHeight: geo.size.height)
+                    }
+                }
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            if let shot = currentShot {
+                Button {
+                    toggleSelection(for: shot.filename)
+                } label: {
+                    HStack(alignment: .center, spacing: 6) {
+                        Image(systemName: isCurrentSelected ? "checkmark.circle.fill" : "plus.circle")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(isCurrentSelected ? Color.white : Color.primary)
+                        Text(
+                            isCurrentSelected
+                                ? String(localized: "Included in chat")
+                                : String(localized: "Add to chat")
+                        )
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(isCurrentSelected ? Color.white : Color.primary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule()
+                            .fill(
+                                isCurrentSelected
+                                    ? Color.accentColor
+                                    : Color(nsColor: .windowBackgroundColor).opacity(0.92)
+                            )
+                            .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                isCurrentSelected
+                                    ? Color.white.opacity(0.22)
+                                    : Color(nsColor: .separatorColor).opacity(0.75),
+                                lineWidth: 0.5
+                            )
+                    )
+                }
+                .buttonStyle(K9PressableStyle())
+                .padding(.bottom, 14)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+    }
+
+    private var rightInspectorAndComposer: some View {
+        VStack(spacing: 0) {
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 9) {
+                    if let check = matchingCheck {
+                        K9StatusBadge(
+                            text: check.passed ? String(localized: "Check Passed") : String(localized: "Check Flagged"),
+                            tone: check.passed ? .green : .amber,
+                            symbolName: check.passed ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                        )
+                        Text(check.name)
+                            .font(.system(size: 14, weight: .bold))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let notes = check.notes, !notes.isEmpty {
+                            Text(notes)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .lineSpacing(2.5)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else if let caption = currentShot?.caption, !caption.isEmpty {
+                        Text(caption)
+                            .font(.system(size: 14, weight: .semibold))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(currentShot?.filename ?? String(localized: "Simulator Capture"))
+                            .font(.system(size: 14, weight: .bold))
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .center, spacing: 6) {
+                            if let filename = currentShot?.filename {
+                                K9MetaTag(text: filename, symbolName: "doc.text", monospaced: true)
+                            }
+                            if let img = loadedImage {
+                                K9MetaTag(
+                                    text: "\(String(Int(img.size.width))) × \(String(Int(img.size.height)))",
+                                    symbolName: "aspectratio",
+                                    monospaced: true
+                                )
+                            }
+                            if let simName = context.simulatorName {
+                                K9MetaTag(
+                                    text: simName.replacingOccurrences(of: "Heeler ", with: ""),
+                                    symbolName: "iphone"
+                                )
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+            }
+            .frame(maxHeight: 230)
+            .fixedSize(horizontal: false, vertical: true)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 7) {
+                    K9LineAlignedIcon(
+                        symbolName: "bubble.left.and.text.bubble.right.fill",
+                        color: Color.accentColor,
+                        iconSize: 13.5,
+                        boxWidth: 16,
+                        lineHeight: 17
+                    )
+                    Text("Follow Up with Agent")
+                        .font(.system(size: 13, weight: .bold))
+                    Spacer(minLength: 6)
+                    K9MetaTag(
+                        text: "k9 / \(context.task.rexDisplayTabLabel)",
+                        symbolName: "terminal",
+                        monospaced: true
+                    )
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .center, spacing: 6) {
+                        Text(String(localized: "Attached Screenshots (\(String(selectedOrderedShots.count)))"))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        if context.screenshots.count > 1 && selectedOrderedShots.count < context.screenshots.count {
+                            Button(String(localized: "Select All")) {
+                                selectAllScreenshots()
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 11, weight: .medium))
+                        }
+                        if let cur = currentShot,
+                           selectedOrderedShots.count != 1 || selectedOrderedShots.first?.shot.filename != cur.filename
+                        {
+                            Button(String(localized: "Current Only")) {
+                                selectCurrentOnly()
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 11, weight: .medium))
+                        }
+                    }
+
+                    if selectedOrderedShots.isEmpty {
+                        Text("No screenshots attached (text-only follow-up)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                            .padding(.vertical, 3)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .center, spacing: 6) {
+                                ForEach(selectedOrderedShots, id: \.shot.id) { item in
+                                    let isViewing = item.index == currentIndex
+                                    HStack(alignment: .center, spacing: 4) {
+                                        Button {
+                                            jump(to: item.index)
+                                        } label: {
+                                            Text(String(localized: "Shot \(String(item.index + 1)) · \(item.shot.filename)"))
+                                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                                .foregroundStyle(isViewing ? Color.accentColor : Color.primary)
+                                                .lineLimit(1)
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        Button {
+                                            toggleSelection(for: item.shot.filename)
+                                        } label: {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 8.5, weight: .bold))
+                                                .foregroundStyle(.secondary)
+                                                .frame(width: 14, height: 14, alignment: .center)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(String(localized: "Remove \(item.shot.filename)"))
+                                    }
+                                    .padding(.leading, 8)
+                                    .padding(.trailing, 5)
+                                    .padding(.vertical, 4)
+                                    .background(
+                                        Capsule()
+                                            .fill(
+                                                isViewing
+                                                    ? Color.accentColor.opacity(0.14)
+                                                    : Color.primary.opacity(0.06)
+                                            )
+                                    )
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(
+                                                isViewing
+                                                    ? Color.accentColor.opacity(0.4)
+                                                    : Color(nsColor: .separatorColor).opacity(0.6),
+                                                lineWidth: 0.5
+                                            )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $messageText)
+                        .font(.system(size: 12.5))
+                        .scrollContentBackground(.hidden)
+                        .focused($isComposerFocused)
+                        .padding(8)
+                        .disabled(isSending)
+
+                    if messageText.isEmpty {
+                        Text("Describe an issue in the selected screenshots, ask a question, or request a UI fix and new simulator capture...")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 10)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .frame(minHeight: 120, maxHeight: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(
+                            isComposerFocused
+                                ? Color.accentColor.opacity(0.85)
+                                : Color(nsColor: .separatorColor).opacity(0.75),
+                            lineWidth: isComposerFocused ? 1 : 0.5
+                        )
+                )
+
+                if let submitError {
+                    HStack(alignment: .top, spacing: 7) {
+                        K9LineAlignedIcon(
+                            symbolName: "exclamationmark.triangle.fill",
+                            color: Color(nsColor: .systemRed),
+                            iconSize: 12,
+                            boxWidth: 15,
+                            lineHeight: 16
+                        )
+                        Text(submitError)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color(nsColor: .systemRed))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                HStack(alignment: .center, spacing: 8) {
+                    HStack(alignment: .center, spacing: 6) {
+                        Toggle("", isOn: $openInRex)
+                            .toggleStyle(.checkbox)
+                            .labelsHidden()
+                            .frame(width: 16, height: 16, alignment: .center)
+                            .accessibilityLabel(Text("Open in Rex after sending"))
+                            .disabled(isSending)
+
+                        Text("Open in Rex after sending")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if !isSending {
+                                    openInRex.toggle()
+                                }
+                            }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        sendFollowup()
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Send to Agent"),
+                            symbolName: "paperplane.fill",
+                            iconSize: 11,
+                            fontSize: 12,
+                            weight: .semibold,
+                            isLoading: isSending
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(!canSend)
+                    .keyboardShortcut(.return, modifiers: .command)
+                }
+
+                if liveTask.isRunningInRex {
+                    Text("Task is currently running in Rex. Wait for it to finish before sending a follow-up.")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Color(nsColor: .systemOrange))
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Agent will inspect the selected screenshots, continue in the worktree, and update the report (⌘↩ to send).")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(width: 360)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private var imageSlideTransition: AnyTransition {
@@ -1471,20 +1857,50 @@ struct ScreenshotLightboxSheet: View {
         withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
             currentIndex = index
             zoomScale = 1.0
+            if !hasManualSelection {
+                selectedFilenames = [context.screenshots[index].filename]
+            }
         }
     }
 
-    private func metadataRow(_ key: String, _ value: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text(key)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.tertiary)
-                .frame(width: 72, alignment: .leading)
-            Text(value)
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-                .lineLimit(2)
+    private func toggleSelection(for filename: String) {
+        hasManualSelection = true
+        if selectedFilenames.contains(filename) {
+            selectedFilenames.remove(filename)
+        } else {
+            selectedFilenames.insert(filename)
+        }
+    }
+
+    private func selectAllScreenshots() {
+        hasManualSelection = true
+        selectedFilenames = Set(context.screenshots.map(\.filename))
+    }
+
+    private func selectCurrentOnly() {
+        hasManualSelection = true
+        if let shot = currentShot {
+            selectedFilenames = [shot.filename]
+        }
+    }
+
+    private func sendFollowup() {
+        guard canSend else { return }
+        submitError = nil
+        let filenames = selectedOrderedShots.map(\.shot.filename)
+        let message = trimmedMessage
+        Task {
+            let ok = await store.followupTask(
+                liveTask,
+                message: message,
+                screenshots: filenames,
+                openInRex: openInRex
+            )
+            if ok {
+                dismiss()
+            } else {
+                submitError = store.errorMessage ?? String(localized: "Failed to send follow-up to \(context.task.id).")
+            }
         }
     }
 }
