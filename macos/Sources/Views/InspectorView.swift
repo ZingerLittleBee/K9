@@ -296,8 +296,12 @@ struct InspectorView: View {
                 if let sha = task.shortSha {
                     K9MetaTag(text: sha, symbolName: "number", monospaced: true)
                 }
-                if let rexLabel = nonEmpty(task.rexSessionLabel) {
-                    K9MetaTag(text: rexLabel, symbolName: "terminal", monospaced: true)
+                if task.rexSessionId != nil {
+                    K9MetaTag(
+                        text: "k9 / \(task.rexDisplayTabLabel)",
+                        symbolName: "terminal",
+                        monospaced: true
+                    )
                 }
                 if let worktree = nonEmpty(task.worktreePath) {
                     Button {
@@ -1630,8 +1634,8 @@ struct InspectorView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white)
                 }
-                if let label = nonEmpty(task.rexSessionLabel) {
-                    Text(label)
+                if task.rexSessionId != nil {
+                    Text("k9 / \(task.rexDisplayTabLabel)")
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(Color.white.opacity(0.65))
                         .padding(.horizontal, 6)
@@ -1679,7 +1683,7 @@ struct InspectorView: View {
                         Text(
                             store.liveRexOutput.isEmpty
                                 ? (task.rexSessionId == nil
-                                    ? String(localized: "No active Rex session attached to this task.")
+                                    ? String(localized: "No active Rex tab or saved output for this task.")
                                     : String(localized: "Waiting for Rex pane output..."))
                                 : store.liveRexOutput
                         )
@@ -1927,7 +1931,8 @@ struct InspectorView: View {
             }
             return false
         }()
-        let hasRexSession = nonEmpty(task.rexSessionLabel) != nil || nonEmpty(task.rexSessionId) != nil
+        let canOpenRex = task.canOpenInRex || hasWorktree
+        let hasLiveRexTab = task.rexSessionId != nil
 
         return HStack(alignment: .center, spacing: 6) {
             Button {
@@ -1962,7 +1967,7 @@ struct InspectorView: View {
             .disabled(!hasWorktree)
             .help(String(localized: "Reveal Worktree in Finder"))
 
-            if hasRexSession {
+            if canOpenRex {
                 Button {
                     store.openInRex(for: task)
                 } label: {
@@ -1971,7 +1976,11 @@ struct InspectorView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
                 .fixedSize(horizontal: true, vertical: false)
-                .help(String(localized: "Open in Rex and copy session reference"))
+                .help(
+                    hasLiveRexTab
+                        ? String(localized: "Focus \(task.rexDisplayTabLabel) tab in Rex (k9 session)")
+                        : String(localized: "Open \(task.rexDisplayTabLabel) tab in Rex (k9 session)")
+                )
             }
 
             if task.status != .archived && task.status != .onHold && task.status != .needsDecision {

@@ -258,40 +258,94 @@ struct RuntimeView: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(store.rexSessions.enumerated()), id: \.element.id) { idx, session in
+                        let tabs = session.windowList
                         let linkedTask = store.tasks.first {
                             $0.rexSessionId == session.sessionId || $0.rexSessionLabel == session.label
                         }
                         let isHovered = hoveredSessionId == session.id
-                        HStack(alignment: .center, spacing: 10) {
-                            Image(systemName: "terminal.fill")
-                                .font(.system(size: 13))
-                                .foregroundStyle(Color.accentColor)
-                                .frame(width: 18, height: 18, alignment: .center)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(session.label)
-                                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                                Text("id \(shortSessionId(session.sessionId))")
-                                    .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            Spacer()
-                            if let linkedTask {
-                                Button {
-                                    withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                        store.selectTab(linkedTask.isPR ? .prs : .issues)
-                                        store.selectTask(linkedTask.id)
-                                        store.setLiveRexMode(true)
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(alignment: .center, spacing: 10) {
+                                Image(systemName: "terminal.fill")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(Color.accentColor)
+                                    .frame(width: 18, height: 18, alignment: .center)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(alignment: .center, spacing: 6) {
+                                        Text(session.label)
+                                            .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                                        if !tabs.isEmpty {
+                                            K9StatusBadge(
+                                                text: tabs.count == 1
+                                                    ? String(localized: "1 tab")
+                                                    : String(localized: "\(String(tabs.count)) tabs"),
+                                                tone: .blue
+                                            )
+                                        }
                                     }
-                                } label: {
-                                    K9ActionButtonLabel(
-                                        title: String(localized: "Inspect"),
-                                        symbolName: "arrow.right.circle",
-                                        iconSize: 11,
-                                        fontSize: 11
-                                    )
+                                    Text("id \(shortSessionId(session.sessionId))")
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(.tertiary)
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                Spacer()
+                                if tabs.isEmpty, let linkedTask {
+                                    Button {
+                                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                            store.selectTab(linkedTask.isPR ? .prs : .issues)
+                                            store.selectTask(linkedTask.id)
+                                            store.setLiveRexMode(true)
+                                        }
+                                    } label: {
+                                        K9ActionButtonLabel(
+                                            title: String(localized: "Inspect"),
+                                            symbolName: "arrow.right.circle",
+                                            iconSize: 11,
+                                            fontSize: 11
+                                        )
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                            }
+
+                            if !tabs.isEmpty {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(alignment: .center, spacing: 6) {
+                                        ForEach(tabs) { tab in
+                                            let tabTask = store.tasks.first {
+                                                $0.rexWindowId == tab.windowId
+                                                    || ($0.rexSessionId == session.sessionId && $0.rexDisplayTabLabel == tab.label)
+                                            }
+                                            let isWarningTab = tab.label.hasPrefix("⚠")
+                                            let chipTint: Color = isWarningTab ? Color(nsColor: .systemOrange) : Color.accentColor
+                                            if let tabTask {
+                                                Button {
+                                                    withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                                        store.selectTab(tabTask.isPR ? .prs : .issues)
+                                                        store.selectTask(tabTask.id)
+                                                        store.setLiveRexMode(true)
+                                                    }
+                                                } label: {
+                                                    K9MetaTag(
+                                                        text: tab.label,
+                                                        symbolName: "macwindow",
+                                                        monospaced: true,
+                                                        tint: chipTint
+                                                    )
+                                                }
+                                                .buttonStyle(K9PressableStyle())
+                                                .help(String(localized: "Inspect \(tab.label)"))
+                                            } else {
+                                                K9MetaTag(
+                                                    text: tab.label,
+                                                    symbolName: "macwindow",
+                                                    monospaced: true,
+                                                    tint: chipTint
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                .padding(.leading, 28)
                             }
                         }
                         .padding(.horizontal, 13)

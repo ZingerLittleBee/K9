@@ -375,6 +375,23 @@
         }
       }
     },
+    "%@ tabs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ tabs"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 个标签页"
+          }
+        }
+      }
+    },
     "%@ verified": {
       "extractionState": "manual",
       "localizations": {
@@ -626,6 +643,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 张截图"
+          }
+        }
+      }
+    },
+    "1 tab": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 tab"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 个标签页"
           }
         }
       }
@@ -3112,6 +3146,23 @@
         }
       }
     },
+    "Focus %@ tab in Rex (k9 session)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focus %@ tab in Rex (k9 session)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Rex（k9 会话）中聚焦 %@ 标签页"
+          }
+        }
+      }
+    },
     "GC completed": {
       "extractionState": "manual",
       "localizations": {
@@ -3499,6 +3550,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "查看"
+          }
+        }
+      }
+    },
+    "Inspect %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inspect %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看 %@"
           }
         }
       }
@@ -4438,6 +4506,40 @@
         }
       }
     },
+    "No active Rex tab or local worktree for %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No active Rex tab or local worktree for %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 当前没有活跃的 Rex 标签页或本地 worktree"
+          }
+        }
+      }
+    },
+    "No active Rex tab or saved output for this task.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No active Rex tab or saved output for this task."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该任务当前没有活跃的 Rex 标签页或已保存的输出。"
+          }
+        }
+      }
+    },
     "No automated verification highlights recorded.": {
       "extractionState": "manual",
       "localizations": {
@@ -4608,6 +4710,23 @@
         }
       }
     },
+    "Open %@ tab in Rex (k9 session)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open %@ tab in Rex (k9 session)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Rex（k9 会话）中打开 %@ 标签页"
+          }
+        }
+      }
+    },
     "Open CI job on GitHub": {
       "extractionState": "manual",
       "localizations": {
@@ -4757,6 +4876,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开 server.log"
+          }
+        }
+      }
+    },
+    "Opened %@ in Rex": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opened %@ in Rex"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在 Rex 中打开 %@"
           }
         }
       }
