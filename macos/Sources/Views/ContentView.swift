@@ -31,7 +31,7 @@ struct ContentView: View {
 
                 HStack(spacing: 0) {
                     SidebarView(store: store)
-                        .frame(width: store.isSidebarCollapsed ? 58 : 228)
+                        .frame(width: store.isSidebarCollapsed ? 58 : 228, alignment: .leading)
 
                     Divider()
 

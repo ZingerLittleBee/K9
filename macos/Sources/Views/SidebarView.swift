@@ -12,14 +12,19 @@ struct SidebarView: View {
     @State private var isServerFooterHovered: Bool = false
 
     private let iconSlotWidth: CGFloat = 38
+    private let trailingExpandedWidth: CGFloat = 170
     private let horizontalInset: CGFloat = 10
 
     private var collapsed: Bool {
         store.isSidebarCollapsed
     }
 
+    private var rowWidth: CGFloat {
+        collapsed ? iconSlotWidth : (iconSlotWidth + trailingExpandedWidth)
+    }
+
     var body: some View {
-        ZStack {
+        ZStack(alignment: .topLeading) {
             VisualEffectView(material: .sidebar, blendingMode: .behindWindow)
                 .ignoresSafeArea()
 
@@ -34,17 +39,18 @@ struct SidebarView: View {
                         queuesSection
                         if collapsed {
                             Divider()
-                                .padding(.horizontal, 4)
+                                .frame(width: rowWidth)
                                 .opacity(0.55)
                         }
                         simulatorsSection
                         if collapsed {
                             Divider()
-                                .padding(.horizontal, 4)
+                                .frame(width: rowWidth)
                                 .opacity(0.55)
                         }
                         controlsSection
                     }
+                    .frame(width: rowWidth, alignment: .leading)
                     .padding(.horizontal, horizontalInset)
                     .padding(.bottom, 12)
                 }
@@ -73,24 +79,29 @@ struct SidebarView: View {
                     Text("K9")
                         .font(.system(size: 13.5, weight: .bold))
                         .tracking(-0.2)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .lineLimit(1)
                     Text(shortRepoName)
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .truncationMode(.tail)
                 }
-                Spacer(minLength: 4)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
                 if store.snapshot?.paused == true {
                     K9StatusBadge(text: "Paused", tone: .amber)
+                        .fixedSize()
                 }
             }
             .padding(.leading, 6)
-            .opacity(collapsed ? 0 : 1)
-            .frame(width: collapsed ? 0 : 164, alignment: .leading)
+            .padding(.trailing, 4)
+            .frame(width: trailingExpandedWidth, alignment: .leading)
+            .frame(width: collapsed ? 0 : trailingExpandedWidth, alignment: .leading)
             .clipped()
+            .opacity(collapsed ? 0 : 1)
             .allowsHitTesting(!collapsed)
         }
+        .frame(width: rowWidth, alignment: .leading)
         .help("K9 (\(shortRepoName)): \(store.connectionState.label)")
     }
 
@@ -102,24 +113,30 @@ struct SidebarView: View {
                 tabRow(tab)
             }
         }
+        .frame(width: rowWidth, alignment: .leading)
     }
 
     private var simulatorsSection: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                sectionHeader("Simulators")
+            HStack(spacing: 4) {
+                Text("SIMULATORS")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .tracking(0.5)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
                 Spacer(minLength: 4)
                 if !store.simulators.isEmpty {
-                    Text("\(store.busySimulatorCount)/\(store.simulators.count)")
+                    Text("\(String(store.busySimulatorCount))/\(String(store.simulators.count))")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.tertiary)
-                        .padding(.trailing, 4)
-                        .opacity(collapsed ? 0 : 1)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .fixedSize()
                 }
             }
-            .frame(height: collapsed ? 0 : 18)
+            .padding(.horizontal, 8)
+            .frame(width: iconSlotWidth + trailingExpandedWidth, alignment: .leading)
+            .frame(width: rowWidth, height: collapsed ? 0 : 18, alignment: .bottomLeading)
             .clipped()
+            .opacity(collapsed ? 0 : 1)
 
             if store.simulators.isEmpty {
                 if !collapsed {
@@ -128,17 +145,17 @@ struct SidebarView: View {
                         .foregroundStyle(.tertiary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .transition(.opacity)
+                        .frame(width: rowWidth, alignment: .leading)
                 }
             } else {
-                VStack(spacing: 5) {
+                VStack(alignment: .leading, spacing: 5) {
                     ForEach(store.simulators) { sim in
                         simulatorRow(sim)
                     }
                 }
             }
         }
+        .frame(width: rowWidth, alignment: .leading)
     }
 
     private var controlsSection: some View {
@@ -171,6 +188,7 @@ struct SidebarView: View {
                 }
             )
         }
+        .frame(width: rowWidth, alignment: .leading)
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -178,11 +196,12 @@ struct SidebarView: View {
             .font(.system(size: 10.5, weight: .semibold))
             .tracking(0.5)
             .foregroundStyle(.tertiary)
+            .lineLimit(1)
             .padding(.horizontal, 8)
-            .fixedSize(horizontal: true, vertical: false)
-            .opacity(collapsed ? 0 : 1)
-            .frame(height: collapsed ? 0 : 18, alignment: .bottomLeading)
+            .frame(width: iconSlotWidth + trailingExpandedWidth, alignment: .leading)
+            .frame(width: rowWidth, height: collapsed ? 0 : 18, alignment: .bottomLeading)
             .clipped()
+            .opacity(collapsed ? 0 : 1)
     }
 
     private func tabRow(_ tab: K9Tab) -> some View {
@@ -213,7 +232,7 @@ struct SidebarView: View {
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
                             .background(Capsule().fill(badgeTone.compactBackground))
-                            .offset(x: 2, y: -1)
+                            .offset(x: -1, y: 1)
                             .opacity(collapsed ? 1 : 0)
                             .scaleEffect(collapsed ? 1 : 0.65)
                             .allowsHitTesting(false)
@@ -226,9 +245,8 @@ struct SidebarView: View {
                         .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? selectedForeground : Color.primary)
                         .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-
-                    Spacer(minLength: 4)
+                        .truncationMode(.tail)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
                     if badgeCount > 0 {
                         Text(String(badgeCount))
@@ -238,17 +256,18 @@ struct SidebarView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
                             .background(Capsule().fill(isDarkSelected ? Color.white.opacity(0.2) : badgeTone.background))
-                            .fixedSize(horizontal: true, vertical: false)
+                            .fixedSize()
                     }
                 }
                 .padding(.leading, 2)
                 .padding(.trailing, 8)
-                .opacity(collapsed ? 0 : 1)
-                .frame(width: collapsed ? 0 : 170, alignment: .leading)
+                .frame(width: trailingExpandedWidth, alignment: .leading)
+                .frame(width: collapsed ? 0 : trailingExpandedWidth, alignment: .leading)
                 .clipped()
+                .opacity(collapsed ? 0 : 1)
                 .allowsHitTesting(!collapsed)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(width: rowWidth, alignment: .leading)
             .background {
                 ZStack {
                     if isHovered && !isSelected {
@@ -277,7 +296,7 @@ struct SidebarView: View {
                 hoveredTab = hovering ? tab : (hoveredTab == tab ? nil : hoveredTab)
             }
         }
-        .help("\(tab.title)\(badgeCount > 0 ? " (\(badgeCount))" : "")")
+        .help("\(tab.title)\(badgeCount > 0 ? " (\(String(badgeCount)))" : "")")
     }
 
     private func simulatorRow(_ sim: SimulatorLease) -> some View {
@@ -312,6 +331,7 @@ struct SidebarView: View {
                                 .strokeBorder(Color(nsColor: .windowBackgroundColor).opacity(0.8), lineWidth: 1)
                         )
                         .offset(x: -7, y: -5)
+                        .opacity(collapsed ? 1 : 0)
                 }
                 .frame(width: iconSlotWidth, height: 32)
 
@@ -321,27 +341,30 @@ struct SidebarView: View {
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
+                            .truncationMode(.tail)
                         Text(sim.isBusy ? "\(sim.taskId ?? "Busy") · Active" : "\(shortId) · Ready")
                             .font(.system(size: 10, weight: .regular, design: .monospaced))
                             .foregroundStyle(sim.isBusy ? Color.accentColor : .secondary)
                             .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
+                            .truncationMode(.tail)
                     }
-                    Spacer(minLength: 4)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
                     Circle()
                         .fill(dotColor)
                         .frame(width: 7, height: 7)
+                        .fixedSize()
                         .shadow(color: dotColor.opacity(0.4), radius: 2)
                 }
                 .padding(.leading, 2)
                 .padding(.trailing, 9)
-                .opacity(collapsed ? 0 : 1)
-                .frame(width: collapsed ? 0 : 170, alignment: .leading)
+                .frame(width: trailingExpandedWidth, alignment: .leading)
+                .frame(width: collapsed ? 0 : trailingExpandedWidth, alignment: .leading)
                 .clipped()
+                .opacity(collapsed ? 0 : 1)
                 .allowsHitTesting(!collapsed)
             }
-            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            .frame(width: rowWidth, minHeight: 34, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(
@@ -393,7 +416,7 @@ struct SidebarView: View {
                             .font(.system(size: 9.5, weight: .semibold))
                             .tracking(0.4)
                             .foregroundStyle(.tertiary)
-                            .fixedSize(horizontal: true, vertical: false)
+                            .lineLimit(1)
                         Spacer(minLength: 4)
                         if let effort, !effort.isEmpty {
                             Text(effort)
@@ -402,18 +425,19 @@ struct SidebarView: View {
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(Capsule().fill(Color.accentColor.opacity(0.12)))
-                                .fixedSize(horizontal: true, vertical: false)
+                                .fixedSize()
                         }
                         Image(systemName: "arrow.triangle.2.circlepath")
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(.tertiary)
+                            .fixedSize()
                     }
 
                     Text(activeValue)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .truncationMode(.tail)
 
                     Text(chain)
                         .font(.system(size: 10, weight: .regular, design: .monospaced))
@@ -424,12 +448,13 @@ struct SidebarView: View {
                 .padding(.leading, 2)
                 .padding(.trailing, 9)
                 .padding(.vertical, 6)
-                .opacity(collapsed ? 0 : 1)
-                .frame(width: collapsed ? 0 : 170, alignment: .leading)
+                .frame(width: trailingExpandedWidth, alignment: .leading)
+                .frame(width: collapsed ? 0 : trailingExpandedWidth, alignment: .leading)
                 .clipped()
+                .opacity(collapsed ? 0 : 1)
                 .allowsHitTesting(!collapsed)
             }
-            .frame(maxWidth: .infinity, minHeight: collapsed ? 32 : 52, alignment: .leading)
+            .frame(width: rowWidth, minHeight: collapsed ? 32 : 52, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(
@@ -486,15 +511,14 @@ struct SidebarView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("k9 server")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .fixedSize(horizontal: true, vertical: false)
+                        .lineLimit(1)
                     Text(serverSubtitle)
                         .font(.system(size: 10, weight: .regular, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .truncationMode(.tail)
                 }
-
-                Spacer(minLength: 4)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
                 Button {
                     Task {
@@ -510,16 +534,18 @@ struct SidebarView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .fixedSize()
                 .disabled(store.isPerformingAction)
             }
             .padding(.leading, 2)
             .padding(.trailing, 8)
-            .opacity(collapsed ? 0 : 1)
-            .frame(width: collapsed ? 0 : 170, alignment: .leading)
+            .frame(width: trailingExpandedWidth, alignment: .leading)
+            .frame(width: collapsed ? 0 : trailingExpandedWidth, alignment: .leading)
             .clipped()
+            .opacity(collapsed ? 0 : 1)
             .allowsHitTesting(!collapsed)
         }
-        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .frame(width: rowWidth, minHeight: 36, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 8.5, style: .continuous)
                 .fill(

@@ -36,7 +36,7 @@ struct K9App: App {
             }
 
             CommandGroup(replacing: .sidebar) {
-                Button(store.isSidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar to Icons") {
+                Button("Toggle Sidebar") {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
                         store.toggleSidebar()
                     }
