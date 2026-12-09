@@ -1232,6 +1232,7 @@ export async function runTick(
 ): Promise<void> {
   await syncSimulatorPool(config, db);
   await reapCompletedAndStalledRuns(config, db, log);
+  await checkArmedAutoMerges(config, db, log);
   await runGC(config, db, log);
   await pollGitHubNewItems(config, db, log);
   await dispatchQueuedTasks(config, db, log);
@@ -1294,6 +1295,8 @@ async function cleanupAndArchiveTask(
     rex_session_id: null,
     simulator_udid: null,
     live_activity: null,
+    auto_merge_method: null,
+    auto_merge_sha: null,
     summary,
     finished_at: task.finished_at || nowIso,
   })!;
@@ -1305,8 +1308,8 @@ export async function mergePRAction(
   config: K9Config,
   db: K9Database,
   taskId: string,
-  options: { method?: MergeMethod; pushFixes?: boolean; log?: LogFn } = {}
-): Promise<TaskRecord> {
+  options: { method?: MergeMethod; pushFixes?: boolean; waitForCI?: boolean; log?: LogFn } = {}
+): Promise<{ task: TaskRecord; armed: boolean }> {
   const log = options.log || (() => {});
   const task = db.getTask(taskId);
   if (!task) {
@@ -1333,10 +1336,21 @@ export async function mergePRAction(
 
   let remoteMergeable: MergeableStatus = normalizeMergeable(task.mergeable);
   let remoteMergeState = task.merge_state_status;
+  let currentHeadSha = task.head_sha;
+  let currentCiStatus = task.ci_status || "none";
   try {
-    const liveInfo = await getPRMergeInfo(config.repo, task.number);
-    remoteMergeable = liveInfo.mergeable;
-    remoteMergeState = liveInfo.mergeStateStatus;
+    const livePR = await getPR(config.repo, task.number);
+    currentHeadSha = livePR.headRefOid || currentHeadSha;
+    const liveCi = summarizePRChecks(livePR.statusCheckRollup);
+    currentCiStatus = liveCi.ciStatus;
+    db.updateTaskCI(taskId, liveCi.ciStatus, JSON.stringify(liveCi.checks));
+    remoteMergeable = normalizeMergeable(livePR.mergeable);
+    remoteMergeState = livePR.mergeStateStatus ? livePR.mergeStateStatus.toUpperCase() : null;
+    if (remoteMergeable === "UNKNOWN" || !remoteMergeState || remoteMergeState === "UNKNOWN") {
+      const liveInfo = await getPRMergeInfo(config.repo, task.number);
+      remoteMergeable = liveInfo.mergeable;
+      remoteMergeState = liveInfo.mergeStateStatus;
+    }
   } catch {}
 
   db.updateTaskMergeState(taskId, {
@@ -1360,6 +1374,9 @@ export async function mergePRAction(
       `Cannot merge PR #${task.number}: GitHub reports merge conflicts with main. Resolve conflicts in Rex or push a verified conflict-free local resolution first.`
     );
   }
+
+  let pushedNewCommits = false;
+  let pushedSha: string | null = null;
 
   if (options.pushFixes) {
     if (!task.worktree_path || !existsSync(task.worktree_path)) {
@@ -1407,18 +1424,173 @@ export async function mergePRAction(
         const detail = pushRes.stderr.trim() || pushRes.stdout.trim() || `exit ${pushRes.exitCode}`;
         throw new Error(`Failed to push local fixes for PR #${task.number}: ${detail}`);
       }
+      const revRes = await runCommand(["git", "-C", task.worktree_path, "rev-parse", "HEAD"], {
+        timeoutMs: 10000,
+      });
+      pushedSha = revRes.exitCode === 0 ? revRes.stdout.trim() : null;
+      pushedNewCommits = true;
+      currentCiStatus = "pending";
+      if (pushedSha) {
+        db.updateTask(taskId, { head_sha: pushedSha });
+      }
+      db.updateTaskCI(taskId, "pending", "[]");
+      db.updateTaskMergeState(taskId, {
+        mergeable: "MERGEABLE",
+        merge_state_status: "CLEAN",
+        local_merge_clean: 1,
+        conflict_files_json: "[]",
+      });
       log(`Pushed ${aheadCount} local fix commit(s) for ${taskId}`);
-      await Bun.sleep(1000);
     }
   }
 
+  const shouldWaitForCI =
+    options.waitForCI !== undefined
+      ? options.waitForCI
+      : pushedNewCommits || currentCiStatus !== "passing";
+
+  if (shouldWaitForCI && (pushedNewCommits || currentCiStatus !== "passing")) {
+    const expectedSha = pushedSha || currentHeadSha;
+    const armedTask = db.setTaskAutoMerge(taskId, method, expectedSha) || db.getTask(taskId) || task;
+    log(`Armed CI auto-merge for ${taskId} (${method})`);
+    if (config.notifications.macos_popup) {
+      notifyMacOS("K9 · Auto-Merge Armed", `Waiting for CI to pass on PR #${task.number}`, task.title);
+    }
+    return { task: armedTask, armed: true };
+  }
+
+  if (pushedNewCommits) {
+    await Bun.sleep(1000);
+  }
   log(`Merging PR #${task.number} via ${method}...`);
   await mergePR(config.repo, task.number, method);
+  db.setTaskAutoMerge(taskId, null, null);
   const updated = await cleanupAndArchiveTask(config, db, task, `Merged via K9 (${method})`, log);
   if (config.notifications.macos_popup) {
     notifyMacOS(`K9 · Merged PR #${task.number}`, `Merged (${method}) and cleaned up worktree`, task.title);
   }
+  return { task: updated, armed: false };
+}
+
+export function cancelAutoMergeAction(
+  db: K9Database,
+  taskId: string,
+  log: LogFn = () => {}
+): TaskRecord {
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  const updated = db.setTaskAutoMerge(taskId, null, null) || task;
+  log(`Cancelled CI auto-merge for ${taskId}`);
   return updated;
+}
+
+export async function checkArmedAutoMerges(
+  config: K9Config,
+  db: K9Database,
+  log: LogFn = () => {}
+): Promise<boolean> {
+  const armedTasks = db.listArmedAutoMergeTasks();
+  if (armedTasks.length === 0) {
+    return false;
+  }
+
+  let changed = false;
+  for (const task of armedTasks) {
+    if (task.kind !== "pr" || !task.auto_merge_method) {
+      continue;
+    }
+
+    let pr: GitHubPR;
+    try {
+      pr = await getPR(config.repo, task.number);
+    } catch (err) {
+      log(`Auto-merge check failed for ${task.id}: ${err instanceof Error ? err.message : String(err)}`);
+      continue;
+    }
+
+    if (pr.state === "MERGED" || pr.state === "CLOSED") {
+      db.setTaskAutoMerge(task.id, null, null);
+      log(`Cleared auto-merge for ${task.id} (${pr.state})`);
+      changed = true;
+      continue;
+    }
+
+    const ci = summarizePRChecks(pr.statusCheckRollup);
+    const ciChecksJson = JSON.stringify(ci.checks);
+    if (task.ci_status !== ci.ciStatus || task.ci_checks_json !== ciChecksJson) {
+      db.updateTaskCI(task.id, ci.ciStatus, ciChecksJson);
+      changed = true;
+    }
+
+    let mergeable = normalizeMergeable(pr.mergeable);
+    let mergeStateStatus = pr.mergeStateStatus ? pr.mergeStateStatus.toUpperCase() : null;
+    if (mergeable === "UNKNOWN" || !mergeStateStatus || mergeStateStatus === "UNKNOWN") {
+      try {
+        const info = await getPRMergeInfo(config.repo, task.number);
+        mergeable = info.mergeable;
+        mergeStateStatus = info.mergeStateStatus;
+      } catch {}
+    }
+    if (task.mergeable !== mergeable || task.merge_state_status !== mergeStateStatus) {
+      db.updateTaskMergeState(task.id, {
+        mergeable,
+        merge_state_status: mergeStateStatus,
+        local_merge_clean: task.local_merge_clean,
+        conflict_files_json: task.conflict_files_json,
+      });
+      changed = true;
+    }
+
+    if (task.auto_merge_sha && pr.headRefOid && pr.headRefOid !== task.auto_merge_sha) {
+      db.setTaskAutoMerge(task.id, null, null);
+      log(`Disarmed auto-merge for ${task.id}: PR head changed to ${pr.headRefOid.slice(0, 7)}`);
+      if (config.notifications.macos_popup) {
+        notifyMacOS(
+          "K9 · Auto-Merge Cancelled",
+          `PR #${task.number} updated with new commits; auto-merge cancelled`,
+          task.title
+        );
+      }
+      changed = true;
+      continue;
+    }
+
+    if (ci.ciStatus === "failing") {
+      db.setTaskAutoMerge(task.id, null, null);
+      log(`Disarmed auto-merge for ${task.id}: GitHub CI failed`);
+      if (config.notifications.macos_popup) {
+        notifyMacOS(
+          "K9 · Auto-Merge Cancelled",
+          `PR #${task.number} CI failed; auto-merge cancelled`,
+          task.title
+        );
+      }
+      changed = true;
+      continue;
+    }
+
+    if (ci.ciStatus === "passing" && mergeable !== "CONFLICTING" && mergeStateStatus !== "DIRTY") {
+      const method = task.auto_merge_method;
+      try {
+        log(`CI passed for ${task.id}; auto-merging PR #${task.number} via ${method}...`);
+        await mergePR(config.repo, task.number, method);
+        db.setTaskAutoMerge(task.id, null, null);
+        await cleanupAndArchiveTask(config, db, task, `Auto-merged via K9 (${method}) after CI passed`, log);
+        if (config.notifications.macos_popup) {
+          notifyMacOS(`K9 · Auto-Merged PR #${task.number}`, "CI passed; merged and cleaned up", task.title);
+        }
+        changed = true;
+      } catch (err) {
+        log(
+          `Auto-merge failed for ${task.id}: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+  }
+
+  return changed;
 }
 
 export async function closeTaskAction(

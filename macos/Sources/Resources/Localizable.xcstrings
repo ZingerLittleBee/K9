@@ -902,6 +902,125 @@
         }
       }
     },
+    "Arm Auto-Merge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arm Auto-Merge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启 CI 自动合并"
+          }
+        }
+      }
+    },
+    "Armed auto-merge for PR #%@ (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Armed auto-merge for PR #%@ (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已为 PR #%1$@ 开启 CI 自动合并 (%2$@)"
+          }
+        }
+      }
+    },
+    "Arming auto-merge for PR #%@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arming auto-merge for PR #%@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在为 PR #%@ 开启 CI 自动合并..."
+          }
+        }
+      }
+    },
+    "Auto-Merge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Merge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动合并中"
+          }
+        }
+      }
+    },
+    "Auto-Merge Armed (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Merge Armed (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已开启 CI 自动合并 (%@)"
+          }
+        }
+      }
+    },
+    "Auto-merge after CI passes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-merge after CI passes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CI 通过后自动合并"
+          }
+        }
+      }
+    },
+    "Auto-merge armed (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-merge armed (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已开启自动合并 (%@)"
+          }
+        }
+      }
+    },
     "Awaiting Input": {
       "extractionState": "manual",
       "localizations": {
@@ -1106,6 +1225,23 @@
         }
       }
     },
+    "Cancel Auto-Merge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel Auto-Merge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消自动合并"
+          }
+        }
+      }
+    },
     "Cancelled": {
       "extractionState": "manual",
       "localizations": {
@@ -1119,6 +1255,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "已取消"
+          }
+        }
+      }
+    },
+    "Cancelled auto-merge for PR #%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelled auto-merge for PR #%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消 PR #%@ 的自动合并"
+          }
+        }
+      }
+    },
+    "Cancelling auto-merge for PR #%@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelling auto-merge for PR #%@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在取消 PR #%@ 的自动合并..."
           }
         }
       }
@@ -3061,6 +3231,40 @@
         }
       }
     },
+    "K9 will monitor GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 will monitor GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 将每 20 秒监控 GitHub CI，全部通过后自动合并并清理；若 CI 失败则自动取消并弹窗通知。"
+          }
+        }
+      }
+    },
+    "K9 will push your local commits, check GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 will push your local commits, check GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 将推送本地提交，每 20 秒检查 GitHub CI，全部通过后自动合并并清理；若 CI 失败则自动取消并弹窗通知。"
+          }
+        }
+      }
+    },
     "Live Rex": {
       "extractionState": "manual",
       "localizations": {
@@ -3231,6 +3435,23 @@
         }
       }
     },
+    "Merge Now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge Now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即合并"
+          }
+        }
+      }
+    },
     "Merge PR": {
       "extractionState": "manual",
       "localizations": {
@@ -3363,6 +3584,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在合并 PR #%@..."
+          }
+        }
+      }
+    },
+    "Monitoring GitHub CI every 20s. K9 will merge and clean up automatically once all checks pass.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monitoring GitHub CI every 20s. K9 will merge and clean up automatically once all checks pass."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在每 20 秒监控 GitHub CI，全部检查通过后将自动合并并清理。"
           }
         }
       }
@@ -4251,6 +4489,23 @@
         }
       }
     },
+    "Push & Auto-Merge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Push & Auto-Merge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推送并等待 CI 自动合并"
+          }
+        }
+      }
+    },
     "Push & Merge": {
       "extractionState": "manual",
       "localizations": {
@@ -4264,6 +4519,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "推送并合并"
+          }
+        }
+      }
+    },
+    "Push & Merge Now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Push & Merge Now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推送并立即合并"
           }
         }
       }
@@ -4298,6 +4570,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "先将本地 Agent 修复提交推送到 PR 分支"
+          }
+        }
+      }
+    },
+    "Pushing fixes and arming auto-merge for PR #%@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pushing fixes and arming auto-merge for PR #%@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在推送修复并开启 PR #%@ 的 CI 自动合并..."
           }
         }
       }
@@ -6066,6 +6355,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "改动与影响"
+          }
+        }
+      }
+    },
+    "Will merge immediately without waiting for CI to finish.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Will merge immediately without waiting for CI to finish."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将不等 CI 完成直接合并到 main。"
           }
         }
       }

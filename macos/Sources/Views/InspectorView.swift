@@ -58,6 +58,10 @@ struct InspectorView: View {
                         summary: showDecisionCard ? nil : effectiveSummary
                     )
 
+                    if task.isPR && task.isAutoMergeArmed {
+                        autoMergeArmedBanner(task: task, artifacts: artifacts)
+                    }
+
                     if task.isPR && conflictState == .conflicting {
                         mergeConflictBanner(task: task)
                     }
@@ -253,6 +257,13 @@ struct InspectorView: View {
                     tone: task.status.tone,
                     symbolName: task.status.symbolName
                 )
+                if task.isPR && task.isAutoMergeArmed {
+                    K9StatusBadge(
+                        text: String(localized: "Auto-Merge"),
+                        tone: .blue,
+                        symbolName: "clock.badge.checkmark"
+                    )
+                }
                 if task.isPR && (conflictState == .conflicting || conflictState == .resolvedLocally) {
                     K9StatusBadge(
                         text: conflictState.displayLabel,
@@ -311,6 +322,81 @@ struct InspectorView: View {
                     )
             }
         }
+    }
+
+    private func autoMergeArmedBanner(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
+        let methodTitle = task.autoMergeMethodEnum?.title ?? "Squash"
+        let hasLocalCommits = artifacts.diffSummary?.hasAheadCommits == true
+
+        return HStack(alignment: .center, spacing: 11) {
+            K9SheetHeaderIcon(
+                symbolName: "clock.badge.checkmark",
+                color: Color(nsColor: .systemCyan),
+                size: 32
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(String(localized: "Auto-Merge Armed (\(methodTitle))"))
+                    .font(.system(size: 12.5, weight: .bold))
+                Text("Monitoring GitHub CI every 20s. K9 will merge and clean up automatically once all checks pass.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 6) {
+                Button {
+                    Task { await store.cancelAutoMerge(task) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Cancel Auto-Merge"),
+                        symbolName: "xmark.circle",
+                        iconSize: 11,
+                        fontSize: 11.5
+                    )
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button {
+                    onRequestMergePR(
+                        MergePRContext(
+                            task: task,
+                            decisionCard: artifacts.decisionCard,
+                            diffSummary: artifacts.diffSummary,
+                            pushFixes: hasLocalCommits,
+                            defaultWaitForCI: false
+                        )
+                    )
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Merge Now"),
+                        symbolName: "arrow.triangle.merge",
+                        iconSize: 11,
+                        fontSize: 11.5,
+                        weight: .semibold
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemGreen))
+                .controlSize(.regular)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .systemCyan).opacity(0.11))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .systemCyan).opacity(0.32), lineWidth: 0.75)
+        )
     }
 
     private func mergeConflictBanner(task: TaskRecord) -> some View {
@@ -1437,6 +1523,40 @@ struct InspectorView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemPurple))
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            } else if task.isPR && task.isAutoMergeArmed {
+                Button {
+                    Task { await store.cancelAutoMerge(task) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Cancel Auto-Merge"),
+                        symbolName: "xmark.circle"
+                    )
+                }
+                .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button {
+                    onRequestMergePR(
+                        MergePRContext(
+                            task: task,
+                            decisionCard: artifacts.decisionCard,
+                            diffSummary: artifacts.diffSummary,
+                            pushFixes: artifacts.diffSummary?.hasAheadCommits == true,
+                            defaultWaitForCI: false
+                        )
+                    )
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Merge Now"),
+                        symbolName: "arrow.triangle.merge",
+                        weight: .semibold
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemGreen))
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.isPR && conflictState == .conflicting {

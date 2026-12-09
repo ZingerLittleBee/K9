@@ -88,6 +88,8 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN merge_state_status TEXT",
       "ALTER TABLE tasks ADD COLUMN local_merge_clean INTEGER",
       "ALTER TABLE tasks ADD COLUMN conflict_files_json TEXT",
+      "ALTER TABLE tasks ADD COLUMN auto_merge_method TEXT",
+      "ALTER TABLE tasks ADD COLUMN auto_merge_sha TEXT",
     ];
     for (const sql of additions) {
       try {
@@ -223,6 +225,28 @@ export class K9Database {
         input.conflict_files_json,
         id
       );
+  }
+
+  listArmedAutoMergeTasks(): TaskRecord[] {
+    return this.db
+      .query(
+        "SELECT * FROM tasks WHERE status != 'archived' AND auto_merge_method IS NOT NULL ORDER BY updated_at DESC"
+      )
+      .all() as TaskRecord[];
+  }
+
+  setTaskAutoMerge(
+    id: string,
+    method: "squash" | "merge" | "rebase" | null,
+    sha: string | null
+  ): TaskRecord | null {
+    const now = new Date().toISOString();
+    this.db
+      .query(
+        "UPDATE tasks SET auto_merge_method = ?, auto_merge_sha = ?, updated_at = ? WHERE id = ?"
+      )
+      .run(method, sha, now, id);
+    return this.getTask(id);
   }
 
   countRunningTasks(): number {

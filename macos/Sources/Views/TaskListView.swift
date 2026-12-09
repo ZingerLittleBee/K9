@@ -252,6 +252,20 @@ struct TaskListView: View {
 
                     Spacer(minLength: 4)
 
+                    if task.isPR && task.isAutoMergeArmed {
+                        rowMiniPill(
+                            text: String(localized: "Auto-Merge"),
+                            symbol: "clock.badge.checkmark",
+                            color: Color(nsColor: .systemCyan),
+                            inverted: isSelected
+                        )
+                        .help(
+                            String(
+                                localized: "Auto-merge armed (\(task.autoMergeMethodEnum?.title ?? "Squash"))"
+                            )
+                        )
+                    }
+
                     if task.isPR {
                         let conflictState = task.mergeConflictState()
                         if conflictState == .conflicting || conflictState == .resolvedLocally {

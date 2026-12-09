@@ -117,6 +117,8 @@ export interface TaskRecord {
   merge_state_status: string | null;
   local_merge_clean: number | null;
   conflict_files_json: string | null;
+  auto_merge_method: "squash" | "merge" | "rebase" | null;
+  auto_merge_sha: string | null;
   last_activity_at: string | null;
   created_at: string;
   updated_at: string;
@@ -247,6 +249,7 @@ export interface IpcRequest {
     | "approve_draft"
     | "dismiss_draft"
     | "merge_pr"
+    | "cancel_auto_merge"
     | "close_task"
     | "install_on_device"
     | "shutdown";

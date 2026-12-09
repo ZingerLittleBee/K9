@@ -476,24 +476,66 @@ public final class K9Store {
     public func mergePR(
         _ task: TaskRecord,
         method: PRMergeMethod = .squash,
-        pushFixes: Bool = false
+        pushFixes: Bool = false,
+        waitForCI: Bool = true
     ) async -> Bool {
         let payload: [String: JSONValue] = [
             "task_id": .string(task.id),
             "method": .string(method.rawValue),
-            "push_fixes": .bool(pushFixes)
+            "push_fixes": .bool(pushFixes),
+            "wait_for_ci": .bool(waitForCI)
         ]
         let numberText = String(task.number)
-        let label = pushFixes
-            ? String(localized: "Pushing fixes and merging PR #\(numberText)...")
-            : String(localized: "Merging PR #\(numberText)...")
-        let methodTitle = method.title
-        let notice = String(localized: "Merged PR #\(numberText) (\(methodTitle))")
+        let label: String
+        if pushFixes && waitForCI {
+            label = String(localized: "Pushing fixes and arming auto-merge for PR #\(numberText)...")
+        } else if pushFixes {
+            label = String(localized: "Pushing fixes and merging PR #\(numberText)...")
+        } else if waitForCI {
+            label = String(localized: "Arming auto-merge for PR #\(numberText)...")
+        } else {
+            label = String(localized: "Merging PR #\(numberText)...")
+        }
+
+        errorMessage = nil
+        isPerformingAction = true
+        activeActionLabel = label
+        defer {
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(action: .mergePr, payload: payload)
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                let methodTitle = method.title
+                if response.data?["armed"]?.boolValue == true {
+                    noticeMessage = String(localized: "Armed auto-merge for PR #\(numberText) (\(methodTitle))")
+                } else {
+                    noticeMessage = String(localized: "Merged PR #\(numberText) (\(methodTitle))")
+                }
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.mergePr.rawValue) failed")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func cancelAutoMerge(_ task: TaskRecord) async -> Bool {
+        let numberText = String(task.number)
         return await performIPCAction(
-            label: label,
-            action: .mergePr,
-            payload: payload,
-            successNotice: notice
+            label: String(localized: "Cancelling auto-merge for PR #\(numberText)..."),
+            action: .cancelAutoMerge,
+            payload: ["task_id": .string(task.id)],
+            successNotice: String(localized: "Cancelled auto-merge for PR #\(numberText)")
         )
     }
 

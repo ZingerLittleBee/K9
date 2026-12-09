@@ -248,13 +248,29 @@ struct MergePRSheet: View {
 
     @State private var method: PRMergeMethod = .squash
     @State private var pushFixes: Bool
+    @State private var waitForCI: Bool
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
 
     init(store: K9Store, context: MergePRContext) {
         self.store = store
         self.context = context
+        _method = State(initialValue: context.task.autoMergeMethodEnum ?? .squash)
         _pushFixes = State(initialValue: context.pushFixes)
+        let defaultWait = context.defaultWaitForCI
+            ?? (context.pushFixes || context.task.ciStatus != .passing)
+        _waitForCI = State(initialValue: defaultWait)
+    }
+
+    private var primaryButtonTitle: String {
+        if waitForCI {
+            return pushFixes
+                ? String(localized: "Push & Auto-Merge")
+                : String(localized: "Arm Auto-Merge")
+        }
+        return pushFixes
+            ? String(localized: "Push & Merge Now")
+            : String(localized: "Merge Now")
     }
 
     private var commitsToShow: [String] {
@@ -406,6 +422,51 @@ struct MergePRSheet: View {
                 }
             }
 
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle(isOn: $waitForCI) {
+                    Text("Auto-merge after CI passes")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+
+                if waitForCI {
+                    Text(
+                        pushFixes
+                            ? String(localized: "K9 will push your local commits, check GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
+                            : String(localized: "K9 will monitor GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
+                    )
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 20)
+                } else if pushFixes || context.task.ciStatus != .passing {
+                    HStack(alignment: .top, spacing: 7) {
+                        K9LineAlignedIcon(
+                            symbolName: "exclamationmark.triangle.fill",
+                            color: Color(nsColor: .systemOrange),
+                            iconSize: 12,
+                            boxWidth: 15,
+                            lineHeight: 16
+                        )
+                        Text("Will merge immediately without waiting for CI to finish.")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color(nsColor: .systemOrange))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.leading, 20)
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.6))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
+            )
+
             HStack(alignment: .top, spacing: 8) {
                 K9LineAlignedIcon(
                     symbolName: "sparkles",
@@ -466,7 +527,7 @@ struct MergePRSheet: View {
                             .controlSize(.small)
                             .frame(width: 96)
                     } else {
-                        Text(pushFixes ? String(localized: "Push & Merge") : String(localized: "Confirm Merge"))
+                        Text(primaryButtonTitle)
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -579,7 +640,12 @@ struct MergePRSheet: View {
         submitError = nil
         isSubmitting = true
         Task {
-            let ok = await store.mergePR(context.task, method: method, pushFixes: pushFixes)
+            let ok = await store.mergePR(
+                context.task,
+                method: method,
+                pushFixes: pushFixes,
+                waitForCI: waitForCI
+            )
             isSubmitting = false
             if ok {
                 dismiss()

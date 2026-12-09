@@ -5,6 +5,8 @@ import { K9Database } from "./db";
 import {
   approveDraftAction,
   approveTaskForExecution,
+  cancelAutoMergeAction,
+  checkArmedAutoMerges,
   closeTaskAction,
   dismissDraftAction,
   dispatchQueuedTasks,
@@ -44,10 +46,12 @@ export async function runServerDaemon(): Promise<void> {
   let paused = false;
   let ticking = false;
   let monitoring = false;
+  let checkingAutoMerge = false;
   let lastError: string | null = null;
   let shuttingDown = false;
   let intervalTimer: ReturnType<typeof setInterval> | null = null;
   let monitorTimer: ReturnType<typeof setInterval> | null = null;
+  let autoMergeTimer: ReturnType<typeof setInterval> | null = null;
   let cachedRexSessions: RexSessionInfo[] = [];
   const recentLogs: string[] = [];
 
@@ -162,6 +166,24 @@ export async function runServerDaemon(): Promise<void> {
       log(`Monitor error: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       monitoring = false;
+    }
+  };
+
+  const executeAutoMergeWatch = async () => {
+    if (checkingAutoMerge || shuttingDown) return;
+    if (db.listArmedAutoMergeTasks().length === 0) return;
+    checkingAutoMerge = true;
+    try {
+      const cfg = loadConfig();
+      const changed = await checkArmedAutoMerges(cfg, db, log);
+      if (changed) {
+        await refreshRexSessions();
+        broadcastSnapshot();
+      }
+    } catch (err) {
+      log(`Auto-merge watch error: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      checkingAutoMerge = false;
     }
   };
 
@@ -379,8 +401,21 @@ export async function runServerDaemon(): Promise<void> {
               const method =
                 rawMethod === "merge" || rawMethod === "rebase" ? rawMethod : "squash";
               const pushFixes = Boolean(req.payload?.push_fixes);
-              const task = await mergePRAction(cfg, db, taskId, { method, pushFixes, log });
+              const waitForCI = req.payload?.wait_for_ci !== false;
+              const result = await mergePRAction(cfg, db, taskId, {
+                method,
+                pushFixes,
+                waitForCI,
+                log,
+              });
               await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task: result.task, armed: result.armed }, undefined, buildSnapshot());
+              break;
+            }
+            case "cancel_auto_merge": {
+              const taskId = String(req.payload?.task_id || "");
+              const task = cancelAutoMergeAction(db, taskId, log);
               broadcastSnapshot();
               sendResp(true, { task }, undefined, buildSnapshot());
               break;
@@ -439,6 +474,10 @@ export async function runServerDaemon(): Promise<void> {
       clearInterval(monitorTimer);
       monitorTimer = null;
     }
+    if (autoMergeTimer) {
+      clearInterval(autoMergeTimer);
+      autoMergeTimer = null;
+    }
 
     const ev: IpcEvent = { type: "shutdown", message: reason };
     const encoded = `${JSON.stringify(ev)}\n`;
@@ -492,6 +531,9 @@ export async function runServerDaemon(): Promise<void> {
     monitorTimer = setInterval(() => {
       void executeMonitor();
     }, 5000);
+    autoMergeTimer = setInterval(() => {
+      void executeAutoMergeWatch();
+    }, 20000);
     void executeMonitor();
   });
 }

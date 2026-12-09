@@ -368,6 +368,8 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let mergeStateStatus: String?
     public let localMergeCleanRaw: Int?
     public let conflictFilesJson: String?
+    public let autoMergeMethod: String?
+    public let autoMergeSha: String?
     public let lastActivityAt: String?
     public let createdAt: String
     public let updatedAt: String
@@ -403,6 +405,8 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         case mergeStateStatus = "merge_state_status"
         case localMergeCleanRaw = "local_merge_clean"
         case conflictFilesJson = "conflict_files_json"
+        case autoMergeMethod = "auto_merge_method"
+        case autoMergeSha = "auto_merge_sha"
         case lastActivityAt = "last_activity_at"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
@@ -452,6 +456,8 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
             localMergeCleanRaw = nil
         }
         conflictFilesJson = try container.decodeIfPresent(String.self, forKey: .conflictFilesJson)
+        autoMergeMethod = try container.decodeIfPresent(String.self, forKey: .autoMergeMethod)
+        autoMergeSha = try container.decodeIfPresent(String.self, forKey: .autoMergeSha)
         lastActivityAt = try container.decodeIfPresent(String.self, forKey: .lastActivityAt)
         createdAt = try container.decode(String.self, forKey: .createdAt)
         updatedAt = try container.decode(String.self, forKey: .updatedAt)
@@ -514,6 +520,15 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
             return list
         }
         return []
+    }
+
+    public var isAutoMergeArmed: Bool {
+        guard status != .archived, let autoMergeMethod else { return false }
+        return !autoMergeMethod.isEmpty
+    }
+
+    public var autoMergeMethodEnum: PRMergeMethod? {
+        autoMergeMethod.flatMap(PRMergeMethod.init(rawValue:))
     }
 
     public func mergeConflictState(diffSummary: WorktreeDiffSummary? = nil) -> MergeConflictState {
@@ -976,6 +991,7 @@ public enum IpcAction: String, Codable, Sendable {
     case approveDraft = "approve_draft"
     case dismissDraft = "dismiss_draft"
     case mergePr = "merge_pr"
+    case cancelAutoMerge = "cancel_auto_merge"
     case closeTask = "close_task"
     case installOnDevice = "install_on_device"
     case shutdown = "shutdown"
