@@ -269,6 +269,15 @@ struct TaskListView: View {
                         )
                     }
 
+                    if !task.isPR, let prNumber = task.linkedPrNumber {
+                        rowMiniPill(
+                            text: "PR #\(String(prNumber))",
+                            symbol: "arrow.triangle.pull",
+                            color: Color(nsColor: .systemBlue),
+                            inverted: isSelected
+                        )
+                    }
+
                     if task.isPR && task.isAutoMergeArmed {
                         rowMiniPill(
                             text: String(localized: "automerge.pill", defaultValue: "Auto"),
@@ -278,7 +287,7 @@ struct TaskListView: View {
                         )
                         .help(
                             String(
-                                localized: "Auto-merge armed (\(task.autoMergeMethodEnum?.title ?? "Squash"))"
+                                localized: "Auto-merge armed (\(task.autoMergeMethodEnum?.title ?? "Merge"))"
                             )
                         )
                     }
@@ -381,6 +390,35 @@ struct TaskListView: View {
             }
         }
         .contextMenu {
+            if !task.isPR, let prNumber = task.linkedPrNumber {
+                Button {
+                    store.openLinkedPR(for: task)
+                } label: {
+                    Label(String(localized: "Open PR #\(String(prNumber))"), systemImage: "arrow.triangle.pull")
+                }
+
+                Divider()
+            } else if !task.isPR
+                && task.status != .archived
+                && task.status != .prCreated
+                && !task.isRunningInRex
+                && (task.kind == .issueBug || task.kind == .issueFeature)
+            {
+                Button {
+                    Task { await store.implementIssue(task) }
+                } label: {
+                    Label(
+                        task.kind == .issueFeature
+                            ? String(localized: "Implement & Prepare PR")
+                            : String(localized: "Fix & Prepare PR"),
+                        systemImage: task.kind == .issueFeature ? "hammer.fill" : "wrench.and.screwdriver.fill"
+                    )
+                }
+                .disabled(store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected)
+
+                Divider()
+            }
+
             if task.status == .onHold {
                 Button {
                     Task { await store.unholdTask(task) }

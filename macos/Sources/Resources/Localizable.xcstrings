@@ -1973,6 +1973,57 @@
         }
       }
     },
+    "Create PR": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create PR"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建 PR"
+          }
+        }
+      }
+    },
+    "Create Pull Request · Issue #%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create Pull Request · Issue #%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建 Pull Request · Issue #%@"
+          }
+        }
+      }
+    },
+    "Create as Draft PR": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create as Draft PR"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以草稿 PR（Draft）形式创建"
+          }
+        }
+      }
+    },
     "Created %@": {
       "extractionState": "manual",
       "localizations": {
@@ -1986,6 +2037,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "创建于 %@"
+          }
+        }
+      }
+    },
+    "Created PR #%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Created PR #%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已创建 PR #%@"
+          }
+        }
+      }
+    },
+    "Created PR #%@ and handed off to PR queue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Created PR #%@ and handed off to PR queue"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已创建 PR #%@ 并自动转入 PR 队列"
+          }
+        }
+      }
+    },
+    "Created PR and handed off to PR queue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Created PR and handed off to PR queue"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已创建 PR 并自动转入 PR 队列"
+          }
+        }
+      }
+    },
+    "Creating PR from %@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Creating PR from %@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在为 %@ 创建 PR..."
           }
         }
       }
@@ -2228,6 +2347,57 @@
         }
       }
     },
+    "Dispatch %@ in Rex directly to fix this bug and prepare a PR, reproduce it first, or put on hold.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dispatch %@ in Rex directly to fix this bug and prepare a PR, reproduce it first, or put on hold."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可直接派发 %@ 在 Rex 中修复该问题并准备 PR，也可以先复现，或暂缓搁置。"
+          }
+        }
+      }
+    },
+    "Dispatch %@ in Rex directly to implement this feature and prepare a PR, evaluate it first, or put on hold.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dispatch %@ in Rex directly to implement this feature and prepare a PR, evaluate it first, or put on hold."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可直接派发 %@ 在 Rex 中实现该功能并准备 PR，也可以先评估，或暂缓搁置。"
+          }
+        }
+      }
+    },
+    "Dispatch Rex on a fresh branch from origin/main to implement, verify on Simulator, and commit locally. You review and confirm before creating a PR.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dispatch Rex on a fresh branch from origin/main to implement, verify on Simulator, and commit locally. You review and confirm before creating a PR."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在基于最新 origin/main 的独立分支上启动 Rex 实现改动、模拟器验证并本地提交；创建 PR 前由你确认。"
+          }
+        }
+      }
+    },
     "Dispatched %@ to Rex": {
       "extractionState": "manual",
       "localizations": {
@@ -2241,6 +2411,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "已派发 %@ 至 Rex"
+          }
+        }
+      }
+    },
+    "Dispatched %@ to Rex for implementation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dispatched %@ to Rex for implementation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已派发 %@ 到 Rex 进行修复实现"
+          }
+        }
+      }
+    },
+    "Dispatching %@ for fix & PR...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dispatching %@ for fix & PR..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在派发 %@ 修复并准备 PR..."
           }
         }
       }
@@ -2517,6 +2721,40 @@
         }
       }
     },
+    "Evaluate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Evaluate"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "评估"
+          }
+        }
+      }
+    },
+    "Evaluate First": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Evaluate First"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先评估"
+          }
+        }
+      }
+    },
     "Execution Progress": {
       "extractionState": "manual",
       "localizations": {
@@ -2632,6 +2870,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "连接 K9 服务失败 (%1$@): %2$@"
+          }
+        }
+      }
+    },
+    "Failed to create PR for Issue #%@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to create PR for Issue #%@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为 Issue #%@ 创建 PR 失败。"
           }
         }
       }
@@ -2802,6 +3057,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "分析与结论"
+          }
+        }
+      }
+    },
+    "Fix & Prepare PR": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix & Prepare PR"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修复并准备 PR"
+          }
+        }
+      }
+    },
+    "Fix Verified & Ready for PR": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix Verified & Ready for PR"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修复已验证 · 待创建 PR"
           }
         }
       }
@@ -3108,6 +3397,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "IPC 请求「%@」超时"
+          }
+        }
+      }
+    },
+    "Implement & Prepare PR": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Implement & Prepare PR"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实现并准备 PR"
           }
         }
       }
@@ -3452,6 +3758,23 @@
         }
       }
     },
+    "K9 will push this branch, open the PR on GitHub, and seamlessly hand off the verified worktree and Simulator screenshots to the Pull Requests tab without re-running Simulator.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 will push this branch, open the PR on GitHub, and seamlessly hand off the verified worktree and Simulator screenshots to the Pull Requests tab without re-running Simulator."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 会推送该分支并在 GitHub 创建 PR，同时将已验证的 worktree 和模拟器截图无缝交接至 PR 队列，无需重新跑模拟器。"
+          }
+        }
+      }
+    },
     "K9 will push your local commits, check GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.": {
       "extractionState": "manual",
       "localizations": {
@@ -3516,6 +3839,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "查看守护进程实时遥测、模拟器租约、活跃 Rex 会话与服务事件日志。"
+          }
+        }
+      }
+    },
+    "Local Commits to Push": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Commits to Push"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待推送的本地提交"
           }
         }
       }
@@ -4302,6 +4642,40 @@
         }
       }
     },
+    "Open PR #%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open PR #%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 PR #%@"
+          }
+        }
+      }
+    },
+    "Open as a GitHub Draft PR if you want extra review before marking it ready for merge.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open as a GitHub Draft PR if you want extra review before marking it ready for merge."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如果希望在标记为可合并前进行更多审查，可先作为 GitHub Draft PR 打开。"
+          }
+        }
+      }
+    },
     "Open in Preview": {
       "extractionState": "manual",
       "localizations": {
@@ -4387,6 +4761,23 @@
         }
       }
     },
+    "Optional guidance (e.g. keep backward compatibility, preferred approach)...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional guidance (e.g. keep backward compatibility, preferred approach)..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可选指导说明（例如保持向后兼容、推荐实现方式）..."
+          }
+        }
+      }
+    },
     "Optional guidance (e.g. shorter, friendlier)...": {
       "extractionState": "manual",
       "localizations": {
@@ -4417,6 +4808,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "PID %1$@ · 已运行 %2$@"
+          }
+        }
+      }
+    },
+    "PR Created": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR Created"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已创建 PR"
+          }
+        }
+      }
+    },
+    "PR Description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR Description"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR 说明"
+          }
+        }
+      }
+    },
+    "PR Title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR Title"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR 标题"
           }
         }
       }
@@ -4795,6 +5237,23 @@
         }
       }
     },
+    "Pull request title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pull request title"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入 PR 标题"
+          }
+        }
+      }
+    },
     "Push & Auto-Merge": {
       "extractionState": "manual",
       "localizations": {
@@ -4808,6 +5267,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "推送并等待 CI 自动合并"
+          }
+        }
+      }
+    },
+    "Push & Create PR": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Push & Create PR"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推送并创建 PR"
           }
         }
       }
@@ -5046,6 +5522,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "就绪"
+          }
+        }
+      }
+    },
+    "Ready for PR": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready for PR"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待创建 PR"
           }
         }
       }
@@ -5318,6 +5811,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "反馈的问题"
+          }
+        }
+      }
+    },
+    "Reproduce": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reproduce"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复现"
+          }
+        }
+      }
+    },
+    "Reproduce First": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reproduce First"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先复现"
           }
         }
       }
@@ -7039,6 +7566,23 @@
         }
       }
     },
+    "Worktree, Simulator screenshots, and CI monitoring have been handed off to PR #%@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Worktree, Simulator screenshots, and CI monitoring have been handed off to PR #%@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Worktree、模拟器截图和 CI 监控已无缝交接至 PR #%@。"
+          }
+        }
+      }
+    },
     "archived": {
       "extractionState": "manual",
       "localizations": {
@@ -7426,6 +7970,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "运行中"
+          }
+        }
+      }
+    },
+    "pr-opened": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pr-opened"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已建 PR"
+          }
+        }
+      }
+    },
+    "pr-ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pr-ready"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待建 PR"
           }
         }
       }

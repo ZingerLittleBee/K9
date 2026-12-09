@@ -726,6 +726,294 @@ struct MergePRSheet: View {
     }
 }
 
+struct CreatePRSheet: View {
+    @Bindable var store: K9Store
+    let context: CreatePRContext
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var titleText: String
+    @State private var bodyText: String
+    @State private var isDraft: Bool = false
+    @State private var submitError: String?
+
+    private let bannerHorizontalPadding: CGFloat = 12
+    private let bannerVerticalPadding: CGFloat = 10
+    private let bannerLeadingWidth: CGFloat = 16
+    private let bannerSpacing: CGFloat = 10
+    private let bannerLineHeight: CGFloat = 17
+
+    init(store: K9Store, context: CreatePRContext) {
+        self.store = store
+        self.context = context
+        _titleText = State(initialValue: context.defaultTitle)
+        _bodyText = State(initialValue: context.defaultBody)
+    }
+
+    private var isSubmitting: Bool {
+        store.creatingPRTaskId == context.task.id
+    }
+
+    private var trimmedTitle: String {
+        titleText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var commitsToShow: [String] {
+        context.diffSummary?.aheadCommits ?? []
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 12) {
+                K9SheetHeaderIcon(
+                    symbolName: "arrow.up.doc.fill",
+                    color: Color(nsColor: .systemGreen)
+                )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(String(localized: "Create Pull Request · Issue #\(String(context.task.number))"))
+                        .font(.system(size: 15, weight: .bold))
+                    Text("\(context.branchName) → main")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer()
+            }
+
+            HStack(alignment: .center, spacing: 6) {
+                if let card = context.decisionCard {
+                    K9StatusBadge(
+                        text: card.verdict.displayLabel,
+                        tone: card.verdict.tone,
+                        symbolName: card.verdict.symbolName
+                    )
+                    K9StatusBadge(
+                        text: card.riskLevel.displayLabel,
+                        tone: card.riskLevel.tone
+                    )
+                }
+                if let stat = context.diffSummary?.statLabel {
+                    K9MetaTag(text: stat, symbolName: "doc.badge.plus", monospaced: true)
+                }
+                if !commitsToShow.isEmpty {
+                    K9MetaTag(
+                        text: commitsToShow.count == 1
+                            ? String(localized: "1 commit")
+                            : String(localized: "\(String(commitsToShow.count)) commits"),
+                        symbolName: "arrow.up",
+                        tint: Color(nsColor: .systemPurple)
+                    )
+                }
+                Spacer()
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("PR Title")
+                    .font(.system(size: 12, weight: .semibold))
+                TextField("Pull request title", text: $titleText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color(nsColor: .controlBackgroundColor))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.75), lineWidth: 0.5)
+                    )
+                    .disabled(isSubmitting)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("PR Description")
+                    .font(.system(size: 12, weight: .semibold))
+                TextEditor(text: $bodyText)
+                    .font(.system(size: 12))
+                    .frame(minHeight: 110, maxHeight: 160)
+                    .padding(6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(nsColor: .controlBackgroundColor))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.75), lineWidth: 0.5)
+                    )
+                    .disabled(isSubmitting)
+            }
+
+            if !commitsToShow.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Local Commits to Push")
+                        .font(.system(size: 12, weight: .semibold))
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(commitsToShow.enumerated()), id: \.offset) { idx, item in
+                                HStack(alignment: .top, spacing: 8) {
+                                    Text(String(idx + 1))
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .foregroundStyle(Color(nsColor: .systemPurple))
+                                        .frame(width: 16, height: 16, alignment: .center)
+                                        .background(Circle().fill(Color(nsColor: .systemPurple).opacity(0.15)))
+                                        .frame(width: 18, height: bannerLineHeight, alignment: .center)
+                                    Text(item)
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .foregroundStyle(.primary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, bannerHorizontalPadding)
+                        .padding(.vertical, bannerVerticalPadding)
+                    }
+                    .frame(maxHeight: 110)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(nsColor: .controlBackgroundColor))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
+                    )
+                }
+            }
+
+            HStack(alignment: .top, spacing: bannerSpacing) {
+                Toggle("", isOn: $isDraft)
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
+                    .frame(width: bannerLeadingWidth, height: bannerLineHeight, alignment: .center)
+                    .accessibilityLabel(Text("Create as Draft PR"))
+                    .disabled(isSubmitting)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Create as Draft PR")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(minHeight: bannerLineHeight, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if !isSubmitting {
+                                isDraft.toggle()
+                            }
+                        }
+                    Text("Open as a GitHub Draft PR if you want extra review before marking it ready for merge.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, bannerHorizontalPadding)
+            .padding(.vertical, bannerVerticalPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.6))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
+            )
+
+            HStack(alignment: .top, spacing: bannerSpacing) {
+                K9LineAlignedIcon(
+                    symbolName: "sparkles",
+                    color: Color.accentColor,
+                    iconSize: 13,
+                    boxWidth: bannerLeadingWidth,
+                    lineHeight: bannerLineHeight
+                )
+                Text("K9 will push this branch, open the PR on GitHub, and seamlessly hand off the verified worktree and Simulator screenshots to the Pull Requests tab without re-running Simulator.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, bannerHorizontalPadding)
+            .padding(.vertical, bannerVerticalPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.09))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 0.5)
+            )
+
+            if let submitError {
+                HStack(alignment: .top, spacing: bannerSpacing) {
+                    K9LineAlignedIcon(
+                        symbolName: "exclamationmark.triangle.fill",
+                        color: Color(nsColor: .systemRed),
+                        iconSize: 13,
+                        boxWidth: bannerLeadingWidth,
+                        lineHeight: bannerLineHeight
+                    )
+                    Text(submitError)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(nsColor: .systemRed))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, bannerHorizontalPadding)
+            }
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .disabled(isSubmitting)
+
+                Button {
+                    submit()
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Push & Create PR"),
+                        symbolName: "arrow.up.doc.fill",
+                        iconSize: 11.5,
+                        fontSize: 12,
+                        weight: .semibold,
+                        isLoading: isSubmitting
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemGreen))
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(isSubmitting || trimmedTitle.isEmpty || !store.connectionState.isConnected)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 540)
+    }
+
+    private func submit() {
+        guard !trimmedTitle.isEmpty else { return }
+        submitError = nil
+        Task {
+            let prTaskId = await store.createPRFromIssue(
+                context.task,
+                title: trimmedTitle,
+                body: bodyText.trimmingCharacters(in: .whitespacesAndNewlines),
+                isDraft: isDraft
+            )
+            if prTaskId != nil {
+                dismiss()
+            } else {
+                submitError = store.errorMessage ?? String(localized: "Failed to create PR for Issue #\(String(context.task.number)).")
+            }
+        }
+    }
+}
+
 struct CloseTaskSheet: View {
     @Bindable var store: K9Store
     let context: CloseTaskContext

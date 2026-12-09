@@ -325,24 +325,24 @@ struct K9BrandGlyph: View {
     var size: CGFloat = 24
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.145, green: 0.565, blue: 1.0),
-                            Color(red: 0.0, green: 0.345, blue: 0.839)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+        Image("K9BrandIcon")
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(contentMode: .fill)
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.32), Color.white.opacity(0.08)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.5
                     )
-                )
-                .shadow(color: Color.accentColor.opacity(0.28), radius: 3, y: 1)
-            Image(systemName: "checkmark.shield.fill")
-                .font(.system(size: size * 0.54, weight: .semibold))
-                .foregroundStyle(.white)
-        }
-        .frame(width: size, height: size)
+            )
+            .shadow(color: Color.black.opacity(0.24), radius: 2.5, y: 1)
     }
 }
 
@@ -382,4 +382,14 @@ struct CloseTaskContext: Identifiable, Equatable {
     let id = UUID()
     let task: TaskRecord
     let defaultComment: String
+}
+
+struct CreatePRContext: Identifiable, Equatable {
+    let id = UUID()
+    let task: TaskRecord
+    let decisionCard: DecisionCard?
+    let diffSummary: WorktreeDiffSummary?
+    let defaultTitle: String
+    let defaultBody: String
+    let branchName: String
 }

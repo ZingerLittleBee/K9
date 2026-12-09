@@ -5,6 +5,7 @@ struct InspectorView: View {
     var onOpenLightbox: (ScreenshotLightboxContext) -> Void
     var onRequestPublishDraft: (DraftRecord) -> Void
     var onRequestMergePR: (MergePRContext) -> Void
+    var onRequestCreatePR: (CreatePRContext) -> Void
     var onRequestCloseTask: (CloseTaskContext) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -14,6 +15,7 @@ struct InspectorView: View {
     @State private var checksExpandedByTaskId: [String: Bool] = [:]
     @State private var fixesExpandedByTaskId: [String: Bool] = [:]
     @State private var detailsExpandedByTaskId: [String: Bool] = [:]
+    @State private var issueGuidanceByTaskId: [String: String] = [:]
     @State private var isLiveRexButtonHovered: Bool = false
 
     var body: some View {
@@ -85,6 +87,14 @@ struct InspectorView: View {
                         physicalDeviceBanner(task: task, hasWorktree: hasWorktree)
                     }
 
+                    if !task.isPR && task.status == .prCreated, let prNumber = task.linkedPrNumber {
+                        linkedPRBanner(task: task, prNumber: prNumber)
+                    }
+
+                    if isReadyForPR(task: task, artifacts: artifacts) {
+                        readyForPRBanner(task: task, artifacts: artifacts)
+                    }
+
                     if let card = artifacts.decisionCard, showDecisionCard {
                         decisionCardView(
                             task: task,
@@ -94,6 +104,10 @@ struct InspectorView: View {
                         )
                     } else if !task.isFinishedForDecisionCard {
                         progressCard(task: task, artifacts: artifacts)
+                    }
+
+                    if !task.isPR && (task.status == .reproduced || task.status == .needsReview) {
+                        issueResolutionCard(task: task)
                     }
 
                     if task.isPR {
@@ -1222,6 +1236,9 @@ struct InspectorView: View {
 
     private func decisionCallout(task: TaskRecord) -> some View {
         let engineLabel = store.snapshot?.activeEngine ?? "Rex"
+        let isActionableIssue = !task.isPR && (task.kind == .issueFeature || task.kind == .issueBug)
+        let isImplementing = store.implementingTaskId == task.id
+        let isDisabled = store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected
 
         return HStack(alignment: .top, spacing: 11) {
             K9LineAlignedIcon(
@@ -1235,26 +1252,79 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: 7) {
                 Text("Maintainer Decision Needed")
                     .font(.system(size: 12.5, weight: .bold))
-                Text(String(localized: "Approve to create an isolated worktree, lease an available simulator, and run \(engineLabel) in Rex, or put on hold until a new reply or update arrives."))
+                if isActionableIssue {
+                    Text(
+                        task.kind == .issueFeature
+                            ? String(localized: "Dispatch \(engineLabel) in Rex directly to implement this feature and prepare a PR, evaluate it first, or put on hold.")
+                            : String(localized: "Dispatch \(engineLabel) in Rex directly to fix this bug and prepare a PR, reproduce it first, or put on hold.")
+                    )
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(String(localized: "Approve to create an isolated worktree, lease an available simulator, and run \(engineLabel) in Rex, or put on hold until a new reply or update arrives."))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 HStack(spacing: 8) {
-                    Button {
-                        Task { await store.approveAndRunTask(task.id) }
-                    } label: {
-                        K9ActionButtonLabel(
-                            title: String(localized: "Approve & Run in Rex"),
-                            symbolName: "play.fill",
-                            iconSize: 10.5,
-                            fontSize: 12,
-                            weight: .semibold
-                        )
+                    if isActionableIssue {
+                        Button {
+                            Task { await store.implementIssue(task) }
+                        } label: {
+                            K9ActionButtonLabel(
+                                title: task.kind == .issueFeature
+                                    ? String(localized: "Implement & Prepare PR")
+                                    : String(localized: "Fix & Prepare PR"),
+                                symbolName: task.kind == .issueFeature ? "hammer.fill" : "wrench.and.screwdriver.fill",
+                                iconSize: 10.5,
+                                fontSize: 12,
+                                weight: .semibold,
+                                isLoading: isImplementing
+                            )
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color(nsColor: .systemGreen))
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(isDisabled)
+
+                        Button {
+                            Task { await store.approveAndRunTask(task.id) }
+                        } label: {
+                            K9ActionButtonLabel(
+                                title: task.kind == .issueFeature
+                                    ? String(localized: "Evaluate First")
+                                    : String(localized: "Reproduce First"),
+                                symbolName: "play.fill",
+                                iconSize: 10.5,
+                                fontSize: 12,
+                                weight: .medium
+                            )
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(isDisabled)
+                    } else {
+                        Button {
+                            Task { await store.approveAndRunTask(task.id) }
+                        } label: {
+                            K9ActionButtonLabel(
+                                title: String(localized: "Approve & Run in Rex"),
+                                symbolName: "play.fill",
+                                iconSize: 10.5,
+                                fontSize: 12,
+                                weight: .semibold
+                            )
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color(nsColor: .systemPurple))
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(isDisabled)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemPurple))
-                    .controlSize(.small)
-                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
                     Button {
                         Task { await store.holdTask(task) }
@@ -1268,7 +1338,8 @@ struct InspectorView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(isDisabled)
                 }
                 .padding(.top, 1)
             }
@@ -1282,6 +1353,204 @@ struct InspectorView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Color(nsColor: .systemPurple).opacity(0.32), lineWidth: 0.75)
+        )
+    }
+
+    private func issueResolutionCard(task: TaskRecord) -> some View {
+        let isFeature = task.kind == .issueFeature
+        let isImplementing = store.implementingTaskId == task.id
+        let isDisabled = isImplementing || store.implementingTaskId != nil || store.isPerformingAction || !store.connectionState.isConnected
+        let actionTitle = isFeature
+            ? String(localized: "Implement & Prepare PR")
+            : String(localized: "Fix & Prepare PR")
+        let actionSymbol = isFeature ? "hammer.fill" : "wrench.and.screwdriver.fill"
+        let guidanceBinding = Binding<String>(
+            get: { issueGuidanceByTaskId[task.id] ?? "" },
+            set: { issueGuidanceByTaskId[task.id] = $0 }
+        )
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                K9SheetHeaderIcon(
+                    symbolName: actionSymbol,
+                    color: Color(nsColor: .systemGreen),
+                    size: 30
+                )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(actionTitle)
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(.primary)
+                    Text("Dispatch Rex on a fresh branch from origin/main to implement, verify on Simulator, and commit locally. You review and confirm before creating a PR.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+            }
+
+            HStack(alignment: .center, spacing: 8) {
+                TextField(
+                    "Optional guidance (e.g. keep backward compatibility, preferred approach)...",
+                    text: guidanceBinding
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color(nsColor: .windowBackgroundColor))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
+                )
+                .disabled(isDisabled)
+                .onSubmit {
+                    triggerImplementIssue(task: task)
+                }
+
+                Button {
+                    triggerImplementIssue(task: task)
+                } label: {
+                    K9ActionButtonLabel(
+                        title: actionTitle,
+                        symbolName: actionSymbol,
+                        iconSize: 11,
+                        fontSize: 11.5,
+                        weight: .semibold,
+                        isLoading: isImplementing
+                    )
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color(nsColor: .systemGreen).opacity(isDisabled ? 0.45 : 1.0))
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(K9PressableStyle())
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(isDisabled)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .systemGreen).opacity(0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .systemGreen).opacity(0.28), lineWidth: 0.75)
+        )
+    }
+
+    private func readyForPRBanner(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
+        let branchLabel = nonEmpty(task.branchName) ?? "k9/issue-\(String(task.number))"
+        let aheadCount = artifacts.diffSummary?.aheadCommits.count ?? 0
+
+        return HStack(alignment: .center, spacing: 11) {
+            K9SheetHeaderIcon(
+                symbolName: "arrow.up.doc.fill",
+                color: Color(nsColor: .systemGreen),
+                size: 32
+            )
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Fix Verified & Ready for PR")
+                    .font(.system(size: 12.5, weight: .bold))
+                HStack(alignment: .center, spacing: 6) {
+                    K9MetaTag(text: branchLabel, symbolName: "arrow.branch", monospaced: true)
+                    if let stat = artifacts.diffSummary?.statLabel {
+                        K9MetaTag(text: stat, symbolName: "doc.badge.plus", monospaced: true)
+                    }
+                    if aheadCount > 0 {
+                        K9MetaTag(
+                            text: aheadCount == 1
+                                ? String(localized: "1 commit")
+                                : String(localized: "\(String(aheadCount)) commits"),
+                            symbolName: "arrow.up",
+                            tint: Color(nsColor: .systemPurple)
+                        )
+                    }
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                onRequestCreatePR(makeCreatePRContext(task: task, artifacts: artifacts))
+            } label: {
+                K9ActionButtonLabel(
+                    title: String(localized: "Create PR"),
+                    symbolName: "arrow.up.doc.fill",
+                    iconSize: 11,
+                    fontSize: 11.5,
+                    weight: .semibold,
+                    isLoading: store.creatingPRTaskId == task.id
+                )
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color(nsColor: .systemGreen))
+            .controlSize(.regular)
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(store.isPerformingAction || store.creatingPRTaskId != nil || !store.connectionState.isConnected)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .systemGreen).opacity(0.11))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .systemGreen).opacity(0.32), lineWidth: 0.75)
+        )
+    }
+
+    private func linkedPRBanner(task: TaskRecord, prNumber: Int) -> some View {
+        HStack(alignment: .center, spacing: 11) {
+            K9SheetHeaderIcon(
+                symbolName: "arrow.triangle.pull",
+                color: Color(nsColor: .systemBlue),
+                size: 32
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(String(localized: "Created PR #\(String(prNumber))"))
+                    .font(.system(size: 12.5, weight: .bold))
+                Text(String(localized: "Worktree, Simulator screenshots, and CI monitoring have been handed off to PR #\(String(prNumber))."))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                store.openLinkedPR(for: task)
+            } label: {
+                K9ActionButtonLabel(
+                    title: String(localized: "Open PR #\(String(prNumber))"),
+                    symbolName: "arrow.triangle.pull",
+                    iconSize: 11,
+                    fontSize: 11.5,
+                    weight: .semibold
+                )
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color(nsColor: .systemBlue))
+            .controlSize(.regular)
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .systemBlue).opacity(0.10))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .systemBlue).opacity(0.30), lineWidth: 0.75)
         )
     }
 
@@ -1755,24 +2024,139 @@ struct InspectorView: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.status == .needsDecision {
+                if !task.isPR && (task.kind == .issueFeature || task.kind == .issueBug) {
+                    Button {
+                        Task { await store.holdTask(task) }
+                    } label: {
+                        K9ActionButtonLabel(title: String(localized: "Hold"), symbolName: "pause.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected)
+
+                    Button {
+                        Task { await store.approveAndRunTask(task.id) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: task.kind == .issueFeature ? String(localized: "Evaluate") : String(localized: "Reproduce"),
+                            symbolName: "play.fill",
+                            iconSize: 10.5
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected)
+
+                    Button {
+                        Task { await store.implementIssue(task) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: task.kind == .issueFeature
+                                ? String(localized: "Implement & Prepare PR")
+                                : String(localized: "Fix & Prepare PR"),
+                            symbolName: task.kind == .issueFeature ? "hammer.fill" : "wrench.and.screwdriver.fill",
+                            iconSize: 10.5,
+                            weight: .semibold,
+                            isLoading: store.implementingTaskId == task.id
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemGreen))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected)
+                } else {
+                    Button {
+                        Task { await store.holdTask(task) }
+                    } label: {
+                        K9ActionButtonLabel(title: String(localized: "Hold"), symbolName: "pause.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                    Button {
+                        Task { await store.approveAndRunTask(task.id) }
+                    } label: {
+                        K9ActionButtonLabel(title: String(localized: "Approve → Rex"), symbolName: "play.fill", iconSize: 10.5, weight: .semibold)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemPurple))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                }
+            } else if !task.isPR && task.status == .prCreated, let prNumber = task.linkedPrNumber {
                 Button {
-                    Task { await store.holdTask(task) }
+                    store.openLinkedPR(for: task)
                 } label: {
-                    K9ActionButtonLabel(title: String(localized: "Hold"), symbolName: "pause.circle")
+                    K9ActionButtonLabel(
+                        title: String(localized: "Open PR #\(String(prNumber))"),
+                        symbolName: "arrow.triangle.pull",
+                        weight: .semibold
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemBlue))
+                .fixedSize(horizontal: true, vertical: false)
+            } else if isReadyForPR(task: task, artifacts: artifacts) {
+                Button {
+                    Task { await store.rerunTask(task.id) }
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
                 }
                 .buttonStyle(.bordered)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
                 Button {
-                    Task { await store.approveAndRunTask(task.id) }
+                    onRequestCreatePR(makeCreatePRContext(task: task, artifacts: artifacts))
                 } label: {
-                    K9ActionButtonLabel(title: String(localized: "Approve → Rex"), symbolName: "play.fill", iconSize: 10.5, weight: .semibold)
+                    K9ActionButtonLabel(
+                        title: String(localized: "Create PR"),
+                        symbolName: "arrow.up.doc.fill",
+                        weight: .semibold,
+                        isLoading: store.creatingPRTaskId == task.id
+                    )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemPurple))
+                .tint(Color(nsColor: .systemGreen))
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || store.creatingPRTaskId != nil || !store.connectionState.isConnected)
+            } else if !task.isPR && (task.status == .reproduced || task.status == .needsReview) {
+                Button {
+                    onRequestCloseTask(makeCloseTaskContext(task: task, artifacts: artifacts))
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Close Issue"), symbolName: "xmark.octagon")
+                }
+                .buttonStyle(.bordered)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button {
+                    Task { await store.rerunTask(task.id) }
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button {
+                    triggerImplementIssue(task: task)
+                } label: {
+                    K9ActionButtonLabel(
+                        title: task.kind == .issueFeature
+                            ? String(localized: "Implement & Prepare PR")
+                            : String(localized: "Fix & Prepare PR"),
+                        symbolName: task.kind == .issueFeature ? "hammer.fill" : "wrench.and.screwdriver.fill",
+                        iconSize: 10.5,
+                        weight: .semibold,
+                        isLoading: store.implementingTaskId == task.id
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemGreen))
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected)
             } else if task.isPR && task.isAutoMergeArmed {
                 Button {
                     Task { await store.cancelAutoMerge(task) }
@@ -1866,14 +2250,7 @@ struct InspectorView: View {
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
                 Button(role: .destructive) {
-                    onRequestCloseTask(
-                        CloseTaskContext(
-                            task: task,
-                            defaultComment: nonEmpty(artifacts.runResult?.draftGithubComment)
-                                ?? nonEmpty(task.summary)
-                                ?? ""
-                        )
-                    )
+                    onRequestCloseTask(makeCloseTaskContext(task: task, artifacts: artifacts))
                 } label: {
                     K9ActionButtonLabel(
                         title: task.isPR ? String(localized: "Close PR") : String(localized: "Close Issue"),
@@ -1885,6 +2262,53 @@ struct InspectorView: View {
                 .tint(Color(nsColor: .systemRed))
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            } else if !task.isPR && (task.status == .needsInfo || task.status == .failed) {
+                Button {
+                    onRequestCloseTask(makeCloseTaskContext(task: task, artifacts: artifacts))
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Close Issue"), symbolName: "xmark.octagon")
+                }
+                .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                if task.status == .failed && (task.kind == .issueBug || task.kind == .issueFeature) {
+                    Button {
+                        Task { await store.rerunTask(task.id) }
+                    } label: {
+                        K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                    Button {
+                        triggerImplementIssue(task: task)
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: task.kind == .issueFeature
+                                ? String(localized: "Implement & Prepare PR")
+                                : String(localized: "Fix & Prepare PR"),
+                            symbolName: task.kind == .issueFeature ? "hammer.fill" : "wrench.and.screwdriver.fill",
+                            iconSize: 10.5,
+                            weight: .semibold,
+                            isLoading: store.implementingTaskId == task.id
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemGreen))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected)
+                } else {
+                    Button {
+                        Task { await store.rerunTask(task.id) }
+                    } label: {
+                        K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise", weight: .semibold)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                }
             } else {
                 Button {
                     Task { await store.rerunTask(task.id) }
@@ -1954,6 +2378,55 @@ struct InspectorView: View {
         guard let value else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private func isReadyForPR(task: TaskRecord, artifacts: TaskArtifacts) -> Bool {
+        !task.isPR
+            && (task.status == .fixReadyForPr
+                || (task.status == .needsDevice && artifacts.diffSummary?.hasAheadCommits == true))
+    }
+
+    private func makeCreatePRContext(task: TaskRecord, artifacts: TaskArtifacts) -> CreatePRContext {
+        let defaultTitle = nonEmpty(artifacts.runResult?.prTitle)
+            ?? "\(task.kind == .issueFeature ? "feat" : "fix"): \(task.title)"
+        let fallbackDetail = nonEmpty(artifacts.decisionCard?.solutionSummary)
+            ?? nonEmpty(task.summary)
+            ?? ""
+        let defaultBody = nonEmpty(artifacts.runResult?.prBody)
+            ?? (fallbackDetail.isEmpty
+                ? "Closes #\(String(task.number))"
+                : "Closes #\(String(task.number))\n\n\(fallbackDetail)")
+        let branchName = nonEmpty(task.branchName) ?? "k9/issue-\(String(task.number))"
+        return CreatePRContext(
+            task: task,
+            decisionCard: artifacts.decisionCard,
+            diffSummary: artifacts.diffSummary,
+            defaultTitle: defaultTitle,
+            defaultBody: defaultBody,
+            branchName: branchName
+        )
+    }
+
+    private func makeCloseTaskContext(task: TaskRecord, artifacts: TaskArtifacts) -> CloseTaskContext {
+        CloseTaskContext(
+            task: task,
+            defaultComment: nonEmpty(artifacts.runResult?.draftGithubComment)
+                ?? nonEmpty(task.summary)
+                ?? ""
+        )
+    }
+
+    private func triggerImplementIssue(task: TaskRecord) {
+        guard store.implementingTaskId == nil, !store.isPerformingAction, store.connectionState.isConnected else {
+            return
+        }
+        let guidance = nonEmpty(issueGuidanceByTaskId[task.id])
+        Task {
+            let ok = await store.implementIssue(task, guidance: guidance)
+            if ok {
+                issueGuidanceByTaskId[task.id] = ""
+            }
+        }
     }
 }
 

@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var lightboxContext: ScreenshotLightboxContext?
     @State private var pendingPublishDraft: DraftRecord?
     @State private var mergePRContext: MergePRContext?
+    @State private var createPRContext: CreatePRContext?
     @State private var closeTaskContext: CloseTaskContext?
     @State private var sidebarShortcutMonitor: Any?
 
@@ -61,6 +62,9 @@ struct ContentView: View {
                             },
                             onRequestMergePR: { context in
                                 mergePRContext = context
+                            },
+                            onRequestCreatePR: { context in
+                                createPRContext = context
                             },
                             onRequestCloseTask: { context in
                                 closeTaskContext = context
@@ -218,6 +222,9 @@ struct ContentView: View {
         }
         .sheet(item: $mergePRContext) { context in
             MergePRSheet(store: store, context: context)
+        }
+        .sheet(item: $createPRContext) { context in
+            CreatePRSheet(store: store, context: context)
         }
         .sheet(item: $closeTaskContext) { context in
             CloseTaskSheet(store: store, context: context)
