@@ -1,0 +1,121 @@
+import AppKit
+import SwiftUI
+
+final class K9AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+}
+
+@main
+struct K9App: App {
+    @NSApplicationDelegateAdaptor(K9AppDelegate.self) private var appDelegate
+    @State private var store = K9Store()
+    @State private var isEnqueueSheetPresented = false
+
+    var body: some Scene {
+        WindowGroup("K9") {
+            ContentView(store: store, isEnqueueSheetPresented: $isEnqueueSheetPresented)
+                .onAppear {
+                    store.start()
+                }
+        }
+        .defaultSize(width: 1320, height: 840)
+        .windowToolbarStyle(.unified(showsTitle: false))
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Enqueue PR or Issue...") {
+                    isEnqueueSheetPresented = true
+                }
+                .keyboardShortcut("n", modifiers: [.command])
+            }
+
+            CommandGroup(after: .sidebar) {
+                Button(store.isSidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar to Icons") {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        store.toggleSidebar()
+                    }
+                }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+
+                Divider()
+
+                Button("Pull Requests") {
+                    store.selectTab(.prs)
+                }
+                .keyboardShortcut("1", modifiers: [.command])
+
+                Button("Issues") {
+                    store.selectTab(.issues)
+                }
+                .keyboardShortcut("2", modifiers: [.command])
+
+                Button("Decisions & Inbox") {
+                    store.selectTab(.inbox)
+                }
+                .keyboardShortcut("3", modifiers: [.command])
+
+                Button("Runtime & Logs") {
+                    store.selectTab(.runtime)
+                }
+                .keyboardShortcut("4", modifiers: [.command])
+
+                Divider()
+
+                Button("Toggle Live Rex Output") {
+                    store.toggleLiveRexMode()
+                }
+                .keyboardShortcut("l", modifiers: [.command])
+            }
+
+            CommandMenu("Server") {
+                Button("Sync Now") {
+                    Task { await store.syncNow() }
+                }
+                .keyboardShortcut("r", modifiers: [.command])
+                .disabled(!store.connectionState.isConnected)
+
+                Button(store.snapshot?.paused == true ? "Resume Polling" : "Pause Polling") {
+                    Task { await store.togglePausePolling() }
+                }
+                .keyboardShortcut("p", modifiers: [.command])
+                .disabled(!store.connectionState.isConnected)
+
+                Button("Run Garbage Collection") {
+                    Task { await store.runGC() }
+                }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(!store.connectionState.isConnected)
+
+                Divider()
+
+                Button("Cycle API Provider") {
+                    Task { await store.cycleProvider() }
+                }
+                .disabled(!store.connectionState.isConnected)
+
+                Button("Cycle Rex Engine") {
+                    Task { await store.cycleEngine() }
+                }
+                .disabled(!store.connectionState.isConnected)
+
+                Divider()
+
+                if store.connectionState.isConnected {
+                    Button("Stop K9 Server") {
+                        Task { await store.stopServer() }
+                    }
+                } else {
+                    Button("Start K9 Server") {
+                        Task { await store.startServer() }
+                    }
+                }
+            }
+        }
+    }
+}

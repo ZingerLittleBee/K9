@@ -1,0 +1,291 @@
+import SwiftUI
+
+struct ContentView: View {
+    @Bindable var store: K9Store
+    @Binding var isEnqueueSheetPresented: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lightboxContext: ScreenshotLightboxContext?
+    @State private var pendingPublishDraft: DraftRecord?
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            VStack(spacing: 0) {
+                if store.connectionState == .serverStopped {
+                    serverStoppedBanner
+                    Divider()
+                }
+
+                HStack(spacing: 0) {
+                    SidebarView(store: store)
+                        .frame(width: store.isSidebarCollapsed ? 58 : 228)
+
+                    Divider()
+
+                    if store.selectedTab == .runtime {
+                        RuntimeView(store: store)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        TaskListView(
+                            store: store,
+                            onEnqueueTap: { isEnqueueSheetPresented = true }
+                        )
+                        .frame(minWidth: 288, idealWidth: 322, maxWidth: 368)
+
+                        Divider()
+
+                        InspectorView(
+                            store: store,
+                            onOpenLightbox: { context in
+                                lightboxContext = context
+                            },
+                            onRequestPublishDraft: { draft in
+                                pendingPublishDraft = draft
+                            }
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .animation(
+                    reduceMotion ? .easeInOut(duration: 0.12) : .snappy(duration: 0.22),
+                    value: store.isSidebarCollapsed
+                )
+            }
+
+            toastOverlay
+        }
+        .frame(minWidth: 960, minHeight: 620)
+        .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
+                Button {
+                    withAnimation(reduceMotion ? .easeInOut(duration: 0.12) : .snappy(duration: 0.22)) {
+                        store.toggleSidebar()
+                    }
+                } label: {
+                    Image(systemName: "sidebar.left")
+                }
+                .help(store.isSidebarCollapsed ? "Expand Sidebar (⌘⌥S)" : "Collapse Sidebar to Icon Rail (⌘⌥S)")
+            }
+
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 8) {
+                    if store.isPerformingAction {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(store.activeActionLabel ?? "Working...")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Circle()
+                            .fill(connectionDotColor)
+                            .frame(width: 7, height: 7)
+                        Text(store.snapshot?.repo ?? "K9")
+                            .font(.system(size: 12, weight: .semibold))
+                        if store.awaitingInputCount > 0 {
+                            K9StatusBadge(
+                                text: "\(store.awaitingInputCount) Input Needed",
+                                tone: .amber,
+                                symbolName: "exclamationmark.triangle.fill"
+                            )
+                        } else if store.runningCount > 0 {
+                            K9StatusBadge(
+                                text: "\(store.runningCount) Running",
+                                tone: .blue,
+                                symbolName: "play.circle.fill"
+                            )
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+            }
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    Task { await store.cycleProvider() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "cpu")
+                            .font(.system(size: 11))
+                        Text(store.snapshot?.activeProvider ?? "API")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                }
+                .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+                .help("API Provider: \(store.snapshot?.providerChainLabel ?? "-") (Click to cycle)")
+
+                Button {
+                    Task { await store.cycleEngine() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "bolt.horizontal.circle")
+                            .font(.system(size: 11))
+                        Text(store.snapshot?.activeEngine ?? "Engine")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                }
+                .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+                .help("Rex Engine: \(store.snapshot?.engineChainLabel ?? "-") (Click to cycle)")
+
+                Divider()
+
+                Button {
+                    isEnqueueSheetPresented = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .disabled(!store.connectionState.isConnected)
+                .help("Enqueue PR or Issue (⌘N)")
+
+                Button {
+                    Task { await store.syncNow() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+                .help("Sync Now with GitHub (⌘R)")
+
+                Button {
+                    Task { await store.togglePausePolling() }
+                } label: {
+                    Image(systemName: store.snapshot?.paused == true ? "play.fill" : "pause.fill")
+                }
+                .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+                .help(store.snapshot?.paused == true ? "Resume Polling (⌘P)" : "Pause Polling (⌘P)")
+
+                Button {
+                    Task { await store.runGC() }
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+                .help("Run Garbage Collection (⌘⇧G)")
+
+                Button {
+                    Task {
+                        if store.connectionState.isConnected {
+                            await store.stopServer()
+                        } else {
+                            await store.startServer()
+                        }
+                    }
+                } label: {
+                    Image(systemName: store.connectionState.isConnected ? "stop.circle" : "play.circle")
+                        .foregroundStyle(store.connectionState.isConnected ? Color(nsColor: .systemRed) : Color(nsColor: .systemGreen))
+                }
+                .disabled(store.isPerformingAction)
+                .help(store.connectionState.isConnected ? "Stop K9 Server" : "Start K9 Server")
+            }
+        }
+        .sheet(isPresented: $isEnqueueSheetPresented) {
+            EnqueueTaskSheet(store: store, initialTab: store.selectedTab)
+        }
+        .sheet(item: $lightboxContext) { context in
+            ScreenshotLightboxSheet(context: context)
+        }
+        .sheet(item: $pendingPublishDraft) { draft in
+            DraftPublishConfirmationSheet(
+                draft: draft,
+                relatedTask: store.task(for: draft.taskId),
+                onConfirm: {
+                    Task { await store.approveDraft(draft.id) }
+                }
+            )
+        }
+        .task(id: store.noticeMessage) {
+            guard store.noticeMessage != nil else { return }
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    store.clearNotice()
+                }
+            }
+        }
+    }
+
+    private var serverStoppedBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "bolt.slash.circle.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color(nsColor: .systemOrange))
+            Text("K9 server is stopped. Start the daemon to resume live polling, Rex monitoring, and IPC actions.")
+                .font(.system(size: 12, weight: .medium))
+            Spacer()
+            Button {
+                Task { await store.startServer() }
+            } label: {
+                Label("Start K9 Server", systemImage: "play.fill")
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(store.isPerformingAction)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color(nsColor: .systemOrange).opacity(0.14))
+    }
+
+    @ViewBuilder
+    private var toastOverlay: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            if let error = store.errorMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Color(nsColor: .systemRed))
+                    Text(error)
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(2)
+                    Button {
+                        store.clearError()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9)
+                .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color(nsColor: .systemRed).opacity(0.4), lineWidth: 0.75)
+                )
+                .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            if let notice = store.noticeMessage, store.errorMessage == nil {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Color(nsColor: .systemGreen))
+                    Text(notice)
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 8)
+                .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.7), lineWidth: 0.5)
+                )
+                .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .padding(16)
+        .animation(.snappy(duration: 0.22), value: store.errorMessage)
+        .animation(.snappy(duration: 0.22), value: store.noticeMessage)
+    }
+
+    private var connectionDotColor: Color {
+        switch store.connectionState {
+        case .connected:
+            return store.snapshot?.paused == true ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)
+        case .connecting, .disconnected:
+            return Color(nsColor: .systemOrange)
+        case .serverStopped:
+            return Color(nsColor: .tertiaryLabelColor)
+        }
+    }
+}

@@ -1,0 +1,513 @@
+import AppKit
+import SwiftUI
+
+struct EnqueueTaskSheet: View {
+    @Bindable var store: K9Store
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var targetKind: EnqueueKind = .pr
+    @State private var numberText: String = ""
+    @State private var selectedEngine: String = ""
+    @State private var validationError: String?
+    @State private var isSubmitting: Bool = false
+
+    enum EnqueueKind: String, CaseIterable, Identifiable {
+        case pr = "Pull Request"
+        case issue = "Issue"
+        var id: String { rawValue }
+    }
+
+    init(store: K9Store, initialTab: K9Tab) {
+        self.store = store
+        _targetKind = State(initialValue: initialTab == .issues ? .issue : .pr)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                K9BrandGlyph(size: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Enqueue PR or Issue")
+                        .font(.system(size: 15, weight: .bold))
+                    Text("Fetch from GitHub and run through K9's verification pipeline.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+
+            Picker("Type", selection: $targetKind) {
+                ForEach(EnqueueKind.allCases) { kind in
+                    Text(kind.rawValue).tag(kind)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(targetKind == .pr ? "Pull Request Number" : "Issue Number")
+                    .font(.system(size: 12, weight: .semibold))
+                TextField("e.g. 1162", text: $numberText)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 13, design: .monospaced))
+                    .onSubmit { submit() }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Rex Engine")
+                    .font(.system(size: 12, weight: .semibold))
+                Picker("Rex Engine", selection: $selectedEngine) {
+                    Text("Default (\(store.snapshot?.activeEngine ?? "auto"))").tag("")
+                    ForEach(store.snapshot?.availableEngines ?? [], id: \.self) { engine in
+                        Text(engine).tag(engine)
+                    }
+                }
+                .labelsHidden()
+            }
+
+            if let validationError {
+                Label(validationError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color(nsColor: .systemRed))
+            }
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button {
+                    submit()
+                } label: {
+                    if isSubmitting {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(width: 64)
+                    } else {
+                        Text("Enqueue")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isSubmitting || parsedNumber == nil)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+    }
+
+    private var parsedNumber: Int? {
+        let trimmed = numberText.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "#", with: "")
+        guard let value = Int(trimmed), value > 0 else { return nil }
+        return value
+    }
+
+    private func submit() {
+        guard let number = parsedNumber else {
+            validationError = "Enter a valid positive PR or Issue number."
+            return
+        }
+        validationError = nil
+        isSubmitting = true
+        let engineOverride = selectedEngine.isEmpty ? nil : selectedEngine
+        Task {
+            let ok: Bool
+            if targetKind == .pr {
+                ok = await store.enqueuePR(number: number, engine: engineOverride)
+            } else {
+                ok = await store.enqueueIssue(number: number, engine: engineOverride)
+            }
+            isSubmitting = false
+            if ok {
+                dismiss()
+            } else {
+                validationError = store.errorMessage ?? "Failed to enqueue #\(number)."
+            }
+        }
+    }
+}
+
+struct DraftPublishConfirmationSheet: View {
+    let draft: DraftRecord
+    let relatedTask: TaskRecord?
+    var onConfirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: "paperplane.circle.fill")
+                    .font(.system(size: 28))
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Publish Draft #\(draft.id) to GitHub?")
+                        .font(.system(size: 15, weight: .bold))
+                    Text("\(draft.targetLabel) · \(draft.kind.rawValue.capitalized)")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+
+            if let relatedTask {
+                Text(relatedTask.title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(2)
+            }
+
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Color(nsColor: .systemOrange))
+                Text("This action posts publicly to GitHub and cannot be undone from K9.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.primary)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(nsColor: .systemOrange).opacity(0.13))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color(nsColor: .systemOrange).opacity(0.32), lineWidth: 0.5)
+            )
+
+            ScrollView {
+                Text(draft.body)
+                    .font(.system(size: 12.5))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            }
+            .frame(minHeight: 140, maxHeight: 260)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
+            )
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button("Publish to GitHub") {
+                    dismiss()
+                    onConfirm()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 540)
+    }
+}
+
+struct ScreenshotLightboxSheet: View {
+    let context: ScreenshotLightboxContext
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var currentIndex: Int
+    @State private var zoomScale: CGFloat = 1.0
+    @State private var loadedImage: NSImage?
+
+    init(context: ScreenshotLightboxContext) {
+        self.context = context
+        let clamped = min(max(0, context.initialIndex), max(0, context.screenshots.count - 1))
+        _currentIndex = State(initialValue: clamped)
+    }
+
+    private var currentShot: TaskScreenshot? {
+        guard currentIndex >= 0 && currentIndex < context.screenshots.count else { return nil }
+        return context.screenshots[currentIndex]
+    }
+
+    private var matchingCheck: RunCheckItem? {
+        guard let shot = currentShot else { return nil }
+        return context.checks.first { $0.screenshot == shot.filename }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "iphone")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text("\(context.task.kind.shortLabel) #\(context.task.number) · \(currentShot?.filename ?? "Screenshot")")
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Spacer()
+
+                K9MetaTag(text: "\(currentIndex + 1) / \(max(1, context.screenshots.count))", monospaced: true)
+
+                HStack(spacing: 4) {
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            zoomScale = max(0.75, zoomScale - 0.25)
+                        }
+                    } label: {
+                        Image(systemName: "minus.magnifyingglass")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(zoomScale <= 0.75)
+
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            zoomScale = 1.0
+                        }
+                    } label: {
+                        Text("\(Int(zoomScale * 100))%")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .frame(width: 42)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            zoomScale = min(3.0, zoomScale + 0.25)
+                        }
+                    } label: {
+                        Image(systemName: "plus.magnifyingglass")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(zoomScale >= 3.0)
+                }
+
+                HStack(spacing: 4) {
+                    Button {
+                        step(-1)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(currentIndex <= 0)
+                    .keyboardShortcut(.leftArrow, modifiers: [])
+
+                    Button {
+                        step(1)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(currentIndex >= context.screenshots.count - 1)
+                    .keyboardShortcut(.rightArrow, modifiers: [])
+                }
+
+                Button("Done") {
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.8))
+
+            Divider()
+
+            HStack(spacing: 0) {
+                ZStack {
+                    Color(nsColor: .underPageBackgroundColor)
+
+                    if let loadedImage {
+                        ScrollView([.horizontal, .vertical]) {
+                            VStack {
+                                Image(nsImage: loadedImage)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fit)
+                                    .frame(
+                                        maxWidth: 330 * zoomScale,
+                                        maxHeight: 540 * zoomScale
+                                    )
+                                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                                    .padding(7)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                                            .fill(Color(red: 0.08, green: 0.085, blue: 0.1))
+                                            .shadow(color: .black.opacity(0.32), radius: 22, y: 10)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                                    )
+                                    .onTapGesture {
+                                        withAnimation(.snappy(duration: 0.2)) {
+                                            zoomScale = zoomScale > 1.01 ? 1.0 : 1.75
+                                        }
+                                    }
+                            }
+                            .frame(minWidth: 500, minHeight: 520)
+                            .padding(24)
+                        }
+                    } else {
+                        ProgressView()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 14) {
+                    if let check = matchingCheck {
+                        K9StatusBadge(
+                            text: check.passed ? "Check Passed" : "Check Flagged",
+                            tone: check.passed ? .green : .amber,
+                            symbolName: check.passed ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                        )
+                        Text(check.name)
+                            .font(.system(size: 15, weight: .bold))
+                        if let notes = check.notes, !notes.isEmpty {
+                            Text(notes)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    } else if let caption = currentShot?.caption, !caption.isEmpty {
+                        Text(caption)
+                            .font(.system(size: 14, weight: .semibold))
+                            .textSelection(.enabled)
+                    } else {
+                        Text(currentShot?.filename ?? "Simulator Capture")
+                            .font(.system(size: 15, weight: .bold))
+                    }
+
+                    K9SectionCard(title: "Capture Metadata", symbolName: "info.circle") {
+                        EmptyView()
+                    } content: {
+                        VStack(alignment: .leading, spacing: 7) {
+                            metadataRow("File", currentShot?.filename ?? "-")
+                            if let img = loadedImage {
+                                metadataRow("Resolution", "\(Int(img.size.width)) × \(Int(img.size.height))")
+                            }
+                            if let simName = context.simulatorName {
+                                metadataRow("Simulator", simName)
+                            }
+                            if let simUdid = context.task.simulatorUdid {
+                                metadataRow("UDID", String(simUdid.prefix(12)))
+                            }
+                        }
+                        .padding(12)
+                    }
+
+                    if let shot = currentShot {
+                        HStack(spacing: 8) {
+                            Button {
+                                NSWorkspace.shared.activateFileViewerSelecting([shot.url])
+                            } label: {
+                                Label("Reveal PNG", systemImage: "folder")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            Button {
+                                NSWorkspace.shared.open(shot.url)
+                            } label: {
+                                Label("Open in Preview", systemImage: "arrow.up.right.square")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+
+                    Spacer()
+
+                    Text("Use Left/Right arrow keys to navigate, click image to toggle zoom, or press Esc to close.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(18)
+                .frame(width: 310)
+                .background(Color(nsColor: .windowBackgroundColor))
+            }
+
+            if context.screenshots.count > 1 {
+                Divider()
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(context.screenshots.enumerated()), id: \.element.id) { idx, shot in
+                            Button {
+                                currentIndex = idx
+                                zoomScale = 1.0
+                            } label: {
+                                VStack(spacing: 3) {
+                                    K9AsyncThumbnailImage(url: shot.url)
+                                        .frame(width: 38, height: 80)
+                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .strokeBorder(
+                                                    idx == currentIndex ? Color.accentColor : Color(nsColor: .separatorColor),
+                                                    lineWidth: idx == currentIndex ? 2 : 0.5
+                                                )
+                                        )
+                                    Text("\(idx + 1)")
+                                        .font(.system(size: 10, weight: idx == currentIndex ? .bold : .medium, design: .monospaced))
+                                        .foregroundStyle(idx == currentIndex ? Color.accentColor : .secondary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
+                .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
+            }
+        }
+        .frame(minWidth: 920, minHeight: 680)
+        .task(id: currentShot?.url) {
+            guard let url = currentShot?.url else {
+                loadedImage = nil
+                return
+            }
+            let image = await Task.detached(priority: .userInitiated) {
+                NSImage(contentsOf: url)
+            }.value
+            await MainActor.run {
+                loadedImage = image
+            }
+        }
+    }
+
+    private func step(_ delta: Int) {
+        let next = currentIndex + delta
+        guard next >= 0 && next < context.screenshots.count else { return }
+        currentIndex = next
+        zoomScale = 1.0
+    }
+
+    private func metadataRow(_ key: String, _ value: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(key)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.tertiary)
+                .frame(width: 72, alignment: .leading)
+            Text(value)
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+                .lineLimit(2)
+        }
+    }
+}

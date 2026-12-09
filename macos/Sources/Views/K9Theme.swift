@@ -1,0 +1,191 @@
+import AppKit
+import SwiftUI
+
+extension K9StatusTone {
+    var foregroundColor: Color {
+        switch self {
+        case .green:
+            return Color(nsColor: .systemGreen)
+        case .blue:
+            return Color(nsColor: .systemBlue)
+        case .purple:
+            return Color(nsColor: .systemPurple)
+        case .amber:
+            return Color(nsColor: .systemOrange)
+        case .red:
+            return Color(nsColor: .systemRed)
+        case .gray:
+            return Color(nsColor: .secondaryLabelColor)
+        }
+    }
+
+    var softBackgroundColor: Color {
+        foregroundColor.opacity(0.14)
+    }
+
+    var borderColor: Color {
+        foregroundColor.opacity(0.32)
+    }
+}
+
+struct K9StatusBadge: View {
+    let text: String
+    let tone: K9StatusTone
+    var symbolName: String? = nil
+    var inverted: Bool = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let symbolName {
+                Image(systemName: symbolName)
+                    .font(.system(size: 9.5, weight: .semibold))
+            } else {
+                Circle()
+                    .fill(inverted ? Color.white : tone.foregroundColor)
+                    .frame(width: 6, height: 6)
+            }
+            Text(text)
+                .font(.system(size: 10.5, weight: .semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(inverted ? Color.white : tone.foregroundColor)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.5)
+        .background(
+            Capsule()
+                .fill(inverted ? Color.white.opacity(0.22) : tone.softBackgroundColor)
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(
+                    inverted ? Color.white.opacity(0.3) : tone.borderColor,
+                    lineWidth: 0.5
+                )
+        )
+    }
+}
+
+struct K9MetaTag: View {
+    let text: String
+    var symbolName: String? = nil
+    var monospaced: Bool = false
+    var tint: Color? = nil
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let symbolName {
+                Image(systemName: symbolName)
+                    .font(.system(size: 10, weight: .medium))
+            }
+            Text(text)
+                .font(monospaced ? .system(size: 10.5, weight: .medium, design: .monospaced) : .system(size: 11, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .foregroundStyle(tint ?? Color.secondary)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(tint?.opacity(0.12) ?? Color.primary.opacity(0.06))
+        )
+    }
+}
+
+struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
+    let title: String
+    let symbolName: String
+    @ViewBuilder let headerTrailing: () -> HeaderTrailing
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Label(title, systemImage: symbolName)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                headerTrailing()
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 9)
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+
+            Divider()
+
+            content()
+        }
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.38))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.75), lineWidth: 0.5)
+        )
+    }
+}
+
+struct K9AsyncThumbnailImage: View {
+    let url: URL
+    var contentMode: ContentMode = .fill
+    @State private var loadedImage: NSImage?
+
+    var body: some View {
+        Group {
+            if let loadedImage {
+                Image(nsImage: loadedImage)
+                    .resizable()
+                    .aspectRatio(contentMode: contentMode)
+            } else {
+                ZStack {
+                    Color.primary.opacity(0.06)
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+        }
+        .task(id: url) {
+            let targetURL = url
+            let image = await Task.detached(priority: .userInitiated) {
+                NSImage(contentsOf: targetURL)
+            }.value
+            await MainActor.run {
+                loadedImage = image
+            }
+        }
+    }
+}
+
+struct K9BrandGlyph: View {
+    var size: CGFloat = 24
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.145, green: 0.565, blue: 1.0),
+                            Color(red: 0.0, green: 0.345, blue: 0.839)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .shadow(color: Color.accentColor.opacity(0.28), radius: 3, y: 1)
+            Image(systemName: "checkmark.shield.fill")
+                .font(.system(size: size * 0.54, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+struct ScreenshotLightboxContext: Identifiable, Equatable {
+    let id = UUID()
+    let task: TaskRecord
+    let screenshots: [TaskScreenshot]
+    let checks: [RunCheckItem]
+    let simulatorName: String?
+    let initialIndex: Int
+}
