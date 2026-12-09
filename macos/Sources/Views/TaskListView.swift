@@ -248,6 +248,16 @@ struct TaskListView: View {
 
                     Spacer(minLength: 4)
 
+                    if task.isPR, let ciStatus = task.ciStatus, ciStatus != .none {
+                        rowMiniPill(
+                            text: "CI",
+                            symbol: ciStatus.symbolName,
+                            color: ciStatus.tone.foregroundColor,
+                            inverted: isSelected
+                        )
+                        .help(ciTooltip(for: task, status: ciStatus))
+                    }
+
                     if !task.fixes.isEmpty {
                         rowMiniPill(
                             text: "+\(task.fixes.count)",
@@ -479,6 +489,23 @@ struct TaskListView: View {
         case .comment: return String(localized: "comment")
         case .close: return String(localized: "close")
         case .merge: return String(localized: "merge")
+        }
+    }
+
+    private func ciTooltip(for task: TaskRecord, status: CIStatus) -> String {
+        let total = String(task.ciChecks.count)
+        let passed = String(task.ciPassedCount)
+        let failed = String(task.ciFailedCount)
+        let pending = String(task.ciPendingCount)
+        switch status {
+        case .passing:
+            return String(localized: "GitHub CI: Passed (\(passed)/\(total))")
+        case .pending:
+            return String(localized: "GitHub CI: Running (\(passed)/\(total) passed, \(pending) pending)")
+        case .failing:
+            return String(localized: "GitHub CI: Failed (\(failed) failed, \(passed)/\(total) passed)")
+        case .none:
+            return String(localized: "No CI Checks")
         }
     }
 }

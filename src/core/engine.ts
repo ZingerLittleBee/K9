@@ -21,6 +21,7 @@ import {
   listOpenPRs,
   mergePR,
   postComment,
+  summarizePRChecks,
   type MergeMethod,
 } from "./github";
 import { notifyMacOS } from "./notify";
@@ -52,6 +53,8 @@ export async function enqueuePR(
   const log = options.log || (() => {});
   const pr = await getPR(config.repo, prNumber);
   const taskId = `pr-${pr.number}`;
+  const ci = summarizePRChecks(pr.statusCheckRollup);
+  const ciChecksJson = JSON.stringify(ci.checks);
   const existing = db.getTask(taskId);
 
   if (
@@ -60,7 +63,8 @@ export async function enqueuePR(
     existing.head_sha === pr.headRefOid &&
     !options.force
   ) {
-    return existing;
+    db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
+    return db.getTask(taskId) || existing;
   }
 
   if (existing && (existing.status === "running" || existing.status === "awaiting_input")) {
@@ -92,8 +96,9 @@ export async function enqueuePR(
       status: "skipped",
       summary: "Skipped: Draft PR (waiting until ready for review)",
     });
+    db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
     log(`Skipped ${taskId} (Draft PR)`);
-    return task;
+    return db.getTask(taskId) || task;
   }
 
   let files: string[] = [];
@@ -174,6 +179,7 @@ export async function enqueuePR(
           report_path: reportPath,
           finished_at: new Date().toISOString(),
         });
+        db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
 
         if (mappedStatus === "close_recommended" && draftComment.trim()) {
           db.createDraft({
@@ -205,10 +211,11 @@ export async function enqueuePR(
           status: "security_blocked",
           summary: `Blocked: touches build/script files and API pre-screen failed (${errMsg.slice(0, 90)})`,
         });
+        db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
         if (config.notifications.macos_popup) {
           notifyMacOS(`K9 · ${taskId} Blocked`, "Build/script changes could not be pre-screened", pr.title);
         }
-        return task;
+        return db.getTask(taskId) || task;
       }
     }
   }
@@ -225,6 +232,7 @@ export async function enqueuePR(
     engine: options.preferredEngine || existing?.engine || null,
     summary: screenSummary,
   });
+  db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
 
   log(`Queued ${taskId} (${pr.title})`);
   await dispatchQueuedTasks(config, db, log);
@@ -1111,6 +1119,11 @@ export async function pollGitHubNewItems(
     for (const pr of prs) {
       const taskId = `pr-${pr.number}`;
       const existing = db.getTask(taskId);
+      const ci = summarizePRChecks(pr.statusCheckRollup);
+      const ciChecksJson = JSON.stringify(ci.checks);
+      if (existing && (existing.ci_status !== ci.ciStatus || existing.ci_checks_json !== ciChecksJson)) {
+        db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
+      }
       const becameReadyFromDraft =
         existing &&
         existing.status === "skipped" &&

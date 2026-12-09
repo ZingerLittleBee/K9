@@ -172,6 +172,130 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
     }
 }
 
+public enum CIStatus: String, Codable, CaseIterable, Hashable, Sendable {
+    case passing = "passing"
+    case pending = "pending"
+    case failing = "failing"
+    case none = "none"
+
+    public var shortLabel: String {
+        switch self {
+        case .passing: return String(localized: "CI Passing")
+        case .pending: return String(localized: "CI Running")
+        case .failing: return String(localized: "CI Failing")
+        case .none: return String(localized: "No CI")
+        }
+    }
+
+    public var displayLabel: String {
+        switch self {
+        case .passing: return String(localized: "CI Passed")
+        case .pending: return String(localized: "CI Running")
+        case .failing: return String(localized: "CI Failed")
+        case .none: return String(localized: "No CI Checks")
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .passing: return "checkmark.circle.fill"
+        case .pending: return "clock.fill"
+        case .failing: return "xmark.circle.fill"
+        case .none: return "minus.circle"
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .passing: return .green
+        case .pending: return .blue
+        case .failing: return .red
+        case .none: return .gray
+        }
+    }
+}
+
+public struct CICheckItem: Identifiable, Codable, Equatable, Hashable, Sendable {
+    public let name: String
+    public let status: String
+    public let conclusion: String?
+    public let url: String?
+    public let workflow: String?
+
+    public var id: String {
+        "\(workflow ?? "")|\(name)|\(url ?? "")"
+    }
+
+    public var isPassing: Bool {
+        guard let value = conclusion?.uppercased() else { return false }
+        return value == "SUCCESS" || value == "NEUTRAL" || value == "SKIPPED"
+    }
+
+    public var isFailing: Bool {
+        guard let value = conclusion?.uppercased() else { return false }
+        switch value {
+        case "FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "CANCELLED":
+            return true
+        default:
+            return false
+        }
+    }
+
+    public var isPending: Bool {
+        if isPassing || isFailing {
+            return false
+        }
+        switch status.uppercased() {
+        case "QUEUED", "IN_PROGRESS", "WAITING", "PENDING", "REQUESTED", "EXPECTED":
+            return true
+        default:
+            return conclusion == nil
+        }
+    }
+
+    public var tone: K9StatusTone {
+        if isFailing { return .red }
+        if isPending { return .blue }
+        if isPassing {
+            let value = conclusion?.uppercased()
+            if value == "SKIPPED" || value == "NEUTRAL" {
+                return .gray
+            }
+            return .green
+        }
+        return .gray
+    }
+
+    public var symbolName: String {
+        if isFailing { return "xmark.circle.fill" }
+        if isPending { return "clock.fill" }
+        if conclusion?.uppercased() == "SKIPPED" { return "slash.circle" }
+        if isPassing { return "checkmark.circle.fill" }
+        return "circle"
+    }
+
+    public var stateLabel: String {
+        if isPending {
+            if status.uppercased() == "QUEUED" {
+                return String(localized: "Queued")
+            }
+            return String(localized: "Running")
+        }
+        switch conclusion?.uppercased() {
+        case "SUCCESS": return String(localized: "Passed")
+        case "FAILURE": return String(localized: "Failed")
+        case "ERROR": return String(localized: "Error")
+        case "TIMED_OUT": return String(localized: "Timed Out")
+        case "CANCELLED": return String(localized: "Cancelled")
+        case "SKIPPED": return String(localized: "Skipped")
+        case "NEUTRAL": return String(localized: "Neutral")
+        case "ACTION_REQUIRED": return String(localized: "Action Required")
+        case "STARTUP_FAILURE": return String(localized: "Startup Failure")
+        default: return String(localized: "Pending")
+        }
+    }
+}
+
 public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public let kind: TaskKind
@@ -195,6 +319,8 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let progressStep: String?
     public let liveActivity: String?
     public let screenshotCount: Int
+    public let ciStatus: CIStatus?
+    public let ciChecksJson: String?
     public let lastActivityAt: String?
     public let createdAt: String
     public let updatedAt: String
@@ -224,6 +350,8 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         case progressStep = "progress_step"
         case liveActivity = "live_activity"
         case screenshotCount = "screenshot_count"
+        case ciStatus = "ci_status"
+        case ciChecksJson = "ci_checks_json"
         case lastActivityAt = "last_activity_at"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
@@ -261,6 +389,8 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         progressStep = try container.decodeIfPresent(String.self, forKey: .progressStep)
         liveActivity = try container.decodeIfPresent(String.self, forKey: .liveActivity)
         screenshotCount = (try? container.decodeIfPresent(Int.self, forKey: .screenshotCount)) ?? 0
+        ciStatus = try? container.decodeIfPresent(CIStatus.self, forKey: .ciStatus)
+        ciChecksJson = try container.decodeIfPresent(String.self, forKey: .ciChecksJson)
         lastActivityAt = try container.decodeIfPresent(String.self, forKey: .lastActivityAt)
         createdAt = try container.decode(String.self, forKey: .createdAt)
         updatedAt = try container.decode(String.self, forKey: .updatedAt)
@@ -291,6 +421,26 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
             return list
         }
         return []
+    }
+
+    public var ciChecks: [CICheckItem] {
+        guard let ciChecksJson, let data = ciChecksJson.data(using: .utf8) else { return [] }
+        if let list = try? JSONDecoder().decode([CICheckItem].self, from: data) {
+            return list
+        }
+        return []
+    }
+
+    public var ciPassedCount: Int {
+        ciChecks.filter(\.isPassing).count
+    }
+
+    public var ciFailedCount: Int {
+        ciChecks.filter(\.isFailing).count
+    }
+
+    public var ciPendingCount: Int {
+        ciChecks.filter(\.isPending).count
     }
 
     public var canApproveToRex: Bool {

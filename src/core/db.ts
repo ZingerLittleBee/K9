@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { ensureK9Home } from "./config";
 import { DB_PATH } from "./paths";
-import type { DraftKind, DraftRecord, DraftStatus, SimulatorLease, TaskKind, TaskRecord, TaskStatus } from "./types";
+import type { CIStatus, DraftKind, DraftRecord, DraftStatus, SimulatorLease, TaskKind, TaskRecord, TaskStatus } from "./types";
 
 export class K9Database {
   private db: Database;
@@ -72,6 +72,8 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN live_activity TEXT",
       "ALTER TABLE tasks ADD COLUMN screenshot_count INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE tasks ADD COLUMN last_activity_at TEXT",
+      "ALTER TABLE tasks ADD COLUMN ci_status TEXT",
+      "ALTER TABLE tasks ADD COLUMN ci_checks_json TEXT",
     ];
     for (const sql of additions) {
       try {
@@ -177,6 +179,12 @@ export class K9Database {
     const values = [...keys.map((k) => patch[k] ?? null), now, id];
     this.db.query(`UPDATE tasks SET ${sets.join(", ")} WHERE id = ?`).run(...values);
     return this.getTask(id);
+  }
+
+  updateTaskCI(id: string, ciStatus: CIStatus, ciChecksJson: string): void {
+    this.db
+      .query("UPDATE tasks SET ci_status = ?, ci_checks_json = ? WHERE id = ?")
+      .run(ciStatus, ciChecksJson, id);
   }
 
   countRunningTasks(): number {

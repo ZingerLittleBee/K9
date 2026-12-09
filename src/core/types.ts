@@ -77,6 +77,16 @@ export type TaskStatus =
   | "failed"
   | "archived";
 
+export type CIStatus = "passing" | "pending" | "failing" | "none";
+
+export interface CICheckItem {
+  name: string;
+  status: string;
+  conclusion: string | null;
+  url: string | null;
+  workflow?: string | null;
+}
+
 export interface TaskRecord {
   id: string;
   kind: TaskKind;
@@ -100,6 +110,8 @@ export interface TaskRecord {
   progress_step: string | null;
   live_activity: string | null;
   screenshot_count: number;
+  ci_status: CIStatus | null;
+  ci_checks_json: string | null;
   last_activity_at: string | null;
   created_at: string;
   updated_at: string;

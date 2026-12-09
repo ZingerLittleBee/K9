@@ -1,4 +1,17 @@
 import { runCommand } from "./exec";
+import type { CICheckItem, CIStatus } from "./types";
+
+export interface GitHubStatusCheckEntry {
+  __typename?: string;
+  name?: string;
+  workflowName?: string | null;
+  status?: string | null;
+  conclusion?: string | null;
+  detailsUrl?: string | null;
+  context?: string | null;
+  state?: string | null;
+  targetUrl?: string | null;
+}
 
 export type MergeMethod = "squash" | "merge" | "rebase";
 
@@ -23,6 +36,7 @@ export interface GitHubPR {
   headRefOid: string;
   headRefName: string;
   baseRefName: string;
+  statusCheckRollup?: GitHubStatusCheckEntry[];
 }
 
 export interface GitHubIssue {
@@ -58,7 +72,7 @@ export async function listOpenPRs(repo: string, limit = 20): Promise<GitHubPR[]>
       "--limit",
       String(limit),
       "--json",
-      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup",
     ],
     { timeoutMs: 20000 }
   );
@@ -101,7 +115,7 @@ export async function getPR(repo: string, number: number): Promise<GitHubPR> {
       "--repo",
       repo,
       "--json",
-      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup",
     ],
     { timeoutMs: 20000 }
   );
@@ -109,6 +123,82 @@ export async function getPR(repo: string, number: number): Promise<GitHubPR> {
     throw new Error(`gh pr view #${number} failed: ${res.stderr.trim()}`);
   }
   return JSON.parse(res.stdout) as GitHubPR;
+}
+
+const CI_FAIL_STATES = new Set([
+  "FAILURE",
+  "ERROR",
+  "TIMED_OUT",
+  "ACTION_REQUIRED",
+  "STARTUP_FAILURE",
+  "CANCELLED",
+]);
+
+const CI_PENDING_STATES = new Set([
+  "QUEUED",
+  "IN_PROGRESS",
+  "WAITING",
+  "PENDING",
+  "REQUESTED",
+  "EXPECTED",
+]);
+
+const CI_PASS_STATES = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
+
+export function summarizePRChecks(
+  rollup?: GitHubStatusCheckEntry[] | null
+): { ciStatus: CIStatus; checks: CICheckItem[] } {
+  if (!Array.isArray(rollup) || rollup.length === 0) {
+    return { ciStatus: "none", checks: [] };
+  }
+
+  const checks: CICheckItem[] = [];
+  let hasFailing = false;
+  let hasPending = false;
+
+  for (const entry of rollup) {
+    const isStatusContext = entry.__typename === "StatusContext" || (!entry.name && Boolean(entry.context));
+    let item: CICheckItem;
+
+    if (isStatusContext) {
+      const rawState = (entry.state || "").trim().toUpperCase();
+      const pendingState = CI_PENDING_STATES.has(rawState) || !rawState;
+      item = {
+        name: (entry.context || "Status check").trim(),
+        status: pendingState ? "IN_PROGRESS" : "COMPLETED",
+        conclusion: pendingState ? null : rawState,
+        url: entry.targetUrl || null,
+        workflow: null,
+      };
+    } else {
+      const rawStatus = (entry.status || "").trim().toUpperCase();
+      const rawConclusion = (entry.conclusion || "").trim().toUpperCase();
+      item = {
+        name: (entry.name || "Check").trim(),
+        status: rawStatus || (rawConclusion ? "COMPLETED" : "IN_PROGRESS"),
+        conclusion: rawConclusion || null,
+        url: entry.detailsUrl || null,
+        workflow: entry.workflowName || null,
+      };
+    }
+
+    checks.push(item);
+
+    if (item.conclusion && CI_FAIL_STATES.has(item.conclusion)) {
+      hasFailing = true;
+    } else if (
+      CI_PENDING_STATES.has(item.status) ||
+      !item.conclusion ||
+      CI_PENDING_STATES.has(item.conclusion)
+    ) {
+      hasPending = true;
+    } else if (!CI_PASS_STATES.has(item.conclusion)) {
+      hasFailing = true;
+    }
+  }
+
+  const ciStatus: CIStatus = hasFailing ? "failing" : hasPending ? "pending" : "passing";
+  return { ciStatus, checks };
 }
 
 export async function getIssue(repo: string, number: number): Promise<GitHubIssue> {

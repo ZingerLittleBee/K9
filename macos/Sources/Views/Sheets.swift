@@ -284,6 +284,10 @@ struct MergePRSheet: View {
                 Spacer()
             }
 
+            if let ciStatus = context.task.ciStatus, ciStatus != .none {
+                mergeCIBanner(status: ciStatus)
+            }
+
             VStack(alignment: .leading, spacing: 6) {
                 Text("Merge Strategy")
                     .font(.system(size: 12, weight: .semibold))
@@ -403,6 +407,63 @@ struct MergePRSheet: View {
         }
         .padding(20)
         .frame(width: 520)
+    }
+
+    private func mergeCIBanner(status: CIStatus) -> some View {
+        let tone: K9StatusTone = {
+            switch status {
+            case .passing: return .green
+            case .pending: return .amber
+            case .failing: return .red
+            case .none: return .gray
+            }
+        }()
+        let symbol: String = {
+            switch status {
+            case .passing: return "checkmark.circle.fill"
+            case .pending: return "clock.fill"
+            case .failing: return "xmark.octagon.fill"
+            case .none: return "minus.circle"
+            }
+        }()
+        let message: String = {
+            let total = String(context.task.ciChecks.count)
+            let passed = String(context.task.ciPassedCount)
+            let pending = String(context.task.ciPendingCount)
+            let failed = String(context.task.ciFailedCount)
+            switch status {
+            case .passing:
+                return String(localized: "All GitHub CI checks passed (\(passed)/\(total)).")
+            case .pending:
+                return String(localized: "GitHub CI is still running (\(pending) pending). Consider waiting for checks to finish before merging.")
+            case .failing:
+                return String(localized: "GitHub CI has failing checks (\(failed) failed). Verify failures before merging.")
+            case .none:
+                return String(localized: "No CI Checks")
+            }
+        }()
+
+        return HStack(alignment: .top, spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(tone.foregroundColor)
+                .padding(.top, 1)
+            Text(message)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(tone.softBackgroundColor)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(tone.borderColor, lineWidth: 0.5)
+        )
     }
 
     private func submit() {

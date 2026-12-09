@@ -10,6 +10,7 @@ struct InspectorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showDetailsMarkdown: Bool = false
     @State private var showChangedFiles: Bool = false
+    @State private var ciChecksExpandedByTaskId: [String: Bool] = [:]
     @State private var isLiveRexButtonHovered: Bool = false
 
     var body: some View {
@@ -63,6 +64,10 @@ struct InspectorView: View {
                         )
                     } else if !task.isFinishedForDecisionCard {
                         progressCard(task: task, artifacts: artifacts)
+                    }
+
+                    if task.isPR {
+                        ciChecksCard(task: task)
                     }
 
                     if task.status == .awaitingInput {
@@ -535,6 +540,112 @@ struct InspectorView: View {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(card.verdict.tone.borderColor.opacity(0.85), lineWidth: 0.75)
         )
+    }
+
+    private func ciChecksCard(task: TaskRecord) -> some View {
+        let status = task.ciStatus ?? .none
+        let checks = task.ciChecks
+        let isExpanded = ciChecksExpandedByTaskId[task.id] ?? !checks.isEmpty
+        let summaryBadgeText: String = {
+            switch status {
+            case .passing:
+                return String(localized: "CI Passed · \(String(task.ciPassedCount))/\(String(checks.count))")
+            case .pending:
+                return String(localized: "CI Running · \(String(task.ciPassedCount))/\(String(checks.count))")
+            case .failing:
+                return String(localized: "CI Failed · \(String(task.ciFailedCount)) failed")
+            case .none:
+                return String(localized: "No CI Checks")
+            }
+        }()
+
+        return K9SectionCard(title: String(localized: "GitHub CI Checks"), symbolName: "checkmark.shield") {
+            HStack(spacing: 8) {
+                K9StatusBadge(
+                    text: summaryBadgeText,
+                    tone: status.tone,
+                    symbolName: status.symbolName
+                )
+                if !checks.isEmpty {
+                    Button(isExpanded ? String(localized: "Collapse") : String(localized: "Expand")) {
+                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                            ciChecksExpandedByTaskId[task.id] = !isExpanded
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11, weight: .semibold))
+                }
+            }
+        } content: {
+            if checks.isEmpty {
+                Text("No GitHub Actions or status checks reported for this PR.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 10)
+            } else if isExpanded {
+                VStack(spacing: 0) {
+                    ForEach(Array(checks.enumerated()), id: \.element.id) { idx, check in
+                        ciCheckRow(check: check)
+                        if idx < checks.count - 1 {
+                            Divider()
+                                .padding(.leading, 36)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func ciCheckRow(check: CICheckItem) -> some View {
+        let content = HStack(spacing: 10) {
+            Image(systemName: check.symbolName)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(check.tone.foregroundColor)
+                .frame(width: 16)
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(check.name)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let workflow = nonEmpty(check.workflow), workflow != check.name {
+                    Text(workflow)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            K9StatusBadge(text: check.stateLabel, tone: check.tone)
+
+            if check.url != nil {
+                Image(systemName: "arrow.up.right.square")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
+
+        return Group {
+            if let url = nonEmpty(check.url) {
+                Button {
+                    store.openURL(url)
+                } label: {
+                    content
+                }
+                .buttonStyle(.plain)
+                .help(String(localized: "Open CI job on GitHub"))
+            } else {
+                content
+            }
+        }
     }
 
     private func progressCard(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
