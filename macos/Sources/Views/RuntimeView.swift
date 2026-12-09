@@ -84,7 +84,9 @@ struct RuntimeView: View {
             telemetryCard(
                 title: String(localized: "GitHub Polling"),
                 symbol: "arrow.triangle.2.circlepath",
-                value: store.snapshot?.paused == true ? String(localized: "Paused") : String(localized: "Active"),
+                value: store.snapshot?.paused == true
+                    ? String(localized: "Paused")
+                    : String(localized: "polling.active", defaultValue: "Active"),
                 tone: store.snapshot?.paused == true ? .amber : .green,
                 detail: pollingDetail,
                 actionTitle: store.snapshot?.paused == true ? String(localized: "Resume") : String(localized: "Pause"),
