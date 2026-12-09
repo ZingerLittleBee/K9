@@ -67,6 +67,7 @@ public final class K9Store {
     public private(set) var refreshingSummaryTaskId: String?
     public private(set) var implementingTaskId: String?
     public private(set) var creatingPRTaskId: String?
+    public private(set) var sendingFollowupTaskId: String?
     public var liveLogs: [String] = []
     public var artifactsByTaskId: [String: TaskArtifacts] = [:]
 
@@ -647,6 +648,73 @@ public final class K9Store {
         }
         if let url = task.linkedPrUrl, !url.isEmpty {
             openURL(url)
+        }
+    }
+
+    @discardableResult
+    public func followupTask(
+        _ task: TaskRecord,
+        message: String,
+        screenshots: [String],
+        openInRex: Bool = false,
+        engine: String? = nil
+    ) async -> Bool {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            errorMessage = String(localized: "Follow-up message cannot be empty")
+            return false
+        }
+
+        var payload: [String: JSONValue] = [
+            "task_id": .string(task.id),
+            "message": .string(trimmed),
+            "screenshots": .array(screenshots.map { .string($0) }),
+            "open_in_rex": .bool(openInRex)
+        ]
+        if let engine, !engine.isEmpty {
+            payload["engine"] = .string(engine)
+        }
+
+        let tabLabel = task.rexDisplayTabLabel
+        errorMessage = nil
+        sendingFollowupTaskId = task.id
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Sending follow-up to \(tabLabel)...")
+        defer {
+            sendingFollowupTaskId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .followupTask,
+                payload: payload,
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                if openInRex {
+                    activateRexApp()
+                }
+                if screenshots.isEmpty {
+                    noticeMessage = String(localized: "Sent follow-up to \(tabLabel)")
+                } else if screenshots.count == 1 {
+                    noticeMessage = String(localized: "Sent follow-up with 1 screenshot to \(tabLabel)")
+                } else {
+                    let countText = String(screenshots.count)
+                    noticeMessage = String(localized: "Sent follow-up with \(countText) screenshots to \(tabLabel)")
+                }
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.followupTask.rawValue) failed")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
         }
     }
 

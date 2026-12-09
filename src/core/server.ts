@@ -13,6 +13,7 @@ import {
   dispatchQueuedTasks,
   enqueueIssue,
   enqueuePR,
+  followupTaskAction,
   holdTaskAction,
   implementIssueAction,
   installOnDeviceAction,
@@ -504,6 +505,28 @@ export async function runServerDaemon(): Promise<void> {
                 undefined,
                 buildSnapshot()
               );
+              break;
+            }
+            case "followup_task": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const message = String(req.payload?.message || "");
+              const screenshots = Array.isArray(req.payload?.screenshots)
+                ? req.payload.screenshots.map((s) => String(s))
+                : [];
+              const openInRex = Boolean(req.payload?.open_in_rex);
+              const preferredEngine =
+                typeof req.payload?.engine === "string" ? req.payload.engine : null;
+              const task = await followupTaskAction(cfg, db, taskId, {
+                message,
+                screenshots,
+                openInRex,
+                preferredEngine,
+                log,
+              });
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
               break;
             }
             case "merge_pr": {

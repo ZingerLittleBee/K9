@@ -1084,6 +1084,7 @@ public enum IpcAction: String, Codable, Sendable {
     case refreshDecisionSummary = "refresh_decision_summary"
     case implementIssue = "implement_issue"
     case createPrFromIssue = "create_pr_from_issue"
+    case followupTask = "followup_task"
     case mergePr = "merge_pr"
     case cancelAutoMerge = "cancel_auto_merge"
     case closeTask = "close_task"

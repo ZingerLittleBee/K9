@@ -1,5 +1,5 @@
 import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import {
   resolveDeviceDerivedPath,
   resolveSimBuildFlags,
@@ -35,6 +35,7 @@ import {
 } from "./github";
 import { notifyMacOS } from "./notify";
 import {
+  getFollowupRequestPath,
   getImplementRequestPath,
   getProgressPath,
   getResultPath,
@@ -46,6 +47,7 @@ import { renderHtmlReport } from "./report";
 import {
   captureRexTaskTail,
   closeRexTaskTab,
+  focusRexTaskTab,
   formatRexTabLabel,
   isRexTaskTabAlive,
   launchRexAgent,
@@ -598,6 +600,7 @@ export async function skipTaskAction(
   await stopOwnedRexSession(task);
   db.releaseSimulator(taskId);
   db.dismissPendingDraftsForTask(taskId);
+  clearPendingRequestFiles(taskId);
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
   const updated = db.updateTask(taskId, {
@@ -624,6 +627,7 @@ export async function killTaskSession(
   }
   await stopOwnedRexSession(task);
   db.releaseSimulator(taskId);
+  clearPendingRequestFiles(taskId);
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
   const updated = db.updateTask(taskId, {
@@ -704,9 +708,11 @@ export async function dispatchQueuedTasks(
       break;
     }
 
+    const followupReqPath = getFollowupRequestPath(task.id);
+    const isFollowupMode = existsSync(followupReqPath);
     const implementReqPath = getImplementRequestPath(task.id);
-    const isImplementMode = task.kind !== "pr" && existsSync(implementReqPath);
-    const needsSim = task.kind === "pr" || task.kind === "issue_bug" || isImplementMode;
+    const isImplementMode = !isFollowupMode && task.kind !== "pr" && existsSync(implementReqPath);
+    const needsSim = task.kind === "pr" || task.kind === "issue_bug" || isImplementMode || isFollowupMode;
     let simUdid = task.simulator_udid;
 
     if (needsSim) {
@@ -724,8 +730,46 @@ export async function dispatchQueuedTasks(
       let body = "";
       let priorFindings = "(none)";
       let maintainerGuidance = "(none)";
+      let attachedScreenshots = "(none)";
+      let followupMessage = "";
+      let openInRexAfterLaunch = false;
 
-      if (task.kind === "pr") {
+      if (isFollowupMode) {
+        if (task.worktree_path && existsSync(task.worktree_path)) {
+          worktreePath = task.worktree_path;
+          branchName =
+            task.branch_name || (task.kind === "pr" ? `k9/pr-${task.number}` : `k9/issue-${task.number}`);
+        } else if (task.kind === "pr") {
+          const wt = await preparePRWorktree(config, task.number);
+          worktreePath = wt.worktreePath;
+          branchName = wt.branchName;
+        } else {
+          const wt = await prepareIssueWorktree(config, task.number);
+          worktreePath = wt.worktreePath;
+          branchName = wt.branchName;
+        }
+        try {
+          const reqData = JSON.parse(readFileSync(followupReqPath, "utf8")) as {
+            message?: string;
+            screenshots?: Array<{ filename: string; path: string; caption?: string | null }>;
+            prior_findings?: string;
+            open_in_rex?: boolean;
+          };
+          followupMessage = (reqData.message || "").trim();
+          if (reqData.prior_findings && reqData.prior_findings.trim()) {
+            priorFindings = reqData.prior_findings.trim();
+          }
+          if (Array.isArray(reqData.screenshots) && reqData.screenshots.length > 0) {
+            attachedScreenshots = reqData.screenshots
+              .map(
+                (shot, idx) =>
+                  `${idx + 1}. \`${shot.path}\` (${shot.filename})${shot.caption ? `: ${shot.caption}` : ""}`
+              )
+              .join("\n");
+          }
+          openInRexAfterLaunch = Boolean(reqData.open_in_rex);
+        } catch {}
+      } else if (task.kind === "pr") {
         const pr = await getPR(config.repo, task.number);
         body = pr.body || "(no description)";
         const wt = await preparePRWorktree(config, task.number);
@@ -770,8 +814,9 @@ export async function dispatchQueuedTasks(
         unlinkSync(progressPath);
       }
 
-      const templateName =
-        task.kind === "pr"
+      const templateName = isFollowupMode
+        ? "task-followup.md"
+        : task.kind === "pr"
           ? "pr-qa.md"
           : isImplementMode
             ? "issue-fix.md"
@@ -788,8 +833,10 @@ export async function dispatchQueuedTasks(
       const deviceDerivedPath = config.build_cache.enabled
         ? resolveDeviceDerivedPath(config)
         : "build/DerivedData-device";
+      const tabLabel = formatRexTabLabel(task.kind, task.number);
       const promptPath = renderPromptFile(task.id, templateName, {
         TASK_ID: task.id,
+        TARGET_LABEL: tabLabel,
         REPO: config.repo,
         NUMBER: String(task.number),
         TITLE: task.title,
@@ -797,7 +844,8 @@ export async function dispatchQueuedTasks(
         URL: task.url,
         BODY: body.slice(0, 8000),
         WORKTREE_PATH: worktreePath,
-        BRANCH_NAME: branchName || `k9/issue-${task.number}`,
+        BRANCH_NAME:
+          branchName || (task.kind === "pr" ? `k9/pr-${task.number}` : `k9/issue-${task.number}`),
         SIMULATOR_UDID: simUdid || "NONE",
         RUN_DIR: runDir,
         RESULT_PATH: resultPath,
@@ -809,9 +857,10 @@ export async function dispatchQueuedTasks(
         REPORT_LANGUAGE: config.report_language,
         PRIOR_FINDINGS: priorFindings.slice(0, 6000),
         MAINTAINER_GUIDANCE: maintainerGuidance.slice(0, 2000),
+        ATTACHED_SCREENSHOTS: attachedScreenshots,
+        FOLLOWUP_MESSAGE: followupMessage.slice(0, 4000),
       });
 
-      const tabLabel = formatRexTabLabel(task.kind, task.number);
       const rex = await launchRexAgent({
         config,
         label: tabLabel,
@@ -835,17 +884,31 @@ export async function dispatchQueuedTasks(
         started_at: nowIso,
         last_activity_at: nowIso,
         progress_percent: 5,
-        progress_step: `Launched in Rex (${rex.engine})`,
+        progress_step: isFollowupMode
+          ? `Follow-up in Rex (${rex.engine})`
+          : `Launched in Rex (${rex.engine})`,
         live_activity: "Initializing agent session...",
-        screenshot_count: 0,
-        summary: `Running in Rex (${rex.engine})`,
+        screenshot_count: countRunScreenshots(task.id),
+        summary: isFollowupMode
+          ? `Follow-up running in Rex (${rex.engine})`
+          : `Running in Rex (${rex.engine})`,
       });
+
+      if (openInRexAfterLaunch) {
+        await focusRexTaskTab({
+          sessionId: rex.sessionId,
+          windowId: rex.windowId,
+          tabLabel: rex.label,
+          worktreePath,
+        });
+      }
 
       log(`Launched ${task.id} in Rex tab "${rex.label}" (${rex.windowId || rex.sessionId}) using ${rex.engine}`);
     } catch (err) {
       if (needsSim) {
         db.releaseSimulator(task.id);
       }
+      clearPendingRequestFiles(task.id);
       const message = err instanceof Error ? err.message : String(err);
       db.updateTask(task.id, {
         status: "failed",
@@ -880,6 +943,16 @@ async function stopOwnedRexSession(
   task: Pick<TaskRecord, "rex_session_id" | "rex_window_id" | "rex_session_label">
 ): Promise<void> {
   await closeRexTaskTab(task.rex_session_id, task.rex_window_id, task.rex_session_label);
+}
+
+function clearPendingRequestFiles(taskId: string): void {
+  for (const path of [getFollowupRequestPath(taskId), getImplementRequestPath(taskId)]) {
+    if (existsSync(path)) {
+      try {
+        unlinkSync(path);
+      } catch {}
+    }
+  }
 }
 
 function stripAnsi(raw: string): string {
@@ -1016,12 +1089,7 @@ export async function reapCompletedAndStalledRuns(
       try {
         const result = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
         const reportPath = renderHtmlReport(task, result);
-        const implementReqPath = getImplementRequestPath(task.id);
-        if (existsSync(implementReqPath)) {
-          try {
-            unlinkSync(implementReqPath);
-          } catch {}
-        }
+        clearPendingRequestFiles(task.id);
 
         try {
           const finalTail = await captureRexTaskTail(
@@ -1100,6 +1168,7 @@ export async function reapCompletedAndStalledRuns(
 
     if (tabState.ok && !tabState.alive) {
       db.releaseSimulator(task.id);
+      clearPendingRequestFiles(task.id);
       notifiedInputForTask.delete(task.id);
       lastTailHash.delete(task.id);
       db.updateTask(task.id, {
@@ -1923,6 +1992,141 @@ export async function createPRFromIssueAction(
   };
 }
 
+export async function followupTaskAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: {
+    message: string;
+    screenshots?: string[];
+    openInRex?: boolean;
+    preferredEngine?: string | null;
+    log?: LogFn;
+  }
+): Promise<TaskRecord> {
+  const log = options.log || (() => {});
+  const trimmedMessage = (options.message || "").trim();
+  if (!trimmedMessage) {
+    throw new Error("Follow-up message cannot be empty");
+  }
+
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (task.status === "running" || task.status === "awaiting_input") {
+    throw new Error("Task is already running in Rex; wait for it to finish or open Rex directly");
+  }
+
+  const runDir = getRunDir(taskId);
+  const resultPath = getResultPath(taskId);
+  const progressPath = getProgressPath(taskId);
+  const followupReqPath = getFollowupRequestPath(taskId);
+
+  const captionByFile = new Map<string, string>();
+  const priorParts: string[] = [];
+
+  if (existsSync(resultPath)) {
+    try {
+      const prior = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
+      for (const check of prior.checks || []) {
+        if (check.screenshot) {
+          const safe = basename(check.screenshot);
+          captionByFile.set(
+            safe,
+            check.notes ? `${check.name}: ${check.notes}` : check.name
+          );
+        }
+      }
+      if (prior.decision_card?.problem_solved) {
+        priorParts.push(`Problem: ${prior.decision_card.problem_solved}`);
+      }
+      if (prior.decision_card?.solution_summary) {
+        priorParts.push(`Previous Solution / Findings: ${prior.decision_card.solution_summary}`);
+      }
+      if (prior.summary && !prior.decision_card?.problem_solved) {
+        priorParts.push(`Summary: ${prior.summary}`);
+      }
+      if (prior.fixes_applied_by_agent && prior.fixes_applied_by_agent.length > 0) {
+        priorParts.push(
+          `Previous Agent Fixes:\n${prior.fixes_applied_by_agent.map((f) => `- ${f}`).join("\n")}`
+        );
+      }
+      if (prior.details_markdown) {
+        priorParts.push(`Details:\n${prior.details_markdown.slice(0, 3500)}`);
+      }
+    } catch {}
+    try {
+      copyFileSync(resultPath, join(runDir, "result-prior.json"));
+      unlinkSync(resultPath);
+    } catch {}
+  } else if (task.summary) {
+    priorParts.push(task.summary);
+  }
+
+  if (existsSync(progressPath)) {
+    try {
+      unlinkSync(progressPath);
+    } catch {}
+  }
+
+  const seenShots = new Set<string>();
+  const resolvedScreenshots: Array<{ filename: string; path: string; caption: string | null }> = [];
+  for (const rawName of options.screenshots || []) {
+    if (typeof rawName !== "string") continue;
+    const safeName = basename(rawName.trim());
+    if (!safeName || seenShots.has(safeName)) continue;
+    const fullPath = join(runDir, safeName);
+    if (!existsSync(fullPath)) continue;
+    seenShots.add(safeName);
+    resolvedScreenshots.push({
+      filename: safeName,
+      path: fullPath,
+      caption: captionByFile.get(safeName) || null,
+    });
+  }
+
+  const requestPayload = {
+    message: trimmedMessage,
+    screenshots: resolvedScreenshots,
+    prior_findings: priorParts.join("\n\n").trim() || "(none)",
+    open_in_rex: Boolean(options.openInRex),
+    requested_at: new Date().toISOString(),
+  };
+  writeFileSync(followupReqPath, `${JSON.stringify(requestPayload, null, 2)}\n`, "utf8");
+
+  await stopOwnedRexSession(task);
+  db.releaseSimulator(taskId);
+  notifiedInputForTask.delete(taskId);
+  lastTailHash.delete(taskId);
+
+  const nextEngine = options.preferredEngine || task.engine || config.executor.active_engine;
+  db.updateTask(taskId, {
+    status: "queued",
+    engine: nextEngine,
+    rex_session_id: null,
+    rex_window_id: null,
+    rex_session_label: null,
+    simulator_udid: null,
+    progress_percent: 0,
+    progress_step: "Queued for screenshot follow-up",
+    live_activity: null,
+    last_activity_at: null,
+    finished_at: null,
+    hold_by: null,
+    hold_reason: null,
+    hold_previous_status: null,
+    hold_comment_count: null,
+    summary: "Queued for screenshot follow-up",
+  });
+
+  log(
+    `Queued follow-up for ${taskId} (${resolvedScreenshots.length} screenshot(s), engine=${nextEngine})`
+  );
+  await dispatchQueuedTasks(config, db, log);
+  return db.getTask(taskId) || task;
+}
+
 async function cleanupAndArchiveTask(
   config: K9Config,
   db: K9Database,
@@ -2009,6 +2213,7 @@ export async function holdTaskAction(
     await stopOwnedRexSession(task);
     db.releaseSimulator(taskId);
   }
+  clearPendingRequestFiles(taskId);
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
 

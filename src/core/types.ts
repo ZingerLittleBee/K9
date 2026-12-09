@@ -274,6 +274,7 @@ export interface IpcRequest {
     | "refresh_decision_summary"
     | "implement_issue"
     | "create_pr_from_issue"
+    | "followup_task"
     | "merge_pr"
     | "cancel_auto_merge"
     | "close_task"

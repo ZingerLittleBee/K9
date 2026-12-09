@@ -82,6 +82,7 @@ public final class K9SocketClient: @unchecked Sendable {
         .refreshDecisionSummary,
         .implementIssue,
         .createPrFromIssue,
+        .followupTask,
         .mergePr,
         .closeTask
     ]
