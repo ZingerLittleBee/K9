@@ -1,0 +1,74 @@
+# K9 PR Verification & Takeover Task
+
+You are verifying Pull Request #{{NUMBER}} for `{{REPO}}` in an isolated worktree.
+
+- **Title:** {{TITLE}}
+- **Author:** {{AUTHOR}}
+- **URL:** {{URL}}
+- **Worktree:** `{{WORKTREE_PATH}}`
+- **Dedicated Simulator UDID:** `{{SIMULATOR_UDID}}`
+- **Run Artifact Directory:** `{{RUN_DIR}}`
+- **Shared SwiftPM Cache:** `{{SOURCE_PACKAGES_PATH}}`
+
+## PR Description
+
+{{BODY}}
+
+## Workflow
+
+### Step 1: Diff Review, Value Assessment, and Build Safety Audit (Before Running Any Build)
+1. Inspect the PR diff via `gh pr diff {{NUMBER}} --repo {{REPO}}` and `git diff origin/main...HEAD --stat`.
+2. Evaluate whether the PR is valuable and aligned with `AGENTS.md` and Heeler's architecture.
+   - If the PR is spam, off-scope, or low value, do NOT run builds. Write `status: "close_recommended"` with a polite `draft_github_comment` explaining why, and finish.
+3. Audit any changes to executable build/script/dependency files (`Makefile`, `project.yml`, `Package.swift`, `scripts/**`, `.github/**`, `ci_scripts/**`).
+   - If you find suspicious or malicious execution logic, do NOT build. Write `status: "security_blocked"` explaining the exact finding, and finish.
+
+### Step 2: Deterministic Checks & Simulator Build
+Run these checks in the worktree:
+- `make check-invariants`
+- `make check-test-membership`
+- `python3 scripts/check-localizations.py`
+- `make check-lint`
+- Build, install, and launch on ONLY the assigned simulator:
+  `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}"`
+
+### Step 3: End-to-End Simulator Acceptance & Screenshots
+1. Derive a concrete user-flow verification checklist directly from the PR diff.
+2. Exercise the affected flows on simulator `{{SIMULATOR_UDID}}` using `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` when backend connectivity is affected).
+3. Capture screenshots into `{{RUN_DIR}}/` at every key verification step via:
+   `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/step-1.png`
+4. Inspect every screenshot and accessibility dump carefully for regressions, layout glitches, or crashes.
+5. Flag `needs_physical_device: true` if the PR touches hardware-only capabilities (external keyboards, haptics, background SSH keepalive, physical device networking).
+
+### Step 4: Take Over and Fix (Do Not Bounce Back to Contributor)
+If the PR is valuable and has build errors, failing invariants, missing localizations, missing `CHANGELOG.md` `[Unreleased]` entry, merge conflicts, or UI/behavior bugs:
+1. Fix them directly in this worktree (keep code clean, no code comments, regenerate `Heeler.xcodeproj` via `make generate` if files or `project.yml` changed).
+2. Commit your fix locally on this branch using Conventional Commits (preserve contributor credit; do NOT push or merge).
+3. Re-run the affected Simulator flows and capture fresh verification screenshots until everything passes.
+4. Set `status: "took_over_and_fixed"` and list every fix in `fixes_applied_by_agent`.
+
+## Output Contract
+
+When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}` with this exact JSON schema:
+
+```json
+{
+  "task_id": "{{TASK_ID}}",
+  "kind": "pr_qa",
+  "engine": "{{ENGINE}}",
+  "status": "ready_to_merge",
+  "simulator_udid": "{{SIMULATOR_UDID}}",
+  "fixes_applied_by_agent": [],
+  "checks": [
+    { "name": "make check-invariants", "passed": true },
+    { "name": "Affected UI flow", "passed": true, "screenshot": "step-1.png", "notes": "Verified cleanly" }
+  ],
+  "needs_physical_device": false,
+  "summary": "Concise 1-2 sentence verdict",
+  "details_markdown": "Detailed findings and verification notes",
+  "draft_github_comment": ""
+}
+```
+
+Valid `status` values: `"ready_to_merge"`, `"took_over_and_fixed"`, `"needs_device"`, `"close_recommended"`, `"security_blocked"`, `"failed"`.
+Do NOT push to GitHub, do NOT merge, and do NOT post comments directly.

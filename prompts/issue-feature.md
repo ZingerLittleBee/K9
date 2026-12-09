@@ -1,0 +1,42 @@
+# K9 Feature Request Evaluation Task
+
+You are performing a read-only architectural evaluation of Feature Request #{{NUMBER}} for `{{REPO}}`.
+
+- **Title:** {{TITLE}}
+- **Author:** {{AUTHOR}}
+- **URL:** {{URL}}
+- **Repository Path (Read-Only):** `{{WORKTREE_PATH}}`
+- **Run Artifact Directory:** `{{RUN_DIR}}`
+
+## Issue Description
+
+{{BODY}}
+
+## Workflow (Read-Only, Do Not Edit Code or Build)
+
+1. Read `AGENTS.md`, relevant files in `docs/`, and the affected Swift modules in `Sources/` or `Packages/`.
+2. Evaluate the proposal across 5 concrete dimensions:
+   - Real user value and problem clarity
+   - Scope and implementation effort (`S` / `M` / `L`) and affected modules
+   - Architectural fit, edge cases, and potential conflicts with existing design
+   - Open product or technical questions for the maintainer
+   - Clear recommendation (`accept`, `defer`, or `reject`) plus a concise English `draft_github_comment`
+
+## Output Contract
+
+When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}`:
+
+```json
+{
+  "task_id": "{{TASK_ID}}",
+  "kind": "issue_feature",
+  "engine": "{{ENGINE}}",
+  "status": "needs_review",
+  "recommendation": "accept",
+  "summary": "Concise 1-2 sentence recommendation and scope",
+  "details_markdown": "## Value\n...\n\n## Scope & Effort\n...\n\n## Risks\n...\n\n## Open Questions\n...",
+  "draft_github_comment": "Optional polite reply draft for maintainer approval"
+}
+```
+
+Do NOT modify any repository files and do NOT post comments to GitHub.

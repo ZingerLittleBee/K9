@@ -1,0 +1,236 @@
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import net from "node:net";
+import { join } from "node:path";
+import { ensureK9Home } from "./config";
+import { LOG_PATH, PID_PATH, PROJECT_ROOT, SOCK_PATH } from "./paths";
+import type { IpcEvent, IpcRequest, ServerSnapshot } from "./types";
+
+function makeId(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function sendIpcRequest(
+  action: IpcRequest["action"],
+  payload?: Record<string, unknown>,
+  timeoutMs = 15000
+): Promise<IpcEvent> {
+  return new Promise((resolve, reject) => {
+    if (!existsSync(SOCK_PATH)) {
+      reject(new Error("K9 server is not running"));
+      return;
+    }
+
+    const reqId = makeId();
+    const socket = net.createConnection(SOCK_PATH);
+    let buffer = "";
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        socket.destroy();
+        reject(new Error(`IPC request "${action}" timed out`));
+      }
+    }, timeoutMs);
+
+    socket.on("connect", () => {
+      const req: IpcRequest = { id: reqId, action, payload };
+      socket.write(`${JSON.stringify(req)}\n`);
+    });
+
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString("utf8");
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const ev = JSON.parse(line) as IpcEvent;
+          if (ev.type === "response" && ev.id === reqId) {
+            settled = true;
+            clearTimeout(timer);
+            socket.end();
+            resolve(ev);
+            return;
+          }
+        } catch {}
+      }
+    });
+
+    socket.on("error", (err) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
+
+    socket.on("close", () => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(new Error("Connection closed before response"));
+      }
+    });
+  });
+}
+
+export async function isServerAlive(): Promise<boolean> {
+  try {
+    const res = await sendIpcRequest("ping", undefined, 1500);
+    return res.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function getServerStatus(): Promise<ServerSnapshot | null> {
+  try {
+    const res = await sendIpcRequest("status", undefined, 3000);
+    if (res.ok && res.snapshot) {
+      return res.snapshot;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function startServerDetached(): Promise<{ pid: number; alreadyRunning: boolean }> {
+  ensureK9Home();
+  if (await isServerAlive()) {
+    const pid = existsSync(PID_PATH) ? Number(readFileSync(PID_PATH, "utf8").trim()) : 0;
+    return { pid, alreadyRunning: true };
+  }
+
+  if (existsSync(SOCK_PATH)) {
+    try {
+      unlinkSync(SOCK_PATH);
+    } catch {}
+  }
+
+  const cliEntry = join(PROJECT_ROOT, "src", "cli.ts");
+  const logFile = Bun.file(LOG_PATH);
+  const proc = Bun.spawn([process.execPath, cliEntry, "server", "__run"], {
+    cwd: PROJECT_ROOT,
+    env: process.env,
+    stdin: "ignore",
+    stdout: logFile,
+    stderr: logFile,
+    detached: true,
+  });
+  proc.unref();
+
+  const deadline = Date.now() + 6000;
+  while (Date.now() < deadline) {
+    if (await isServerAlive()) {
+      const pid = existsSync(PID_PATH) ? Number(readFileSync(PID_PATH, "utf8").trim()) : proc.pid;
+      return { pid, alreadyRunning: false };
+    }
+    await Bun.sleep(120);
+  }
+
+  throw new Error(`K9 server failed to start within 6s. Check logs at ${LOG_PATH}`);
+}
+
+export async function stopServer(): Promise<boolean> {
+  if (await isServerAlive()) {
+    try {
+      await sendIpcRequest("shutdown", undefined, 5000);
+    } catch {}
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      if (!(await isServerAlive())) {
+        return true;
+      }
+      await Bun.sleep(100);
+    }
+  }
+
+  if (existsSync(PID_PATH)) {
+    const pid = Number(readFileSync(PID_PATH, "utf8").trim());
+    if (pid > 0) {
+      try {
+        process.kill(pid, "SIGTERM");
+        return true;
+      } catch {}
+    }
+    try {
+      unlinkSync(PID_PATH);
+    } catch {}
+  }
+
+  if (existsSync(SOCK_PATH)) {
+    try {
+      unlinkSync(SOCK_PATH);
+    } catch {}
+  }
+
+  return false;
+}
+
+export interface ServerSubscription {
+  send: (action: IpcRequest["action"], payload?: Record<string, unknown>) => Promise<IpcEvent>;
+  close: () => void;
+}
+
+export function subscribeToServer(handlers: {
+  onSnapshot: (snapshot: ServerSnapshot) => void;
+  onShutdown: (reason: string) => void;
+  onLog?: (message: string) => void;
+}): ServerSubscription {
+  const socket = net.createConnection(SOCK_PATH);
+  let buffer = "";
+  let closed = false;
+  let notifiedShutdown = false;
+
+  const triggerShutdown = (reason: string) => {
+    if (notifiedShutdown) return;
+    notifiedShutdown = true;
+    handlers.onShutdown(reason);
+  };
+
+  socket.on("connect", () => {
+    const req: IpcRequest = { id: makeId(), action: "subscribe" };
+    socket.write(`${JSON.stringify(req)}\n`);
+  });
+
+  socket.on("data", (chunk) => {
+    buffer += chunk.toString("utf8");
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      try {
+        const ev = JSON.parse(line) as IpcEvent;
+        if (ev.type === "snapshot" && ev.snapshot) {
+          handlers.onSnapshot(ev.snapshot);
+        } else if (ev.type === "log" && ev.message && handlers.onLog) {
+          handlers.onLog(ev.message);
+        } else if (ev.type === "shutdown") {
+          triggerShutdown(ev.message || "K9 server stopped");
+        }
+      } catch {}
+    }
+  });
+
+  socket.on("close", () => {
+    if (!closed) {
+      triggerShutdown("K9 server disconnected");
+    }
+  });
+
+  socket.on("error", () => {
+    if (!closed) {
+      triggerShutdown("Lost connection to K9 server");
+    }
+  });
+
+  return {
+    send: (action, payload) => sendIpcRequest(action, payload),
+    close: () => {
+      closed = true;
+      socket.end();
+    },
+  };
+}

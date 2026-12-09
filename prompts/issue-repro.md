@@ -1,0 +1,50 @@
+# K9 Bug Reproduction Task
+
+You are attempting to reproduce Issue #{{NUMBER}} for `{{REPO}}` in an isolated worktree.
+
+- **Title:** {{TITLE}}
+- **Author:** {{AUTHOR}}
+- **URL:** {{URL}}
+- **Worktree:** `{{WORKTREE_PATH}}`
+- **Dedicated Simulator UDID:** `{{SIMULATOR_UDID}}`
+- **Run Artifact Directory:** `{{RUN_DIR}}`
+
+## Issue Description
+
+{{BODY}}
+
+## Workflow
+
+1. Read the issue and locate the relevant code in Heeler.
+2. Build, install, and launch Heeler on ONLY the assigned simulator:
+   `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}"`
+3. Attempt to reproduce the reported bug step by step using `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` if SSH/herdr backend interaction is involved).
+4. Capture evidence screenshots into `{{RUN_DIR}}/` via:
+   `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/repro-1.png`
+5. Decide outcome:
+   - **Reproduced:** Set `status: "reproduced"`, document exact reproduction steps, suspected root cause (with file paths), and attach screenshots.
+   - **Not reproduced:** Set `status: "needs_info"`, document every step and environment tested, and write a concise, polite English `draft_github_comment` asking the reporter for the exact missing details needed to reproduce.
+
+## Output Contract
+
+When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}`:
+
+```json
+{
+  "task_id": "{{TASK_ID}}",
+  "kind": "issue_repro",
+  "engine": "{{ENGINE}}",
+  "status": "reproduced",
+  "simulator_udid": "{{SIMULATOR_UDID}}",
+  "checks": [
+    { "name": "Build and launch on simulator", "passed": true },
+    { "name": "Reproduce reported behavior", "passed": true, "screenshot": "repro-1.png", "notes": "Crash / bug observed" }
+  ],
+  "summary": "Concise 1-2 sentence outcome",
+  "details_markdown": "Steps tried, observations, suspected root cause",
+  "draft_github_comment": ""
+}
+```
+
+Valid `status` values: `"reproduced"`, `"needs_info"`, `"failed"`.
+Do NOT post comments directly to GitHub.

@@ -1,0 +1,267 @@
+import { Database } from "bun:sqlite";
+import { ensureK9Home } from "./config";
+import { DB_PATH } from "./paths";
+import type { DraftKind, DraftRecord, DraftStatus, SimulatorLease, TaskKind, TaskRecord, TaskStatus } from "./types";
+
+export class K9Database {
+  private db: Database;
+
+  constructor(path = DB_PATH) {
+    ensureK9Home();
+    this.db = new Database(path, { create: true });
+    this.db.exec("PRAGMA journal_mode = WAL;");
+    this.db.exec("PRAGMA busy_timeout = 5000;");
+    this.migrate();
+  }
+
+  private migrate(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        url TEXT NOT NULL,
+        author TEXT NOT NULL,
+        head_sha TEXT,
+        status TEXT NOT NULL,
+        engine TEXT,
+        worktree_path TEXT,
+        branch_name TEXT,
+        rex_session_id TEXT,
+        rex_session_label TEXT,
+        simulator_udid TEXT,
+        summary TEXT,
+        report_path TEXT,
+        fixes_json TEXT,
+        needs_device INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        started_at TEXT,
+        finished_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS drafts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id TEXT NOT NULL,
+        target_type TEXT NOT NULL,
+        target_number INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        body TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        resolved_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS simulator_leases (
+        udid TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        task_id TEXT,
+        leased_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+    `);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  setMeta(key: string, value: string): void {
+    this.db
+      .query("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(key, value);
+  }
+
+  getMeta(key: string): string | null {
+    const row = this.db.query("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | null;
+    return row ? row.value : null;
+  }
+
+  listTasks(includeArchived = false): TaskRecord[] {
+    if (includeArchived) {
+      return this.db.query("SELECT * FROM tasks ORDER BY updated_at DESC").all() as TaskRecord[];
+    }
+    return this.db
+      .query("SELECT * FROM tasks WHERE status != 'archived' ORDER BY updated_at DESC")
+      .all() as TaskRecord[];
+  }
+
+  getTask(id: string): TaskRecord | null {
+    return this.db.query("SELECT * FROM tasks WHERE id = ?").get(id) as TaskRecord | null;
+  }
+
+  upsertTask(input: {
+    id: string;
+    kind: TaskKind;
+    number: number;
+    title: string;
+    url: string;
+    author: string;
+    head_sha?: string | null;
+    status: TaskStatus;
+    engine?: string | null;
+    summary?: string | null;
+  }): TaskRecord {
+    const now = new Date().toISOString();
+    const existing = this.getTask(input.id);
+    if (!existing) {
+      this.db
+        .query(
+          `INSERT INTO tasks (
+            id, kind, number, title, url, author, head_sha, status, engine, summary, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          input.id,
+          input.kind,
+          input.number,
+          input.title,
+          input.url,
+          input.author,
+          input.head_sha ?? null,
+          input.status,
+          input.engine ?? null,
+          input.summary ?? null,
+          now,
+          now
+        );
+    } else {
+      this.db
+        .query(
+          `UPDATE tasks
+           SET kind = ?, title = ?, url = ?, author = ?, head_sha = COALESCE(?, head_sha),
+               status = ?, engine = COALESCE(?, engine), summary = COALESCE(?, summary), updated_at = ?
+           WHERE id = ?`
+        )
+        .run(
+          input.kind,
+          input.title,
+          input.url,
+          input.author,
+          input.head_sha ?? null,
+          input.status,
+          input.engine ?? null,
+          input.summary ?? null,
+          now,
+          input.id
+        );
+    }
+    return this.getTask(input.id)!;
+  }
+
+  updateTask(id: string, patch: Partial<Omit<TaskRecord, "id" | "created_at">>): TaskRecord | null {
+    const keys = Object.keys(patch) as (keyof typeof patch)[];
+    if (keys.length === 0) {
+      return this.getTask(id);
+    }
+    const now = new Date().toISOString();
+    const sets = [...keys.map((k) => `${k} = ?`), "updated_at = ?"];
+    const values = [...keys.map((k) => patch[k] ?? null), now, id];
+    this.db.query(`UPDATE tasks SET ${sets.join(", ")} WHERE id = ?`).run(...values);
+    return this.getTask(id);
+  }
+
+  countRunningTasks(): number {
+    const row = this.db
+      .query("SELECT COUNT(*) as count FROM tasks WHERE status = 'running'")
+      .get() as { count: number };
+    return row.count;
+  }
+
+  listDrafts(status?: DraftStatus): DraftRecord[] {
+    if (status) {
+      return this.db
+        .query("SELECT * FROM drafts WHERE status = ? ORDER BY created_at DESC")
+        .all(status) as DraftRecord[];
+    }
+    return this.db.query("SELECT * FROM drafts ORDER BY created_at DESC").all() as DraftRecord[];
+  }
+
+  getDraft(id: number): DraftRecord | null {
+    return this.db.query("SELECT * FROM drafts WHERE id = ?").get(id) as DraftRecord | null;
+  }
+
+  createDraft(input: {
+    task_id: string;
+    target_type: "pr" | "issue";
+    target_number: number;
+    kind: DraftKind;
+    body: string;
+  }): DraftRecord {
+    const now = new Date().toISOString();
+    this.db
+      .query("UPDATE drafts SET status = 'dismissed', resolved_at = ? WHERE task_id = ? AND status = 'pending'")
+      .run(now, input.task_id);
+    const res = this.db
+      .query(
+        `INSERT INTO drafts (task_id, target_type, target_number, kind, body, status, created_at)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?)`
+      )
+      .run(input.task_id, input.target_type, input.target_number, input.kind, input.body, now);
+    return this.getDraft(Number(res.lastInsertRowid))!;
+  }
+
+  resolveDraft(id: number, status: "approved" | "dismissed"): DraftRecord | null {
+    const now = new Date().toISOString();
+    this.db
+      .query("UPDATE drafts SET status = ?, resolved_at = ? WHERE id = ?")
+      .run(status, now, id);
+    return this.getDraft(id);
+  }
+
+  syncSimulators(devices: Array<{ udid: string; name: string }>): void {
+    const keepUdids = new Set(devices.map((d) => d.udid));
+    const existing = this.listSimulators();
+    for (const row of existing) {
+      if (!keepUdids.has(row.udid) && !row.task_id) {
+        this.db.query("DELETE FROM simulator_leases WHERE udid = ?").run(row.udid);
+      }
+    }
+    for (const d of devices) {
+      this.db
+        .query(
+          `INSERT INTO simulator_leases (udid, name, task_id, leased_at)
+           VALUES (?, ?, NULL, NULL)
+           ON CONFLICT(udid) DO UPDATE SET name = excluded.name`
+        )
+        .run(d.udid, d.name);
+    }
+  }
+
+  listSimulators(): SimulatorLease[] {
+    return this.db.query("SELECT * FROM simulator_leases ORDER BY name ASC").all() as SimulatorLease[];
+  }
+
+  acquireSimulator(taskId: string): SimulatorLease | null {
+    const existing = this.db
+      .query("SELECT * FROM simulator_leases WHERE task_id = ?")
+      .get(taskId) as SimulatorLease | null;
+    if (existing) {
+      return existing;
+    }
+    const free = this.db
+      .query("SELECT * FROM simulator_leases WHERE task_id IS NULL ORDER BY name ASC LIMIT 1")
+      .get() as SimulatorLease | null;
+    if (!free) {
+      return null;
+    }
+    const now = new Date().toISOString();
+    this.db
+      .query("UPDATE simulator_leases SET task_id = ?, leased_at = ? WHERE udid = ? AND task_id IS NULL")
+      .run(taskId, now, free.udid);
+    return this.db
+      .query("SELECT * FROM simulator_leases WHERE udid = ?")
+      .get(free.udid) as SimulatorLease | null;
+  }
+
+  releaseSimulator(taskId: string): void {
+    this.db
+      .query("UPDATE simulator_leases SET task_id = NULL, leased_at = NULL WHERE task_id = ?")
+      .run(taskId);
+  }
+}

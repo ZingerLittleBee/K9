@@ -1,0 +1,165 @@
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { CONFIG_PATH, ENV_PATH, K9_HOME, RUNS_DIR, RUNTIME_DIR, expandHome } from "./paths";
+import type { K9Config } from "./types";
+
+const DEFAULT_CONFIG_TOML = `repo = "ZingerLittleBee/Heeler"
+repo_path = "/Users/zingerbee/Documents/Heeler"
+worktree_root = "~/.heeler/worktrees/Heeler"
+max_concurrency = 2
+poll_interval_seconds = 120
+stall_timeout_minutes = 30
+draft_only = true
+auto_poll_github = true
+
+[notifications]
+macos_popup = true
+
+[dispatcher]
+active_provider = "claude"
+fallback_providers = ["gemini"]
+
+[dispatcher.providers.claude]
+type = "anthropic"
+model = "claude-sonnet-4-5"
+api_key_env = "ANTHROPIC_API_KEY"
+
+[dispatcher.providers.gemini]
+type = "gemini"
+model = "gemini-2.5-flash"
+api_key_env = "GEMINI_API_KEY"
+
+[executor]
+active_engine = "agy"
+fallback_engines = ["claude"]
+
+[executor.engines.agy]
+command = "agy"
+args = ["--dangerously-skip-permissions"]
+prompt_mode = "flag_i"
+
+[executor.engines.claude]
+command = "claude"
+args = ["--dangerously-skip-permissions"]
+prompt_mode = "positional"
+
+[simulators]
+names = ["Heeler-QA-1", "Heeler-QA-2"]
+udids = []
+`;
+
+const DEFAULT_ENV_TEMPLATE = `ANTHROPIC_API_KEY=
+GEMINI_API_KEY=
+`;
+
+export function ensureK9Home(): void {
+  mkdirSync(K9_HOME, { recursive: true });
+  mkdirSync(RUNTIME_DIR, { recursive: true });
+  mkdirSync(RUNS_DIR, { recursive: true });
+
+  if (!existsSync(CONFIG_PATH)) {
+    writeFileSync(CONFIG_PATH, DEFAULT_CONFIG_TOML, "utf8");
+  }
+
+  if (!existsSync(ENV_PATH)) {
+    writeFileSync(ENV_PATH, DEFAULT_ENV_TEMPLATE, { encoding: "utf8", mode: 0o600 });
+    try {
+      chmodSync(ENV_PATH, 0o600);
+    } catch {}
+  }
+}
+
+export function loadConfig(): K9Config {
+  ensureK9Home();
+  const raw = readFileSync(CONFIG_PATH, "utf8");
+  const parsed = Bun.TOML.parse(raw) as unknown as K9Config;
+
+  return {
+    ...parsed,
+    repo_path: expandHome(parsed.repo_path),
+    worktree_root: expandHome(parsed.worktree_root),
+    max_concurrency: Math.max(1, Number(parsed.max_concurrency || 2)),
+    poll_interval_seconds: Math.max(15, Number(parsed.poll_interval_seconds || 120)),
+    stall_timeout_minutes: Math.max(5, Number(parsed.stall_timeout_minutes || 30)),
+    draft_only: parsed.draft_only !== false,
+    auto_poll_github: parsed.auto_poll_github !== false,
+    notifications: {
+      macos_popup: parsed.notifications?.macos_popup !== false,
+    },
+    dispatcher: {
+      active_provider: parsed.dispatcher?.active_provider || "claude",
+      fallback_providers: parsed.dispatcher?.fallback_providers || [],
+      providers: parsed.dispatcher?.providers || {},
+    },
+    executor: {
+      active_engine: parsed.executor?.active_engine || "agy",
+      fallback_engines: parsed.executor?.fallback_engines || [],
+      engines: parsed.executor?.engines || {},
+    },
+    simulators: {
+      names: parsed.simulators?.names || [],
+      udids: parsed.simulators?.udids || [],
+    },
+  };
+}
+
+export function updateConfigKey(section: "dispatcher" | "executor", key: string, value: string): void {
+  ensureK9Home();
+  const raw = readFileSync(CONFIG_PATH, "utf8");
+  const lines = raw.split("\n");
+  let inSection = false;
+  let updated = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (trimmed.startsWith("[")) {
+      inSection = trimmed === `[${section}]`;
+      continue;
+    }
+    if (inSection && new RegExp(`^${key}\\s*=`).test(trimmed)) {
+      lines[i] = `${key} = "${value}"`;
+      updated = true;
+      break;
+    }
+  }
+
+  if (updated) {
+    writeFileSync(CONFIG_PATH, lines.join("\n"), "utf8");
+  }
+}
+
+export function loadSecrets(): Record<string, string> {
+  ensureK9Home();
+  const secrets: Record<string, string> = {};
+  if (!existsSync(ENV_PATH)) {
+    return secrets;
+  }
+  const content = readFileSync(ENV_PATH, "utf8");
+  for (const line of content.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) {
+      continue;
+    }
+    const idx = trimmed.indexOf("=");
+    if (idx <= 0) {
+      continue;
+    }
+    const k = trimmed.slice(0, idx).trim();
+    let v = trimmed.slice(idx + 1).trim();
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+      v = v.slice(1, -1);
+    }
+    if (v) {
+      secrets[k] = v;
+    }
+  }
+  return secrets;
+}
+
+export function resolveSecret(envName: string): string | null {
+  const fromFile = loadSecrets()[envName];
+  if (fromFile) {
+    return fromFile;
+  }
+  const fromEnv = process.env[envName];
+  return fromEnv && fromEnv.trim() ? fromEnv.trim() : null;
+}

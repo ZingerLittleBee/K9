@@ -1,0 +1,308 @@
+import { appendFileSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import { ensureK9Home, loadConfig, updateConfigKey } from "./config";
+import { K9Database } from "./db";
+import {
+  approveDraftAction,
+  dismissDraftAction,
+  enqueueIssue,
+  enqueuePR,
+  runGC,
+  runTick,
+  syncSimulatorPool,
+} from "./engine";
+import { LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
+import type { IpcEvent, IpcRequest, ServerSnapshot } from "./types";
+
+export async function runServerDaemon(): Promise<void> {
+  ensureK9Home();
+  if (existsSync(SOCK_PATH)) {
+    try {
+      unlinkSync(SOCK_PATH);
+    } catch {}
+  }
+
+  writeFileSync(PID_PATH, String(process.pid), "utf8");
+  const db = new K9Database();
+  const startedAt = new Date().toISOString();
+  const subscribers = new Set<net.Socket>();
+  let paused = false;
+  let ticking = false;
+  let lastError: string | null = null;
+  let shuttingDown = false;
+  let intervalTimer: ReturnType<typeof setInterval> | null = null;
+
+  const log = (message: string) => {
+    const line = `[${new Date().toISOString()}] ${message}\n`;
+    try {
+      appendFileSync(LOG_PATH, line, "utf8");
+    } catch {}
+    const ev: IpcEvent = { type: "log", message };
+    const encoded = `${JSON.stringify(ev)}\n`;
+    for (const sock of subscribers) {
+      try {
+        sock.write(encoded);
+      } catch {}
+    }
+  };
+
+  const buildSnapshot = (): ServerSnapshot => {
+    const cfg = loadConfig();
+    return {
+      pid: process.pid,
+      started_at: startedAt,
+      last_tick_at: db.getMeta("last_tick_at"),
+      paused,
+      poll_interval_seconds: cfg.poll_interval_seconds,
+      max_concurrency: cfg.max_concurrency,
+      active_provider: cfg.dispatcher.active_provider,
+      available_providers: Object.keys(cfg.dispatcher.providers),
+      active_engine: cfg.executor.active_engine,
+      available_engines: Object.keys(cfg.executor.engines),
+      repo: cfg.repo,
+      tasks: db.listTasks(false),
+      drafts: db.listDrafts("pending"),
+      simulators: db.listSimulators(),
+      last_error: lastError,
+    };
+  };
+
+  const broadcastSnapshot = () => {
+    const ev: IpcEvent = { type: "snapshot", snapshot: buildSnapshot() };
+    const encoded = `${JSON.stringify(ev)}\n`;
+    for (const sock of subscribers) {
+      try {
+        sock.write(encoded);
+      } catch {}
+    }
+  };
+
+  const executeTick = async (manual = false) => {
+    if (ticking || shuttingDown) return;
+    if (paused && !manual) return;
+    ticking = true;
+    try {
+      const cfg = loadConfig();
+      await runTick(cfg, db, log);
+      lastError = null;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+      log(`Tick error: ${lastError}`);
+    } finally {
+      ticking = false;
+      broadcastSnapshot();
+    }
+  };
+
+  const server = net.createServer((socket) => {
+    let buffer = "";
+
+    socket.on("data", async (chunk) => {
+      buffer += chunk.toString("utf8");
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let req: IpcRequest;
+        try {
+          req = JSON.parse(line) as IpcRequest;
+        } catch {
+          continue;
+        }
+
+        const sendResp = (ok: boolean, data?: unknown, error?: string, snapshot?: ServerSnapshot) => {
+          const ev: IpcEvent = { type: "response", id: req.id, ok, data, error, snapshot };
+          try {
+            socket.write(`${JSON.stringify(ev)}\n`);
+          } catch {}
+        };
+
+        try {
+          switch (req.action) {
+            case "ping": {
+              sendResp(true, { pid: process.pid });
+              break;
+            }
+            case "status": {
+              sendResp(true, undefined, undefined, buildSnapshot());
+              break;
+            }
+            case "subscribe": {
+              subscribers.add(socket);
+              const ev: IpcEvent = { type: "snapshot", snapshot: buildSnapshot() };
+              socket.write(`${JSON.stringify(ev)}\n`);
+              break;
+            }
+            case "pause": {
+              paused = true;
+              log("Polling paused");
+              broadcastSnapshot();
+              sendResp(true, undefined, undefined, buildSnapshot());
+              break;
+            }
+            case "resume": {
+              paused = false;
+              log("Polling resumed");
+              broadcastSnapshot();
+              sendResp(true, undefined, undefined, buildSnapshot());
+              break;
+            }
+            case "tick": {
+              void executeTick(true);
+              sendResp(true, { triggered: true });
+              break;
+            }
+            case "gc": {
+              const cfg = loadConfig();
+              const cleaned = await runGC(cfg, db, log);
+              broadcastSnapshot();
+              sendResp(true, { cleaned }, undefined, buildSnapshot());
+              break;
+            }
+            case "enqueue_pr": {
+              const cfg = loadConfig();
+              const num = Number(req.payload?.number);
+              const preferredEngine =
+                typeof req.payload?.engine === "string" ? req.payload.engine : null;
+              const task = await enqueuePR(cfg, db, num, { preferredEngine, log });
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "enqueue_issue": {
+              const cfg = loadConfig();
+              const num = Number(req.payload?.number);
+              const preferredEngine =
+                typeof req.payload?.engine === "string" ? req.payload.engine : null;
+              const task = await enqueueIssue(cfg, db, num, { preferredEngine, log });
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "cycle_provider": {
+              const cfg = loadConfig();
+              const names = Object.keys(cfg.dispatcher.providers);
+              if (names.length > 0) {
+                const idx = names.indexOf(cfg.dispatcher.active_provider);
+                const next = names[(idx + 1) % names.length];
+                updateConfigKey("dispatcher", "active_provider", next);
+                log(`Switched active API provider -> ${next}`);
+              }
+              broadcastSnapshot();
+              sendResp(true, undefined, undefined, buildSnapshot());
+              break;
+            }
+            case "cycle_engine": {
+              const cfg = loadConfig();
+              const names = Object.keys(cfg.executor.engines);
+              if (names.length > 0) {
+                const idx = names.indexOf(cfg.executor.active_engine);
+                const next = names[(idx + 1) % names.length];
+                updateConfigKey("executor", "active_engine", next);
+                log(`Switched active Rex execution engine -> ${next}`);
+              }
+              broadcastSnapshot();
+              sendResp(true, undefined, undefined, buildSnapshot());
+              break;
+            }
+            case "approve_draft": {
+              const cfg = loadConfig();
+              const draftId = Number(req.payload?.id);
+              const draft = await approveDraftAction(cfg, db, draftId);
+              log(`Approved draft #${draftId} for ${draft.task_id}`);
+              broadcastSnapshot();
+              sendResp(true, { draft }, undefined, buildSnapshot());
+              break;
+            }
+            case "dismiss_draft": {
+              const draftId = Number(req.payload?.id);
+              const draft = dismissDraftAction(db, draftId);
+              log(`Dismissed draft #${draftId} for ${draft.task_id}`);
+              broadcastSnapshot();
+              sendResp(true, { draft }, undefined, buildSnapshot());
+              break;
+            }
+            case "shutdown": {
+              sendResp(true, { stopping: true });
+              shutdown("K9 server stopped by user");
+              break;
+            }
+            default: {
+              sendResp(false, undefined, `Unknown action: ${String(req.action)}`);
+            }
+          }
+        } catch (err) {
+          sendResp(false, undefined, err instanceof Error ? err.message : String(err));
+        }
+      }
+    });
+
+    socket.on("close", () => {
+      subscribers.delete(socket);
+    });
+    socket.on("error", () => {
+      subscribers.delete(socket);
+    });
+  });
+
+  const shutdown = (reason: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    log(`Shutting down: ${reason}`);
+
+    if (intervalTimer) {
+      clearInterval(intervalTimer);
+      intervalTimer = null;
+    }
+
+    const ev: IpcEvent = { type: "shutdown", message: reason };
+    const encoded = `${JSON.stringify(ev)}\n`;
+    for (const sock of subscribers) {
+      try {
+        sock.write(encoded);
+        sock.end();
+      } catch {}
+    }
+    subscribers.clear();
+
+    server.close(() => {
+      try {
+        if (existsSync(SOCK_PATH)) unlinkSync(SOCK_PATH);
+      } catch {}
+      try {
+        if (existsSync(PID_PATH)) unlinkSync(PID_PATH);
+      } catch {}
+      db.close();
+      process.exit(0);
+    });
+
+    setTimeout(() => {
+      try {
+        if (existsSync(SOCK_PATH)) unlinkSync(SOCK_PATH);
+      } catch {}
+      try {
+        if (existsSync(PID_PATH)) unlinkSync(PID_PATH);
+      } catch {}
+      process.exit(0);
+    }, 1000).unref();
+  };
+
+  process.on("SIGTERM", () => shutdown("Received SIGTERM"));
+  process.on("SIGINT", () => shutdown("Received SIGINT"));
+
+  server.listen(SOCK_PATH, async () => {
+    log(`K9 server started (pid=${process.pid}, socket=${SOCK_PATH})`);
+    try {
+      await syncSimulatorPool(loadConfig(), db);
+      broadcastSnapshot();
+    } catch (err) {
+      log(`Initial simulator discovery error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    const cfg = loadConfig();
+    intervalTimer = setInterval(() => {
+      void executeTick(false);
+    }, cfg.poll_interval_seconds * 1000);
+  });
+}

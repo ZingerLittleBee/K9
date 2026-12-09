@@ -1,0 +1,188 @@
+export type ProviderType = "anthropic" | "gemini" | "openai";
+
+export interface ProviderConfig {
+  type: ProviderType;
+  model: string;
+  api_key_env: string;
+  base_url?: string;
+}
+
+export type PromptMode = "flag_i" | "positional";
+
+export interface EngineConfig {
+  command: string;
+  args: string[];
+  prompt_mode: PromptMode;
+}
+
+export interface K9Config {
+  repo: string;
+  repo_path: string;
+  worktree_root: string;
+  max_concurrency: number;
+  poll_interval_seconds: number;
+  stall_timeout_minutes: number;
+  draft_only: boolean;
+  auto_poll_github: boolean;
+  notifications: {
+    macos_popup: boolean;
+  };
+  dispatcher: {
+    active_provider: string;
+    fallback_providers: string[];
+    providers: Record<string, ProviderConfig>;
+  };
+  executor: {
+    active_engine: string;
+    fallback_engines: string[];
+    engines: Record<string, EngineConfig>;
+  };
+  simulators: {
+    udids: string[];
+    names: string[];
+  };
+}
+
+export type TaskKind = "pr" | "issue_bug" | "issue_feature" | "issue_question";
+
+export type TaskStatus =
+  | "queued"
+  | "triaging"
+  | "running"
+  | "ready_to_merge"
+  | "took_over_and_fixed"
+  | "needs_device"
+  | "reproduced"
+  | "needs_info"
+  | "needs_review"
+  | "close_recommended"
+  | "security_blocked"
+  | "stalled"
+  | "failed"
+  | "archived";
+
+export interface TaskRecord {
+  id: string;
+  kind: TaskKind;
+  number: number;
+  title: string;
+  url: string;
+  author: string;
+  head_sha: string | null;
+  status: TaskStatus;
+  engine: string | null;
+  worktree_path: string | null;
+  branch_name: string | null;
+  rex_session_id: string | null;
+  rex_session_label: string | null;
+  simulator_udid: string | null;
+  summary: string | null;
+  report_path: string | null;
+  fixes_json: string | null;
+  needs_device: number;
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export type DraftKind = "comment" | "close" | "merge";
+export type DraftStatus = "pending" | "approved" | "dismissed";
+
+export interface DraftRecord {
+  id: number;
+  task_id: string;
+  target_type: "pr" | "issue";
+  target_number: number;
+  kind: DraftKind;
+  body: string;
+  status: DraftStatus;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+export interface SimulatorLease {
+  udid: string;
+  name: string;
+  task_id: string | null;
+  leased_at: string | null;
+}
+
+export interface RunCheckItem {
+  name: string;
+  passed: boolean;
+  notes?: string;
+  screenshot?: string;
+}
+
+export interface RunResult {
+  task_id: string;
+  kind: "pr_qa" | "issue_repro" | "issue_feature";
+  engine?: string;
+  status:
+    | "ready_to_merge"
+    | "took_over_and_fixed"
+    | "needs_device"
+    | "reproduced"
+    | "needs_info"
+    | "needs_review"
+    | "close_recommended"
+    | "security_blocked"
+    | "failed";
+  simulator_udid?: string;
+  fixes_applied_by_agent?: string[];
+  checks?: RunCheckItem[];
+  needs_physical_device?: boolean;
+  summary: string;
+  details_markdown?: string;
+  draft_github_comment?: string;
+  recommendation?: "accept" | "defer" | "reject";
+}
+
+export interface ServerSnapshot {
+  pid: number;
+  started_at: string;
+  last_tick_at: string | null;
+  paused: boolean;
+  poll_interval_seconds: number;
+  max_concurrency: number;
+  active_provider: string;
+  available_providers: string[];
+  active_engine: string;
+  available_engines: string[];
+  repo: string;
+  tasks: TaskRecord[];
+  drafts: DraftRecord[];
+  simulators: SimulatorLease[];
+  last_error: string | null;
+}
+
+export interface IpcRequest {
+  id: string;
+  action:
+    | "ping"
+    | "status"
+    | "subscribe"
+    | "tick"
+    | "gc"
+    | "pause"
+    | "resume"
+    | "enqueue_pr"
+    | "enqueue_issue"
+    | "cycle_provider"
+    | "cycle_engine"
+    | "approve_draft"
+    | "dismiss_draft"
+    | "shutdown";
+  payload?: Record<string, unknown>;
+}
+
+export interface IpcEvent {
+  type: "response" | "snapshot" | "shutdown" | "log";
+  id?: string;
+  ok?: boolean;
+  error?: string;
+  data?: unknown;
+  snapshot?: ServerSnapshot;
+  message?: string;
+}

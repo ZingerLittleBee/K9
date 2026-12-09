@@ -1,0 +1,32 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { PROMPTS_DIR, RUNS_DIR } from "./paths";
+
+export function getRunDir(taskId: string): string {
+  const dir = join(RUNS_DIR, taskId);
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+export function getPromptPath(taskId: string): string {
+  return join(getRunDir(taskId), "PROMPT.md");
+}
+
+export function getResultPath(taskId: string): string {
+  return join(getRunDir(taskId), "result.json");
+}
+
+export function renderPromptFile(
+  taskId: string,
+  templateName: "pr-qa.md" | "issue-repro.md" | "issue-feature.md",
+  vars: Record<string, string>
+): string {
+  const templatePath = join(PROMPTS_DIR, templateName);
+  let content = readFileSync(templatePath, "utf8");
+  for (const [key, value] of Object.entries(vars)) {
+    content = content.replaceAll(`{{${key}}}`, value);
+  }
+  const promptPath = getPromptPath(taskId);
+  writeFileSync(promptPath, content, "utf8");
+  return promptPath;
+}

@@ -1,0 +1,236 @@
+#!/usr/bin/env bun
+import React from "react";
+import { render } from "ink";
+import { existsSync, readFileSync } from "node:fs";
+import { ensureK9Home, loadConfig } from "./core/config";
+import { K9Database } from "./core/db";
+import { runGC } from "./core/engine";
+import {
+  getServerStatus,
+  sendIpcRequest,
+  startServerDetached,
+  stopServer,
+} from "./core/ipc";
+import { CONFIG_PATH, ENV_PATH, LOG_PATH, RUNS_DIR } from "./core/paths";
+import { runServerDaemon } from "./core/server";
+import { App } from "./tui/App";
+
+function printHelp(): void {
+  console.log(`K9 - Local macOS automation board and orchestrator for Heeler
+
+Usage:
+  k9                              Open TUI board (auto-starts server if stopped)
+  k9 server start                 Start persistent background server
+  k9 server stop                  Stop server (connected TUI boards exit automatically)
+  k9 server status                Show server and queue status
+  k9 server logs                  Print recent server logs
+  k9 pr <number> [--engine NAME]  Enqueue PR verification and takeover workflow
+  k9 issue <number> [--engine N]  Enqueue issue triage, bug repro, or feature eval
+  k9 open <task_id>               Open HTML report for a task (e.g. pr-456)
+  k9 approve <draft_id>           Approve and publish a pending GitHub draft
+  k9 gc                           Clean up Rex sessions and worktrees for merged/closed items
+  k9 config                       Show config and secret file paths
+`);
+}
+
+function parseFlag(args: string[], flag: string): string | null {
+  const idx = args.indexOf(flag);
+  if (idx >= 0 && idx + 1 < args.length) {
+    return args[idx + 1];
+  }
+  return null;
+}
+
+async function runBoard(): Promise<void> {
+  const { pid, alreadyRunning } = await startServerDetached();
+  if (!alreadyRunning) {
+    console.log(`Started K9 server (pid=${pid})`);
+  }
+
+  let shutdownReason: string | null = null;
+  const instance = render(
+    React.createElement(App, {
+      onServerExit: (reason: string) => {
+        shutdownReason = reason;
+      },
+    })
+  );
+
+  await instance.waitUntilExit();
+  if (shutdownReason) {
+    console.log(`\n${shutdownReason}. TUI exited.`);
+  }
+}
+
+async function main(): Promise<void> {
+  ensureK9Home();
+  const args = process.argv.slice(2);
+  const cmd = args[0];
+
+  if (!cmd) {
+    await runBoard();
+    return;
+  }
+
+  if (cmd === "-h" || cmd === "--help" || cmd === "help") {
+    printHelp();
+    return;
+  }
+
+  if (cmd === "server") {
+    const sub = args[1];
+    if (sub === "__run") {
+      await runServerDaemon();
+      return;
+    }
+    if (sub === "start") {
+      const res = await startServerDetached();
+      console.log(
+        res.alreadyRunning
+          ? `K9 server is already running (pid=${res.pid})`
+          : `K9 server started (pid=${res.pid})`
+      );
+      return;
+    }
+    if (sub === "stop") {
+      const stopped = await stopServer();
+      console.log(stopped ? "K9 server stopped." : "K9 server was not running.");
+      return;
+    }
+    if (sub === "status") {
+      const snap = await getServerStatus();
+      if (!snap) {
+        console.log("K9 server: STOPPED");
+        process.exit(1);
+      }
+      const running = snap.tasks.filter((t) => t.status === "running").length;
+      console.log(`K9 server: RUNNING (pid=${snap.pid})`);
+      console.log(`Repo: ${snap.repo}`);
+      console.log(`API provider: ${snap.active_provider} (${snap.available_providers.join(", ")})`);
+      console.log(`Rex engine: ${snap.active_engine} (${snap.available_engines.join(", ")})`);
+      console.log(`Tasks: ${snap.tasks.length} active (${running}/${snap.max_concurrency} running)`);
+      console.log(`Pending drafts: ${snap.drafts.length}`);
+      console.log(`Simulators: ${snap.simulators.map((s) => `${s.name}(${s.task_id || "idle"})`).join(", ") || "none"}`);
+      console.log(`Last sync: ${snap.last_tick_at || "never"}`);
+      return;
+    }
+    if (sub === "logs") {
+      if (!existsSync(LOG_PATH)) {
+        console.log(`No server logs yet at ${LOG_PATH}`);
+        return;
+      }
+      const lines = readFileSync(LOG_PATH, "utf8").split("\n").slice(-60);
+      console.log(lines.join("\n"));
+      return;
+    }
+    console.error(`Unknown server subcommand: ${sub || "(missing)"}`);
+    printHelp();
+    process.exit(1);
+  }
+
+  if (cmd === "pr") {
+    const num = Number(args[1]);
+    if (!Number.isInteger(num) || num <= 0) {
+      console.error("Usage: k9 pr <number> [--engine agy|claude]");
+      process.exit(1);
+    }
+    const engine = parseFlag(args, "--engine");
+    await startServerDetached();
+    const res = await sendIpcRequest("enqueue_pr", { number: num, engine }, 60000);
+    if (!res.ok) {
+      console.error(`Failed to enqueue PR #${num}: ${res.error}`);
+      process.exit(1);
+    }
+    console.log(`Enqueued PR #${num}`);
+    return;
+  }
+
+  if (cmd === "issue") {
+    const num = Number(args[1]);
+    if (!Number.isInteger(num) || num <= 0) {
+      console.error("Usage: k9 issue <number> [--engine agy|claude]");
+      process.exit(1);
+    }
+    const engine = parseFlag(args, "--engine");
+    await startServerDetached();
+    const res = await sendIpcRequest("enqueue_issue", { number: num, engine }, 60000);
+    if (!res.ok) {
+      console.error(`Failed to enqueue Issue #${num}: ${res.error}`);
+      process.exit(1);
+    }
+    console.log(`Enqueued Issue #${num}`);
+    return;
+  }
+
+  if (cmd === "open") {
+    const taskId = args[1];
+    if (!taskId) {
+      console.error("Usage: k9 open <task_id>");
+      process.exit(1);
+    }
+    const reportPath = `${RUNS_DIR}/${taskId}/index.html`;
+    if (!existsSync(reportPath)) {
+      console.error(`Report not found: ${reportPath}`);
+      process.exit(1);
+    }
+    Bun.spawn(["open", reportPath], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    console.log(`Opened ${reportPath}`);
+    return;
+  }
+
+  if (cmd === "approve") {
+    const id = Number(args[1]);
+    if (!Number.isInteger(id) || id <= 0) {
+      console.error("Usage: k9 approve <draft_id>");
+      process.exit(1);
+    }
+    await startServerDetached();
+    const res = await sendIpcRequest("approve_draft", { id }, 30000);
+    if (!res.ok) {
+      console.error(`Failed to approve draft #${id}: ${res.error}`);
+      process.exit(1);
+    }
+    console.log(`Approved and published draft #${id}`);
+    return;
+  }
+
+  if (cmd === "gc") {
+    const snap = await getServerStatus();
+    if (snap) {
+      const res = await sendIpcRequest("gc", undefined, 60000);
+      if (!res.ok) {
+        console.error(`GC failed: ${res.error}`);
+        process.exit(1);
+      }
+      const cleaned = ((res.data as { cleaned?: string[] })?.cleaned || []) as string[];
+      console.log(cleaned.length > 0 ? `Cleaned: ${cleaned.join(", ")}` : "Nothing to clean.");
+      return;
+    }
+    const cfg = loadConfig();
+    const db = new K9Database();
+    try {
+      const cleaned = await runGC(cfg, db, (m) => console.log(m));
+      console.log(cleaned.length > 0 ? `Cleaned: ${cleaned.join(", ")}` : "Nothing to clean.");
+    } finally {
+      db.close();
+    }
+    return;
+  }
+
+  if (cmd === "config") {
+    const cfg = loadConfig();
+    console.log(`Config file: ${CONFIG_PATH}`);
+    console.log(`Secrets file: ${ENV_PATH} (chmod 600, never passed to Rex)`);
+    console.log(`Repo: ${cfg.repo} (${cfg.repo_path})`);
+    console.log(`Worktree root: ${cfg.worktree_root}`);
+    console.log(`Active API provider: ${cfg.dispatcher.active_provider} (fallback: ${cfg.dispatcher.fallback_providers.join(", ") || "none"})`);
+    console.log(`Active Rex engine: ${cfg.executor.active_engine} (fallback: ${cfg.executor.fallback_engines.join(", ") || "none"})`);
+    return;
+  }
+
+  console.error(`Unknown command: ${cmd}`);
+  printHelp();
+  process.exit(1);
+}
+
+await main();
