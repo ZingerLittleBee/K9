@@ -711,6 +711,7 @@ public enum IpcAction: String, Codable, Sendable {
     case rerunTask = "rerun_task"
     case killTask = "kill_task"
     case captureRex = "capture_rex"
+    case focusRex = "focus_rex"
     case reportProgress = "report_progress"
     case skipTask = "skip_task"
     case cycleProvider = "cycle_provider"

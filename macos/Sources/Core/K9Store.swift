@@ -537,11 +537,30 @@ public final class K9Store {
     }
 
     public func openInRex(for task: TaskRecord) {
-        let sessionRef = task.rexSessionLabel ?? task.rexSessionId ?? task.id
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(sessionRef, forType: .string)
+        let label = task.rexSessionLabel ?? task.id
+        errorMessage = nil
 
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let response = try await self.client.send(
+                    action: .focusRex,
+                    payload: ["task_id": .string(task.id)],
+                    timeoutSeconds: 15.0
+                )
+                if response.ok == true {
+                    self.activateRexApp()
+                    self.noticeMessage = "Switched Rex to \(label)"
+                } else {
+                    self.errorMessage = response.error ?? "Rex session \"\(label)\" is no longer active"
+                }
+            } catch {
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func activateRexApp() {
         let workspace = NSWorkspace.shared
         let appURL = workspace.urlForApplication(withBundleIdentifier: "com.superlogical.rex")
             ?? (FileManager.default.fileExists(atPath: "/Applications/Rex.app")
@@ -551,27 +570,14 @@ public final class K9Store {
         if let appURL {
             let config = NSWorkspace.OpenConfiguration()
             config.activates = true
-            workspace.openApplication(at: appURL, configuration: config) { [weak self] _, error in
-                Task { @MainActor [weak self] in
-                    if let error {
-                        self?.errorMessage = "Failed to open Rex: \(error.localizedDescription)"
-                    } else {
-                        self?.noticeMessage = "Opened Rex (copied session \"\(sessionRef)\")"
-                    }
-                }
-            }
+            workspace.openApplication(at: appURL, configuration: config) { _, _ in }
             return
         }
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         proc.arguments = ["-a", "Rex"]
-        do {
-            try proc.run()
-            noticeMessage = "Opened Rex (copied session \"\(sessionRef)\")"
-        } catch {
-            errorMessage = "Could not launch Rex app: \(error.localizedDescription)"
-        }
+        try? proc.run()
     }
 
     public func startServer() async {

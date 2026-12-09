@@ -23,7 +23,7 @@ import {
 } from "./engine";
 import { isServerAlive } from "./ipc";
 import { LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
-import { captureRexSessionTail, listRexSessions } from "./rex";
+import { captureRexSessionTail, focusRexSession, listRexSessions } from "./rex";
 import type { IpcEvent, IpcRequest, RexSessionInfo, ServerSnapshot } from "./types";
 
 export async function runServerDaemon(): Promise<void> {
@@ -290,6 +290,23 @@ export async function runServerDaemon(): Promise<void> {
               const target = task?.rex_session_id || task?.rex_session_label || taskId;
               const output = await captureRexSessionTail(target);
               sendResp(true, { output });
+              break;
+            }
+            case "focus_rex": {
+              const taskId = String(req.payload?.task_id || "");
+              const task = db.getTask(taskId);
+              const target =
+                task?.rex_session_id && task.rex_session_id.startsWith("session:")
+                  ? task.rex_session_id
+                  : task?.rex_session_label || taskId;
+              const fallbackLabel = task?.rex_session_label || taskId;
+              const result = await focusRexSession(target, fallbackLabel);
+              if (!result.focused) {
+                sendResp(false, result, result.error || `Could not focus Rex session for ${taskId}`);
+                break;
+              }
+              log(`Focused Rex session ${fallbackLabel} (${result.sessionId})`);
+              sendResp(true, result);
               break;
             }
             case "report_progress": {

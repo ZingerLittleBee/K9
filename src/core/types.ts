@@ -214,6 +214,7 @@ export interface IpcRequest {
     | "rerun_task"
     | "kill_task"
     | "capture_rex"
+    | "focus_rex"
     | "report_progress"
     | "skip_task"
     | "cycle_provider"

@@ -134,6 +134,107 @@ export async function listRexSessions(): Promise<RexSessionSummary[]> {
   return res.sessions;
 }
 
+export interface RexFocusResult {
+  focused: boolean;
+  sessionId?: string;
+  clientId?: string;
+  error?: string;
+}
+
+interface RexClientEntry {
+  client_id: string;
+  connection_state?: string;
+  info?: {
+    kind?: string;
+    platform?: string;
+    name?: string;
+  };
+  principal?: {
+    transport?: string;
+  };
+}
+
+async function findLocalRexAppClientId(): Promise<string | null> {
+  const res = await runCommand(["rex", "client", "ls", "--json"], { timeoutMs: 10000 });
+  if (res.exitCode !== 0) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(res.stdout) as { clients?: RexClientEntry[] };
+    const clients = Array.isArray(parsed.clients) ? parsed.clients : [];
+    const connectedApps = clients.filter(
+      (c) =>
+        c.client_id &&
+        c.connection_state === "connected" &&
+        c.info?.kind === "app" &&
+        c.info?.platform === "macos"
+    );
+    const localUnix = connectedApps.find((c) => c.principal?.transport === "unix");
+    return (localUnix || connectedApps[0])?.client_id || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function focusRexSession(
+  sessionIdOrLabel: string,
+  fallbackLabel?: string | null
+): Promise<RexFocusResult> {
+  const sessions = await listRexSessions();
+  let matched: RexSessionSummary | undefined;
+  if (sessionIdOrLabel.startsWith("session:")) {
+    matched = sessions.find((s) => s.session_id === sessionIdOrLabel);
+  }
+  if (!matched) {
+    matched = sessions.find((s) => s.label === sessionIdOrLabel);
+  }
+  if (!matched && fallbackLabel) {
+    matched = sessions.find((s) => s.label === fallbackLabel);
+  }
+  if (!matched) {
+    const display = fallbackLabel || sessionIdOrLabel;
+    return {
+      focused: false,
+      error: `Rex session "${display}" not found (it may have been closed)`,
+    };
+  }
+
+  let clientId = await findLocalRexAppClientId();
+  if (!clientId) {
+    await runCommand(["open", "-a", "Rex"], { timeoutMs: 5000 });
+    await Bun.sleep(900);
+    clientId = await findLocalRexAppClientId();
+  }
+  if (!clientId) {
+    return {
+      focused: false,
+      sessionId: matched.session_id,
+      error: "No connected local Rex.app client found",
+    };
+  }
+
+  const selectRes = await runCommand(
+    ["rex", "-C", clientId, "do", "session.select", `session_id=${matched.session_id}`],
+    { timeoutMs: 10000 }
+  );
+  if (selectRes.exitCode !== 0) {
+    const detail = selectRes.stderr.trim() || selectRes.stdout.trim() || `exit ${selectRes.exitCode}`;
+    return {
+      focused: false,
+      sessionId: matched.session_id,
+      clientId,
+      error: `Failed to select Rex session: ${detail}`,
+    };
+  }
+
+  await runCommand(["open", "-a", "Rex"], { timeoutMs: 5000 });
+  return {
+    focused: true,
+    sessionId: matched.session_id,
+    clientId,
+  };
+}
+
 export async function killRexSession(sessionIdOrLabel: string): Promise<boolean> {
   const res = await runCommand(["rex", "session", "kill", sessionIdOrLabel], { timeoutMs: 10000 });
   return res.exitCode === 0;
