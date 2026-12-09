@@ -30,11 +30,11 @@ Example milestones: `10` (diff review), `35` (checks & simulator build), `65` (s
    - If you find suspicious or malicious execution logic, do NOT build. Write `status: "security_blocked"` explaining the exact finding, and finish.
 
 ### Step 2: Deterministic Checks & Simulator Build
-Run these checks in the worktree:
+Run these checks in the worktree (skip any target that does not exist on an older PR base branch and record that note in `checks`):
 - `make check-invariants`
 - `make check-test-membership`
 - `python3 scripts/check-localizations.py`
-- `make check-lint`
+- Lint: run `make check-lint` when JS/TS files under `plugin/`, `relay/`, or `adhoc-host/` changed (install dependencies first if `node_modules` is missing in the worktree); for Swift/Python-only PRs without JS/TS changes, run `uvx ruff check scripts/` directly instead of failing on uninstalled JS dependencies.
 - Build, install, and launch on ONLY the assigned simulator:
   `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}"`
 

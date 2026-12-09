@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, symlinkSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import { runCommand } from "./exec";
 import type { K9Config } from "./types";
 
@@ -8,39 +8,64 @@ export interface WorktreeInfo {
   branchName: string;
 }
 
+function linkSourcePackagesCache(repoPath: string, worktreePath: string): void {
+  const sourceCache = join(repoPath, ".ci", "source-packages");
+  if (!existsSync(sourceCache)) {
+    return;
+  }
+  const targetCiDir = join(worktreePath, ".ci");
+  const targetCache = join(targetCiDir, "source-packages");
+  if (existsSync(targetCache)) {
+    return;
+  }
+  try {
+    mkdirSync(targetCiDir, { recursive: true });
+    symlinkSync(sourceCache, targetCache);
+  } catch {}
+}
+
+export function isPathInsideWorktreeRoot(worktreeRoot: string, targetPath: string): boolean {
+  const root = resolve(worktreeRoot);
+  const resolved = resolve(targetPath);
+  return resolved.startsWith(`${root}${sep}`);
+}
+
 export async function preparePRWorktree(config: K9Config, prNumber: number): Promise<WorktreeInfo> {
   mkdirSync(config.worktree_root, { recursive: true });
   const branchName = `k9/pr-${prNumber}`;
   const worktreePath = join(config.worktree_root, `pr-${prNumber}`);
 
   const fetchRes = await runCommand(
-    ["git", "-C", config.repo_path, "fetch", "origin", `pull/${prNumber}/head:${branchName}`, "--force"],
+    ["git", "-C", config.repo_path, "fetch", "origin", `pull/${prNumber}/head`],
     { timeoutMs: 60000 }
   );
   if (fetchRes.exitCode !== 0) {
     throw new Error(`Failed to fetch PR #${prNumber}: ${fetchRes.stderr.trim()}`);
   }
 
-  if (existsSync(worktreePath)) {
+  if (existsSync(worktreePath) && existsSync(join(worktreePath, ".git"))) {
     const resetRes = await runCommand(
       ["git", "-C", worktreePath, "checkout", "-B", branchName, "FETCH_HEAD"],
       { timeoutMs: 20000 }
     );
-    if (resetRes.exitCode !== 0) {
-      await removeWorktree(config.repo_path, worktreePath, null);
-    } else {
+    if (resetRes.exitCode === 0) {
+      linkSourcePackagesCache(config.repo_path, worktreePath);
       return { worktreePath, branchName };
     }
+    await removeWorktree(config.repo_path, worktreePath, null);
+  } else if (existsSync(worktreePath)) {
+    await removeWorktree(config.repo_path, worktreePath, null);
   }
 
   const addRes = await runCommand(
-    ["git", "-C", config.repo_path, "worktree", "add", "--force", worktreePath, branchName],
+    ["git", "-C", config.repo_path, "worktree", "add", "--force", "-B", branchName, worktreePath, "FETCH_HEAD"],
     { timeoutMs: 30000 }
   );
   if (addRes.exitCode !== 0) {
     throw new Error(`Failed to create worktree ${worktreePath}: ${addRes.stderr.trim()}`);
   }
 
+  linkSourcePackagesCache(config.repo_path, worktreePath);
   return { worktreePath, branchName };
 }
 
@@ -56,18 +81,23 @@ export async function prepareIssueWorktree(config: K9Config, issueNumber: number
     throw new Error(`Failed to fetch origin/main: ${fetchRes.stderr.trim()}`);
   }
 
-  if (existsSync(worktreePath)) {
+  if (existsSync(worktreePath) && existsSync(join(worktreePath, ".git"))) {
+    linkSourcePackagesCache(config.repo_path, worktreePath);
     return { worktreePath, branchName };
+  }
+  if (existsSync(worktreePath)) {
+    await removeWorktree(config.repo_path, worktreePath, null);
   }
 
   const addRes = await runCommand(
-    ["git", "-C", config.repo_path, "worktree", "add", "-B", branchName, worktreePath, "origin/main"],
+    ["git", "-C", config.repo_path, "worktree", "add", "--force", "-B", branchName, worktreePath, "origin/main"],
     { timeoutMs: 30000 }
   );
   if (addRes.exitCode !== 0) {
     throw new Error(`Failed to create worktree ${worktreePath}: ${addRes.stderr.trim()}`);
   }
 
+  linkSourcePackagesCache(config.repo_path, worktreePath);
   return { worktreePath, branchName };
 }
 

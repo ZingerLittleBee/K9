@@ -227,6 +227,13 @@ export class K9Database {
     return this.getDraft(id);
   }
 
+  dismissPendingDraftsForTask(taskId: string): void {
+    const now = new Date().toISOString();
+    this.db
+      .query("UPDATE drafts SET status = 'dismissed', resolved_at = ? WHERE task_id = ? AND status = 'pending'")
+      .run(now, taskId);
+  }
+
   syncSimulators(devices: Array<{ udid: string; name: string }>): void {
     const keepUdids = new Set(devices.map((d) => d.udid));
     const existing = this.listSimulators();

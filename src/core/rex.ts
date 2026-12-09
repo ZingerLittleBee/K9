@@ -106,24 +106,32 @@ export async function launchRexAgent(input: {
   throw new Error(`All execution engines failed (${errors.join(" | ")})`);
 }
 
-export async function listRexSessions(): Promise<RexSessionSummary[]> {
+export async function listRexSessionsResult(): Promise<{
+  ok: boolean;
+  sessions: RexSessionSummary[];
+}> {
   const res = await runCommand(["rex", "session", "ls", "--json"], { timeoutMs: 10000 });
   if (res.exitCode !== 0) {
-    return [];
+    return { ok: false, sessions: [] };
   }
   try {
     const parsed = JSON.parse(res.stdout) as unknown;
     if (Array.isArray(parsed)) {
-      return parsed as RexSessionSummary[];
+      return { ok: true, sessions: parsed as RexSessionSummary[] };
     }
     if (parsed && typeof parsed === "object" && "sessions" in parsed) {
       const sessions = (parsed as { sessions?: RexSessionSummary[] }).sessions;
-      return Array.isArray(sessions) ? sessions : [];
+      return { ok: true, sessions: Array.isArray(sessions) ? sessions : [] };
     }
-    return [];
+    return { ok: true, sessions: [] };
   } catch {
-    return [];
+    return { ok: false, sessions: [] };
   }
+}
+
+export async function listRexSessions(): Promise<RexSessionSummary[]> {
+  const res = await listRexSessionsResult();
+  return res.sessions;
 }
 
 export async function killRexSession(sessionIdOrLabel: string): Promise<boolean> {

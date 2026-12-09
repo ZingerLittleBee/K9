@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, unlinkSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { ensureK9Home } from "./config";
@@ -110,16 +110,23 @@ export async function startServerDetached(): Promise<{ pid: number; alreadyRunni
   }
 
   const cliEntry = join(PROJECT_ROOT, "src", "cli.ts");
-  const logFile = Bun.file(LOG_PATH);
-  const proc = Bun.spawn([process.execPath, cliEntry, "server", "__run"], {
-    cwd: PROJECT_ROOT,
-    env: process.env,
-    stdin: "ignore",
-    stdout: logFile,
-    stderr: logFile,
-    detached: true,
-  });
-  proc.unref();
+  const logFd = openSync(LOG_PATH, "a");
+  let proc: ReturnType<typeof Bun.spawn>;
+  try {
+    proc = Bun.spawn([process.execPath, cliEntry, "server", "__run"], {
+      cwd: PROJECT_ROOT,
+      env: process.env,
+      stdin: "ignore",
+      stdout: logFd,
+      stderr: logFd,
+      detached: true,
+    });
+    proc.unref();
+  } finally {
+    try {
+      closeSync(logFd);
+    } catch {}
+  }
 
   const deadline = Date.now() + 6000;
   while (Date.now() < deadline) {
@@ -152,6 +159,13 @@ export async function stopServer(): Promise<boolean> {
     if (pid > 0) {
       try {
         process.kill(pid, "SIGTERM");
+        const deadline = Date.now() + 2500;
+        while (Date.now() < deadline) {
+          if (!(await isServerAlive())) {
+            break;
+          }
+          await Bun.sleep(100);
+        }
         return true;
       } catch {}
     }
@@ -226,11 +240,22 @@ export function subscribeToServer(handlers: {
     }
   });
 
+  const longActions = new Set<IpcRequest["action"]>([
+    "enqueue_pr",
+    "enqueue_issue",
+    "dispatch_task",
+    "rerun_task",
+    "gc",
+    "approve_draft",
+  ]);
+
   return {
-    send: (action, payload) => sendIpcRequest(action, payload),
+    send: (action, payload) =>
+      sendIpcRequest(action, payload, longActions.has(action) ? 60000 : 15000),
     close: () => {
       closed = true;
       socket.end();
+      socket.destroy();
     },
   };
 }

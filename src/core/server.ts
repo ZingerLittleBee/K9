@@ -6,6 +6,7 @@ import {
   approveDraftAction,
   approveTaskForExecution,
   dismissDraftAction,
+  dispatchQueuedTasks,
   enqueueIssue,
   enqueuePR,
   killTaskSession,
@@ -17,12 +18,16 @@ import {
   skipTaskAction,
   syncSimulatorPool,
 } from "./engine";
+import { isServerAlive } from "./ipc";
 import { LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
 import { captureRexSessionTail, listRexSessions } from "./rex";
 import type { IpcEvent, IpcRequest, RexSessionInfo, ServerSnapshot } from "./types";
 
 export async function runServerDaemon(): Promise<void> {
   ensureK9Home();
+  if (await isServerAlive()) {
+    return;
+  }
   if (existsSync(SOCK_PATH)) {
     try {
       unlinkSync(SOCK_PATH);
@@ -144,10 +149,15 @@ export async function runServerDaemon(): Promise<void> {
       const cfg = loadConfig();
       const changed = await reapCompletedAndStalledRuns(cfg, db, log);
       if (changed) {
+        if (!paused && !ticking && db.countRunningTasks() < cfg.max_concurrency) {
+          await dispatchQueuedTasks(cfg, db, log);
+        }
         await refreshRexSessions();
         broadcastSnapshot();
       }
-    } catch {} finally {
+    } catch (err) {
+      log(`Monitor error: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
       monitoring = false;
     }
   };
@@ -214,6 +224,7 @@ export async function runServerDaemon(): Promise<void> {
             case "gc": {
               const cfg = loadConfig();
               const cleaned = await runGC(cfg, db, log);
+              await refreshRexSessions();
               broadcastSnapshot();
               sendResp(true, { cleaned }, undefined, buildSnapshot());
               break;
@@ -224,6 +235,7 @@ export async function runServerDaemon(): Promise<void> {
               const preferredEngine =
                 typeof req.payload?.engine === "string" ? req.payload.engine : null;
               const task = await enqueuePR(cfg, db, num, { preferredEngine, log });
+              await refreshRexSessions();
               broadcastSnapshot();
               sendResp(true, { task }, undefined, buildSnapshot());
               break;
@@ -234,6 +246,7 @@ export async function runServerDaemon(): Promise<void> {
               const preferredEngine =
                 typeof req.payload?.engine === "string" ? req.payload.engine : null;
               const task = await enqueueIssue(cfg, db, num, { preferredEngine, log });
+              await refreshRexSessions();
               broadcastSnapshot();
               sendResp(true, { task }, undefined, buildSnapshot());
               break;
@@ -290,8 +303,8 @@ export async function runServerDaemon(): Promise<void> {
             }
             case "skip_task": {
               const taskId = String(req.payload?.task_id || "");
-              const task = skipTaskAction(db, taskId);
-              log(`Skipped and archived ${taskId}`);
+              const task = await skipTaskAction(db, taskId, log);
+              await refreshRexSessions();
               broadcastSnapshot();
               sendResp(true, { task }, undefined, buildSnapshot());
               break;

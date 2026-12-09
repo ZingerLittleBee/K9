@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { K9Database } from "./db";
 import { hasSensitiveBuildFiles, screenPRDiff, triageIssueMetadata } from "./dispatcher";
 import {
@@ -17,10 +17,15 @@ import {
 import { notifyMacOS } from "./notify";
 import { getProgressPath, getResultPath, getRunDir, renderPromptFile } from "./prompts";
 import { renderHtmlReport } from "./report";
-import { captureRexSessionTail, killRexSession, launchRexAgent, listRexSessions } from "./rex";
+import { captureRexSessionTail, killRexSession, launchRexAgent, listRexSessionsResult } from "./rex";
 import { discoverSimulators } from "./sim-pool";
 import type { DraftRecord, K9Config, RunResult, TaskKind, TaskRecord } from "./types";
-import { prepareIssueWorktree, preparePRWorktree, removeWorktree } from "./worktree";
+import {
+  isPathInsideWorktreeRoot,
+  prepareIssueWorktree,
+  preparePRWorktree,
+  removeWorktree,
+} from "./worktree";
 
 export type LogFn = (message: string) => void;
 
@@ -40,8 +45,30 @@ export async function enqueuePR(
   const taskId = `pr-${pr.number}`;
   const existing = db.getTask(taskId);
 
-  if (existing && existing.status === "running" && existing.head_sha === pr.headRefOid) {
+  if (
+    existing &&
+    (existing.status === "running" || existing.status === "awaiting_input") &&
+    existing.head_sha === pr.headRefOid &&
+    !options.force
+  ) {
     return existing;
+  }
+
+  if (existing && (existing.status === "running" || existing.status === "awaiting_input")) {
+    await stopOwnedRexSession(existing);
+    db.releaseSimulator(taskId);
+    notifiedInputForTask.delete(taskId);
+    lastTailHash.delete(taskId);
+    db.updateTask(taskId, {
+      rex_session_id: null,
+      simulator_udid: null,
+      progress_percent: 0,
+      progress_step: null,
+      live_activity: null,
+      screenshot_count: 0,
+      last_activity_at: null,
+      finished_at: null,
+    });
   }
 
   if (pr.isDraft && !options.force) {
@@ -76,7 +103,9 @@ export async function enqueuePR(
     try {
       const outcome = await screenPRDiff(config, pr, files, diff);
       const screen = outcome.result;
-      screenSummary = `[${outcome.provider}] ${screen.summary}`;
+      const findings = Array.isArray(screen.security_findings) ? screen.security_findings : [];
+      const draftComment = typeof screen.draft_comment === "string" ? screen.draft_comment : "";
+      screenSummary = `[${outcome.provider}] ${screen.summary || "Screened"}`;
       log(`Screened ${taskId} -> ${screen.decision} via ${outcome.provider}`);
 
       if (screen.decision !== "proceed") {
@@ -85,10 +114,12 @@ export async function enqueuePR(
             ? "skipped"
             : screen.decision === "needs_decision"
               ? "needs_decision"
-              : screen.decision;
+              : screen.decision === "security_blocked" || screen.decision === "close_recommended"
+                ? screen.decision
+                : "needs_decision";
 
         const detailText =
-          screen.decision === "needs_decision"
+          mappedStatus === "needs_decision"
             ? `Needs decision: ${screen.decision_reason || screen.summary}`
             : screenSummary;
 
@@ -105,9 +136,9 @@ export async function enqueuePR(
         });
 
         const reportStatus =
-          screen.decision === "security_blocked"
+          mappedStatus === "security_blocked"
             ? "security_blocked"
-            : screen.decision === "close_recommended"
+            : mappedStatus === "close_recommended"
               ? "close_recommended"
               : "needs_review";
 
@@ -120,14 +151,14 @@ export async function enqueuePR(
           details_markdown: [
             `Decision: ${screen.decision}`,
             screen.decision_reason ? `\n## Why Maintainer Decision Is Needed\n${screen.decision_reason}` : "",
-            screen.security_findings.length > 0
-              ? `\n## Security Findings\n${screen.security_findings.map((f) => `- ${f}`).join("\n")}`
+            findings.length > 0
+              ? `\n## Security Findings\n${findings.map((f) => `- ${f}`).join("\n")}`
               : "",
             files.length > 0 ? `\n## Changed Files (${files.length})\n${files.map((f) => `- ${f}`).join("\n")}` : "",
           ]
             .filter(Boolean)
             .join("\n"),
-          draft_github_comment: screen.draft_comment || "",
+          draft_github_comment: draftComment,
         });
 
         db.updateTask(taskId, {
@@ -135,18 +166,18 @@ export async function enqueuePR(
           finished_at: new Date().toISOString(),
         });
 
-        if (screen.decision === "close_recommended" && screen.draft_comment.trim()) {
+        if (mappedStatus === "close_recommended" && draftComment.trim()) {
           db.createDraft({
             task_id: taskId,
             target_type: "pr",
             target_number: pr.number,
             kind: "close",
-            body: screen.draft_comment.trim(),
+            body: draftComment.trim(),
           });
         }
 
-        if (config.notifications.macos_popup && screen.decision !== "skip") {
-          notifyMacOS(`K9 · ${taskId} (${screen.decision})`, detailText, pr.title);
+        if (config.notifications.macos_popup && mappedStatus !== "skipped") {
+          notifyMacOS(`K9 · ${taskId} (${mappedStatus})`, detailText, pr.title);
         }
         return db.getTask(taskId) || task;
       }
@@ -201,7 +232,7 @@ export async function enqueueIssue(
   const issue = await getIssue(config.repo, issueNumber);
   const taskId = `issue-${issue.number}`;
   const existing = db.getTask(taskId);
-  if (existing && existing.status === "running") {
+  if (existing && (existing.status === "running" || existing.status === "awaiting_input")) {
     return existing;
   }
 
@@ -222,10 +253,16 @@ export async function enqueueIssue(
       const outcome = await triageIssueMetadata(config, issue);
       const decision = outcome.result;
       providerName = outcome.provider;
-      summary = `[${outcome.provider}] ${decision.summary}`;
-      action = decision.action;
-      decisionReason = decision.decision_reason || "";
-      draftFollowup = decision.draft_followup || "";
+      summary = `[${outcome.provider}] ${decision.summary || "Triaged"}`;
+      action =
+        decision.action === "dispatch_repro" ||
+        decision.action === "needs_info" ||
+        decision.action === "needs_decision" ||
+        decision.action === "skip"
+          ? decision.action
+          : "needs_decision";
+      decisionReason = typeof decision.decision_reason === "string" ? decision.decision_reason : "";
+      draftFollowup = typeof decision.draft_followup === "string" ? decision.draft_followup : "";
 
       if (decision.kind === "feature") {
         kind = "issue_feature";
@@ -365,12 +402,20 @@ export async function approveTaskForExecution(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
-  if (task.status === "running") {
+  if (task.status === "running" || task.status === "awaiting_input") {
     return task;
   }
+  notifiedInputForTask.delete(taskId);
+  lastTailHash.delete(taskId);
   db.updateTask(taskId, {
     status: "queued",
     engine: options.preferredEngine || task.engine || null,
+    progress_percent: 0,
+    progress_step: null,
+    live_activity: null,
+    screenshot_count: 0,
+    last_activity_at: null,
+    finished_at: null,
     summary: "Approved by maintainer, queued for Rex execution",
   });
   log(`Approved ${taskId} for Rex execution`);
@@ -378,15 +423,29 @@ export async function approveTaskForExecution(
   return db.getTask(taskId) || task;
 }
 
-export function skipTaskAction(db: K9Database, taskId: string): TaskRecord {
+export async function skipTaskAction(
+  db: K9Database,
+  taskId: string,
+  log: LogFn = () => {}
+): Promise<TaskRecord> {
   const task = db.getTask(taskId);
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
-  return db.updateTask(taskId, {
+  await stopOwnedRexSession(task);
+  db.releaseSimulator(taskId);
+  db.dismissPendingDraftsForTask(taskId);
+  notifiedInputForTask.delete(taskId);
+  lastTailHash.delete(taskId);
+  const updated = db.updateTask(taskId, {
     status: "archived",
+    rex_session_id: null,
+    simulator_udid: null,
+    live_activity: null,
     summary: "Skipped and archived by maintainer",
   })!;
+  log(`Skipped and archived ${taskId}`);
+  return updated;
 }
 
 export async function killTaskSession(
@@ -398,16 +457,16 @@ export async function killTaskSession(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
-  if (task.rex_session_id) {
-    await killRexSession(task.rex_session_id);
-  } else if (task.rex_session_label) {
-    await killRexSession(task.rex_session_label);
-  }
+  await stopOwnedRexSession(task);
   db.releaseSimulator(taskId);
+  notifiedInputForTask.delete(taskId);
+  lastTailHash.delete(taskId);
   const updated = db.updateTask(taskId, {
     status: "stalled",
     rex_session_id: null,
     simulator_udid: null,
+    live_activity: null,
+    progress_step: "Stopped by maintainer",
     summary: "Stopped by maintainer from K9 board",
   })!;
   log(`Stopped Rex session for ${taskId}`);
@@ -425,18 +484,21 @@ export async function rerunTaskAction(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
-  if (task.rex_session_id) {
-    await killRexSession(task.rex_session_id);
-  } else if (task.rex_session_label) {
-    await killRexSession(task.rex_session_label);
-  }
+  await stopOwnedRexSession(task);
   db.releaseSimulator(taskId);
+  notifiedInputForTask.delete(taskId);
+  lastTailHash.delete(taskId);
   const nextEngine = options.preferredEngine || config.executor.active_engine;
   db.updateTask(taskId, {
     status: "queued",
     engine: nextEngine,
     rex_session_id: null,
     simulator_udid: null,
+    progress_percent: 0,
+    progress_step: null,
+    live_activity: null,
+    screenshot_count: 0,
+    last_activity_at: null,
     finished_at: null,
     summary: `Re-queued with engine ${nextEngine}`,
   });
@@ -588,7 +650,7 @@ const INPUT_PROMPT_PATTERNS: Array<{ re: RegExp; label: string }> = [
 ];
 
 const INFERRED_PHASE_RULES: Array<{ re: RegExp; percent: number; step: string }> = [
-  { re: /result\.json/i, percent: 95, step: "Writing final result.json" },
+  { re: /\b(mv|rename|wrote|writing)\b[^\n]*result\.json/i, percent: 95, step: "Writing final result.json" },
   { re: /git commit|make generate/i, percent: 85, step: "Applying fixes and committing locally" },
   { re: /sim-driver\.py|simctl io.*screenshot/i, percent: 70, step: "Driving Simulator and capturing screenshots" },
   { re: /make sim-id|xcodebuild|simctl install|simctl launch/i, percent: 45, step: "Building and installing on Simulator" },
@@ -599,32 +661,80 @@ const INFERRED_PHASE_RULES: Array<{ re: RegExp; percent: number; step: string }>
 const lastTailHash = new Map<string, string>();
 const notifiedInputForTask = new Set<string>();
 
-function detectWaitingInput(tail: string): string | null {
+async function stopOwnedRexSession(
+  task: Pick<TaskRecord, "rex_session_id" | "rex_session_label">
+): Promise<void> {
+  if (task.rex_session_id) {
+    await killRexSession(task.rex_session_id);
+    return;
+  }
+  if (task.rex_session_label && /^(pr|issue)-\d+$/.test(task.rex_session_label)) {
+    await killRexSession(task.rex_session_label);
+  }
+}
+
+function stripAnsi(raw: string): string {
+  return raw.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+}
+
+function hasActiveExecutionSignal(
+  cleanTail: string,
+  hasProgressFile: boolean,
+  effectivePercent: number,
+  shotCount: number
+): boolean {
+  if (hasProgressFile && effectivePercent > 0) {
+    return true;
+  }
+  if (shotCount > 0) {
+    return true;
+  }
+  if (/\bctx\s+[1-9]\d*%/i.test(cleanTail)) {
+    return true;
+  }
+  return false;
+}
+
+function detectWaitingInput(cleanTail: string): string | null {
   for (const rule of INPUT_PROMPT_PATTERNS) {
-    if (rule.re.test(tail)) {
+    if (rule.re.test(cleanTail)) {
       return rule.label;
     }
   }
   return null;
 }
 
-function extractLiveLine(tail: string): string | null {
-  const lines = tail
+function extractLiveLine(cleanTail: string): string | null {
+  const lines = cleanTail
     .split("\n")
-    .map((l) => l.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim())
+    .map((l) => l.trim())
     .filter((l) => {
       if (!l || l.length < 3) return false;
       if (/^[─━═┌┐└┘│╭╮╰╯\s]+$/.test(l)) return false;
-      if (/^↑\/↓ Navigate/.test(l)) return false;
+      if (/^(↑\/↓|Enter to|Esc to|Press Enter)/i.test(l)) return false;
+      if (/Do you trust|Yes,\s*I trust|No,\s*exit|trust the files in this folder/i.test(l)) return false;
+      if (/\bctx\s+\d+%/i.test(l) && (/[|│]/.test(l) || /initializing/i.test(l))) return false;
       return true;
     });
-  if (lines.length === 0) return null;
-  return lines[lines.length - 1].slice(0, 140);
+  if (lines.length > 0) {
+    return lines[lines.length - 1].slice(0, 140);
+  }
+  const ctxMatch = cleanTail.match(/\bctx\s+([1-9]\d*%)/i);
+  if (ctxMatch) {
+    return `Active in Rex (ctx ${ctxMatch[1]})`;
+  }
+  return null;
 }
 
-function inferProgressFromTail(tail: string): { percent: number; step: string } | null {
+function inferProgressFromTail(
+  cleanTail: string,
+  resultPath: string
+): { percent: number; step: string } | null {
+  if (existsSync(`${resultPath}.tmp`)) {
+    return { percent: 95, step: "Writing final result.json" };
+  }
   for (const rule of INFERRED_PHASE_RULES) {
-    if (rule.re.test(tail)) {
+    if (rule.re.test(cleanTail)) {
       return { percent: rule.percent, step: rule.step };
     }
   }
@@ -659,12 +769,17 @@ export function reportTaskProgress(
   if (!existing) {
     return null;
   }
-  return db.updateTask(taskId, {
+  const patch: Partial<Omit<TaskRecord, "id" | "created_at">> = {
     progress_percent: clamped,
     progress_step: step,
     last_activity_at: payload.updated_at,
     summary: `${clamped}% · ${step}`,
-  });
+  };
+  if (existing.status === "awaiting_input") {
+    patch.status = "running";
+    notifiedInputForTask.delete(taskId);
+  }
+  return db.updateTask(taskId, patch);
 }
 
 export async function reapCompletedAndStalledRuns(
@@ -680,9 +795,9 @@ export async function reapCompletedAndStalledRuns(
   }
 
   let changed = false;
-  const activeSessions = await listRexSessions();
+  const sessionsRes = await listRexSessionsResult();
   const activeIds = new Set<string>();
-  for (const s of activeSessions) {
+  for (const s of sessionsRes.sessions) {
     if (s.session_id) activeIds.add(s.session_id);
     if (s.label) activeIds.add(s.label);
   }
@@ -713,6 +828,7 @@ export async function reapCompletedAndStalledRuns(
           needs_device: result.needs_physical_device ? 1 : 0,
           progress_percent: 100,
           progress_step: `Finished (${result.status})`,
+          live_activity: null,
           screenshot_count: shotCount,
           last_activity_at: nowIso,
           finished_at: nowIso,
@@ -755,12 +871,13 @@ export async function reapCompletedAndStalledRuns(
       (task.rex_session_id && activeIds.has(task.rex_session_id)) ||
       (task.rex_session_label && activeIds.has(task.rex_session_label));
 
-    if (!sessionAlive && activeSessions.length > 0) {
+    if (sessionsRes.ok && !sessionAlive) {
       db.releaseSimulator(task.id);
       notifiedInputForTask.delete(task.id);
       lastTailHash.delete(task.id);
       db.updateTask(task.id, {
         status: "stalled",
+        live_activity: null,
         progress_step: "Rex session exited without result.json",
         summary: "Rex session exited before writing result.json",
       });
@@ -778,69 +895,90 @@ export async function reapCompletedAndStalledRuns(
     }
 
     const progressPath = getProgressPath(task.id);
-    if (existsSync(progressPath)) {
+    const hasProgressFile = existsSync(progressPath);
+    if (hasProgressFile) {
       try {
         const p = JSON.parse(readFileSync(progressPath, "utf8")) as {
           percent?: number;
           step?: string;
           updated_at?: string;
         };
-        if (typeof p.percent === "number" && p.percent !== task.progress_percent) {
-          patch.progress_percent = Math.max(0, Math.min(100, Math.round(p.percent)));
+        if (typeof p.percent === "number") {
+          const clamped = Math.max(0, Math.min(100, Math.round(p.percent)));
+          if (clamped !== task.progress_percent) {
+            patch.progress_percent = clamped;
+          }
         }
         if (p.step && p.step !== task.progress_step) {
           patch.progress_step = p.step;
         }
-        if (p.updated_at && p.updated_at !== task.last_activity_at) {
-          patch.last_activity_at = p.updated_at;
+        if (p.updated_at) {
+          const prevMs = task.last_activity_at ? new Date(task.last_activity_at).getTime() : 0;
+          const nextMs = new Date(p.updated_at).getTime();
+          if (Number.isFinite(nextMs) && nextMs > prevMs) {
+            patch.last_activity_at = p.updated_at;
+          }
         }
       } catch {}
     }
 
     const target = task.rex_session_id || task.rex_session_label;
+    let cleanTail = "";
     if (target) {
       const tail = await captureRexSessionTail(target);
       if (tail) {
-        const hash = String(Bun.hash(tail));
+        cleanTail = stripAnsi(tail);
+        const hash = String(Bun.hash(cleanTail));
         if (lastTailHash.get(task.id) !== hash) {
           lastTailHash.set(task.id, hash);
           patch.last_activity_at = nowIso;
         }
 
-        const liveLine = extractLiveLine(tail);
+        const liveLine = extractLiveLine(cleanTail);
         if (liveLine && liveLine !== task.live_activity) {
           patch.live_activity = liveLine;
         }
+      }
+    }
 
-        const waitingLabel = detectWaitingInput(tail);
-        if (waitingLabel) {
-          if (task.status !== "awaiting_input") {
-            patch.status = "awaiting_input";
-            patch.progress_step = waitingLabel;
-            patch.summary = `${waitingLabel} (open Rex session "${task.rex_session_label || task.id}")`;
-            if (!notifiedInputForTask.has(task.id)) {
-              notifiedInputForTask.add(task.id);
-              log(`${task.id} awaiting input: ${waitingLabel}`);
-              if (config.notifications.macos_popup) {
-                notifyMacOS(`K9 · ${task.id} Needs Input`, waitingLabel, `Switch to Rex session ${task.rex_session_label || task.id}`);
-              }
-            }
+    const percentSoFar = patch.progress_percent ?? task.progress_percent;
+    const activeSignal = hasActiveExecutionSignal(cleanTail, hasProgressFile, percentSoFar, shotCount);
+    const waitingLabel = cleanTail && !activeSignal ? detectWaitingInput(cleanTail) : null;
+
+    if (waitingLabel) {
+      if (task.status !== "awaiting_input") {
+        patch.status = "awaiting_input";
+        patch.progress_step = waitingLabel;
+        patch.summary = `${waitingLabel} (open Rex session "${task.rex_session_label || task.id}")`;
+        if (!notifiedInputForTask.has(task.id)) {
+          notifiedInputForTask.add(task.id);
+          log(`${task.id} awaiting input: ${waitingLabel}`);
+          if (config.notifications.macos_popup) {
+            notifyMacOS(
+              `K9 · ${task.id} Needs Input`,
+              waitingLabel,
+              `Switch to Rex session ${task.rex_session_label || task.id}`
+            );
           }
-        } else {
-          if (task.status === "awaiting_input") {
-            notifiedInputForTask.delete(task.id);
-            patch.status = "running";
-            patch.progress_step = "Resumed in Rex";
-            log(`${task.id} resumed running in Rex`);
+        }
+      }
+    } else {
+      if (task.status === "awaiting_input") {
+        notifiedInputForTask.delete(task.id);
+        patch.status = "running";
+        if (!patch.progress_step && (!task.progress_step || /Waiting for/i.test(task.progress_step))) {
+          patch.progress_step = "Running in Rex";
+        }
+        log(`${task.id} resumed running in Rex`);
+      }
+      if (cleanTail && !hasProgressFile) {
+        const inferred = inferProgressFromTail(cleanTail, resultPath);
+        if (inferred) {
+          if (inferred.percent > (patch.progress_percent ?? task.progress_percent)) {
+            patch.progress_percent = inferred.percent;
           }
-          const inferred = inferProgressFromTail(tail);
-          if (inferred && !existsSync(progressPath)) {
-            if (inferred.percent > (patch.progress_percent ?? task.progress_percent)) {
-              patch.progress_percent = inferred.percent;
-            }
-            if (inferred.step !== task.progress_step) {
-              patch.progress_step = inferred.step;
-            }
+          if (inferred.step !== (patch.progress_step ?? task.progress_step)) {
+            patch.progress_step = inferred.step;
           }
         }
       }
@@ -867,6 +1005,7 @@ export async function reapCompletedAndStalledRuns(
       if (idleMs > stallLimitMs) {
         db.updateTask(task.id, {
           status: "stalled",
+          live_activity: null,
           progress_step: `No activity for ${config.stall_timeout_minutes}m`,
           summary: `Timed out after ${config.stall_timeout_minutes}m idle (check Rex session)`,
         });
@@ -893,6 +1032,7 @@ export async function runGC(
 ): Promise<string[]> {
   const cleaned: string[] = [];
   const tasks = db.listTasks(false);
+  const resolvedRepoPath = resolve(config.repo_path);
 
   for (const task of tasks) {
     const type = task.kind === "pr" ? "pr" : "issue";
@@ -907,15 +1047,17 @@ export async function runGC(
       continue;
     }
 
-    if (task.rex_session_id) {
-      await killRexSession(task.rex_session_id);
-    } else if (task.rex_session_label) {
-      await killRexSession(task.rex_session_label);
-    }
-
+    await stopOwnedRexSession(task);
     db.releaseSimulator(task.id);
+    db.dismissPendingDraftsForTask(task.id);
+    notifiedInputForTask.delete(task.id);
+    lastTailHash.delete(task.id);
 
-    if (task.worktree_path && task.worktree_path !== config.repo_path) {
+    if (
+      task.worktree_path &&
+      resolve(task.worktree_path) !== resolvedRepoPath &&
+      isPathInsideWorktreeRoot(config.worktree_root, task.worktree_path)
+    ) {
       await removeWorktree(config.repo_path, task.worktree_path, task.branch_name);
     }
 
@@ -923,6 +1065,7 @@ export async function runGC(
       status: "archived",
       rex_session_id: null,
       simulator_udid: null,
+      live_activity: null,
       summary: `Cleaned up (${state})`,
     });
 
@@ -947,7 +1090,16 @@ export async function pollGitHubNewItems(
     for (const pr of prs) {
       const taskId = `pr-${pr.number}`;
       const existing = db.getTask(taskId);
-      if (!existing || (existing.head_sha && existing.head_sha !== pr.headRefOid)) {
+      const becameReadyFromDraft =
+        existing &&
+        existing.status === "skipped" &&
+        !pr.isDraft &&
+        Boolean(existing.summary?.includes("Draft PR"));
+      if (
+        !existing ||
+        (existing.head_sha && existing.head_sha !== pr.headRefOid) ||
+        becameReadyFromDraft
+      ) {
         await enqueuePR(config, db, pr.number, { log });
       }
     }

@@ -50,6 +50,7 @@ async function callAnthropic(
   const endpoint = provider.base_url || "https://api.anthropic.com/v1/messages";
   const res = await fetch(endpoint, {
     method: "POST",
+    signal: AbortSignal.timeout(45000),
     headers: {
       "content-type": "application/json",
       "x-api-key": apiKey,
@@ -86,9 +87,10 @@ async function callGemini(
 ): Promise<string> {
   const base = provider.base_url || "https://generativelanguage.googleapis.com/v1beta";
   const endpoint = `${base}/models/${encodeURIComponent(provider.model)}:generateContent`;
-  const thinkingLevel = effort === "max" ? "HIGH" : effort.toUpperCase();
+  const thinkingLevel = effort === "xhigh" || effort === "max" ? "HIGH" : effort.toUpperCase();
   const res = await fetch(endpoint, {
     method: "POST",
+    signal: AbortSignal.timeout(45000),
     headers: {
       "content-type": "application/json",
       "x-goog-api-key": apiKey,
@@ -130,6 +132,7 @@ async function callOpenAI(
   const endpoint = `${base.replace(/\/$/, "")}/chat/completions`;
   const res = await fetch(endpoint, {
     method: "POST",
+    signal: AbortSignal.timeout(45000),
     headers: {
       "content-type": "application/json",
       authorization: `Bearer ${apiKey}`,

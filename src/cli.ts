@@ -62,6 +62,7 @@ async function runBoard(): Promise<void> {
   if (shutdownReason) {
     console.log(`\n${shutdownReason}. TUI exited.`);
   }
+  process.exit(0);
 }
 
 async function main(): Promise<void> {
@@ -105,12 +106,18 @@ async function main(): Promise<void> {
         console.log("K9 server: STOPPED");
         process.exit(1);
       }
-      const running = snap.tasks.filter((t) => t.status === "running").length;
+      const activeTasks = snap.tasks.filter((t) => t.status !== "archived");
+      const running = activeTasks.filter(
+        (t) => t.status === "running" || t.status === "awaiting_input"
+      ).length;
+      const awaitingInput = activeTasks.filter((t) => t.status === "awaiting_input").length;
       console.log(`K9 server: RUNNING (pid=${snap.pid})`);
       console.log(`Repo: ${snap.repo}`);
       console.log(`API provider: ${snap.active_provider} (${snap.available_providers.join(", ")})`);
       console.log(`Rex engine: ${snap.active_engine} (${snap.available_engines.join(", ")})`);
-      console.log(`Tasks: ${snap.tasks.length} active (${running}/${snap.max_concurrency} running)`);
+      console.log(
+        `Tasks: ${activeTasks.length} active (${running}/${snap.max_concurrency} running${awaitingInput > 0 ? `, ${awaitingInput} awaiting input` : ""})`
+      );
       console.log(`Pending drafts: ${snap.drafts.length}`);
       console.log(`Simulators: ${snap.simulators.map((s) => `${s.name}(${s.task_id || "idle"})`).join(", ") || "none"}`);
       console.log(`Last sync: ${snap.last_tick_at || "never"}`);

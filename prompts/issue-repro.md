@@ -8,6 +8,7 @@ You are attempting to reproduce Issue #{{NUMBER}} for `{{REPO}}` in an isolated 
 - **Worktree:** `{{WORKTREE_PATH}}`
 - **Dedicated Simulator UDID:** `{{SIMULATOR_UDID}}`
 - **Run Artifact Directory:** `{{RUN_DIR}}`
+- **Shared SwiftPM Cache:** `{{SOURCE_PACKAGES_PATH}}`
 
 ## Issue Description
 
