@@ -1,19 +1,29 @@
 import React from "react";
 import { Box, Text } from "ink";
 import type { DraftRecord } from "../../core/types";
+import { stripAnsi, truncate } from "../format";
 
 export function EnqueueModal(props: {
   kind: "pr" | "issue";
   value: string;
   activeEngine: string;
+  maxWidth: number;
 }): React.ReactElement {
+  const modalWidth = Math.min(props.maxWidth, 68);
   return (
-    <Box borderStyle="double" borderColor="cyan" paddingX={2} paddingY={1} flexDirection="column">
-      <Text bold color="cyan">
+    <Box
+      borderStyle="double"
+      borderColor="cyan"
+      paddingX={2}
+      paddingY={1}
+      flexDirection="column"
+      width={modalWidth}
+    >
+      <Text bold color="cyan" wrap="truncate-end">
         Enqueue Task into K9
       </Text>
       <Box marginTop={1}>
-        <Text>
+        <Text wrap="truncate-end">
           Type:{" "}
           <Text bold color={props.kind === "pr" ? "blueBright" : "gray"}>
             [PR]
@@ -25,27 +35,51 @@ export function EnqueueModal(props: {
         </Text>
       </Box>
       <Box marginTop={1}>
-        <Text>
+        <Text wrap="truncate-end">
           Number: <Text bold color="white">{props.value || ""}</Text>
           <Text color="cyan">█</Text>
         </Text>
       </Box>
       <Box marginTop={1}>
-        <Text dimColor>[Enter] Screen & Enqueue   [Tab] Toggle PR/Issue   [Esc] Cancel</Text>
+        <Text dimColor wrap="truncate-end">
+          [Enter] Screen & Enqueue   [Tab] Toggle PR/Issue   [Esc] Cancel
+        </Text>
       </Box>
     </Box>
   );
 }
 
-export function ApproveModal(props: { draft: DraftRecord }): React.ReactElement {
-  const { draft } = props;
+export function ApproveModal(props: { draft: DraftRecord; maxWidth: number; maxHeight: number }): React.ReactElement {
+  const { draft, maxWidth, maxHeight } = props;
+  const modalWidth = Math.min(maxWidth, 88);
+  const innerWidth = Math.max(24, modalWidth - 8);
+  const maxBodyLines = Math.max(3, maxHeight - 9);
+  const bodyLines = stripAnsi(draft.body)
+    .split("\n")
+    .slice(0, maxBodyLines)
+    .map((l) => truncate(l, innerWidth));
+
   return (
-    <Box borderStyle="double" borderColor="yellow" paddingX={2} paddingY={1} flexDirection="column">
-      <Text bold color="yellow">
-        Confirm Publish to GitHub ({draft.kind.toUpperCase()} on {draft.target_type} #{draft.target_number})
+    <Box
+      borderStyle="double"
+      borderColor="yellow"
+      paddingX={2}
+      paddingY={1}
+      flexDirection="column"
+      width={modalWidth}
+    >
+      <Text bold color="yellow" wrap="truncate-end">
+        {truncate(
+          `Confirm Publish to GitHub (${draft.kind.toUpperCase()} on ${draft.target_type} #${draft.target_number})`,
+          modalWidth - 6
+        )}
       </Text>
       <Box marginTop={1} borderStyle="round" borderColor="gray" paddingX={1} flexDirection="column">
-        <Text>{draft.body.slice(0, 1200)}</Text>
+        {bodyLines.map((line, i) => (
+          <Text key={i} wrap="truncate-end">
+            {line || " "}
+          </Text>
+        ))}
       </Box>
       <Box marginTop={1}>
         <Text bold color="green">
@@ -63,35 +97,55 @@ export function ReaderModal(props: {
   lines: string[];
   offset: number;
   pageSize: number;
+  maxWidth: number;
 }): React.ReactElement {
+  const modalWidth = Math.max(40, props.maxWidth);
+  const innerWidth = Math.max(30, modalWidth - 6);
   const visible = props.lines.slice(props.offset, props.offset + props.pageSize);
   const total = props.lines.length;
   const endLine = Math.min(total, props.offset + props.pageSize);
+  const countLabel = `Lines ${total === 0 ? 0 : props.offset + 1}-${endLine} / ${total}`;
+
   return (
-    <Box borderStyle="double" borderColor="blueBright" paddingX={2} paddingY={1} flexDirection="column">
-      <Box justifyContent="space-between">
-        <Text bold color="blueBright">
-          {props.title}
+    <Box
+      borderStyle="double"
+      borderColor="blueBright"
+      paddingX={2}
+      paddingY={0}
+      flexDirection="column"
+      width={modalWidth}
+    >
+      <Box justifyContent="space-between" width={innerWidth}>
+        <Text bold color="blueBright" wrap="truncate-end">
+          {truncate(props.title, Math.max(14, innerWidth - countLabel.length - 1))}
         </Text>
-        <Text dimColor>
-          Lines {props.offset + 1}-{endLine} / {total}
+        <Text dimColor wrap="truncate-end">
+          {countLabel}
         </Text>
       </Box>
-      <Box marginTop={1} flexDirection="column" minHeight={props.pageSize}>
+      <Box marginTop={1} flexDirection="column" height={props.pageSize}>
         {visible.length === 0 ? (
           <Text dimColor>(empty)</Text>
         ) : (
-          visible.map((line, i) => <Text key={i}>{line}</Text>)
+          visible.map((line, i) => (
+            <Text key={i} wrap="truncate-end">
+              {truncate(stripAnsi(line), innerWidth) || " "}
+            </Text>
+          ))
         )}
       </Box>
       <Box marginTop={1}>
-        <Text dimColor>[↑/↓ or j/k] Scroll   [PgUp/PgDn] Page   [Esc / q] Close</Text>
+        <Text dimColor wrap="truncate-end">
+          [↑/↓ or j/k] Scroll   [PgUp/PgDn] Page   [Esc / q] Close
+        </Text>
       </Box>
     </Box>
   );
 }
 
-export function HelpModal(): React.ReactElement {
+export function HelpModal(props: { maxWidth: number; maxHeight: number }): React.ReactElement {
+  const modalWidth = Math.min(props.maxWidth, 94);
+  const descWidth = Math.max(24, modalWidth - 28);
   const rows: Array<[string, string]> = [
     ["1 / 2 / 3 / 4 / Tab", "Switch tabs: PRs, Issues, Decisions & Inbox, Runtime & Logs"],
     ["↑ / ↓ or j / k", "Move selection (auto-scrolls long lists)"],
@@ -110,26 +164,36 @@ export function HelpModal(): React.ReactElement {
     ["Space / t / g", "Pause/resume polling [Space], Sync now [t], Run GC [g]"],
     ["? / q", "Toggle help [?], Quit TUI [q] (k9 server keeps running in background)"],
   ];
+  const visibleRows = rows.slice(0, Math.max(6, props.maxHeight - 5));
 
   return (
-    <Box borderStyle="double" borderColor="blueBright" paddingX={2} paddingY={1} flexDirection="column">
-      <Text bold color="blueBright">
+    <Box
+      borderStyle="double"
+      borderColor="blueBright"
+      paddingX={2}
+      paddingY={0}
+      flexDirection="column"
+      width={modalWidth}
+    >
+      <Text bold color="blueBright" wrap="truncate-end">
         K9 Keyboard Shortcuts
       </Text>
       <Box marginTop={1} flexDirection="column">
-        {rows.map(([k, desc]) => (
+        {visibleRows.map(([k, desc]) => (
           <Box key={k}>
-            <Box width={22}>
-              <Text bold color="cyan">
+            <Box width={22} flexShrink={0}>
+              <Text bold color="cyan" wrap="truncate-end">
                 {k}
               </Text>
             </Box>
-            <Text>{desc}</Text>
+            <Text wrap="truncate-end">{truncate(desc, descWidth)}</Text>
           </Box>
         ))}
       </Box>
       <Box marginTop={1}>
-        <Text dimColor>Press [Esc] or [?] to close</Text>
+        <Text dimColor wrap="truncate-end">
+          Press [Esc] or [?] to close
+        </Text>
       </Box>
     </Box>
   );

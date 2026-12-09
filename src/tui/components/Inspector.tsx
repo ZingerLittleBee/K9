@@ -9,7 +9,9 @@ import {
   renderProgressBar,
   statusColor,
   statusGlyph,
+  stripAnsi,
   truncate,
+  wrapLines,
 } from "../format";
 
 export type InspectorTarget =
@@ -25,48 +27,84 @@ export function Inspector(props: {
   liveRexOutput: string;
   liveRexLoading: boolean;
 }): React.ReactElement {
-  const { target, width, liveRexMode, liveRexOutput, liveRexLoading } = props;
-  const innerWidth = Math.max(28, width - 4);
+  const { target, width, height, liveRexMode, liveRexOutput, liveRexLoading } = props;
+  const innerWidth = Math.max(24, width - 4);
+  const maxLines = Math.max(4, height - 2);
 
   if (!target) {
     return (
-      <Box borderStyle="single" borderColor="gray" paddingX={1} flexDirection="column" flexGrow={1}>
-        <Text bold dimColor>
+      <Box
+        borderStyle="single"
+        borderColor="gray"
+        paddingX={1}
+        flexDirection="column"
+        width={width}
+        height={height}
+        flexShrink={0}
+      >
+        <Text bold dimColor wrap="truncate-end">
           INSPECTOR
         </Text>
-        <Box marginTop={1}>
-          <Text dimColor>Select an item on the left to view checks, fixes, drafts, or live Rex output.</Text>
-        </Box>
-        <Box marginTop={1}>
-          <Text dimColor>Press [n] to enqueue a PR or Issue, [t] to sync GitHub, or [?] for help.</Text>
-        </Box>
+        <Text dimColor wrap="truncate-end">
+          {truncate("Select an item on the left to view checks, fixes, drafts, or live Rex output.", innerWidth)}
+        </Text>
+        {maxLines >= 4 && (
+          <Text dimColor wrap="truncate-end">
+            {truncate("Press [n] to enqueue, [t] to sync GitHub, or [?] for help.", innerWidth)}
+          </Text>
+        )}
       </Box>
     );
   }
 
   if (target.kind === "draft") {
     const { draft, task } = target;
+    const headerRight = `${formatAge(draft.created_at)} ago`;
+    const headerLeft = `▪ DRAFT #${draft.id} · ${draft.kind.toUpperCase()} (${draft.target_type} #${draft.target_number})`;
+    const reserved = 2 + (task ? 1 : 0) + (task?.report_path ? 1 : 0);
+    const bodyMaxLines = Math.max(2, maxLines - reserved - 2);
+    const bodyLines = stripAnsi(draft.body)
+      .split("\n")
+      .slice(0, bodyMaxLines)
+      .map((l) => truncate(l, innerWidth - 4));
+
     return (
-      <Box borderStyle="single" borderColor="yellow" paddingX={1} flexDirection="column" flexGrow={1}>
-        <Box justifyContent="space-between">
-          <Text bold color="yellow">
-            ✉ DRAFT #{draft.id} · {draft.kind.toUpperCase()} ({draft.target_type} #{draft.target_number})
+      <Box
+        borderStyle="single"
+        borderColor="yellow"
+        paddingX={1}
+        flexDirection="column"
+        width={width}
+        height={height}
+        flexShrink={0}
+      >
+        <Box justifyContent="space-between" width={innerWidth}>
+          <Text bold color="yellow" wrap="truncate-end">
+            {truncate(headerLeft, Math.max(12, innerWidth - headerRight.length - 1))}
           </Text>
-          <Text dimColor>{formatAge(draft.created_at)} ago</Text>
+          <Text dimColor wrap="truncate-end">
+            {headerRight}
+          </Text>
         </Box>
         {task && (
-          <Text bold>{truncate(task.title, innerWidth)}</Text>
+          <Text bold wrap="truncate-end">
+            {truncate(task.title, innerWidth)}
+          </Text>
         )}
-        <Box marginTop={1} flexDirection="column">
-          <Text dimColor>Draft Comment Preview (press [a] to confirm & publish, [d] to dismiss, [v] full view):</Text>
-          <Box borderStyle="round" borderColor="gray" paddingX={1} marginTop={0} flexDirection="column">
-            <Text>{truncate(draft.body, Math.max(240, innerWidth * 8))}</Text>
-          </Box>
+        <Text dimColor wrap="truncate-end">
+          {truncate("Press [a] confirm & publish, [d] dismiss, [v] full view", innerWidth)}
+        </Text>
+        <Box borderStyle="round" borderColor="gray" paddingX={1} flexDirection="column" width={innerWidth}>
+          {bodyLines.map((line, i) => (
+            <Text key={i} wrap="truncate-end">
+              {line || " "}
+            </Text>
+          ))}
         </Box>
-        {task?.report_path && (
-          <Box marginTop={1}>
-            <Text color="cyan">Report: {truncate(task.report_path, innerWidth - 8)}</Text>
-          </Box>
+        {task?.report_path && maxLines >= reserved + 3 && (
+          <Text color="cyan" wrap="truncate-end">
+            {truncate(`Report [o]: ${task.report_path}`, innerWidth)}
+          </Text>
         )}
       </Box>
     );
@@ -76,138 +114,201 @@ export function Inspector(props: {
   const result = readTaskRunResult(task.id);
   const fixes = parseFixes(task.fixes_json);
   const checks = result?.checks || [];
+  const isActive = task.status === "running" || task.status === "awaiting_input";
+  const showProgress = isActive || task.progress_percent > 0;
+  const showLiveLine = isActive && Boolean(task.live_activity);
+
+  const headerRight = `${task.engine || "-"} · ${formatAge(task.started_at || task.updated_at)}`;
+  const headerLeft = `${statusGlyph(task.status)} ${task.id.toUpperCase()} [${kindShortLabel(task.kind)}] · ${task.status}`;
+
+  const metaLines: string[] = [];
+  metaLines.push(`Author: ${task.author} · ${task.url}`);
+  if (task.head_sha || task.branch_name) {
+    metaLines.push(`SHA: ${task.head_sha ? task.head_sha.slice(0, 10) : "-"} · Branch: ${task.branch_name || "-"}`);
+  }
+  metaLines.push(
+    `Rex: ${task.rex_session_label || "-"} · Sim: ${task.simulator_udid ? task.simulator_udid.slice(0, 13) : "-"}`
+  );
+  if (task.worktree_path && maxLines >= 14) {
+    metaLines.push(`Worktree: ${task.worktree_path}`);
+  }
+
+  const reportReserved = task.report_path ? 1 : 0;
+  const alertLine =
+    task.status === "awaiting_input"
+      ? { color: "yellow" as const, text: `! Action Needed: switch to Rex "${task.rex_session_label || task.id}" to confirm prompt.` }
+      : task.status === "needs_decision"
+        ? { color: "magenta" as const, text: "◆ Decision: [y] approve & run in Rex · [x] skip/archive · [o] report" }
+        : task.needs_device === 1
+          ? { color: "yellow" as const, text: `▲ Device Check: cd ${task.worktree_path || "."} && make install` }
+          : null;
+
+  let linesUsed = 2 + metaLines.length + (showProgress ? 1 : 0) + (showLiveLine ? 1 : 0) + reportReserved;
+  const summaryMaxLines = maxLines - linesUsed >= 6 ? 2 : 1;
+  const summaryLines = wrapLines(task.summary || "-", innerWidth, summaryMaxLines);
+  linesUsed += 1 + summaryLines.length;
+  if (alertLine) {
+    linesUsed += 1;
+  }
+
+  let remaining = Math.max(0, maxLines - linesUsed);
+
+  const rexLines: string[] = [];
+  if (liveRexMode && remaining >= 2) {
+    const cleanRex = stripAnsi(liveRexOutput)
+      .split("\n")
+      .map((l) => l.trimEnd())
+      .filter((l) => l.trim().length > 0);
+    const rexLimit = Math.max(1, remaining - 1);
+    const sliced = cleanRex.slice(-rexLimit);
+    for (const l of sliced) {
+      rexLines.push(truncate(l, innerWidth));
+    }
+  }
+
+  let visibleFixes: string[] = [];
+  let visibleChecks = [] as typeof checks;
+  if (!liveRexMode && remaining >= 2) {
+    if (fixes.length > 0 && remaining >= 2) {
+      const fixLimit = Math.min(fixes.length, Math.max(1, checks.length > 0 ? Math.min(3, Math.floor(remaining / 2) - 1) : remaining - 1));
+      visibleFixes = fixes.slice(0, fixLimit);
+      remaining -= 1 + visibleFixes.length;
+    }
+    if (checks.length > 0 && remaining >= 2) {
+      const checkLimit = Math.min(checks.length, remaining - 1);
+      visibleChecks = checks.slice(0, checkLimit);
+      remaining -= 1 + visibleChecks.length;
+    }
+  }
+
+  const barWidth = innerWidth >= 56 ? 16 : 10;
+  const shotsLabel = task.screenshot_count > 0 ? ` Shots:${task.screenshot_count}` : "";
+  const barPrefix = renderProgressBar(task.progress_percent || 0, barWidth);
+  const stepBudget = Math.max(8, innerWidth - barPrefix.length - shotsLabel.length - 1);
 
   return (
-    <Box borderStyle="single" borderColor={statusColor(task.status)} paddingX={1} flexDirection="column" flexGrow={1}>
-      <Box justifyContent="space-between">
-        <Text bold color={statusColor(task.status)}>
-          {statusGlyph(task.status)} {task.id.toUpperCase()} [{kindShortLabel(task.kind)}] · {task.status}
+    <Box
+      borderStyle="single"
+      borderColor={statusColor(task.status)}
+      paddingX={1}
+      flexDirection="column"
+      width={width}
+      height={height}
+      flexShrink={0}
+    >
+      <Box justifyContent="space-between" width={innerWidth}>
+        <Text bold color={statusColor(task.status)} wrap="truncate-end">
+          {truncate(headerLeft, Math.max(12, innerWidth - headerRight.length - 1))}
         </Text>
-        <Text dimColor>
-          {task.engine || "-"} · {formatAge(task.started_at || task.updated_at)}
+        <Text dimColor wrap="truncate-end">
+          {headerRight}
         </Text>
       </Box>
 
-      <Text bold>{truncate(task.title, innerWidth)}</Text>
+      <Text bold wrap="truncate-end">
+        {truncate(task.title, innerWidth)}
+      </Text>
 
-      <Box flexDirection="column" marginTop={1}>
-        <Text dimColor>
-          Author: {task.author} · {truncate(task.url, Math.max(20, innerWidth - 20))}
+      {metaLines.map((line, i) => (
+        <Text key={`meta-${i}`} dimColor wrap="truncate-end">
+          {truncate(line, innerWidth)}
         </Text>
-        {task.head_sha && (
-          <Text dimColor>
-            SHA: {task.head_sha.slice(0, 10)} · Branch: {task.branch_name || "-"}
-          </Text>
-        )}
-        <Text dimColor>
-          Rex: {task.rex_session_label || "-"} · Sim: {task.simulator_udid ? task.simulator_udid.slice(0, 13) : "-"}
-        </Text>
-        {task.worktree_path && (
-          <Text dimColor>Worktree: {truncate(task.worktree_path, innerWidth - 10)}</Text>
-        )}
-      </Box>
+      ))}
 
-      <Box marginTop={1} flexDirection="column">
-        {(task.status === "running" || task.status === "awaiting_input" || task.progress_percent > 0) && (
-          <Box flexDirection="column" marginBottom={1}>
-            <Box justifyContent="space-between">
-              <Text color={task.status === "awaiting_input" ? "yellow" : "cyan"} bold>
-                {renderProgressBar(task.progress_percent || 0, 16)}{" "}
-                {truncate(task.progress_step || "Working...", Math.max(16, innerWidth - 26))}
-              </Text>
-              {task.screenshot_count > 0 && <Text color="green">Shots: {task.screenshot_count}</Text>}
-            </Box>
-            {task.live_activity && (
-              <Text dimColor>
-                ▸ {truncate(task.live_activity, Math.max(20, innerWidth - 18))} (
-                {formatAge(task.last_activity_at)} ago)
-              </Text>
-            )}
-          </Box>
-        )}
-        <Text bold color="white">
-          Summary
-        </Text>
-        <Text>{truncate(task.summary || "-", innerWidth * 3)}</Text>
-      </Box>
-
-      {task.status === "awaiting_input" && (
-        <Box marginTop={1} borderStyle="round" borderColor="yellow" paddingX={1} flexDirection="column">
-          <Text bold color="yellow">
-            ⏸ Action Needed in Rex
+      {showProgress && (
+        <Box justifyContent="space-between" width={innerWidth}>
+          <Text color={task.status === "awaiting_input" ? "yellow" : "cyan"} bold wrap="truncate-end">
+            {barPrefix} {truncate(task.progress_step || "Working...", stepBudget)}
           </Text>
-          <Text>
-            Switch to Rex session "{task.rex_session_label || task.id}" and confirm the folder trust or prompt.
-          </Text>
+          {task.screenshot_count > 0 && (
+            <Text color="green" wrap="truncate-end">
+              Shots:{task.screenshot_count}
+            </Text>
+          )}
         </Box>
       )}
 
-      {task.status === "needs_decision" && (
-        <Box marginTop={1} borderStyle="round" borderColor="magenta" paddingX={1} flexDirection="column">
-          <Text bold color="magenta">
-            Maintainer Decision Needed
-          </Text>
-          <Text>Press [y] to approve & dispatch to Rex, [x] to skip/archive, [o] for report.</Text>
-        </Box>
+      {showLiveLine && task.live_activity && (
+        <Text dimColor wrap="truncate-end">
+          {truncate(`▸ ${stripAnsi(task.live_activity)} (${formatAge(task.last_activity_at)} ago)`, innerWidth)}
+        </Text>
       )}
 
-      {task.needs_device === 1 && (
-        <Box marginTop={1} borderStyle="round" borderColor="yellow" paddingX={1} flexDirection="column">
-          <Text bold color="yellow">
-            ▲ Physical Device Check Recommended
-          </Text>
-          <Text dimColor>cd {task.worktree_path || "."} && make install</Text>
-        </Box>
+      <Text bold color="white" wrap="truncate-end">
+        Summary
+      </Text>
+      {summaryLines.map((line, i) => (
+        <Text key={`sum-${i}`} wrap="truncate-end">
+          {line}
+        </Text>
+      ))}
+
+      {alertLine && (
+        <Text bold color={alertLine.color} wrap="truncate-end">
+          {truncate(alertLine.text, innerWidth)}
+        </Text>
       )}
 
       {liveRexMode ? (
-        <Box marginTop={1} borderStyle="round" borderColor="cyan" paddingX={1} flexDirection="column">
-          <Text bold color="cyan">
-            Live Rex Output ([l] toggle · [v] full screen)
-          </Text>
-          {liveRexLoading ? (
-            <Text dimColor>Capturing Rex pane...</Text>
-          ) : liveRexOutput.trim() ? (
-            <Text dimColor>{liveRexOutput.split("\n").slice(-10).join("\n")}</Text>
-          ) : (
-            <Text dimColor>No active Rex output for {task.id}.</Text>
-          )}
-        </Box>
+        remaining >= 2 ? (
+          <>
+            <Text bold color="cyan" wrap="truncate-end">
+              {truncate("Live Rex Output ([l] toggle · [v] full screen)", innerWidth)}
+            </Text>
+            {liveRexLoading && rexLines.length === 0 ? (
+              <Text dimColor wrap="truncate-end">
+                Capturing Rex pane...
+              </Text>
+            ) : rexLines.length > 0 ? (
+              rexLines.map((line, i) => (
+                <Text key={`rex-${i}`} dimColor wrap="truncate-end">
+                  {line}
+                </Text>
+              ))
+            ) : (
+              <Text dimColor wrap="truncate-end">
+                {truncate(`No active Rex output for ${task.id}.`, innerWidth)}
+              </Text>
+            )}
+          </>
+        ) : null
       ) : (
         <>
-          {fixes.length > 0 && (
-            <Box marginTop={1} flexDirection="column">
-              <Text bold color="green">
-                Agent Fixes Applied ({fixes.length})
+          {visibleFixes.length > 0 && (
+            <>
+              <Text bold color="green" wrap="truncate-end">
+                {truncate(`Agent Fixes Applied (${fixes.length})`, innerWidth)}
               </Text>
-              {fixes.slice(0, 4).map((fix, i) => (
-                <Text key={i} color="green">
-                  + {truncate(fix, innerWidth - 2)}
+              {visibleFixes.map((fix, i) => (
+                <Text key={`fix-${i}`} color="green" wrap="truncate-end">
+                  {truncate(`+ ${fix}`, innerWidth)}
                 </Text>
               ))}
-            </Box>
+            </>
           )}
 
-          {checks.length > 0 && (
-            <Box marginTop={1} flexDirection="column">
-              <Text bold>
-                Checks ({checks.filter((c) => c.passed).length}/{checks.length} passed)
+          {visibleChecks.length > 0 && (
+            <>
+              <Text bold wrap="truncate-end">
+                {truncate(`Checks (${checks.filter((c) => c.passed).length}/${checks.length} passed)`, innerWidth)}
               </Text>
-              {checks.slice(0, 6).map((check, i) => (
-                <Text key={i} color={check.passed ? "green" : "red"}>
-                  {check.passed ? "✓" : "✗"} {truncate(check.name, innerWidth - 14)}
-                  {check.screenshot ? ` [${check.screenshot}]` : ""}
+              {visibleChecks.map((check, i) => (
+                <Text key={`chk-${i}`} color={check.passed ? "green" : "red"} wrap="truncate-end">
+                  {truncate(
+                    `${check.passed ? "✓" : "✗"} ${check.name}${check.screenshot ? ` [${check.screenshot}]` : ""}`,
+                    innerWidth
+                  )}
                 </Text>
               ))}
-            </Box>
+            </>
           )}
         </>
       )}
 
       {task.report_path && (
-        <Box marginTop={1}>
-          <Text color="cyan">Report [o]: {truncate(task.report_path, innerWidth - 12)}</Text>
-        </Box>
+        <Text color="cyan" wrap="truncate-end">
+          {truncate(`Report [o]: ${task.report_path}`, innerWidth)}
+        </Text>
       )}
     </Box>
   );

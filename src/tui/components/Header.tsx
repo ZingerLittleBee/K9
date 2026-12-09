@@ -3,8 +3,11 @@ import { Box, Text } from "ink";
 import type { ServerSnapshot } from "../../core/types";
 import { formatAge, truncate } from "../format";
 
-export function Header(props: { snapshot: ServerSnapshot; columns: number }): React.ReactElement {
-  const { snapshot, columns } = props;
+export function Header(props: { snapshot: ServerSnapshot; width: number }): React.ReactElement {
+  const { snapshot, width } = props;
+  const innerWidth = Math.max(40, width - 4);
+  const compact = innerWidth < 108;
+
   const activeTasks = snapshot.tasks.filter((t) => t.status !== "archived");
   const runningCount = activeTasks.filter((t) => t.status === "running" || t.status === "awaiting_input").length;
   const inputCount = activeTasks.filter((t) => t.status === "awaiting_input").length;
@@ -16,40 +19,78 @@ export function Header(props: { snapshot: ServerSnapshot; columns: number }): Re
     (t) => t.status === "security_blocked" || t.status === "stalled" || t.status === "failed"
   ).length;
 
-  const providerChain = [snapshot.active_provider, ...snapshot.fallback_providers.filter((p) => p !== snapshot.active_provider)].join("→");
-  const engineChain = [snapshot.active_engine, ...snapshot.fallback_engines.filter((e) => e !== snapshot.active_engine)].join("→");
+  const providerChain = [
+    snapshot.active_provider,
+    ...snapshot.fallback_providers.filter((p) => p !== snapshot.active_provider),
+  ].join("→");
+  const engineChain = [
+    snapshot.active_engine,
+    ...snapshot.fallback_engines.filter((e) => e !== snapshot.active_engine),
+  ].join("→");
+
+  const metaRight = `PID ${snapshot.pid} · Sync ${formatAge(snapshot.last_tick_at)}`;
+  const repoLabel = compact ? snapshot.repo.split("/").pop() || snapshot.repo : snapshot.repo;
+
+  const leftLine2Plain = `API ${providerChain}(${snapshot.provider_effort})  Rex ${engineChain}(${snapshot.engine_effort})  Poll ${snapshot.paused ? "PAUSED" : `${snapshot.poll_interval_seconds}s`}`;
+  const simBudget = innerWidth - leftLine2Plain.length - 7;
   const simSummary =
     snapshot.simulators.length > 0
       ? snapshot.simulators
-          .map((s) => `${truncate(s.name, 18)}:${s.task_id || "idle"}`)
-          .join("  ")
+          .map((s) => `${truncate(s.name, compact ? 12 : 16)}:${s.task_id || "idle"}`)
+          .join(" ")
       : "none";
 
   return (
-    <Box borderStyle="round" borderColor="blue" paddingX={1} flexDirection="column">
-      <Box justifyContent="space-between">
-        <Box gap={2}>
-          <Text bold color="blueBright">
-            K9 · {snapshot.repo}
+    <Box
+      borderStyle="round"
+      borderColor="blue"
+      paddingX={1}
+      flexDirection="column"
+      width={width}
+      height={4}
+      flexShrink={0}
+    >
+      <Box justifyContent="space-between" width={innerWidth}>
+        <Box gap={compact ? 1 : 2} flexShrink={1}>
+          <Text bold color="blueBright" wrap="truncate-end">
+            K9 · {truncate(repoLabel, compact ? 16 : 28)}
           </Text>
-          <Text color="cyan">
+          <Text color="cyan" wrap="truncate-end">
             ● Run {runningCount}/{snapshot.max_concurrency}
           </Text>
-          {inputCount > 0 && <Text bold color="yellow">⏸ Input {inputCount}</Text>}
-          <Text color={decisionCount > 0 ? "magenta" : "gray"}>◆ Decision {decisionCount}</Text>
-          <Text color={readyCount > 0 ? "green" : "gray"}>✓ Ready {readyCount}</Text>
-          <Text color={snapshot.drafts.length > 0 ? "yellow" : "gray"}>
-            ✉ Drafts {snapshot.drafts.length}
-          </Text>
-          {blockedCount > 0 && <Text color="red">⊘ Alert {blockedCount}</Text>}
+          {inputCount > 0 && (
+            <Text bold color="yellow" wrap="truncate-end">
+              ! Input {inputCount}
+            </Text>
+          )}
+          {(!compact || decisionCount > 0) && (
+            <Text color={decisionCount > 0 ? "magenta" : "gray"} wrap="truncate-end">
+              ◆ {compact ? "Dec" : "Decision"} {decisionCount}
+            </Text>
+          )}
+          {(!compact || readyCount > 0) && (
+            <Text color={readyCount > 0 ? "green" : "gray"} wrap="truncate-end">
+              ✓ Ready {readyCount}
+            </Text>
+          )}
+          {(!compact || snapshot.drafts.length > 0) && (
+            <Text color={snapshot.drafts.length > 0 ? "yellow" : "gray"} wrap="truncate-end">
+              ▪ {compact ? "Drf" : "Drafts"} {snapshot.drafts.length}
+            </Text>
+          )}
+          {blockedCount > 0 && (
+            <Text color="red" wrap="truncate-end">
+              ⊘ Alert {blockedCount}
+            </Text>
+          )}
         </Box>
-        <Text dimColor>
-          PID {snapshot.pid} · Sync {formatAge(snapshot.last_tick_at)}
+        <Text dimColor wrap="truncate-end">
+          {metaRight}
         </Text>
       </Box>
 
-      <Box justifyContent="space-between">
-        <Text>
+      <Box justifyContent="space-between" width={innerWidth}>
+        <Text wrap="truncate-end">
           <Text dimColor>API </Text>
           <Text color="cyan">{providerChain}</Text>
           <Text dimColor>({snapshot.provider_effort})</Text>
@@ -61,7 +102,11 @@ export function Header(props: { snapshot: ServerSnapshot; columns: number }): Re
             {snapshot.paused ? "PAUSED" : `${snapshot.poll_interval_seconds}s`}
           </Text>
         </Text>
-        {columns >= 100 && <Text dimColor>Sim: {truncate(simSummary, Math.max(24, columns - 68))}</Text>}
+        {simBudget >= 14 && (
+          <Text dimColor wrap="truncate-end">
+            Sim: {truncate(simSummary, simBudget)}
+          </Text>
+        )}
       </Box>
     </Box>
   );

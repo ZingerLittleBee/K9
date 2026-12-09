@@ -116,8 +116,12 @@ function buildReaderLines(target: InspectorTarget, liveRexMode: boolean, liveRex
 export function App(props: { onServerExit?: (reason: string) => void }): React.ReactElement {
   const { exit } = useApp();
   const { stdout } = useStdout();
-  const columns = stdout?.columns || 120;
-  const rows = stdout?.rows || 32;
+  const [termSize, setTermSize] = useState({
+    columns: stdout?.columns || 120,
+    rows: stdout?.rows || 32,
+  });
+  const columns = termSize.columns;
+  const rows = termSize.rows;
 
   const [snapshot, setSnapshot] = useState<ServerSnapshot | null>(null);
   const [tab, setTab] = useState<TabKey>("prs");
@@ -132,13 +136,29 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
   const [liveRexLoading, setLiveRexLoading] = useState(false);
 
   const subRef = useRef<ServerSubscription | null>(null);
+  const onServerExitRef = useRef(props.onServerExit);
+  onServerExitRef.current = props.onServerExit;
+
+  useEffect(() => {
+    if (!stdout) return;
+    const onResize = () => {
+      setTermSize({
+        columns: stdout.columns || 120,
+        rows: stdout.rows || 32,
+      });
+    };
+    stdout.on("resize", onResize);
+    return () => {
+      stdout.off("resize", onResize);
+    };
+  }, [stdout]);
 
   useEffect(() => {
     const sub = subscribeToServer({
       onSnapshot: (snap) => setSnapshot(snap),
       onLog: (msg) => setNotice(msg),
       onShutdown: (reason) => {
-        props.onServerExit?.(reason);
+        onServerExitRef.current?.(reason);
         exit();
       },
     });
@@ -147,7 +167,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
       sub.close();
       subRef.current = null;
     };
-  }, [exit, props]);
+  }, [exit]);
 
   const taskById = useMemo(() => {
     const map = new Map<string, TaskRecord>();
@@ -229,31 +249,44 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
         ? inspectorTarget.task || null
         : null;
 
-  const refreshLiveRex = async (taskId: string) => {
-    if (!subRef.current) return;
-    setLiveRexLoading(true);
-    try {
-      const res = await subRef.current.send("capture_rex", { task_id: taskId });
-      if (res.ok) {
-        const output = String((res.data as { output?: string })?.output || "");
-        setLiveRexOutput(output);
-      }
-    } catch {
-      setLiveRexOutput("");
-    } finally {
-      setLiveRexLoading(false);
-    }
-  };
-
   useEffect(() => {
     if (!liveRexMode || !selectedTask) {
+      setLiveRexOutput("");
+      setLiveRexLoading(false);
       return;
     }
-    void refreshLiveRex(selectedTask.id);
+    let cancelled = false;
+    const taskId = selectedTask.id;
+    setLiveRexOutput("");
+
+    const capture = async () => {
+      if (!subRef.current || cancelled) return;
+      setLiveRexLoading(true);
+      try {
+        const res = await subRef.current.send("capture_rex", { task_id: taskId });
+        if (!cancelled && res.ok) {
+          const output = String((res.data as { output?: string })?.output || "");
+          setLiveRexOutput(output);
+        }
+      } catch {
+        if (!cancelled) {
+          setLiveRexOutput("");
+        }
+      } finally {
+        if (!cancelled) {
+          setLiveRexLoading(false);
+        }
+      }
+    };
+
+    void capture();
     const timer = setInterval(() => {
-      void refreshLiveRex(selectedTask.id);
+      void capture();
     }, 3000);
-    return () => clearInterval(timer);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, [liveRexMode, selectedTask?.id]);
 
   const fireAction = async (
@@ -274,7 +307,9 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
     }
   };
 
-  const readerPageSize = Math.max(10, rows - 10);
+  const contentWidth = Math.max(40, columns - 2);
+  const bodyHeight = Math.max(8, rows - 8);
+  const readerPageSize = Math.max(6, bodyHeight - 5);
 
   useInput((input, key) => {
     if (modal.type === "help") {
@@ -540,21 +575,47 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
   }
 
   const wide = columns >= 108;
-  const listHeight = Math.max(8, rows - 13);
-  const leftWidth = wide ? Math.floor(columns * 0.48) : columns - 2;
-  const rightWidth = wide ? columns - leftWidth - 3 : columns - 2;
+  const compactTabs = contentWidth < 102;
+  const leftWidth = wide ? Math.floor((contentWidth - 1) * 0.48) : contentWidth;
+  const rightWidth = wide ? contentWidth - leftWidth - 1 : contentWidth;
+  const listPaneHeight = wide ? bodyHeight : Math.max(6, Math.floor(bodyHeight * 0.42));
+  const inspectorPaneHeight = wide ? bodyHeight : Math.max(8, bodyHeight - listPaneHeight);
+  const listHeight = Math.max(2, listPaneHeight - 3);
+  const innerLeftWidth = Math.max(24, leftWidth - 4);
 
-  const scrollStart = Math.max(0, Math.min(safeIndex - Math.floor(listHeight / 2), Math.max(0, listLength - listHeight)));
+  const scrollStart = Math.max(
+    0,
+    Math.min(safeIndex - Math.floor(listHeight / 2), Math.max(0, listLength - listHeight))
+  );
 
   const activePRCount = snapshot.tasks.filter((t) => t.kind === "pr" && t.status !== "archived").length;
   const activeIssueCount = snapshot.tasks.filter((t) => t.kind !== "pr" && t.status !== "archived").length;
+  const totalInboxCount =
+    snapshot.tasks.filter((t) => t.status === "needs_decision").length + snapshot.drafts.length;
+
+  const fullFooter =
+    "[n] New  [/] Search  [f] Filter  [Enter/v] View  [l] Rex  [y] Run  [r] Rerun  [K] Kill  [o/b] Open  [a/d] Draft  [p/e] API/Eng  [t/g] Sync/GC  [?] Help  [q] Quit";
+  const compactFooter =
+    "[n] New [/] Find [f] Flt [v] View [l] Rex [y] Run [r] Rerun [K] Kill [o/b] Open [a/d] Draft [p/e] Sw [t/g] Sync [?] Help [q] Quit";
+  const narrowFooter =
+    "[n] New [/] Find [f] Flt [v] View [l] Rex [y/r/K] Act [o/b] Open [a/d] Draft [?] Help [q] Quit";
+  const footerText = truncate(
+    contentWidth >= fullFooter.length + 2
+      ? fullFooter
+      : contentWidth >= compactFooter.length + 2
+        ? compactFooter
+        : narrowFooter,
+    Math.max(20, contentWidth - 2)
+  );
+  const archivedText = `Archived: ${snapshot.archived_count}`;
+  const noticeBudget = Math.max(16, contentWidth - archivedText.length - 4);
 
   return (
-    <Box flexDirection="column" paddingX={1} height={rows - 1}>
-      <Header snapshot={snapshot} columns={columns} />
+    <Box flexDirection="column" paddingX={1} width={columns} height={rows - 1}>
+      <Header snapshot={snapshot} width={contentWidth} />
 
-      <Box marginTop={0} justifyContent="space-between" paddingX={1}>
-        <Box gap={2}>
+      <Box justifyContent="space-between" paddingX={1} width={contentWidth} height={1} flexShrink={0}>
+        <Box gap={compactTabs ? 1 : 2}>
           <Text bold={tab === "prs"} color={tab === "prs" ? "blueBright" : "gray"} underline={tab === "prs"}>
             [1] PRs ({activePRCount})
           </Text>
@@ -562,22 +623,23 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
             [2] Issues ({activeIssueCount})
           </Text>
           <Text bold={tab === "inbox"} color={tab === "inbox" ? "magentaBright" : "gray"} underline={tab === "inbox"}>
-            [3] Decisions & Inbox ({inboxRows.length})
+            {compactTabs ? `[3] Inbox (${totalInboxCount})` : `[3] Decisions & Inbox (${totalInboxCount})`}
           </Text>
           <Text bold={tab === "runtime"} color={tab === "runtime" ? "cyanBright" : "gray"} underline={tab === "runtime"}>
-            [4] Runtime & Logs
+            {compactTabs ? "[4] Runtime" : "[4] Runtime & Logs"}
           </Text>
         </Box>
 
-        <Box gap={2}>
+        <Box gap={1}>
           {tab !== "runtime" && tab !== "inbox" && (
-            <Text dimColor>
-              Filter[f]: <Text color="cyan">{filterMode}</Text>
+            <Text dimColor wrap="truncate-end">
+              {compactTabs ? "F:" : "Filter[f]: "}
+              <Text color="cyan">{filterMode}</Text>
             </Text>
           )}
           {(searchMode || searchQuery) && (
-            <Text color="yellow">
-              /{searchQuery}
+            <Text color="yellow" wrap="truncate-end">
+              /{truncate(searchQuery, 16)}
               {searchMode ? "█" : ""}
             </Text>
           )}
@@ -585,81 +647,105 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
       </Box>
 
       {modal.type !== "none" ? (
-        <Box flexGrow={1} justifyContent="center" alignItems="center">
-          {modal.type === "help" && <HelpModal />}
+        <Box width={contentWidth} height={bodyHeight} justifyContent="center" alignItems="center" flexShrink={0}>
+          {modal.type === "help" && <HelpModal maxWidth={contentWidth - 4} maxHeight={bodyHeight} />}
           {modal.type === "enqueue" && (
             <EnqueueModal
               kind={modal.kind}
               value={modal.value}
               activeEngine={snapshot.active_engine}
+              maxWidth={contentWidth - 4}
             />
           )}
-          {modal.type === "approve" && <ApproveModal draft={modal.draft} />}
+          {modal.type === "approve" && (
+            <ApproveModal draft={modal.draft} maxWidth={contentWidth - 4} maxHeight={bodyHeight} />
+          )}
           {modal.type === "reader" && (
             <ReaderModal
               title={modal.title}
               lines={modal.lines}
               offset={modal.offset}
               pageSize={readerPageSize}
+              maxWidth={contentWidth - 4}
             />
           )}
         </Box>
       ) : tab === "runtime" ? (
-        <RuntimeTab snapshot={snapshot} columns={columns} />
+        <RuntimeTab snapshot={snapshot} width={contentWidth} height={bodyHeight} />
       ) : (
-        <Box flexDirection={wide ? "row" : "column"} gap={1} flexGrow={1}>
+        <Box
+          flexDirection={wide ? "row" : "column"}
+          gap={wide ? 1 : 0}
+          width={contentWidth}
+          height={bodyHeight}
+          flexShrink={0}
+        >
           <Box
             borderStyle="single"
             borderColor="gray"
             paddingX={1}
             flexDirection="column"
-            width={wide ? leftWidth : "100%"}
+            width={leftWidth}
+            height={listPaneHeight}
+            flexShrink={0}
           >
-            <Box justifyContent="space-between">
-              <Text bold dimColor>
+            <Box justifyContent="space-between" width={innerLeftWidth}>
+              <Text bold dimColor wrap="truncate-end">
                 {tab === "prs"
                   ? "PR VERIFICATION QUEUE"
                   : tab === "issues"
                     ? "ISSUE TRIAGE & REPRO"
                     : "NEEDS DECISION & PENDING DRAFTS"}
               </Text>
-              <Text dimColor>
+              <Text dimColor wrap="truncate-end">
                 {listLength > 0 ? `${safeIndex + 1}/${listLength}` : "0/0"}
               </Text>
             </Box>
 
             {listLength === 0 ? (
               <Box paddingY={1} flexDirection="column">
-                <Text dimColor>
-                  {searchQuery
-                    ? `No matches for "${searchQuery}". Press Esc to clear.`
-                    : tab === "inbox"
-                      ? "All clear! No pending decisions or GitHub drafts."
-                      : `No ${filterMode} items. Press [n] to enqueue, [t] to sync, or [f] to change filter.`}
+                <Text dimColor wrap="truncate-end">
+                  {truncate(
+                    searchQuery
+                      ? `No matches for "${searchQuery}". Press Esc to clear.`
+                      : tab === "inbox"
+                        ? "All clear! No pending decisions or GitHub drafts."
+                        : `No ${filterMode} items. Press [n] to enqueue, [t] to sync, or [f] to change filter.`,
+                    innerLeftWidth
+                  )}
                 </Text>
               </Box>
             ) : tab === "inbox" ? (
               inboxRows.slice(scrollStart, scrollStart + listHeight).map((row, idx) => {
                 const absIdx = scrollStart + idx;
                 const active = absIdx === safeIndex;
-                const titleWidth = Math.max(16, leftWidth - 28);
                 if (row.rowType === "decision") {
+                  const ageText = formatAge(row.task.updated_at);
+                  const idLabel = row.task.id.padEnd(10);
+                  const titleWidth = Math.max(8, innerLeftWidth - 4 - idLabel.length - 1 - ageText.length - 1);
                   return (
-                    <Box key={row.key} justifyContent="space-between">
-                      <Text color={active ? "magentaBright" : "magenta"} bold={active}>
-                        {active ? "▸ " : "  "}◆ {row.task.id.padEnd(9)} {truncate(row.task.title, titleWidth)}
+                    <Box key={row.key} justifyContent="space-between" width={innerLeftWidth}>
+                      <Text color={active ? "magentaBright" : "magenta"} bold={active} wrap="truncate-end">
+                        {active ? "▸ " : "  "}◆ {idLabel} {truncate(row.task.title, titleWidth)}
                       </Text>
-                      <Text dimColor>{formatAge(row.task.updated_at)}</Text>
+                      <Text dimColor wrap="truncate-end">
+                        {ageText}
+                      </Text>
                     </Box>
                   );
                 }
+                const ageText = formatAge(row.draft.created_at);
+                const draftPrefix = `#${row.draft.id} ${row.draft.task_id} `;
+                const bodyWidth = Math.max(8, innerLeftWidth - 4 - draftPrefix.length - ageText.length - 1);
                 return (
-                  <Box key={row.key} justifyContent="space-between">
-                    <Text color={active ? "yellowBright" : "yellow"} bold={active}>
-                      {active ? "▸ " : "  "}✉ #{row.draft.id} {row.draft.task_id}{" "}
-                      {truncate(row.draft.body.replace(/\s+/g, " "), Math.max(12, titleWidth - 8))}
+                  <Box key={row.key} justifyContent="space-between" width={innerLeftWidth}>
+                    <Text color={active ? "yellowBright" : "yellow"} bold={active} wrap="truncate-end">
+                      {active ? "▸ " : "  "}▪ {draftPrefix}
+                      {truncate(row.draft.body.replace(/\s+/g, " "), bodyWidth)}
                     </Text>
-                    <Text dimColor>{formatAge(row.draft.created_at)}</Text>
+                    <Text dimColor wrap="truncate-end">
+                      {ageText}
+                    </Text>
                   </Box>
                 );
               })
@@ -669,37 +755,43 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                 .map((task, idx) => {
                   const absIdx = scrollStart + idx;
                   const active = absIdx === safeIndex;
-                  const titleWidth = Math.max(14, leftWidth - 36);
                   const fixes = parseFixes(task.fixes_json);
+                  const idText = task.id.length >= 11 ? `${task.id} ` : task.id.padEnd(11);
+                  const kindText = tab === "issues" ? kindShortLabel(task.kind).padEnd(5) : "";
+                  const fixesText = fixes.length > 0 ? `+${fixes.length}` : "";
+                  const statusText =
+                    task.status === "running" ? `${task.progress_percent || 0}%` : statusShortLabel(task.status);
+                  const ageText = formatAge(task.last_activity_at || task.started_at || task.updated_at);
+                  const leftFixedLen = 4 + idText.length + kindText.length;
+                  const rightFixedLen =
+                    (fixesText ? fixesText.length + 1 : 0) + statusText.length + 1 + ageText.length;
+                  const titleWidth = Math.max(6, innerLeftWidth - leftFixedLen - rightFixedLen - 1);
+
                   return (
-                    <Box key={task.id} justifyContent="space-between">
-                      <Box>
+                    <Box key={task.id} justifyContent="space-between" width={innerLeftWidth}>
+                      <Box flexShrink={1}>
                         <Text color={active ? "blueBright" : undefined} bold={active}>
                           {active ? "▸ " : "  "}
                         </Text>
-                        <Text color={statusColor(task.status)}>
-                          {statusGlyph(task.status)}{" "}
-                        </Text>
+                        <Text color={statusColor(task.status)}>{statusGlyph(task.status)} </Text>
                         <Text color={active ? "blueBright" : undefined} bold={active}>
-                          {task.id.padEnd(9)}
+                          {idText}
                         </Text>
-                        {tab === "issues" && (
-                          <Text dimColor>{kindShortLabel(task.kind).padEnd(5)}</Text>
-                        )}
-                        <Text color={active ? "white" : undefined} bold={active}>
-                          {truncate(task.title, titleWidth).padEnd(titleWidth + 1)}
+                        {tab === "issues" && <Text dimColor>{kindText}</Text>}
+                        <Text color={active ? "white" : undefined} bold={active} wrap="truncate-end">
+                          {truncate(task.title, titleWidth)}
                         </Text>
                       </Box>
-                      <Box gap={1}>
-                        {fixes.length > 0 && <Text color="green">+{fixes.length}</Text>}
+                      <Box gap={1} flexShrink={0}>
+                        {fixesText && <Text color="green">{fixesText}</Text>}
                         {task.status === "running" ? (
-                          <Text color="cyan">{`${task.progress_percent || 0}%`}</Text>
+                          <Text color="cyan">{statusText}</Text>
                         ) : (
                           <Text color={statusColor(task.status)} bold={task.status === "awaiting_input"}>
-                            {statusShortLabel(task.status)}
+                            {statusText}
                           </Text>
                         )}
-                        <Text dimColor>{formatAge(task.last_activity_at || task.started_at || task.updated_at)}</Text>
+                        <Text dimColor>{ageText}</Text>
                       </Box>
                     </Box>
                   );
@@ -710,7 +802,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
           <Inspector
             target={inspectorTarget}
             width={rightWidth}
-            height={listHeight}
+            height={inspectorPaneHeight}
             liveRexMode={liveRexMode}
             liveRexOutput={liveRexOutput}
             liveRexLoading={liveRexLoading}
@@ -718,18 +810,20 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
         </Box>
       )}
 
-      <Box justifyContent="space-between" paddingX={1}>
-        <Text color={snapshot.last_error ? "red" : "gray"}>
+      <Box justifyContent="space-between" paddingX={1} width={contentWidth} height={1} flexShrink={0}>
+        <Text color={snapshot.last_error ? "red" : "gray"} wrap="truncate-end">
           {snapshot.last_error
-            ? `Error: ${truncate(snapshot.last_error, Math.max(30, columns - 28))}`
-            : truncate(notice, Math.max(30, columns - 28))}
+            ? `Error: ${truncate(snapshot.last_error, noticeBudget)}`
+            : truncate(notice, noticeBudget)}
         </Text>
-        <Text dimColor>Archived: {snapshot.archived_count}</Text>
+        <Text dimColor wrap="truncate-end">
+          {archivedText}
+        </Text>
       </Box>
 
-      <Box paddingX={1}>
-        <Text dimColor>
-          [n] New  [/] Search  [f] Filter  [Enter/v] Expand  [l] Live Rex  [y] Run  [r] Rerun  [K] Kill  [o/b] Report/GH  [a/d] Draft  [p/e] API/Eng  [t/g] Sync/GC  [?] Help  [q] Quit
+      <Box paddingX={1} width={contentWidth} height={1} flexShrink={0}>
+        <Text dimColor wrap="truncate-end">
+          {footerText}
         </Text>
       </Box>
     </Box>

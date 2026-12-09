@@ -2,10 +2,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { getResultPath } from "../core/prompts";
 import type { RunResult, TaskRecord } from "../core/types";
 
+export function stripAnsi(text: string): string {
+  return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\r/g, "");
+}
+
 export function statusColor(status: string): string {
   switch (status) {
-    case "awaiting_input":
-      return "INPUT!";
     case "ready_to_merge":
     case "took_over_and_fixed":
     case "reproduced":
@@ -40,17 +42,15 @@ export function statusGlyph(status: string): string {
     case "running":
       return "●";
     case "awaiting_input":
-      return "⏸";
+      return "!";
     case "queued":
     case "triaging":
       return "◐";
-    case "awaiting_input":
-      return "INPUT!";
     case "ready_to_merge":
     case "reproduced":
       return "✓";
     case "took_over_and_fixed":
-      return "⚡";
+      return "✦";
     case "needs_decision":
       return "◆";
     case "needs_device":
@@ -69,6 +69,33 @@ export function statusGlyph(status: string): string {
     default:
       return "·";
   }
+}
+
+export function wrapLines(text: string, width: number, maxLines: number): string[] {
+  const safeWidth = Math.max(8, width);
+  const cleaned = stripAnsi(text).replace(/\s+/g, " ").trim();
+  if (!cleaned) {
+    return ["-"];
+  }
+  const lines: string[] = [];
+  let remaining = cleaned;
+  while (remaining.length > 0 && lines.length < maxLines) {
+    if (remaining.length <= safeWidth) {
+      lines.push(remaining);
+      break;
+    }
+    if (lines.length === maxLines - 1) {
+      lines.push(truncate(remaining, safeWidth));
+      break;
+    }
+    let cut = remaining.lastIndexOf(" ", safeWidth);
+    if (cut < Math.floor(safeWidth * 0.4)) {
+      cut = safeWidth;
+    }
+    lines.push(remaining.slice(0, cut).trimEnd());
+    remaining = remaining.slice(cut).trimStart();
+  }
+  return lines;
 }
 
 export function statusShortLabel(status: string): string {
