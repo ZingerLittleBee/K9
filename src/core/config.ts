@@ -3,7 +3,7 @@ import { CONFIG_PATH, ENV_PATH, K9_HOME, RUNS_DIR, RUNTIME_DIR, expandHome } fro
 import type { K9Config } from "./types";
 
 const DEFAULT_CONFIG_TOML = `repo = "ZingerLittleBee/Heeler"
-repo_path = "/Users/zingerbee/Documents/Heeler"
+repo_path = "~/Documents/Heeler"
 worktree_root = "~/.heeler/worktrees/Heeler"
 max_concurrency = 2
 poll_interval_seconds = 120
