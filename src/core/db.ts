@@ -1,7 +1,17 @@
 import { Database } from "bun:sqlite";
 import { ensureK9Home } from "./config";
 import { DB_PATH } from "./paths";
-import type { CIStatus, DraftKind, DraftRecord, DraftStatus, SimulatorLease, TaskKind, TaskRecord, TaskStatus } from "./types";
+import type {
+  CIStatus,
+  DraftKind,
+  DraftRecord,
+  DraftStatus,
+  MergeableStatus,
+  SimulatorLease,
+  TaskKind,
+  TaskRecord,
+  TaskStatus,
+} from "./types";
 
 export class K9Database {
   private db: Database;
@@ -74,6 +84,10 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN last_activity_at TEXT",
       "ALTER TABLE tasks ADD COLUMN ci_status TEXT",
       "ALTER TABLE tasks ADD COLUMN ci_checks_json TEXT",
+      "ALTER TABLE tasks ADD COLUMN mergeable TEXT",
+      "ALTER TABLE tasks ADD COLUMN merge_state_status TEXT",
+      "ALTER TABLE tasks ADD COLUMN local_merge_clean INTEGER",
+      "ALTER TABLE tasks ADD COLUMN conflict_files_json TEXT",
     ];
     for (const sql of additions) {
       try {
@@ -185,6 +199,30 @@ export class K9Database {
     this.db
       .query("UPDATE tasks SET ci_status = ?, ci_checks_json = ? WHERE id = ?")
       .run(ciStatus, ciChecksJson, id);
+  }
+
+  updateTaskMergeState(
+    id: string,
+    input: {
+      mergeable: MergeableStatus | null;
+      merge_state_status: string | null;
+      local_merge_clean: number | null;
+      conflict_files_json: string | null;
+    }
+  ): void {
+    this.db
+      .query(
+        `UPDATE tasks
+         SET mergeable = ?, merge_state_status = ?, local_merge_clean = ?, conflict_files_json = ?
+         WHERE id = ?`
+      )
+      .run(
+        input.mergeable,
+        input.merge_state_status,
+        input.local_merge_clean,
+        input.conflict_files_json,
+        id
+      );
   }
 
   countRunningTasks(): number {

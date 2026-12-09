@@ -78,6 +78,7 @@ export type TaskStatus =
   | "archived";
 
 export type CIStatus = "passing" | "pending" | "failing" | "none";
+export type MergeableStatus = "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
 
 export interface CICheckItem {
   name: string;
@@ -112,6 +113,10 @@ export interface TaskRecord {
   screenshot_count: number;
   ci_status: CIStatus | null;
   ci_checks_json: string | null;
+  mergeable: MergeableStatus | null;
+  merge_state_status: string | null;
+  local_merge_clean: number | null;
+  conflict_files_json: string | null;
   last_activity_at: string | null;
   created_at: string;
   updated_at: string;

@@ -44,6 +44,7 @@ struct InspectorView: View {
         let needsDevice = task.needsDevice || (runResult?.needsPhysicalDevice == true)
         let showDecisionCard = task.isFinishedForDecisionCard && artifacts.decisionCard != nil
         let hasWorktree = worktreeExists(for: task)
+        let conflictState = task.isPR ? task.mergeConflictState(diffSummary: artifacts.diffSummary) : .unknown
 
         return VStack(spacing: 0) {
             inspectorSubHeader(task: task, simulator: simulator)
@@ -53,14 +54,20 @@ struct InspectorView: View {
                 VStack(alignment: .leading, spacing: 15) {
                     heroSection(
                         task: task,
+                        conflictState: conflictState,
                         summary: showDecisionCard ? nil : effectiveSummary
                     )
+
+                    if task.isPR && conflictState == .conflicting {
+                        mergeConflictBanner(task: task)
+                    }
 
                     if let card = artifacts.decisionCard, showDecisionCard {
                         decisionCardView(
                             task: task,
                             card: card,
-                            diffSummary: artifacts.diffSummary
+                            diffSummary: artifacts.diffSummary,
+                            conflictState: conflictState
                         )
                     } else if !task.isFinishedForDecisionCard {
                         progressCard(task: task, artifacts: artifacts)
@@ -134,7 +141,7 @@ struct InspectorView: View {
             .id(task.id)
 
             Divider()
-            bottomActionBar(task: task, artifacts: artifacts, hasWorktree: hasWorktree)
+            bottomActionBar(task: task, artifacts: artifacts, hasWorktree: hasWorktree, conflictState: conflictState)
         }
     }
 
@@ -238,14 +245,21 @@ struct InspectorView: View {
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
     }
 
-    private func heroSection(task: TaskRecord, summary: String?) -> some View {
+    private func heroSection(task: TaskRecord, conflictState: MergeConflictState, summary: String?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
                 K9StatusBadge(
                     text: task.status.displayLabel,
                     tone: task.status.tone,
                     symbolName: task.status.symbolName
                 )
+                if task.isPR && (conflictState == .conflicting || conflictState == .resolvedLocally) {
+                    K9StatusBadge(
+                        text: conflictState.displayLabel,
+                        tone: conflictState.tone,
+                        symbolName: conflictState.symbolName
+                    )
+                }
                 K9MetaTag(text: "@\(task.author)", symbolName: "person")
                 if let sha = task.shortSha {
                     K9MetaTag(text: sha, symbolName: "number", monospaced: true)
@@ -299,10 +313,88 @@ struct InspectorView: View {
         }
     }
 
+    private func mergeConflictBanner(task: TaskRecord) -> some View {
+        let files = task.conflictFiles
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 11) {
+                K9SheetHeaderIcon(
+                    symbolName: "exclamationmark.triangle.fill",
+                    color: Color(nsColor: .systemRed),
+                    size: 32
+                )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .center, spacing: 6) {
+                        Text("Merge Conflict with origin/main")
+                            .font(.system(size: 12.5, weight: .bold))
+                        if !files.isEmpty {
+                            K9StatusBadge(
+                                text: files.count == 1
+                                    ? String(localized: "1 conflicting file")
+                                    : String(localized: "\(String(files.count)) conflicting files"),
+                                tone: .red
+                            )
+                        }
+                    }
+                    Text("Direct merge is blocked until conflicts with the latest origin/main are resolved.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 8)
+
+                Button {
+                    Task { await store.rerunTask(task.id) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Resolve in Rex"),
+                        symbolName: "arrow.triangle.branch",
+                        iconSize: 11.5,
+                        fontSize: 11.5,
+                        weight: .semibold
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemOrange))
+                .controlSize(.regular)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            }
+
+            if !files.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .center, spacing: 6) {
+                        ForEach(files, id: \.self) { filePath in
+                            K9MetaTag(
+                                text: URL(fileURLWithPath: filePath).lastPathComponent,
+                                symbolName: "exclamationmark.circle",
+                                monospaced: true,
+                                tint: Color(nsColor: .systemRed)
+                            )
+                            .help(filePath)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .systemRed).opacity(0.10))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .systemRed).opacity(0.32), lineWidth: 0.75)
+        )
+    }
+
     private func decisionCardView(
         task: TaskRecord,
         card: DecisionCard,
-        diffSummary: WorktreeDiffSummary?
+        diffSummary: WorktreeDiffSummary?,
+        conflictState: MergeConflictState
     ) -> some View {
         let changedFiles = mergedChangedFiles(card: card, diffSummary: diffSummary)
         let riskSymbol: String = {
@@ -1259,7 +1351,8 @@ struct InspectorView: View {
     private func bottomActionBar(
         task: TaskRecord,
         artifacts: TaskArtifacts,
-        hasWorktree: Bool
+        hasWorktree: Bool,
+        conflictState: MergeConflictState
     ) -> some View {
         let hasReport: Bool = {
             if artifacts.hasReport {
@@ -1346,8 +1439,23 @@ struct InspectorView: View {
                 .tint(Color(nsColor: .systemPurple))
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            } else if task.isPR && conflictState == .conflicting {
+                Button {
+                    Task { await store.rerunTask(task.id) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Resolve in Rex"),
+                        symbolName: "arrow.triangle.branch",
+                        weight: .semibold
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemOrange))
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.isPR && (task.status == .readyToMerge || task.status == .tookOverAndFixed || task.status == .needsDevice) {
                 let shouldPushFixes = task.status == .tookOverAndFixed
+                    || conflictState == .resolvedLocally
                     || (task.status == .needsDevice && (artifacts.diffSummary?.hasAheadCommits == true || !task.fixes.isEmpty))
 
                 Button {

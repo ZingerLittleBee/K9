@@ -264,6 +264,10 @@ struct MergePRSheet: View {
         return context.task.fixes
     }
 
+    private var conflictState: MergeConflictState {
+        context.task.mergeConflictState(diffSummary: context.diffSummary)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack(alignment: .center, spacing: 12) {
@@ -306,6 +310,10 @@ struct MergePRSheet: View {
 
             if let ciStatus = context.task.ciStatus, ciStatus != .none {
                 mergeCIBanner(status: ciStatus)
+            }
+
+            if conflictState == .conflicting || conflictState == .resolvedLocally {
+                mergeConflictSheetBanner(state: conflictState)
             }
 
             if context.task.status == .needsDevice || context.task.needsDevice {
@@ -463,12 +471,47 @@ struct MergePRSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemGreen))
-                .disabled(isSubmitting)
+                .disabled(isSubmitting || conflictState == .conflicting)
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
         .frame(width: 520)
+    }
+
+    private func mergeConflictSheetBanner(state: MergeConflictState) -> some View {
+        let isConflicting = state == .conflicting
+        let tone: K9StatusTone = isConflicting ? .red : .amber
+        let symbol = isConflicting ? "exclamationmark.triangle.fill" : "checkmark.shield.fill"
+        let message: String = isConflicting
+            ? String(localized: "This PR has unresolved merge conflicts with the latest origin/main. Resolve conflicts in Rex before merging.")
+            : String(localized: "GitHub reports a remote conflict, but your local takeover commit merges cleanly with the latest main. Push to resolve and merge.")
+
+        return HStack(alignment: .top, spacing: 8) {
+            K9LineAlignedIcon(
+                symbolName: symbol,
+                color: tone.foregroundColor,
+                iconSize: 13,
+                boxWidth: 16,
+                lineHeight: 16
+            )
+            Text(message)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(tone.softBackgroundColor)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(tone.borderColor, lineWidth: 0.5)
+        )
     }
 
     private func mergeCIBanner(status: CIStatus) -> some View {

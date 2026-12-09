@@ -252,6 +252,19 @@ struct TaskListView: View {
 
                     Spacer(minLength: 4)
 
+                    if task.isPR {
+                        let conflictState = task.mergeConflictState()
+                        if conflictState == .conflicting || conflictState == .resolvedLocally {
+                            rowMiniPill(
+                                text: conflictState.shortLabel,
+                                symbol: conflictState.symbolName,
+                                color: conflictState.tone.foregroundColor,
+                                inverted: isSelected
+                            )
+                            .help(conflictTooltip(for: task, state: conflictState))
+                        }
+                    }
+
                     if task.isPR, let ciStatus = task.ciStatus, ciStatus != .none {
                         rowMiniPill(
                             text: "CI",
@@ -497,6 +510,22 @@ struct TaskListView: View {
         case .comment: return String(localized: "comment")
         case .close: return String(localized: "close")
         case .merge: return String(localized: "merge")
+        }
+    }
+
+    private func conflictTooltip(for task: TaskRecord, state: MergeConflictState) -> String {
+        switch state {
+        case .conflicting:
+            if !task.conflictFiles.isEmpty {
+                return String(localized: "Merge conflict with origin/main (\(String(task.conflictFiles.count)) files)")
+            }
+            return String(localized: "Merge conflict with origin/main")
+        case .resolvedLocally:
+            return String(localized: "Remote conflict resolved cleanly in local worktree")
+        case .clean:
+            return String(localized: "No merge conflicts")
+        case .unknown:
+            return String(localized: "Mergeability Unknown")
         }
     }
 

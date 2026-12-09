@@ -1,5 +1,5 @@
 import { runCommand } from "./exec";
-import type { CICheckItem, CIStatus } from "./types";
+import type { CICheckItem, CIStatus, MergeableStatus } from "./types";
 
 export interface GitHubStatusCheckEntry {
   __typename?: string;
@@ -37,6 +37,8 @@ export interface GitHubPR {
   headRefName: string;
   baseRefName: string;
   statusCheckRollup?: GitHubStatusCheckEntry[];
+  mergeable?: MergeableStatus;
+  mergeStateStatus?: string;
 }
 
 export interface GitHubIssue {
@@ -72,7 +74,7 @@ export async function listOpenPRs(repo: string, limit = 20): Promise<GitHubPR[]>
       "--limit",
       String(limit),
       "--json",
-      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup,mergeable,mergeStateStatus",
     ],
     { timeoutMs: 20000 }
   );
@@ -115,7 +117,7 @@ export async function getPR(repo: string, number: number): Promise<GitHubPR> {
       "--repo",
       repo,
       "--json",
-      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup,mergeable,mergeStateStatus",
     ],
     { timeoutMs: 20000 }
   );
@@ -123,6 +125,27 @@ export async function getPR(repo: string, number: number): Promise<GitHubPR> {
     throw new Error(`gh pr view #${number} failed: ${res.stderr.trim()}`);
   }
   return JSON.parse(res.stdout) as GitHubPR;
+}
+
+export async function getPRMergeInfo(
+  repo: string,
+  number: number
+): Promise<{ mergeable: MergeableStatus; mergeStateStatus: string | null }> {
+  const res = await runCommand(
+    ["gh", "pr", "view", String(number), "--repo", repo, "--json", "mergeable,mergeStateStatus"],
+    { timeoutMs: 20000 }
+  );
+  if (res.exitCode !== 0) {
+    throw new Error(`gh pr view #${number} mergeable failed: ${res.stderr.trim()}`);
+  }
+  const parsed = JSON.parse(res.stdout) as { mergeable?: string; mergeStateStatus?: string };
+  const rawMergeable = (parsed.mergeable || "UNKNOWN").toUpperCase();
+  const mergeable: MergeableStatus =
+    rawMergeable === "MERGEABLE" || rawMergeable === "CONFLICTING" ? rawMergeable : "UNKNOWN";
+  return {
+    mergeable,
+    mergeStateStatus: parsed.mergeStateStatus ? parsed.mergeStateStatus.toUpperCase() : null,
+  };
 }
 
 const CI_FAIL_STATES = new Set([

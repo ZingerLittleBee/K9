@@ -188,6 +188,23 @@
         }
       }
     },
+    "%@ conflicting files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ conflicting files"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 个冲突文件"
+          }
+        }
+      }
+    },
     "%@ did not pass": {
       "extractionState": "manual",
       "localizations": {
@@ -439,6 +456,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 个提交"
+          }
+        }
+      }
+    },
+    "1 conflicting file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 conflicting file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 个冲突文件"
           }
         }
       }
@@ -1191,6 +1225,23 @@
         }
       }
     },
+    "Checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检测中"
+          }
+        }
+      }
+    },
     "Choose an item from the list to inspect verification checks, simulator screenshots, and live Rex activity.": {
       "extractionState": "manual",
       "localizations": {
@@ -1442,6 +1493,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "确认合并"
+          }
+        }
+      }
+    },
+    "Conflict": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conflict"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冲突"
           }
         }
       }
@@ -1714,6 +1782,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "真机"
+          }
+        }
+      }
+    },
+    "Direct merge is blocked until conflicts with the latest origin/main are resolved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct merge is blocked until conflicts with the latest origin/main are resolved."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已拦截直接合并，需先解决与最新 origin/main 的冲突。"
           }
         }
       }
@@ -2534,6 +2619,23 @@
         }
       }
     },
+    "GitHub reports a remote conflict, but your local takeover commit merges cleanly with the latest main. Push to resolve and merge.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub reports a remote conflict, but your local takeover commit merges cleanly with the latest main. Push to resolve and merge."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub 远端存在冲突，但本地接管提交已与最新 main 无冲突合并，推送后即可合并。"
+          }
+        }
+      }
+    },
     "HTML report not found for %@": {
       "extractionState": "manual",
       "localizations": {
@@ -3095,6 +3197,40 @@
         }
       }
     },
+    "Merge Conflict": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge Conflict"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "存在合并冲突"
+          }
+        }
+      }
+    },
+    "Merge Conflict with origin/main": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge Conflict with origin/main"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与最新 origin/main 存在合并冲突"
+          }
+        }
+      }
+    },
     "Merge PR": {
       "extractionState": "manual",
       "localizations": {
@@ -3142,6 +3278,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "合并策略"
+          }
+        }
+      }
+    },
+    "Merge conflict with origin/main": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge conflict with origin/main"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与最新 origin/main 存在合并冲突"
+          }
+        }
+      }
+    },
+    "Merge conflict with origin/main (%@ files)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge conflict with origin/main (%@ files)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与最新 origin/main 存在合并冲突 (%@ 个文件)"
+          }
+        }
+      }
+    },
+    "Mergeability Unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mergeability Unknown"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合并状态未知"
           }
         }
       }
@@ -3299,6 +3486,23 @@
         }
       }
     },
+    "No Conflicts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Conflicts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无冲突"
+          }
+        }
+      }
+    },
     "No GitHub Actions or status checks reported for this PR.": {
       "extractionState": "manual",
       "localizations": {
@@ -3329,6 +3533,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "没有匹配的任务"
+          }
+        }
+      }
+    },
+    "No Merge Conflicts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Merge Conflicts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无合并冲突"
           }
         }
       }
@@ -3431,6 +3652,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "当前没有待维护者决策的任务或待审批 GitHub 草稿。"
+          }
+        }
+      }
+    },
+    "No merge conflicts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No merge conflicts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无合并冲突"
           }
         }
       }
@@ -4234,6 +4472,40 @@
         }
       }
     },
+    "Remote Conflict · Resolved Locally": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote Conflict · Resolved Locally"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远端冲突 · 本地已解"
+          }
+        }
+      }
+    },
+    "Remote conflict resolved cleanly in local worktree": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote conflict resolved cleanly in local worktree"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub 远端存在冲突，但本地 Worktree 已与最新 main 无冲突合并"
+          }
+        }
+      }
+    },
     "Report": {
       "extractionState": "manual",
       "localizations": {
@@ -4349,6 +4621,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "分辨率"
+          }
+        }
+      }
+    },
+    "Resolve in Rex": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolve in Rex"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交给 Rex 解冲突"
+          }
+        }
+      }
+    },
+    "Resolved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolved"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已解冲突"
           }
         }
       }
@@ -5420,6 +5726,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "当前 Rex 会话已暂停，正在等待交互确认或目录信任。"
+          }
+        }
+      }
+    },
+    "This PR has unresolved merge conflicts with the latest origin/main. Resolve conflicts in Rex before merging.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This PR has unresolved merge conflicts with the latest origin/main. Resolve conflicts in Rex before merging."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该 PR 与最新 origin/main 存在未解决的合并冲突，请先在 Rex 中解决冲突后再合并。"
           }
         }
       }

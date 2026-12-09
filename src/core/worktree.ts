@@ -116,3 +116,50 @@ export async function removeWorktree(
     await runCommand(["git", "-C", repoPath, "branch", "-D", branchName], { timeoutMs: 15000 });
   }
 }
+
+export async function fetchOriginMain(repoPath: string): Promise<boolean> {
+  const res = await runCommand(["git", "-C", repoPath, "fetch", "origin", "main"], {
+    timeoutMs: 45000,
+  });
+  return res.exitCode === 0;
+}
+
+export async function checkWorktreeMergeability(
+  worktreePath: string
+): Promise<{ clean: boolean; conflictFiles: string[] }> {
+  const res = await runCommand(
+    ["git", "-C", worktreePath, "merge-tree", "--write-tree", "origin/main", "HEAD"],
+    { timeoutMs: 20000 }
+  );
+  if (res.exitCode === 0) {
+    return { clean: true, conflictFiles: [] };
+  }
+  if (res.exitCode === 1) {
+    const seen = new Set<string>();
+    const conflictFiles: string[] = [];
+    const lines = `${res.stdout}\n${res.stderr}`.split("\n");
+    for (const line of lines) {
+      const stageMatch = line.match(/^\d{6}\s+[0-9a-f]+\s+[123]\t(.+)$/);
+      if (stageMatch && stageMatch[1]) {
+        const filePath = stageMatch[1].trim();
+        if (filePath && !seen.has(filePath)) {
+          seen.add(filePath);
+          conflictFiles.push(filePath);
+        }
+        continue;
+      }
+      const conflictMatch = line.match(/^CONFLICT\s+\([^)]+\):\s+Merge conflict in\s+(.+)$/);
+      if (conflictMatch && conflictMatch[1]) {
+        const filePath = conflictMatch[1].trim();
+        if (filePath && !seen.has(filePath)) {
+          seen.add(filePath);
+          conflictFiles.push(filePath);
+        }
+      }
+    }
+    return { clean: false, conflictFiles };
+  }
+  throw new Error(
+    `git merge-tree failed in ${worktreePath} (exit ${res.exitCode}): ${res.stderr.trim() || res.stdout.trim()}`
+  );
+}

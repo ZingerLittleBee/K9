@@ -296,6 +296,49 @@ public struct CICheckItem: Identifiable, Codable, Equatable, Hashable, Sendable 
     }
 }
 
+public enum MergeConflictState: String, Hashable, Sendable {
+    case clean
+    case resolvedLocally
+    case conflicting
+    case unknown
+
+    public var shortLabel: String {
+        switch self {
+        case .clean: return String(localized: "No Conflicts")
+        case .resolvedLocally: return String(localized: "Resolved")
+        case .conflicting: return String(localized: "Conflict")
+        case .unknown: return String(localized: "Checking")
+        }
+    }
+
+    public var displayLabel: String {
+        switch self {
+        case .clean: return String(localized: "No Merge Conflicts")
+        case .resolvedLocally: return String(localized: "Remote Conflict · Resolved Locally")
+        case .conflicting: return String(localized: "Merge Conflict")
+        case .unknown: return String(localized: "Mergeability Unknown")
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .clean: return "checkmark.circle.fill"
+        case .resolvedLocally: return "checkmark.shield.fill"
+        case .conflicting: return "exclamationmark.triangle.fill"
+        case .unknown: return "questionmark.circle"
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .clean: return .green
+        case .resolvedLocally: return .amber
+        case .conflicting: return .red
+        case .unknown: return .gray
+        }
+    }
+}
+
 public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public let kind: TaskKind
@@ -321,6 +364,10 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let screenshotCount: Int
     public let ciStatus: CIStatus?
     public let ciChecksJson: String?
+    public let mergeable: String?
+    public let mergeStateStatus: String?
+    public let localMergeCleanRaw: Int?
+    public let conflictFilesJson: String?
     public let lastActivityAt: String?
     public let createdAt: String
     public let updatedAt: String
@@ -352,6 +399,10 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         case screenshotCount = "screenshot_count"
         case ciStatus = "ci_status"
         case ciChecksJson = "ci_checks_json"
+        case mergeable
+        case mergeStateStatus = "merge_state_status"
+        case localMergeCleanRaw = "local_merge_clean"
+        case conflictFilesJson = "conflict_files_json"
         case lastActivityAt = "last_activity_at"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
@@ -391,6 +442,16 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         screenshotCount = (try? container.decodeIfPresent(Int.self, forKey: .screenshotCount)) ?? 0
         ciStatus = try? container.decodeIfPresent(CIStatus.self, forKey: .ciStatus)
         ciChecksJson = try container.decodeIfPresent(String.self, forKey: .ciChecksJson)
+        mergeable = try container.decodeIfPresent(String.self, forKey: .mergeable)
+        mergeStateStatus = try container.decodeIfPresent(String.self, forKey: .mergeStateStatus)
+        if let intVal = try? container.decodeIfPresent(Int.self, forKey: .localMergeCleanRaw) {
+            localMergeCleanRaw = intVal
+        } else if let boolVal = try? container.decodeIfPresent(Bool.self, forKey: .localMergeCleanRaw) {
+            localMergeCleanRaw = boolVal ? 1 : 0
+        } else {
+            localMergeCleanRaw = nil
+        }
+        conflictFilesJson = try container.decodeIfPresent(String.self, forKey: .conflictFilesJson)
         lastActivityAt = try container.decodeIfPresent(String.self, forKey: .lastActivityAt)
         createdAt = try container.decode(String.self, forKey: .createdAt)
         updatedAt = try container.decode(String.self, forKey: .updatedAt)
@@ -441,6 +502,40 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
 
     public var ciPendingCount: Int {
         ciChecks.filter(\.isPending).count
+    }
+
+    public var localMergeClean: Bool? {
+        localMergeCleanRaw.map { $0 != 0 }
+    }
+
+    public var conflictFiles: [String] {
+        guard let conflictFilesJson, let data = conflictFilesJson.data(using: .utf8) else { return [] }
+        if let list = try? JSONDecoder().decode([String].self, from: data) {
+            return list
+        }
+        return []
+    }
+
+    public func mergeConflictState(diffSummary: WorktreeDiffSummary? = nil) -> MergeConflictState {
+        let remoteConflicting = mergeable == "CONFLICTING" || mergeStateStatus == "DIRTY"
+        let hasLocalResolution =
+            status == .tookOverAndFixed
+            || !fixes.isEmpty
+            || (diffSummary?.hasAheadCommits == true)
+
+        if localMergeClean == false {
+            return .conflicting
+        }
+        if remoteConflicting {
+            if hasLocalResolution && localMergeClean == true {
+                return .resolvedLocally
+            }
+            return .conflicting
+        }
+        if localMergeClean == true || mergeable == "MERGEABLE" {
+            return .clean
+        }
+        return .unknown
     }
 
     public var canApproveToRex: Bool {

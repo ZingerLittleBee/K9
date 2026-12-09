@@ -16,12 +16,14 @@ import {
   getPR,
   getPRDiff,
   getPRFiles,
+  getPRMergeInfo,
   getPRPushTarget,
   listOpenIssues,
   listOpenPRs,
   mergePR,
   postComment,
   summarizePRChecks,
+  type GitHubPR,
   type MergeMethod,
 } from "./github";
 import { notifyMacOS } from "./notify";
@@ -29,8 +31,10 @@ import { getProgressPath, getResultPath, getRunDir, renderPromptFile } from "./p
 import { renderHtmlReport } from "./report";
 import { captureRexSessionTail, killRexSession, launchRexAgent, listRexSessionsResult } from "./rex";
 import { discoverSimulators } from "./sim-pool";
-import type { DraftRecord, K9Config, RunResult, TaskKind, TaskRecord } from "./types";
+import type { DraftRecord, K9Config, MergeableStatus, RunResult, TaskKind, TaskRecord } from "./types";
 import {
+  checkWorktreeMergeability,
+  fetchOriginMain,
   isPathInsideWorktreeRoot,
   prepareIssueWorktree,
   preparePRWorktree,
@@ -42,6 +46,60 @@ export type LogFn = (message: string) => void;
 export async function syncSimulatorPool(config: K9Config, db: K9Database): Promise<void> {
   const devices = await discoverSimulators(config);
   db.syncSimulators(devices);
+}
+
+function normalizeMergeable(value?: string | null): MergeableStatus {
+  const upper = (value || "UNKNOWN").toUpperCase();
+  if (upper === "MERGEABLE" || upper === "CONFLICTING") {
+    return upper;
+  }
+  return "UNKNOWN";
+}
+
+async function syncPRMergeState(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  pr: Pick<GitHubPR, "number" | "mergeable" | "mergeStateStatus">
+): Promise<void> {
+  const existing = db.getTask(taskId);
+  if (!existing) {
+    return;
+  }
+
+  let mergeable = normalizeMergeable(pr.mergeable);
+  let mergeStateStatus = pr.mergeStateStatus ? pr.mergeStateStatus.toUpperCase() : null;
+  if (mergeable === "UNKNOWN" || !mergeStateStatus || mergeStateStatus === "UNKNOWN") {
+    try {
+      const info = await getPRMergeInfo(config.repo, pr.number);
+      mergeable = info.mergeable;
+      mergeStateStatus = info.mergeStateStatus;
+    } catch {}
+  }
+
+  let localMergeClean: number | null = null;
+  let conflictFilesJson: string | null = null;
+  if (existing.worktree_path && existsSync(existing.worktree_path)) {
+    try {
+      const check = await checkWorktreeMergeability(existing.worktree_path);
+      localMergeClean = check.clean ? 1 : 0;
+      conflictFilesJson = JSON.stringify(check.conflictFiles);
+    } catch {}
+  }
+
+  if (
+    existing.mergeable !== mergeable ||
+    existing.merge_state_status !== mergeStateStatus ||
+    existing.local_merge_clean !== localMergeClean ||
+    existing.conflict_files_json !== conflictFilesJson
+  ) {
+    db.updateTaskMergeState(taskId, {
+      mergeable,
+      merge_state_status: mergeStateStatus,
+      local_merge_clean: localMergeClean,
+      conflict_files_json: conflictFilesJson,
+    });
+  }
 }
 
 export async function enqueuePR(
@@ -64,6 +122,7 @@ export async function enqueuePR(
     !options.force
   ) {
     db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
+    await syncPRMergeState(config, db, taskId, pr);
     return db.getTask(taskId) || existing;
   }
 
@@ -97,6 +156,7 @@ export async function enqueuePR(
       summary: "Skipped: Draft PR (waiting until ready for review)",
     });
     db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
+    await syncPRMergeState(config, db, taskId, pr);
     log(`Skipped ${taskId} (Draft PR)`);
     return db.getTask(taskId) || task;
   }
@@ -180,6 +240,7 @@ export async function enqueuePR(
           finished_at: new Date().toISOString(),
         });
         db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
+        await syncPRMergeState(config, db, taskId, pr);
 
         if (mappedStatus === "close_recommended" && draftComment.trim()) {
           db.createDraft({
@@ -212,6 +273,7 @@ export async function enqueuePR(
           summary: `Blocked: touches build/script files and API pre-screen failed (${errMsg.slice(0, 90)})`,
         });
         db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
+        await syncPRMergeState(config, db, taskId, pr);
         if (config.notifications.macos_popup) {
           notifyMacOS(`K9 · ${taskId} Blocked`, "Build/script changes could not be pre-screened", pr.title);
         }
@@ -233,6 +295,8 @@ export async function enqueuePR(
     summary: screenSummary,
   });
   db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
+  await fetchOriginMain(config.repo_path);
+  await syncPRMergeState(config, db, taskId, pr);
 
   log(`Queued ${taskId} (${pr.title})`);
   await dispatchQueuedTasks(config, db, log);
@@ -1116,6 +1180,9 @@ export async function pollGitHubNewItems(
 
   try {
     const prs = await listOpenPRs(config.repo, 15);
+    if (prs.length > 0) {
+      await fetchOriginMain(config.repo_path);
+    }
     for (const pr of prs) {
       const taskId = `pr-${pr.number}`;
       const existing = db.getTask(taskId);
@@ -1123,6 +1190,9 @@ export async function pollGitHubNewItems(
       const ciChecksJson = JSON.stringify(ci.checks);
       if (existing && (existing.ci_status !== ci.ciStatus || existing.ci_checks_json !== ciChecksJson)) {
         db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
+      }
+      if (existing) {
+        await syncPRMergeState(config, db, taskId, pr);
       }
       const becameReadyFromDraft =
         existing &&
@@ -1248,6 +1318,48 @@ export async function mergePRAction(
 
   const method: MergeMethod =
     options.method === "merge" || options.method === "rebase" ? options.method : "squash";
+
+  await fetchOriginMain(config.repo_path);
+  let localClean: boolean | null =
+    task.local_merge_clean === 1 ? true : task.local_merge_clean === 0 ? false : null;
+  let localConflictFiles: string[] = [];
+  if (task.worktree_path && existsSync(task.worktree_path)) {
+    try {
+      const check = await checkWorktreeMergeability(task.worktree_path);
+      localClean = check.clean;
+      localConflictFiles = check.conflictFiles;
+    } catch {}
+  }
+
+  let remoteMergeable: MergeableStatus = normalizeMergeable(task.mergeable);
+  let remoteMergeState = task.merge_state_status;
+  try {
+    const liveInfo = await getPRMergeInfo(config.repo, task.number);
+    remoteMergeable = liveInfo.mergeable;
+    remoteMergeState = liveInfo.mergeStateStatus;
+  } catch {}
+
+  db.updateTaskMergeState(taskId, {
+    mergeable: remoteMergeable,
+    merge_state_status: remoteMergeState,
+    local_merge_clean: localClean === null ? null : localClean ? 1 : 0,
+    conflict_files_json: localClean === null ? task.conflict_files_json : JSON.stringify(localConflictFiles),
+  });
+
+  if (localClean === false) {
+    const fileSummary =
+      localConflictFiles.length > 0 ? ` (${localConflictFiles.slice(0, 5).join(", ")})` : "";
+    throw new Error(
+      `Cannot merge PR #${task.number}: merge conflicts detected against latest origin/main${fileSummary}. Resolve conflicts in Rex first.`
+    );
+  }
+
+  const remoteConflicting = remoteMergeable === "CONFLICTING" || remoteMergeState === "DIRTY";
+  if (remoteConflicting && (!options.pushFixes || localClean !== true)) {
+    throw new Error(
+      `Cannot merge PR #${task.number}: GitHub reports merge conflicts with main. Resolve conflicts in Rex or push a verified conflict-free local resolution first.`
+    );
+  }
 
   if (options.pushFixes) {
     if (!task.worktree_path || !existsSync(task.worktree_path)) {
