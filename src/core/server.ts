@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { ensureK9Home, loadConfig, updateConfigKey } from "./config";
 import { K9Database } from "./db";
@@ -8,13 +8,16 @@ import {
   dismissDraftAction,
   enqueueIssue,
   enqueuePR,
+  killTaskSession,
+  rerunTaskAction,
   runGC,
   runTick,
   skipTaskAction,
   syncSimulatorPool,
 } from "./engine";
 import { LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
-import type { IpcEvent, IpcRequest, ServerSnapshot } from "./types";
+import { captureRexSessionTail, listRexSessions } from "./rex";
+import type { IpcEvent, IpcRequest, RexSessionInfo, ServerSnapshot } from "./types";
 
 export async function runServerDaemon(): Promise<void> {
   ensureK9Home();
@@ -33,13 +36,31 @@ export async function runServerDaemon(): Promise<void> {
   let lastError: string | null = null;
   let shuttingDown = false;
   let intervalTimer: ReturnType<typeof setInterval> | null = null;
+  let cachedRexSessions: RexSessionInfo[] = [];
+  const recentLogs: string[] = [];
+
+  if (existsSync(LOG_PATH)) {
+    try {
+      const lines = readFileSync(LOG_PATH, "utf8")
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .slice(-40);
+      recentLogs.push(...lines);
+    } catch {}
+  }
 
   const log = (message: string) => {
+    const stamped = `[${new Date().toISOString().slice(11, 19)}] ${message}`;
+    recentLogs.push(stamped);
+    if (recentLogs.length > 60) {
+      recentLogs.splice(0, recentLogs.length - 60);
+    }
     const line = `[${new Date().toISOString()}] ${message}\n`;
     try {
       appendFileSync(LOG_PATH, line, "utf8");
     } catch {}
-    const ev: IpcEvent = { type: "log", message };
+    const ev: IpcEvent = { type: "log", message: stamped };
     const encoded = `${JSON.stringify(ev)}\n`;
     for (const sock of subscribers) {
       try {
@@ -48,8 +69,16 @@ export async function runServerDaemon(): Promise<void> {
     }
   };
 
+  const refreshRexSessions = async () => {
+    try {
+      cachedRexSessions = await listRexSessions();
+    } catch {}
+  };
+
   const buildSnapshot = (): ServerSnapshot => {
     const cfg = loadConfig();
+    const allTasks = db.listTasks(true);
+    const archivedCount = allTasks.filter((t) => t.status === "archived").length;
     return {
       pid: process.pid,
       started_at: startedAt,
@@ -58,13 +87,20 @@ export async function runServerDaemon(): Promise<void> {
       poll_interval_seconds: cfg.poll_interval_seconds,
       max_concurrency: cfg.max_concurrency,
       active_provider: cfg.dispatcher.active_provider,
+      fallback_providers: cfg.dispatcher.fallback_providers,
+      provider_effort: cfg.dispatcher.effort,
       available_providers: Object.keys(cfg.dispatcher.providers),
       active_engine: cfg.executor.active_engine,
+      fallback_engines: cfg.executor.fallback_engines,
+      engine_effort: cfg.executor.effort,
       available_engines: Object.keys(cfg.executor.engines),
       repo: cfg.repo,
-      tasks: db.listTasks(false),
+      tasks: allTasks,
+      archived_count: archivedCount,
       drafts: db.listDrafts("pending"),
       simulators: db.listSimulators(),
+      rex_sessions: cachedRexSessions,
+      recent_logs: recentLogs.slice(-30),
       last_error: lastError,
     };
   };
@@ -86,6 +122,7 @@ export async function runServerDaemon(): Promise<void> {
     try {
       const cfg = loadConfig();
       await runTick(cfg, db, log);
+      await refreshRexSessions();
       lastError = null;
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
@@ -188,8 +225,36 @@ export async function runServerDaemon(): Promise<void> {
               const preferredEngine =
                 typeof req.payload?.engine === "string" ? req.payload.engine : null;
               const task = await approveTaskForExecution(cfg, db, taskId, { preferredEngine, log });
+              await refreshRexSessions();
               broadcastSnapshot();
               sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "rerun_task": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const preferredEngine =
+                typeof req.payload?.engine === "string" ? req.payload.engine : null;
+              const task = await rerunTaskAction(cfg, db, taskId, { preferredEngine, log });
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "kill_task": {
+              const taskId = String(req.payload?.task_id || "");
+              const task = await killTaskSession(db, taskId, log);
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "capture_rex": {
+              const taskId = String(req.payload?.task_id || "");
+              const task = db.getTask(taskId);
+              const target = task?.rex_session_id || task?.rex_session_label || taskId;
+              const output = await captureRexSessionTail(target);
+              sendResp(true, { output });
               break;
             }
             case "skip_task": {
@@ -315,6 +380,7 @@ export async function runServerDaemon(): Promise<void> {
     log(`K9 server started (pid=${process.pid}, socket=${SOCK_PATH})`);
     try {
       await syncSimulatorPool(loadConfig(), db);
+      await refreshRexSessions();
       broadcastSnapshot();
     } catch (err) {
       log(`Initial simulator discovery error: ${err instanceof Error ? err.message : String(err)}`);

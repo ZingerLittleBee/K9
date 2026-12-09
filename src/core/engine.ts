@@ -389,6 +389,62 @@ export function skipTaskAction(db: K9Database, taskId: string): TaskRecord {
   })!;
 }
 
+export async function killTaskSession(
+  db: K9Database,
+  taskId: string,
+  log: LogFn = () => {}
+): Promise<TaskRecord> {
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (task.rex_session_id) {
+    await killRexSession(task.rex_session_id);
+  } else if (task.rex_session_label) {
+    await killRexSession(task.rex_session_label);
+  }
+  db.releaseSimulator(taskId);
+  const updated = db.updateTask(taskId, {
+    status: "stalled",
+    rex_session_id: null,
+    simulator_udid: null,
+    summary: "Stopped by maintainer from K9 board",
+  })!;
+  log(`Stopped Rex session for ${taskId}`);
+  return updated;
+}
+
+export async function rerunTaskAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: { preferredEngine?: string | null; log?: LogFn } = {}
+): Promise<TaskRecord> {
+  const log = options.log || (() => {});
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (task.rex_session_id) {
+    await killRexSession(task.rex_session_id);
+  } else if (task.rex_session_label) {
+    await killRexSession(task.rex_session_label);
+  }
+  db.releaseSimulator(taskId);
+  const nextEngine = options.preferredEngine || config.executor.active_engine;
+  db.updateTask(taskId, {
+    status: "queued",
+    engine: nextEngine,
+    rex_session_id: null,
+    simulator_udid: null,
+    finished_at: null,
+    summary: `Re-queued with engine ${nextEngine}`,
+  });
+  log(`Re-running ${taskId} with engine ${nextEngine}`);
+  await dispatchQueuedTasks(config, db, log);
+  return db.getTask(taskId) || task;
+}
+
 export async function dispatchQueuedTasks(
   config: K9Config,
   db: K9Database,

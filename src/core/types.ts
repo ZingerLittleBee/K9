@@ -145,6 +145,12 @@ export interface RunResult {
   recommendation?: "accept" | "defer" | "reject";
 }
 
+export interface RexSessionInfo {
+  session_id: string;
+  label: string;
+  active_window_id?: string;
+}
+
 export interface ServerSnapshot {
   pid: number;
   started_at: string;
@@ -153,13 +159,20 @@ export interface ServerSnapshot {
   poll_interval_seconds: number;
   max_concurrency: number;
   active_provider: string;
+  fallback_providers: string[];
+  provider_effort: EffortLevel;
   available_providers: string[];
   active_engine: string;
+  fallback_engines: string[];
+  engine_effort: EffortLevel;
   available_engines: string[];
   repo: string;
   tasks: TaskRecord[];
+  archived_count: number;
   drafts: DraftRecord[];
   simulators: SimulatorLease[];
+  rex_sessions: RexSessionInfo[];
+  recent_logs: string[];
   last_error: string | null;
 }
 
@@ -176,6 +189,9 @@ export interface IpcRequest {
     | "enqueue_pr"
     | "enqueue_issue"
     | "dispatch_task"
+    | "rerun_task"
+    | "kill_task"
+    | "capture_rex"
     | "skip_task"
     | "cycle_provider"
     | "cycle_engine"
