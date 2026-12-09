@@ -7124,19 +7124,19 @@
         }
       }
     },
-    "Shot %@ · %@": {
+    "Shot %@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shot %@ · %@"
+            "value": "Shot %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "图 %1$@ · %2$@"
+            "value": "图 %@"
           }
         }
       }
