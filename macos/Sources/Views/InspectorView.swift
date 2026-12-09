@@ -1091,45 +1091,52 @@ struct InspectorView: View {
         }()
         let hasRexSession = nonEmpty(task.rexSessionLabel) != nil || nonEmpty(task.rexSessionId) != nil
 
-        return HStack(spacing: 8) {
+        return HStack(spacing: 6) {
             Button {
                 store.openHTMLReport(for: task)
             } label: {
-                Label("Open Report", systemImage: "doc.text.magnifyingglass")
+                Label("Report", systemImage: "doc.text.magnifyingglass")
             }
             .buttonStyle(.bordered)
             .controlSize(.regular)
+            .fixedSize(horizontal: true, vertical: false)
             .disabled(!hasReport)
+            .help("Open HTML Report")
 
             Button {
                 store.openGitHubURL(for: task)
             } label: {
-                Label("Open GitHub", systemImage: "safari")
+                Label("GitHub", systemImage: "safari")
             }
             .buttonStyle(.bordered)
             .controlSize(.regular)
+            .fixedSize(horizontal: true, vertical: false)
+            .help("Open on GitHub")
 
             Button {
                 store.revealWorktreeInFinder(for: task)
             } label: {
-                Label("Reveal Worktree", systemImage: "folder")
+                Label("Worktree", systemImage: "folder")
             }
             .buttonStyle(.bordered)
             .controlSize(.regular)
+            .fixedSize(horizontal: true, vertical: false)
             .disabled(!hasWorktree)
+            .help("Reveal Worktree in Finder")
 
             if hasRexSession {
                 Button {
                     store.openInRex(for: task)
                 } label: {
-                    Label("Open in Rex", systemImage: "terminal")
+                    Label("Rex", systemImage: "terminal")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
-                .help("Activate Rex app and copy session reference")
+                .fixedSize(horizontal: true, vertical: false)
+                .help("Open in Rex and copy session reference")
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
 
             if task.isRunningInRex {
                 Button(role: .destructive) {
@@ -1139,12 +1146,14 @@ struct InspectorView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemRed))
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.canApproveToRex {
                 Button("Skip") {
                     Task { await store.skipTask(task.id) }
                 }
                 .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
                 Button {
@@ -1154,6 +1163,7 @@ struct InspectorView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemPurple))
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.isPR && task.status == .readyToMerge {
                 Button {
@@ -1162,6 +1172,7 @@ struct InspectorView: View {
                     Label("Rerun", systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
                 Button {
@@ -1178,6 +1189,7 @@ struct InspectorView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemGreen))
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.isPR && task.status == .tookOverAndFixed {
                 Button {
@@ -1186,6 +1198,7 @@ struct InspectorView: View {
                     Label("Rerun", systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
                 Button {
@@ -1202,6 +1215,7 @@ struct InspectorView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemGreen))
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.status == .closeRecommended {
                 Button {
@@ -1210,6 +1224,7 @@ struct InspectorView: View {
                     Label("Rerun", systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
                 Button(role: .destructive) {
@@ -1226,6 +1241,7 @@ struct InspectorView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemRed))
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else {
                 Button {
@@ -1234,10 +1250,11 @@ struct InspectorView: View {
                     Label("Rerun", systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(.borderedProminent)
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
     }
