@@ -5424,6 +5424,23 @@
         }
       }
     },
+    "This PR recommends physical iPhone verification. Confirm device behavior before merging.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This PR recommends physical iPhone verification. Confirm device behavior before merging."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 PR 建议先在真机 iPhone 复核，请确认真机表现后再合并。"
+          }
+        }
+      }
+    },
     "This action posts publicly to GitHub and cannot be undone from K9.": {
       "extractionState": "manual",
       "localizations": {

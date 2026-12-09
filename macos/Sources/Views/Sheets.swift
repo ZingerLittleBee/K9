@@ -288,6 +288,30 @@ struct MergePRSheet: View {
                 mergeCIBanner(status: ciStatus)
             }
 
+            if context.task.status == .needsDevice || context.task.needsDevice {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "iphone.gen3.radiowaves.left.and.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color(nsColor: .systemOrange))
+                        .padding(.top, 1)
+                    Text("This PR recommends physical iPhone verification. Confirm device behavior before merging.")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color(nsColor: .systemOrange).opacity(0.12))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color(nsColor: .systemOrange).opacity(0.32), lineWidth: 0.5)
+                )
+            }
+
             VStack(alignment: .leading, spacing: 6) {
                 Text("Merge Strategy")
                     .font(.system(size: 12, weight: .semibold))

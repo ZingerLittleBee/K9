@@ -1293,7 +1293,10 @@ struct InspectorView: View {
                 .tint(Color(nsColor: .systemPurple))
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-            } else if task.isPR && task.status == .readyToMerge {
+            } else if task.isPR && (task.status == .readyToMerge || task.status == .tookOverAndFixed || task.status == .needsDevice) {
+                let shouldPushFixes = task.status == .tookOverAndFixed
+                    || (task.status == .needsDevice && (artifacts.diffSummary?.hasAheadCommits == true || !task.fixes.isEmpty))
+
                 Button {
                     Task { await store.rerunTask(task.id) }
                 } label: {
@@ -1309,37 +1312,14 @@ struct InspectorView: View {
                             task: task,
                             decisionCard: artifacts.decisionCard,
                             diffSummary: artifacts.diffSummary,
-                            pushFixes: false
+                            pushFixes: shouldPushFixes
                         )
                     )
                 } label: {
-                    Label("Merge PR", systemImage: "arrow.triangle.merge")
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemGreen))
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-            } else if task.isPR && task.status == .tookOverAndFixed {
-                Button {
-                    Task { await store.rerunTask(task.id) }
-                } label: {
-                    Label("Rerun", systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(.bordered)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-
-                Button {
-                    onRequestMergePR(
-                        MergePRContext(
-                            task: task,
-                            decisionCard: artifacts.decisionCard,
-                            diffSummary: artifacts.diffSummary,
-                            pushFixes: true
-                        )
+                    Label(
+                        shouldPushFixes ? String(localized: "Push & Merge") : String(localized: "Merge PR"),
+                        systemImage: shouldPushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge"
                     )
-                } label: {
-                    Label("Push & Merge", systemImage: "arrow.up.circle.fill")
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemGreen))
