@@ -4,6 +4,8 @@ import type { RunResult, TaskRecord } from "../core/types";
 
 export function statusColor(status: string): string {
   switch (status) {
+    case "awaiting_input":
+      return "INPUT!";
     case "ready_to_merge":
     case "took_over_and_fixed":
     case "reproduced":
@@ -15,6 +17,7 @@ export function statusColor(status: string): string {
       return "blueBright";
     case "needs_decision":
       return "magenta";
+    case "awaiting_input":
     case "needs_device":
     case "needs_info":
     case "needs_review":
@@ -36,9 +39,13 @@ export function statusGlyph(status: string): string {
   switch (status) {
     case "running":
       return "●";
+    case "awaiting_input":
+      return "⏸";
     case "queued":
     case "triaging":
       return "◐";
+    case "awaiting_input":
+      return "INPUT!";
     case "ready_to_merge":
     case "reproduced":
       return "✓";
@@ -66,6 +73,8 @@ export function statusGlyph(status: string): string {
 
 export function statusShortLabel(status: string): string {
   switch (status) {
+    case "awaiting_input":
+      return "INPUT!";
     case "ready_to_merge":
       return "ready";
     case "took_over_and_fixed":
@@ -110,6 +119,12 @@ export function formatAge(iso: string | null): string {
   if (hrs < 24) return `${hrs}h${mins % 60}m`;
   const days = Math.floor(hrs / 24);
   return `${days}d${hrs % 24}h`;
+}
+
+export function renderProgressBar(percent: number, width = 18): string {
+  const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+  const filled = Math.round((clamped / 100) * width);
+  return `[${"█".repeat(filled)}${"░".repeat(Math.max(0, width - filled))}] ${clamped}%`;
 }
 
 export function truncate(text: string, maxLen: number): string {

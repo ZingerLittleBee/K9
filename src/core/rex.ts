@@ -140,6 +140,7 @@ export async function captureRexSessionTail(sessionIdOrLabel: string): Promise<s
   }
   try {
     const data = JSON.parse(inspectRes.stdout) as {
+      session_id?: string;
       active_window_id?: string;
       windows?: Array<{ window_id: string; focused_block_id?: string }>;
     };
@@ -148,8 +149,9 @@ export async function captureRexSessionTail(sessionIdOrLabel: string): Promise<s
     if (!activeWindow?.focused_block_id) {
       return "";
     }
+    const targetSession = data.session_id || sessionIdOrLabel;
     const capRes = await runCommand(
-      ["rex", "capture", "-b", activeWindow.focused_block_id, "--trim"],
+      ["rex", "capture", "-s", targetSession, "-b", activeWindow.focused_block_id, "--trim"],
       { timeoutMs: 10000 }
     );
     if (capRes.exitCode !== 0) {

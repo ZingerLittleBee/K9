@@ -65,6 +65,19 @@ export class K9Database {
         value TEXT NOT NULL
       );
     `);
+
+    const additions = [
+      "ALTER TABLE tasks ADD COLUMN progress_percent INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE tasks ADD COLUMN progress_step TEXT",
+      "ALTER TABLE tasks ADD COLUMN live_activity TEXT",
+      "ALTER TABLE tasks ADD COLUMN screenshot_count INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE tasks ADD COLUMN last_activity_at TEXT",
+    ];
+    for (const sql of additions) {
+      try {
+        this.db.exec(sql);
+      } catch {}
+    }
   }
 
   close(): void {
@@ -168,7 +181,7 @@ export class K9Database {
 
   countRunningTasks(): number {
     const row = this.db
-      .query("SELECT COUNT(*) as count FROM tasks WHERE status = 'running'")
+      .query("SELECT COUNT(*) as count FROM tasks WHERE status IN ('running', 'awaiting_input')")
       .get() as { count: number };
     return row.count;
   }

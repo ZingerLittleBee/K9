@@ -6,7 +6,8 @@ import { formatAge, truncate } from "../format";
 export function Header(props: { snapshot: ServerSnapshot; columns: number }): React.ReactElement {
   const { snapshot, columns } = props;
   const activeTasks = snapshot.tasks.filter((t) => t.status !== "archived");
-  const runningCount = activeTasks.filter((t) => t.status === "running").length;
+  const runningCount = activeTasks.filter((t) => t.status === "running" || t.status === "awaiting_input").length;
+  const inputCount = activeTasks.filter((t) => t.status === "awaiting_input").length;
   const decisionCount = activeTasks.filter((t) => t.status === "needs_decision").length;
   const readyCount = activeTasks.filter(
     (t) => t.status === "ready_to_merge" || t.status === "took_over_and_fixed" || t.status === "reproduced"
@@ -34,6 +35,7 @@ export function Header(props: { snapshot: ServerSnapshot; columns: number }): Re
           <Text color="cyan">
             ● Run {runningCount}/{snapshot.max_concurrency}
           </Text>
+          {inputCount > 0 && <Text bold color="yellow">⏸ Input {inputCount}</Text>}
           <Text color={decisionCount > 0 ? "magenta" : "gray"}>◆ Decision {decisionCount}</Text>
           <Text color={readyCount > 0 ? "green" : "gray"}>✓ Ready {readyCount}</Text>
           <Text color={snapshot.drafts.length > 0 ? "yellow" : "gray"}>

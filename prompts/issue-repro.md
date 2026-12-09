@@ -13,6 +13,12 @@ You are attempting to reproduce Issue #{{NUMBER}} for `{{REPO}}` in an isolated 
 
 {{BODY}}
 
+## Live Progress Reporting
+
+Report progress to the K9 board at each milestone via:
+`k9 progress {{TASK_ID}} <percent> "<short step description>"`
+Example milestones: `20` (reading code), `50` (building & launching simulator), `80` (reproducing & capturing screenshots).
+
 ## Workflow
 
 1. Read the issue and locate the relevant code in Heeler.

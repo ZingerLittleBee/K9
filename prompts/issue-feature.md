@@ -12,6 +12,12 @@ You are performing a read-only architectural evaluation of Feature Request #{{NU
 
 {{BODY}}
 
+## Live Progress Reporting
+
+Report progress to the K9 board at each milestone via:
+`k9 progress {{TASK_ID}} <percent> "<short step description>"`
+Example milestones: `30` (reading codebase), `80` (writing evaluation).
+
 ## Workflow (Read-Only, Do Not Edit Code or Build)
 
 1. Read `AGENTS.md`, relevant files in `docs/`, and the affected Swift modules in `Sources/` or `Packages/`.

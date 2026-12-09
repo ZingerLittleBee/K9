@@ -53,6 +53,7 @@ export type TaskStatus =
   | "queued"
   | "triaging"
   | "running"
+  | "awaiting_input"
   | "needs_decision"
   | "skipped"
   | "ready_to_merge"
@@ -86,6 +87,11 @@ export interface TaskRecord {
   report_path: string | null;
   fixes_json: string | null;
   needs_device: number;
+  progress_percent: number;
+  progress_step: string | null;
+  live_activity: string | null;
+  screenshot_count: number;
+  last_activity_at: string | null;
   created_at: string;
   updated_at: string;
   started_at: string | null;
@@ -192,6 +198,7 @@ export interface IpcRequest {
     | "rerun_task"
     | "kill_task"
     | "capture_rex"
+    | "report_progress"
     | "skip_task"
     | "cycle_provider"
     | "cycle_engine"

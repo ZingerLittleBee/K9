@@ -9,6 +9,8 @@ import {
   enqueueIssue,
   enqueuePR,
   killTaskSession,
+  reapCompletedAndStalledRuns,
+  reportTaskProgress,
   rerunTaskAction,
   runGC,
   runTick,
@@ -33,9 +35,11 @@ export async function runServerDaemon(): Promise<void> {
   const subscribers = new Set<net.Socket>();
   let paused = false;
   let ticking = false;
+  let monitoring = false;
   let lastError: string | null = null;
   let shuttingDown = false;
   let intervalTimer: ReturnType<typeof setInterval> | null = null;
+  let monitorTimer: ReturnType<typeof setInterval> | null = null;
   let cachedRexSessions: RexSessionInfo[] = [];
   const recentLogs: string[] = [];
 
@@ -130,6 +134,21 @@ export async function runServerDaemon(): Promise<void> {
     } finally {
       ticking = false;
       broadcastSnapshot();
+    }
+  };
+
+  const executeMonitor = async () => {
+    if (monitoring || shuttingDown) return;
+    monitoring = true;
+    try {
+      const cfg = loadConfig();
+      const changed = await reapCompletedAndStalledRuns(cfg, db, log);
+      if (changed) {
+        await refreshRexSessions();
+        broadcastSnapshot();
+      }
+    } catch {} finally {
+      monitoring = false;
     }
   };
 
@@ -257,6 +276,18 @@ export async function runServerDaemon(): Promise<void> {
               sendResp(true, { output });
               break;
             }
+            case "report_progress": {
+              const taskId = String(req.payload?.task_id || "");
+              const percent = Number(req.payload?.percent ?? 0);
+              const step = String(req.payload?.step || "");
+              const task = reportTaskProgress(db, taskId, percent, step);
+              if (task) {
+                log(`Progress ${taskId}: ${task.progress_percent}% - ${step}`);
+                broadcastSnapshot();
+              }
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
             case "skip_task": {
               const taskId = String(req.payload?.task_id || "");
               const task = skipTaskAction(db, taskId);
@@ -340,6 +371,10 @@ export async function runServerDaemon(): Promise<void> {
       clearInterval(intervalTimer);
       intervalTimer = null;
     }
+    if (monitorTimer) {
+      clearInterval(monitorTimer);
+      monitorTimer = null;
+    }
 
     const ev: IpcEvent = { type: "shutdown", message: reason };
     const encoded = `${JSON.stringify(ev)}\n`;
@@ -390,5 +425,9 @@ export async function runServerDaemon(): Promise<void> {
     intervalTimer = setInterval(() => {
       void executeTick(false);
     }, cfg.poll_interval_seconds * 1000);
+    monitorTimer = setInterval(() => {
+      void executeMonitor();
+    }, 5000);
+    void executeMonitor();
   });
 }

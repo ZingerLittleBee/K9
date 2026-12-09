@@ -14,6 +14,12 @@ You are verifying Pull Request #{{NUMBER}} for `{{REPO}}` in an isolated worktre
 
 {{BODY}}
 
+## Live Progress Reporting
+
+Report progress to the K9 board at the start of every major step by running:
+`k9 progress {{TASK_ID}} <percent> "<short step description>"`
+Example milestones: `10` (diff review), `35` (checks & simulator build), `65` (simulator UI verification & screenshots), `85` (takeover fixes & re-verification).
+
 ## Workflow
 
 ### Step 1: Diff Review, Value Assessment, and Build Safety Audit (Before Running Any Build)

@@ -41,7 +41,7 @@ function matchesFilter(task: TaskRecord, filter: FilterMode): boolean {
     case "needs_decision":
       return task.status === "needs_decision" || task.status === "needs_review";
     case "running":
-      return task.status === "running" || task.status === "queued";
+      return task.status === "running" || task.status === "awaiting_input" || task.status === "queued";
     case "ready":
       return (
         task.status === "ready_to_merge" ||
@@ -692,10 +692,14 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                       </Box>
                       <Box gap={1}>
                         {fixes.length > 0 && <Text color="green">+{fixes.length}</Text>}
-                        <Text color={statusColor(task.status)}>
-                          {statusShortLabel(task.status)}
-                        </Text>
-                        <Text dimColor>{formatAge(task.started_at || task.updated_at)}</Text>
+                        {task.status === "running" ? (
+                          <Text color="cyan">{`${task.progress_percent || 0}%`}</Text>
+                        ) : (
+                          <Text color={statusColor(task.status)} bold={task.status === "awaiting_input"}>
+                            {statusShortLabel(task.status)}
+                          </Text>
+                        )}
+                        <Text dimColor>{formatAge(task.last_activity_at || task.started_at || task.updated_at)}</Text>
                       </Box>
                     </Box>
                   );

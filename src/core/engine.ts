@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { K9Database } from "./db";
 import { hasSensitiveBuildFiles, screenPRDiff, triageIssueMetadata } from "./dispatcher";
@@ -15,7 +15,7 @@ import {
   postComment,
 } from "./github";
 import { notifyMacOS } from "./notify";
-import { getResultPath, getRunDir, renderPromptFile } from "./prompts";
+import { getProgressPath, getResultPath, getRunDir, renderPromptFile } from "./prompts";
 import { renderHtmlReport } from "./report";
 import { captureRexSessionTail, killRexSession, launchRexAgent, listRexSessions } from "./rex";
 import { discoverSimulators } from "./sim-pool";
@@ -505,8 +505,12 @@ export async function dispatchQueuedTasks(
 
       const runDir = getRunDir(task.id);
       const resultPath = getResultPath(task.id);
+      const progressPath = getProgressPath(task.id);
       if (existsSync(resultPath)) {
         unlinkSync(resultPath);
+      }
+      if (existsSync(progressPath)) {
+        unlinkSync(progressPath);
       }
 
       const templateName =
@@ -542,6 +546,7 @@ export async function dispatchQueuedTasks(
         preferredEngine: task.engine,
       });
 
+      const nowIso = new Date().toISOString();
       db.updateTask(task.id, {
         status: "running",
         engine: rex.engine,
@@ -550,7 +555,12 @@ export async function dispatchQueuedTasks(
         rex_session_id: rex.sessionId,
         rex_session_label: rex.label,
         simulator_udid: simUdid || null,
-        started_at: new Date().toISOString(),
+        started_at: nowIso,
+        last_activity_at: nowIso,
+        progress_percent: 5,
+        progress_step: `Launched in Rex (${rex.engine})`,
+        live_activity: "Initializing agent session...",
+        screenshot_count: 0,
         summary: `Running in Rex (${rex.engine})`,
       });
 
@@ -569,16 +579,107 @@ export async function dispatchQueuedTasks(
   }
 }
 
+const INPUT_PROMPT_PATTERNS: Array<{ re: RegExp; label: string }> = [
+  { re: /Do you trust the contents of this project/i, label: "Waiting for folder trust confirmation in Rex" },
+  { re: /Yes,\s*I trust this folder/i, label: "Waiting for folder trust confirmation in Rex" },
+  { re: /trust the files in this folder/i, label: "Waiting for folder trust confirmation in Rex" },
+  { re: /Do you want to proceed\?/i, label: "Waiting for confirmation prompt in Rex" },
+  { re: /Allow once|Allow always/i, label: "Waiting for tool permission in Rex" },
+];
+
+const INFERRED_PHASE_RULES: Array<{ re: RegExp; percent: number; step: string }> = [
+  { re: /result\.json/i, percent: 95, step: "Writing final result.json" },
+  { re: /git commit|make generate/i, percent: 85, step: "Applying fixes and committing locally" },
+  { re: /sim-driver\.py|simctl io.*screenshot/i, percent: 70, step: "Driving Simulator and capturing screenshots" },
+  { re: /make sim-id|xcodebuild|simctl install|simctl launch/i, percent: 45, step: "Building and installing on Simulator" },
+  { re: /check-invariants|check-localizations|check-lint|check-test-membership/i, percent: 30, step: "Running repository checks" },
+  { re: /gh pr diff|git diff/i, percent: 15, step: "Reviewing diff and codebase" },
+];
+
+const lastTailHash = new Map<string, string>();
+const notifiedInputForTask = new Set<string>();
+
+function detectWaitingInput(tail: string): string | null {
+  for (const rule of INPUT_PROMPT_PATTERNS) {
+    if (rule.re.test(tail)) {
+      return rule.label;
+    }
+  }
+  return null;
+}
+
+function extractLiveLine(tail: string): string | null {
+  const lines = tail
+    .split("\n")
+    .map((l) => l.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim())
+    .filter((l) => {
+      if (!l || l.length < 3) return false;
+      if (/^[─━═┌┐└┘│╭╮╰╯\s]+$/.test(l)) return false;
+      if (/^↑\/↓ Navigate/.test(l)) return false;
+      return true;
+    });
+  if (lines.length === 0) return null;
+  return lines[lines.length - 1].slice(0, 140);
+}
+
+function inferProgressFromTail(tail: string): { percent: number; step: string } | null {
+  for (const rule of INFERRED_PHASE_RULES) {
+    if (rule.re.test(tail)) {
+      return { percent: rule.percent, step: rule.step };
+    }
+  }
+  return null;
+}
+
+function countRunScreenshots(taskId: string): number {
+  const dir = getRunDir(taskId);
+  try {
+    return readdirSync(dir).filter((f) => /\.(png|jpg|jpeg)$/i.test(f)).length;
+  } catch {
+    return 0;
+  }
+}
+
+export function reportTaskProgress(
+  db: K9Database,
+  taskId: string,
+  percent: number,
+  step: string
+): TaskRecord | null {
+  const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+  const progressPath = getProgressPath(taskId);
+  const payload = {
+    task_id: taskId,
+    percent: clamped,
+    step,
+    updated_at: new Date().toISOString(),
+  };
+  writeFileSync(progressPath, JSON.stringify(payload, null, 2), "utf8");
+  const existing = db.getTask(taskId);
+  if (!existing) {
+    return null;
+  }
+  return db.updateTask(taskId, {
+    progress_percent: clamped,
+    progress_step: step,
+    last_activity_at: payload.updated_at,
+    summary: `${clamped}% · ${step}`,
+  });
+}
+
 export async function reapCompletedAndStalledRuns(
   config: K9Config,
   db: K9Database,
   log: LogFn = () => {}
-): Promise<void> {
-  const running = db.listTasks(false).filter((t) => t.status === "running");
-  if (running.length === 0) {
-    return;
+): Promise<boolean> {
+  const active = db
+    .listTasks(false)
+    .filter((t) => t.status === "running" || t.status === "awaiting_input");
+  if (active.length === 0) {
+    return false;
   }
 
+  let changed = false;
   const activeSessions = await listRexSessions();
   const activeIds = new Set<string>();
   for (const s of activeSessions) {
@@ -587,15 +688,20 @@ export async function reapCompletedAndStalledRuns(
   }
 
   const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
   const stallLimitMs = config.stall_timeout_minutes * 60 * 1000;
 
-  for (const task of running) {
+  for (const task of active) {
     const resultPath = getResultPath(task.id);
+    const shotCount = countRunScreenshots(task.id);
+
     if (existsSync(resultPath)) {
       try {
         const result = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
         const reportPath = renderHtmlReport(task, result);
         db.releaseSimulator(task.id);
+        notifiedInputForTask.delete(task.id);
+        lastTailHash.delete(task.id);
         db.updateTask(task.id, {
           status: result.status,
           engine: result.engine || task.engine,
@@ -605,7 +711,11 @@ export async function reapCompletedAndStalledRuns(
             ? JSON.stringify(result.fixes_applied_by_agent)
             : null,
           needs_device: result.needs_physical_device ? 1 : 0,
-          finished_at: new Date().toISOString(),
+          progress_percent: 100,
+          progress_step: `Finished (${result.status})`,
+          screenshot_count: shotCount,
+          last_activity_at: nowIso,
+          finished_at: nowIso,
         });
 
         if (task.kind !== "pr") {
@@ -634,6 +744,7 @@ export async function reapCompletedAndStalledRuns(
           notifyMacOS(`K9 · ${task.id} (${result.status})`, result.summary, task.title);
         }
         log(`Completed ${task.id} -> ${result.status}`);
+        changed = true;
         continue;
       } catch (err) {
         log(`Failed to parse result.json for ${task.id}: ${err instanceof Error ? err.message : String(err)}`);
@@ -646,36 +757,133 @@ export async function reapCompletedAndStalledRuns(
 
     if (!sessionAlive && activeSessions.length > 0) {
       db.releaseSimulator(task.id);
+      notifiedInputForTask.delete(task.id);
+      lastTailHash.delete(task.id);
       db.updateTask(task.id, {
         status: "stalled",
+        progress_step: "Rex session exited without result.json",
         summary: "Rex session exited before writing result.json",
       });
       if (config.notifications.macos_popup) {
         notifyMacOS(`K9 · ${task.id} Stalled`, "Rex session ended without result.json", task.title);
       }
       log(`Marked ${task.id} stalled (Rex session missing)`);
+      changed = true;
       continue;
     }
 
-    if (task.started_at) {
-      const elapsed = nowMs - new Date(task.started_at).getTime();
-      if (elapsed > stallLimitMs) {
-        const tail = task.rex_session_id ? await captureRexSessionTail(task.rex_session_id) : "";
+    const patch: Partial<TaskRecord> = {};
+    if (shotCount !== task.screenshot_count) {
+      patch.screenshot_count = shotCount;
+    }
+
+    const progressPath = getProgressPath(task.id);
+    if (existsSync(progressPath)) {
+      try {
+        const p = JSON.parse(readFileSync(progressPath, "utf8")) as {
+          percent?: number;
+          step?: string;
+          updated_at?: string;
+        };
+        if (typeof p.percent === "number" && p.percent !== task.progress_percent) {
+          patch.progress_percent = Math.max(0, Math.min(100, Math.round(p.percent)));
+        }
+        if (p.step && p.step !== task.progress_step) {
+          patch.progress_step = p.step;
+        }
+        if (p.updated_at && p.updated_at !== task.last_activity_at) {
+          patch.last_activity_at = p.updated_at;
+        }
+      } catch {}
+    }
+
+    const target = task.rex_session_id || task.rex_session_label;
+    if (target) {
+      const tail = await captureRexSessionTail(target);
+      if (tail) {
+        const hash = String(Bun.hash(tail));
+        if (lastTailHash.get(task.id) !== hash) {
+          lastTailHash.set(task.id, hash);
+          patch.last_activity_at = nowIso;
+        }
+
+        const liveLine = extractLiveLine(tail);
+        if (liveLine && liveLine !== task.live_activity) {
+          patch.live_activity = liveLine;
+        }
+
+        const waitingLabel = detectWaitingInput(tail);
+        if (waitingLabel) {
+          if (task.status !== "awaiting_input") {
+            patch.status = "awaiting_input";
+            patch.progress_step = waitingLabel;
+            patch.summary = `${waitingLabel} (open Rex session "${task.rex_session_label || task.id}")`;
+            if (!notifiedInputForTask.has(task.id)) {
+              notifiedInputForTask.add(task.id);
+              log(`${task.id} awaiting input: ${waitingLabel}`);
+              if (config.notifications.macos_popup) {
+                notifyMacOS(`K9 · ${task.id} Needs Input`, waitingLabel, `Switch to Rex session ${task.rex_session_label || task.id}`);
+              }
+            }
+          }
+        } else {
+          if (task.status === "awaiting_input") {
+            notifiedInputForTask.delete(task.id);
+            patch.status = "running";
+            patch.progress_step = "Resumed in Rex";
+            log(`${task.id} resumed running in Rex`);
+          }
+          const inferred = inferProgressFromTail(tail);
+          if (inferred && !existsSync(progressPath)) {
+            if (inferred.percent > (patch.progress_percent ?? task.progress_percent)) {
+              patch.progress_percent = inferred.percent;
+            }
+            if (inferred.step !== task.progress_step) {
+              patch.progress_step = inferred.step;
+            }
+          }
+        }
+      }
+    }
+
+    const effectivePercent = patch.progress_percent ?? task.progress_percent;
+    const effectiveStep = patch.progress_step ?? task.progress_step;
+    const effectiveStatus = patch.status ?? task.status;
+    if (effectiveStatus === "running" && effectiveStep) {
+      const nextSummary = `${effectivePercent}% · ${effectiveStep}`;
+      if (nextSummary !== task.summary) {
+        patch.summary = nextSummary;
+      }
+    }
+
+    if (Object.keys(patch).length > 0) {
+      db.updateTask(task.id, patch);
+      changed = true;
+    }
+
+    const referenceTime = patch.last_activity_at || task.last_activity_at || task.started_at;
+    if (referenceTime && effectiveStatus === "running") {
+      const idleMs = nowMs - new Date(referenceTime).getTime();
+      if (idleMs > stallLimitMs) {
         db.updateTask(task.id, {
           status: "stalled",
-          summary: `Timed out after ${config.stall_timeout_minutes}m${tail ? " (see Rex session)" : ""}`,
+          progress_step: `No activity for ${config.stall_timeout_minutes}m`,
+          summary: `Timed out after ${config.stall_timeout_minutes}m idle (check Rex session)`,
         });
         if (config.notifications.macos_popup) {
           notifyMacOS(
             `K9 · ${task.id} Timed Out`,
-            `No result after ${config.stall_timeout_minutes}m; inspect in Rex`,
+            `No activity for ${config.stall_timeout_minutes}m; inspect in Rex`,
             task.title
           );
         }
-        log(`Marked ${task.id} stalled after timeout`);
+        log(`Marked ${task.id} stalled after ${config.stall_timeout_minutes}m idle`);
+        changed = true;
       }
     }
   }
+
+  return changed;
 }
 
 export async function runGC(

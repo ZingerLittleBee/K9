@@ -16,6 +16,10 @@ export function getResultPath(taskId: string): string {
   return join(getRunDir(taskId), "result.json");
 }
 
+export function getProgressPath(taskId: string): string {
+  return join(getRunDir(taskId), "progress.json");
+}
+
 export function renderPromptFile(
   taskId: string,
   templateName: "pr-qa.md" | "issue-repro.md" | "issue-feature.md",

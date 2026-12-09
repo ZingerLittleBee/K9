@@ -4,7 +4,7 @@ import { render } from "ink";
 import { existsSync, readFileSync } from "node:fs";
 import { ensureK9Home, loadConfig } from "./core/config";
 import { K9Database } from "./core/db";
-import { runGC } from "./core/engine";
+import { reportTaskProgress, runGC } from "./core/engine";
 import {
   getServerStatus,
   sendIpcRequest,
@@ -27,6 +27,7 @@ Usage:
   k9 pr <number> [--engine NAME]  Screen and enqueue PR verification and takeover workflow
   k9 issue <number> [--engine N]  Screen and enqueue issue triage / bug repro
   k9 run <task_id> [--engine N]   Approve a needs_decision/skipped task to run in Rex
+  k9 progress <id> <pct> <step>   Report live progress for an active task
   k9 open <task_id>               Open HTML report for a task (e.g. pr-456)
   k9 approve <draft_id>           Approve and publish a pending GitHub draft
   k9 gc                           Clean up Rex sessions and worktrees for merged/closed items
@@ -177,6 +178,31 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     console.log(`Dispatched ${taskId} to Rex execution`);
+    return;
+  }
+
+  if (cmd === "progress") {
+    const taskId = args[1];
+    const percent = Number(args[2]);
+    const step = args.slice(3).join(" ").trim();
+    if (!taskId || Number.isNaN(percent) || !step) {
+      console.error("Usage: k9 progress <task_id> <0-100> <step message>");
+      process.exit(1);
+    }
+    try {
+      const res = await sendIpcRequest("report_progress", { task_id: taskId, percent, step }, 3000);
+      if (res.ok) {
+        console.log(`Progress updated: ${taskId} ${percent}% (${step})`);
+        return;
+      }
+    } catch {}
+    const db = new K9Database();
+    try {
+      reportTaskProgress(db, taskId, percent, step);
+      console.log(`Progress recorded locally: ${taskId} ${percent}% (${step})`);
+    } finally {
+      db.close();
+    }
     return;
   }
 

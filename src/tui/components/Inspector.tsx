@@ -6,6 +6,7 @@ import {
   kindShortLabel,
   parseFixes,
   readTaskRunResult,
+  renderProgressBar,
   statusColor,
   statusGlyph,
   truncate,
@@ -107,11 +108,39 @@ export function Inspector(props: {
       </Box>
 
       <Box marginTop={1} flexDirection="column">
+        {(task.status === "running" || task.status === "awaiting_input" || task.progress_percent > 0) && (
+          <Box flexDirection="column" marginBottom={1}>
+            <Box justifyContent="space-between">
+              <Text color={task.status === "awaiting_input" ? "yellow" : "cyan"} bold>
+                {renderProgressBar(task.progress_percent || 0, 16)}{" "}
+                {truncate(task.progress_step || "Working...", Math.max(16, innerWidth - 26))}
+              </Text>
+              {task.screenshot_count > 0 && <Text color="green">Shots: {task.screenshot_count}</Text>}
+            </Box>
+            {task.live_activity && (
+              <Text dimColor>
+                ▸ {truncate(task.live_activity, Math.max(20, innerWidth - 18))} (
+                {formatAge(task.last_activity_at)} ago)
+              </Text>
+            )}
+          </Box>
+        )}
         <Text bold color="white">
           Summary
         </Text>
         <Text>{truncate(task.summary || "-", innerWidth * 3)}</Text>
       </Box>
+
+      {task.status === "awaiting_input" && (
+        <Box marginTop={1} borderStyle="round" borderColor="yellow" paddingX={1} flexDirection="column">
+          <Text bold color="yellow">
+            ⏸ Action Needed in Rex
+          </Text>
+          <Text>
+            Switch to Rex session "{task.rex_session_label || task.id}" and confirm the folder trust or prompt.
+          </Text>
+        </Box>
+      )}
 
       {task.status === "needs_decision" && (
         <Box marginTop={1} borderStyle="round" borderColor="magenta" paddingX={1} flexDirection="column">
