@@ -2,6 +2,7 @@
 import React from "react";
 import { render } from "ink";
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { ensureK9Home, loadConfig } from "./core/config";
 import { K9Database } from "./core/db";
 import { reportTaskProgress, runGC } from "./core/engine";
@@ -11,7 +12,7 @@ import {
   startServerDetached,
   stopServer,
 } from "./core/ipc";
-import { CONFIG_PATH, ENV_PATH, LOG_PATH, RUNS_DIR } from "./core/paths";
+import { CONFIG_PATH, ENV_PATH, LOG_PATH, PROJECT_ROOT, RUNS_DIR } from "./core/paths";
 import { runServerDaemon } from "./core/server";
 import { App } from "./tui/App";
 
@@ -20,6 +21,7 @@ function printHelp(): void {
 
 Usage:
   k9                              Open TUI board (auto-starts server if stopped)
+  k9 app [--rebuild]              Launch native macOS K9.app (builds if missing)
   k9 server start                 Start persistent background server
   k9 server stop                  Stop server (connected TUI boards exit automatically)
   k9 server status                Show server and queue status
@@ -77,6 +79,38 @@ async function main(): Promise<void> {
 
   if (cmd === "-h" || cmd === "--help" || cmd === "help") {
     printHelp();
+    return;
+  }
+
+  if (cmd === "app") {
+    const rebuild = args.includes("--rebuild");
+    const appPath = join(PROJECT_ROOT, "macos", "build", "K9.app");
+    if (rebuild || !existsSync(appPath)) {
+      console.log("Building K9.app...");
+      const build = Bun.spawnSync(["make", "app"], {
+        cwd: PROJECT_ROOT,
+        stdin: "inherit",
+        stdout: "inherit",
+        stderr: "inherit",
+      });
+      if (build.exitCode !== 0 || !existsSync(appPath)) {
+        console.error("Failed to build K9.app.");
+        process.exit(build.exitCode || 1);
+      }
+    }
+    try {
+      await startServerDetached();
+    } catch {}
+    const launch = Bun.spawnSync(["open", appPath], {
+      stdin: "ignore",
+      stdout: "inherit",
+      stderr: "inherit",
+    });
+    if (launch.exitCode !== 0) {
+      console.error(`Failed to open ${appPath}`);
+      process.exit(launch.exitCode || 1);
+    }
+    console.log(`Launched ${appPath}`);
     return;
   }
 

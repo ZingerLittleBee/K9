@@ -1,0 +1,843 @@
+import Foundation
+
+public enum K9StatusTone: String, Hashable, Sendable {
+    case green
+    case blue
+    case purple
+    case amber
+    case red
+    case gray
+}
+
+public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
+    case pr = "pr"
+    case issueBug = "issue_bug"
+    case issueFeature = "issue_feature"
+    case issueQuestion = "issue_question"
+
+    public var isPR: Bool {
+        self == .pr
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .pr: return "PR"
+        case .issueBug: return "BUG"
+        case .issueFeature: return "FEAT"
+        case .issueQuestion: return "Q&A"
+        }
+    }
+
+    public var displayLabel: String {
+        switch self {
+        case .pr: return "Pull Request"
+        case .issueBug: return "Bug Issue"
+        case .issueFeature: return "Feature Issue"
+        case .issueQuestion: return "Question Issue"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .pr: return "arrow.triangle.pull"
+        case .issueBug: return "ladybug"
+        case .issueFeature: return "sparkles"
+        case .issueQuestion: return "questionmark.circle"
+        }
+    }
+}
+
+public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
+    case queued = "queued"
+    case triaging = "triaging"
+    case running = "running"
+    case awaitingInput = "awaiting_input"
+    case needsDecision = "needs_decision"
+    case skipped = "skipped"
+    case readyToMerge = "ready_to_merge"
+    case tookOverAndFixed = "took_over_and_fixed"
+    case needsDevice = "needs_device"
+    case reproduced = "reproduced"
+    case needsInfo = "needs_info"
+    case needsReview = "needs_review"
+    case closeRecommended = "close_recommended"
+    case securityBlocked = "security_blocked"
+    case stalled = "stalled"
+    case failed = "failed"
+    case archived = "archived"
+
+    public var shortLabel: String {
+        switch self {
+        case .awaitingInput: return "INPUT!"
+        case .readyToMerge: return "ready"
+        case .tookOverAndFixed: return "fixed+ready"
+        case .needsDecision: return "decision"
+        case .needsDevice: return "needs-dev"
+        case .needsInfo: return "needs-info"
+        case .needsReview: return "review"
+        case .closeRecommended: return "close-rec"
+        case .securityBlocked: return "sec-block"
+        default: return rawValue
+        }
+    }
+
+    public var displayLabel: String {
+        switch self {
+        case .queued: return "Queued"
+        case .triaging: return "Triaging"
+        case .running: return "Running"
+        case .awaitingInput: return "Awaiting Input"
+        case .needsDecision: return "Needs Decision"
+        case .skipped: return "Skipped"
+        case .readyToMerge: return "Ready to Merge"
+        case .tookOverAndFixed: return "Fixed & Ready"
+        case .needsDevice: return "Needs Device"
+        case .reproduced: return "Reproduced"
+        case .needsInfo: return "Needs Info"
+        case .needsReview: return "Needs Review"
+        case .closeRecommended: return "Close Recommended"
+        case .securityBlocked: return "Security Blocked"
+        case .stalled: return "Stalled"
+        case .failed: return "Failed"
+        case .archived: return "Archived"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .running: return "play.circle.fill"
+        case .awaitingInput: return "exclamationmark.triangle.fill"
+        case .queued: return "clock.fill"
+        case .triaging: return "sparkle.magnifyingglass"
+        case .readyToMerge: return "checkmark.circle.fill"
+        case .reproduced: return "checkmark.seal.fill"
+        case .tookOverAndFixed: return "wand.and.stars"
+        case .needsDecision: return "diamond.fill"
+        case .needsDevice: return "iphone"
+        case .needsInfo: return "questionmark.circle.fill"
+        case .needsReview: return "eye.circle.fill"
+        case .securityBlocked: return "shield.slash.fill"
+        case .closeRecommended: return "xmark.octagon.fill"
+        case .stalled: return "hourglass.bottomhalf.filled"
+        case .failed: return "xmark.circle.fill"
+        case .skipped: return "forward.circle"
+        case .archived: return "archivebox"
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .readyToMerge, .tookOverAndFixed, .reproduced:
+            return .green
+        case .running, .queued, .triaging:
+            return .blue
+        case .needsDecision:
+            return .purple
+        case .awaitingInput, .needsDevice, .needsInfo, .needsReview:
+            return .amber
+        case .closeRecommended, .securityBlocked, .stalled, .failed:
+            return .red
+        case .skipped, .archived:
+            return .gray
+        }
+    }
+
+    public var isRunningLike: Bool {
+        switch self {
+        case .running, .awaitingInput, .queued, .triaging:
+            return true
+        default:
+            return false
+        }
+    }
+
+    public var isReadyLike: Bool {
+        switch self {
+        case .readyToMerge, .tookOverAndFixed, .reproduced:
+            return true
+        default:
+            return false
+        }
+    }
+
+    public var isDecisionLike: Bool {
+        self == .needsDecision || self == .needsReview
+    }
+}
+
+public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let kind: TaskKind
+    public let number: Int
+    public let title: String
+    public let url: String
+    public let author: String
+    public let headSha: String?
+    public let status: TaskStatus
+    public let engine: String?
+    public let worktreePath: String?
+    public let branchName: String?
+    public let rexSessionId: String?
+    public let rexSessionLabel: String?
+    public let simulatorUdid: String?
+    public let summary: String?
+    public let reportPath: String?
+    public let fixesJson: String?
+    public let needsDeviceRaw: Int
+    public let progressPercent: Int
+    public let progressStep: String?
+    public let liveActivity: String?
+    public let screenshotCount: Int
+    public let lastActivityAt: String?
+    public let createdAt: String
+    public let updatedAt: String
+    public let startedAt: String?
+    public let finishedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case kind
+        case number
+        case title
+        case url
+        case author
+        case headSha = "head_sha"
+        case status
+        case engine
+        case worktreePath = "worktree_path"
+        case branchName = "branch_name"
+        case rexSessionId = "rex_session_id"
+        case rexSessionLabel = "rex_session_label"
+        case simulatorUdid = "simulator_udid"
+        case summary
+        case reportPath = "report_path"
+        case fixesJson = "fixes_json"
+        case needsDeviceRaw = "needs_device"
+        case progressPercent = "progress_percent"
+        case progressStep = "progress_step"
+        case liveActivity = "live_activity"
+        case screenshotCount = "screenshot_count"
+        case lastActivityAt = "last_activity_at"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+        case startedAt = "started_at"
+        case finishedAt = "finished_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        kind = try container.decode(TaskKind.self, forKey: .kind)
+        number = try container.decode(Int.self, forKey: .number)
+        title = try container.decode(String.self, forKey: .title)
+        url = try container.decode(String.self, forKey: .url)
+        author = try container.decode(String.self, forKey: .author)
+        headSha = try container.decodeIfPresent(String.self, forKey: .headSha)
+        status = try container.decode(TaskStatus.self, forKey: .status)
+        engine = try container.decodeIfPresent(String.self, forKey: .engine)
+        worktreePath = try container.decodeIfPresent(String.self, forKey: .worktreePath)
+        branchName = try container.decodeIfPresent(String.self, forKey: .branchName)
+        rexSessionId = try container.decodeIfPresent(String.self, forKey: .rexSessionId)
+        rexSessionLabel = try container.decodeIfPresent(String.self, forKey: .rexSessionLabel)
+        simulatorUdid = try container.decodeIfPresent(String.self, forKey: .simulatorUdid)
+        summary = try container.decodeIfPresent(String.self, forKey: .summary)
+        reportPath = try container.decodeIfPresent(String.self, forKey: .reportPath)
+        fixesJson = try container.decodeIfPresent(String.self, forKey: .fixesJson)
+        if let intVal = try? container.decode(Int.self, forKey: .needsDeviceRaw) {
+            needsDeviceRaw = intVal
+        } else if let boolVal = try? container.decode(Bool.self, forKey: .needsDeviceRaw) {
+            needsDeviceRaw = boolVal ? 1 : 0
+        } else {
+            needsDeviceRaw = 0
+        }
+        progressPercent = (try? container.decodeIfPresent(Int.self, forKey: .progressPercent)) ?? 0
+        progressStep = try container.decodeIfPresent(String.self, forKey: .progressStep)
+        liveActivity = try container.decodeIfPresent(String.self, forKey: .liveActivity)
+        screenshotCount = (try? container.decodeIfPresent(Int.self, forKey: .screenshotCount)) ?? 0
+        lastActivityAt = try container.decodeIfPresent(String.self, forKey: .lastActivityAt)
+        createdAt = try container.decode(String.self, forKey: .createdAt)
+        updatedAt = try container.decode(String.self, forKey: .updatedAt)
+        startedAt = try container.decodeIfPresent(String.self, forKey: .startedAt)
+        finishedAt = try container.decodeIfPresent(String.self, forKey: .finishedAt)
+    }
+
+    public var needsDevice: Bool {
+        needsDeviceRaw != 0
+    }
+
+    public var isPR: Bool {
+        kind == .pr
+    }
+
+    public var displayNumber: String {
+        "#\(number)"
+    }
+
+    public var shortSha: String? {
+        guard let headSha, !headSha.isEmpty else { return nil }
+        return String(headSha.prefix(7))
+    }
+
+    public var fixes: [String] {
+        guard let fixesJson, let data = fixesJson.data(using: .utf8) else { return [] }
+        if let list = try? JSONDecoder().decode([String].self, from: data) {
+            return list
+        }
+        return []
+    }
+
+    public var canApproveToRex: Bool {
+        status == .needsDecision || status == .skipped
+    }
+
+    public var isRunningInRex: Bool {
+        status == .running || status == .awaitingInput
+    }
+
+    public var clampedProgress: Int {
+        min(100, max(0, progressPercent))
+    }
+
+    public var relativeUpdatedAge: String {
+        K9Formatter.formatAge(updatedAt)
+    }
+
+    public var relativeActivityAge: String {
+        K9Formatter.formatAge(lastActivityAt ?? updatedAt)
+    }
+}
+
+public enum DraftKind: String, Codable, CaseIterable, Hashable, Sendable {
+    case comment = "comment"
+    case close = "close"
+    case merge = "merge"
+}
+
+public enum DraftStatus: String, Codable, CaseIterable, Hashable, Sendable {
+    case pending = "pending"
+    case approved = "approved"
+    case dismissed = "dismissed"
+}
+
+public enum DraftTargetType: String, Codable, CaseIterable, Hashable, Sendable {
+    case pr = "pr"
+    case issue = "issue"
+}
+
+public struct DraftRecord: Codable, Identifiable, Hashable, Sendable {
+    public let id: Int
+    public let taskId: String
+    public let targetType: DraftTargetType
+    public let targetNumber: Int
+    public let kind: DraftKind
+    public let body: String
+    public let status: DraftStatus
+    public let createdAt: String
+    public let resolvedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case taskId = "task_id"
+        case targetType = "target_type"
+        case targetNumber = "target_number"
+        case kind
+        case body
+        case status
+        case createdAt = "created_at"
+        case resolvedAt = "resolved_at"
+    }
+
+    public var relativeCreatedAge: String {
+        K9Formatter.formatAge(createdAt)
+    }
+
+    public var targetLabel: String {
+        "\(targetType == .pr ? "PR" : "Issue") #\(targetNumber)"
+    }
+}
+
+public struct SimulatorLease: Codable, Identifiable, Hashable, Sendable {
+    public let udid: String
+    public let name: String
+    public let taskId: String?
+    public let leasedAt: String?
+
+    public var id: String { udid }
+    public var isBusy: Bool { taskId != nil }
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case name
+        case taskId = "task_id"
+        case leasedAt = "leased_at"
+    }
+}
+
+public struct RexSessionInfo: Codable, Identifiable, Hashable, Sendable {
+    public let sessionId: String
+    public let label: String
+    public let activeWindowId: String?
+
+    public var id: String { sessionId }
+
+    enum CodingKeys: String, CodingKey {
+        case sessionId = "session_id"
+        case label
+        case activeWindowId = "active_window_id"
+    }
+}
+
+public struct RunCheckItem: Codable, Identifiable, Hashable, Sendable {
+    public let name: String
+    public let passed: Bool
+    public let notes: String?
+    public let screenshot: String?
+
+    public var id: String {
+        "\(name)|\(screenshot ?? "")|\(passed)"
+    }
+}
+
+public struct RunResult: Codable, Hashable, Sendable {
+    public let taskId: String
+    public let kind: String
+    public let engine: String?
+    public let status: String
+    public let simulatorUdid: String?
+    public let fixesAppliedByAgent: [String]?
+    public let checks: [RunCheckItem]?
+    public let needsPhysicalDevice: Bool?
+    public let summary: String
+    public let detailsMarkdown: String?
+    public let draftGithubComment: String?
+    public let recommendation: String?
+
+    enum CodingKeys: String, CodingKey {
+        case taskId = "task_id"
+        case kind
+        case engine
+        case status
+        case simulatorUdid = "simulator_udid"
+        case fixesAppliedByAgent = "fixes_applied_by_agent"
+        case checks
+        case needsPhysicalDevice = "needs_physical_device"
+        case summary
+        case detailsMarkdown = "details_markdown"
+        case draftGithubComment = "draft_github_comment"
+        case recommendation
+    }
+}
+
+public struct TaskScreenshot: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let filename: String
+    public let url: URL
+    public let caption: String?
+
+    public init(filename: String, url: URL, caption: String? = nil) {
+        self.id = filename
+        self.filename = filename
+        self.url = url
+        self.caption = caption
+    }
+}
+
+public struct TaskArtifacts: Hashable, Sendable {
+    public let taskId: String
+    public let runDirectoryURL: URL
+    public let runResult: RunResult?
+    public let screenshots: [TaskScreenshot]
+    public let reportURL: URL?
+
+    public var hasReport: Bool {
+        reportURL != nil
+    }
+
+    public init(
+        taskId: String,
+        runDirectoryURL: URL,
+        runResult: RunResult?,
+        screenshots: [TaskScreenshot],
+        reportURL: URL?
+    ) {
+        self.taskId = taskId
+        self.runDirectoryURL = runDirectoryURL
+        self.runResult = runResult
+        self.screenshots = screenshots
+        self.reportURL = reportURL
+    }
+}
+
+public struct ServerSnapshot: Codable, Hashable, Sendable {
+    public let pid: Int
+    public let startedAt: String
+    public let lastTickAt: String?
+    public let paused: Bool
+    public let pollIntervalSeconds: Int
+    public let maxConcurrency: Int
+    public let activeProvider: String
+    public let fallbackProviders: [String]
+    public let providerEffort: String
+    public let availableProviders: [String]
+    public let activeEngine: String
+    public let fallbackEngines: [String]
+    public let engineEffort: String
+    public let availableEngines: [String]
+    public let repo: String
+    public let tasks: [TaskRecord]
+    public let archivedCount: Int
+    public let drafts: [DraftRecord]
+    public let simulators: [SimulatorLease]
+    public let rexSessions: [RexSessionInfo]
+    public let recentLogs: [String]
+    public let lastError: String?
+
+    enum CodingKeys: String, CodingKey {
+        case pid
+        case startedAt = "started_at"
+        case lastTickAt = "last_tick_at"
+        case paused
+        case pollIntervalSeconds = "poll_interval_seconds"
+        case maxConcurrency = "max_concurrency"
+        case activeProvider = "active_provider"
+        case fallbackProviders = "fallback_providers"
+        case providerEffort = "provider_effort"
+        case availableProviders = "available_providers"
+        case activeEngine = "active_engine"
+        case fallbackEngines = "fallback_engines"
+        case engineEffort = "engine_effort"
+        case availableEngines = "available_engines"
+        case repo
+        case tasks
+        case archivedCount = "archived_count"
+        case drafts
+        case simulators
+        case rexSessions = "rex_sessions"
+        case recentLogs = "recent_logs"
+        case lastError = "last_error"
+    }
+
+    public var providerChainLabel: String {
+        let parts = [activeProvider] + fallbackProviders.filter { $0 != activeProvider }
+        return parts.joined(separator: " → ")
+    }
+
+    public var engineChainLabel: String {
+        let parts = [activeEngine] + fallbackEngines.filter { $0 != activeEngine }
+        return parts.joined(separator: " → ")
+    }
+}
+
+public enum IpcAction: String, Codable, Sendable {
+    case ping = "ping"
+    case status = "status"
+    case subscribe = "subscribe"
+    case tick = "tick"
+    case gc = "gc"
+    case pause = "pause"
+    case resume = "resume"
+    case enqueuePr = "enqueue_pr"
+    case enqueueIssue = "enqueue_issue"
+    case dispatchTask = "dispatch_task"
+    case rerunTask = "rerun_task"
+    case killTask = "kill_task"
+    case captureRex = "capture_rex"
+    case reportProgress = "report_progress"
+    case skipTask = "skip_task"
+    case cycleProvider = "cycle_provider"
+    case cycleEngine = "cycle_engine"
+    case approveDraft = "approve_draft"
+    case dismissDraft = "dismiss_draft"
+    case shutdown = "shutdown"
+}
+
+public enum JSONValue: Codable, Hashable, Sendable {
+    case string(String)
+    case int(Int)
+    case double(Double)
+    case bool(Bool)
+    case object([String: JSONValue])
+    case array([JSONValue])
+    case null
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let value = try? container.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? container.decode(Int.self) {
+            self = .int(value)
+        } else if let value = try? container.decode(Double.self) {
+            self = .double(value)
+        } else if let value = try? container.decode(String.self) {
+            self = .string(value)
+        } else if let value = try? container.decode([String: JSONValue].self) {
+            self = .object(value)
+        } else if let value = try? container.decode([JSONValue].self) {
+            self = .array(value)
+        } else {
+            self = .null
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let value):
+            try container.encode(value)
+        case .int(let value):
+            try container.encode(value)
+        case .double(let value):
+            try container.encode(value)
+        case .bool(let value):
+            try container.encode(value)
+        case .object(let value):
+            try container.encode(value)
+        case .array(let value):
+            try container.encode(value)
+        case .null:
+            try container.encodeNil()
+        }
+    }
+
+    public var stringValue: String? {
+        if case .string(let value) = self { return value }
+        return nil
+    }
+
+    public var intValue: Int? {
+        if case .int(let value) = self { return value }
+        return nil
+    }
+
+    public var boolValue: Bool? {
+        if case .bool(let value) = self { return value }
+        return nil
+    }
+
+    public var objectValue: [String: JSONValue]? {
+        if case .object(let value) = self { return value }
+        return nil
+    }
+
+    public var arrayValue: [JSONValue]? {
+        if case .array(let value) = self { return value }
+        return nil
+    }
+
+    public subscript(key: String) -> JSONValue? {
+        objectValue?[key]
+    }
+}
+
+public struct IpcRequest: Encodable, Sendable {
+    public let id: String
+    public let action: IpcAction
+    public let payload: [String: JSONValue]?
+
+    public init(id: String, action: IpcAction, payload: [String: JSONValue]? = nil) {
+        self.id = id
+        self.action = action
+        self.payload = payload
+    }
+}
+
+public enum IpcEventType: String, Codable, Sendable {
+    case response
+    case snapshot
+    case shutdown
+    case log
+}
+
+public struct IpcEvent: Decodable, Sendable {
+    public let type: IpcEventType
+    public let id: String?
+    public let ok: Bool?
+    public let error: String?
+    public let data: JSONValue?
+    public let snapshot: ServerSnapshot?
+    public let message: String?
+}
+
+public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case prs
+    case issues
+    case inbox
+    case runtime
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .prs: return "Pull Requests"
+        case .issues: return "Issues"
+        case .inbox: return "Decisions & Inbox"
+        case .runtime: return "Runtime & Logs"
+        }
+    }
+
+    public var shortTitle: String {
+        switch self {
+        case .prs: return "PRs"
+        case .issues: return "Issues"
+        case .inbox: return "Inbox"
+        case .runtime: return "Runtime"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .prs: return "arrow.triangle.pull"
+        case .issues: return "exclamationmark.circle"
+        case .inbox: return "tray.full"
+        case .runtime: return "terminal"
+        }
+    }
+}
+
+public enum K9FilterMode: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case active = "active"
+    case needsDecision = "needs_decision"
+    case running = "running"
+    case ready = "ready"
+    case archived = "archived"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .active: return "Active"
+        case .needsDecision: return "Decision"
+        case .running: return "Running"
+        case .ready: return "Ready"
+        case .archived: return "Archived"
+        }
+    }
+
+    public func matches(_ task: TaskRecord) -> Bool {
+        switch self {
+        case .active:
+            return task.status != .archived
+        case .needsDecision:
+            return task.status == .needsDecision || task.status == .needsReview
+        case .running:
+            return task.status == .running || task.status == .awaitingInput || task.status == .queued || task.status == .triaging
+        case .ready:
+            return task.status == .readyToMerge || task.status == .tookOverAndFixed || task.status == .reproduced
+        case .archived:
+            return task.status == .archived
+        }
+    }
+}
+
+public enum K9ConnectionState: String, Equatable, Sendable {
+    case connecting
+    case connected
+    case disconnected
+    case serverStopped
+
+    public var label: String {
+        switch self {
+        case .connecting: return "Connecting"
+        case .connected: return "Running"
+        case .disconnected: return "Reconnecting"
+        case .serverStopped: return "Stopped"
+        }
+    }
+
+    public var isConnected: Bool {
+        self == .connected
+    }
+}
+
+public enum K9InboxItem: Identifiable, Hashable, Sendable {
+    case decision(TaskRecord)
+    case draft(DraftRecord, TaskRecord?)
+
+    public var id: String {
+        switch self {
+        case .decision(let task):
+            return "decision-\(task.id)"
+        case .draft(let draft, _):
+            return "draft-\(draft.id)"
+        }
+    }
+
+    public var task: TaskRecord? {
+        switch self {
+        case .decision(let task):
+            return task
+        case .draft(_, let task):
+            return task
+        }
+    }
+
+    public var draft: DraftRecord? {
+        switch self {
+        case .decision:
+            return nil
+        case .draft(let draft, _):
+            return draft
+        }
+    }
+}
+
+public enum K9InspectorSelection: Equatable, Sendable {
+    case task(TaskRecord)
+    case draft(DraftRecord, TaskRecord?)
+}
+
+public enum K9Formatter {
+    private static let isoWithFraction: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    private static let isoStandard: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
+    private static let shortTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
+    public static func parseISO(_ value: String?) -> Date? {
+        guard let value, !value.isEmpty else { return nil }
+        return isoWithFraction.date(from: value) ?? isoStandard.date(from: value)
+    }
+
+    public static func formatAge(_ iso: String?, relativeTo now: Date = Date()) -> String {
+        guard let date = parseISO(iso) else { return "-" }
+        let diffSec = max(0, Int(now.timeIntervalSince(date)))
+        if diffSec < 60 {
+            return "\(diffSec)s"
+        }
+        let mins = diffSec / 60
+        if mins < 60 {
+            return "\(mins)m\(diffSec % 60)s"
+        }
+        let hrs = mins / 60
+        if hrs < 24 {
+            return "\(hrs)h\(mins % 60)m"
+        }
+        let days = hrs / 24
+        return "\(days)d\(hrs % 24)h"
+    }
+
+    public static func formatShortTime(_ iso: String?) -> String {
+        guard let date = parseISO(iso) else { return "-" }
+        return shortTimeFormatter.string(from: date)
+    }
+
+    public static func stripAnsi(_ text: String) -> String {
+        let pattern = #"\u{001B}\[[0-9;?]*[A-Za-z]"#
+        let stripped = text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+        return stripped.replacingOccurrences(of: "\r", with: "")
+    }
+}
