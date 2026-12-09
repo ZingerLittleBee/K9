@@ -364,7 +364,7 @@ struct SidebarView: View {
                 .opacity(collapsed ? 0 : 1)
                 .allowsHitTesting(!collapsed)
             }
-            .frame(width: rowWidth, minHeight: 34, alignment: .leading)
+            .frame(width: rowWidth, height: 36, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(
@@ -454,7 +454,7 @@ struct SidebarView: View {
                 .opacity(collapsed ? 0 : 1)
                 .allowsHitTesting(!collapsed)
             }
-            .frame(width: rowWidth, minHeight: collapsed ? 32 : 52, alignment: .leading)
+            .frame(width: rowWidth, height: collapsed ? 34 : 56, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(
@@ -545,7 +545,7 @@ struct SidebarView: View {
             .opacity(collapsed ? 0 : 1)
             .allowsHitTesting(!collapsed)
         }
-        .frame(width: rowWidth, minHeight: 36, alignment: .leading)
+        .frame(width: rowWidth, height: 38, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 8.5, style: .continuous)
                 .fill(
