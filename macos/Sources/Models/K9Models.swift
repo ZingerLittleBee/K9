@@ -30,10 +30,10 @@ public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
 
     public var displayLabel: String {
         switch self {
-        case .pr: return "Pull Request"
-        case .issueBug: return "Bug Issue"
-        case .issueFeature: return "Feature Issue"
-        case .issueQuestion: return "Question Issue"
+        case .pr: return String(localized: "Pull Request")
+        case .issueBug: return String(localized: "Bug Issue")
+        case .issueFeature: return String(localized: "Feature Issue")
+        case .issueQuestion: return String(localized: "Question Issue")
         }
     }
 
@@ -68,38 +68,45 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
 
     public var shortLabel: String {
         switch self {
-        case .awaitingInput: return "INPUT!"
-        case .readyToMerge: return "ready"
-        case .tookOverAndFixed: return "fixed+ready"
-        case .needsDecision: return "decision"
-        case .needsDevice: return "needs-dev"
-        case .needsInfo: return "needs-info"
-        case .needsReview: return "review"
-        case .closeRecommended: return "close-rec"
-        case .securityBlocked: return "sec-block"
-        default: return rawValue
+        case .queued: return String(localized: "queued")
+        case .triaging: return String(localized: "triaging")
+        case .running: return String(localized: "running")
+        case .awaitingInput: return String(localized: "INPUT!")
+        case .needsDecision: return String(localized: "decision")
+        case .skipped: return String(localized: "skipped")
+        case .readyToMerge: return String(localized: "ready")
+        case .tookOverAndFixed: return String(localized: "fixed+ready")
+        case .needsDevice: return String(localized: "needs-dev")
+        case .reproduced: return String(localized: "reproduced")
+        case .needsInfo: return String(localized: "needs-info")
+        case .needsReview: return String(localized: "review")
+        case .closeRecommended: return String(localized: "close-rec")
+        case .securityBlocked: return String(localized: "sec-block")
+        case .stalled: return String(localized: "stalled")
+        case .failed: return String(localized: "failed")
+        case .archived: return String(localized: "archived")
         }
     }
 
     public var displayLabel: String {
         switch self {
-        case .queued: return "Queued"
-        case .triaging: return "Triaging"
-        case .running: return "Running"
-        case .awaitingInput: return "Awaiting Input"
-        case .needsDecision: return "Needs Decision"
-        case .skipped: return "Skipped"
-        case .readyToMerge: return "Ready to Merge"
-        case .tookOverAndFixed: return "Fixed & Ready"
-        case .needsDevice: return "Needs Device"
-        case .reproduced: return "Reproduced"
-        case .needsInfo: return "Needs Info"
-        case .needsReview: return "Needs Review"
-        case .closeRecommended: return "Close Recommended"
-        case .securityBlocked: return "Security Blocked"
-        case .stalled: return "Stalled"
-        case .failed: return "Failed"
-        case .archived: return "Archived"
+        case .queued: return String(localized: "Queued")
+        case .triaging: return String(localized: "Triaging")
+        case .running: return String(localized: "Running")
+        case .awaitingInput: return String(localized: "Awaiting Input")
+        case .needsDecision: return String(localized: "Needs Decision")
+        case .skipped: return String(localized: "Skipped")
+        case .readyToMerge: return String(localized: "Ready to Merge")
+        case .tookOverAndFixed: return String(localized: "Fixed & Ready")
+        case .needsDevice: return String(localized: "Needs Device")
+        case .reproduced: return String(localized: "Reproduced")
+        case .needsInfo: return String(localized: "Needs Info")
+        case .needsReview: return String(localized: "Needs Review")
+        case .closeRecommended: return String(localized: "Close Recommended")
+        case .securityBlocked: return String(localized: "Security Blocked")
+        case .stalled: return String(localized: "Stalled")
+        case .failed: return String(localized: "Failed")
+        case .archived: return String(localized: "Archived")
         }
     }
 
@@ -410,10 +417,10 @@ public enum DecisionVerdict: String, Codable, CaseIterable, Hashable, Sendable {
 
     public var displayLabel: String {
         switch self {
-        case .merge: return "Recommended to Merge"
-        case .mergeAfterDeviceCheck: return "Verify on Device First"
-        case .needsReview: return "Needs Decision"
-        case .close: return "Close Recommended"
+        case .merge: return String(localized: "Recommended to Merge")
+        case .mergeAfterDeviceCheck: return String(localized: "Verify on Device First")
+        case .needsReview: return String(localized: "Needs Decision")
+        case .close: return String(localized: "Close Recommended")
         }
     }
 
@@ -443,9 +450,9 @@ public enum DecisionRiskLevel: String, Codable, CaseIterable, Hashable, Sendable
 
     public var displayLabel: String {
         switch self {
-        case .low: return "Low Risk"
-        case .medium: return "Medium Risk"
-        case .high: return "High Risk"
+        case .low: return String(localized: "Low Risk")
+        case .medium: return String(localized: "Medium Risk")
+        case .high: return String(localized: "High Risk")
         }
     }
 
@@ -467,9 +474,9 @@ public enum PRMergeMethod: String, Codable, CaseIterable, Identifiable, Hashable
 
     public var title: String {
         switch self {
-        case .squash: return "Squash"
-        case .merge: return "Merge"
-        case .rebase: return "Rebase"
+        case .squash: return String(localized: "Squash")
+        case .merge: return String(localized: "Merge")
+        case .rebase: return String(localized: "Rebase")
         }
     }
 }
@@ -536,8 +543,13 @@ public struct WorktreeDiffSummary: Hashable, Sendable {
     public let aheadCommits: [String]
 
     public var statLabel: String {
-        let unit = fileCount == 1 ? "file" : "files"
-        return "\(String(fileCount)) \(unit) · +\(String(insertions)) / -\(String(deletions))"
+        let count = String(fileCount)
+        let ins = String(insertions)
+        let del = String(deletions)
+        if fileCount == 1 {
+            return String(localized: "\(count) file · +\(ins) / -\(del)")
+        }
+        return String(localized: "\(count) files · +\(ins) / -\(del)")
     }
 
     public var hasAheadCommits: Bool {
@@ -843,19 +855,19 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
 
     public var title: String {
         switch self {
-        case .prs: return "Pull Requests"
-        case .issues: return "Issues"
-        case .inbox: return "Decisions & Inbox"
-        case .runtime: return "Runtime & Logs"
+        case .prs: return String(localized: "Pull Requests")
+        case .issues: return String(localized: "Issues")
+        case .inbox: return String(localized: "Decisions & Inbox")
+        case .runtime: return String(localized: "Runtime & Logs")
         }
     }
 
     public var shortTitle: String {
         switch self {
-        case .prs: return "PRs"
-        case .issues: return "Issues"
-        case .inbox: return "Inbox"
-        case .runtime: return "Runtime"
+        case .prs: return String(localized: "PRs")
+        case .issues: return String(localized: "Issues")
+        case .inbox: return String(localized: "Inbox")
+        case .runtime: return String(localized: "Runtime")
         }
     }
 
@@ -880,11 +892,11 @@ public enum K9FilterMode: String, CaseIterable, Identifiable, Hashable, Sendable
 
     public var title: String {
         switch self {
-        case .active: return "Active"
-        case .needsDecision: return "Decision"
-        case .running: return "Running"
-        case .ready: return "Ready"
-        case .archived: return "Archived"
+        case .active: return String(localized: "Active")
+        case .needsDecision: return String(localized: "Decision")
+        case .running: return String(localized: "Running")
+        case .ready: return String(localized: "Ready")
+        case .archived: return String(localized: "Archived")
         }
     }
 
@@ -912,10 +924,10 @@ public enum K9ConnectionState: String, Equatable, Sendable {
 
     public var label: String {
         switch self {
-        case .connecting: return "Connecting"
-        case .connected: return "Running"
-        case .disconnected: return "Reconnecting"
-        case .serverStopped: return "Stopped"
+        case .connecting: return String(localized: "Connecting")
+        case .connected: return String(localized: "Running")
+        case .disconnected: return String(localized: "Reconnecting")
+        case .serverStopped: return String(localized: "Stopped")
         }
     }
 

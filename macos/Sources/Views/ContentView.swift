@@ -87,7 +87,7 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: "sidebar.left")
                 }
-                .help(store.isSidebarCollapsed ? "Expand Sidebar (⌘⌥S)" : "Collapse Sidebar to Icon Rail (⌘⌥S)")
+                .help(store.isSidebarCollapsed ? String(localized: "Expand Sidebar (⌘⌥S)") : String(localized: "Collapse Sidebar to Icon Rail (⌘⌥S)"))
             }
 
             ToolbarItem(placement: .principal) {
@@ -95,7 +95,7 @@ struct ContentView: View {
                     if store.isPerformingAction {
                         ProgressView()
                             .controlSize(.small)
-                        Text(store.activeActionLabel ?? "Working...")
+                        Text(store.activeActionLabel ?? String(localized: "Working..."))
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(.secondary)
                     } else {
@@ -106,13 +106,13 @@ struct ContentView: View {
                             .font(.system(size: 12, weight: .semibold))
                         if store.awaitingInputCount > 0 {
                             K9StatusBadge(
-                                text: "\(store.awaitingInputCount) Input Needed",
+                                text: String(localized: "\(String(store.awaitingInputCount)) Input Needed"),
                                 tone: .amber,
                                 symbolName: "exclamationmark.triangle.fill"
                             )
                         } else if store.runningCount > 0 {
                             K9StatusBadge(
-                                text: "\(store.runningCount) Running",
+                                text: String(localized: "\(String(store.runningCount)) Running"),
                                 tone: .blue,
                                 symbolName: "play.circle.fill"
                             )
@@ -134,7 +134,7 @@ struct ContentView: View {
                     }
                 }
                 .disabled(!store.connectionState.isConnected || store.isPerformingAction)
-                .help("API Provider: \(store.snapshot?.providerChainLabel ?? "-") (Click to cycle)")
+                .help(String(localized: "API Provider: \(store.snapshot?.providerChainLabel ?? "-") (Click to cycle)"))
 
                 Button {
                     Task { await store.cycleEngine() }
@@ -142,12 +142,12 @@ struct ContentView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "bolt.horizontal.circle")
                             .font(.system(size: 11))
-                        Text(store.snapshot?.activeEngine ?? "Engine")
+                        Text(store.snapshot?.activeEngine ?? String(localized: "Engine"))
                             .font(.system(size: 11.5, weight: .medium))
                     }
                 }
                 .disabled(!store.connectionState.isConnected || store.isPerformingAction)
-                .help("Rex Engine: \(store.snapshot?.engineChainLabel ?? "-") (Click to cycle)")
+                .help(String(localized: "Rex Engine: \(store.snapshot?.engineChainLabel ?? "-") (Click to cycle)"))
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
@@ -157,7 +157,7 @@ struct ContentView: View {
                     Image(systemName: "plus")
                 }
                 .disabled(!store.connectionState.isConnected)
-                .help("Enqueue PR or Issue (⌘N)")
+                .help(String(localized: "Enqueue PR or Issue (⌘N)"))
 
                 Button {
                     Task { await store.syncNow() }
@@ -165,7 +165,7 @@ struct ContentView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .disabled(!store.connectionState.isConnected || store.isPerformingAction)
-                .help("Sync Now with GitHub (⌘R)")
+                .help(String(localized: "Sync Now with GitHub (⌘R)"))
 
                 Button {
                     Task { await store.togglePausePolling() }
@@ -173,7 +173,7 @@ struct ContentView: View {
                     Image(systemName: store.snapshot?.paused == true ? "play.fill" : "pause.fill")
                 }
                 .disabled(!store.connectionState.isConnected || store.isPerformingAction)
-                .help(store.snapshot?.paused == true ? "Resume Polling (⌘P)" : "Pause Polling (⌘P)")
+                .help(store.snapshot?.paused == true ? String(localized: "Resume Polling (⌘P)") : String(localized: "Pause Polling (⌘P)"))
 
                 Button {
                     Task { await store.runGC() }
@@ -181,7 +181,7 @@ struct ContentView: View {
                     Image(systemName: "trash")
                 }
                 .disabled(!store.connectionState.isConnected || store.isPerformingAction)
-                .help("Run Garbage Collection (⌘⇧G)")
+                .help(String(localized: "Run Garbage Collection (⌘⇧G)"))
 
                 Button {
                     Task {
@@ -196,7 +196,7 @@ struct ContentView: View {
                         .foregroundStyle(store.connectionState.isConnected ? Color(nsColor: .systemRed) : Color(nsColor: .systemGreen))
                 }
                 .disabled(store.isPerformingAction)
-                .help(store.connectionState.isConnected ? "Stop K9 Server" : "Start K9 Server")
+                .help(store.connectionState.isConnected ? String(localized: "Stop K9 Server") : String(localized: "Start K9 Server"))
             }
         }
         .sheet(isPresented: $isEnqueueSheetPresented) {

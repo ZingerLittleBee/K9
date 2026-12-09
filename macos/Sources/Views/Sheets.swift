@@ -12,9 +12,15 @@ struct EnqueueTaskSheet: View {
     @State private var isSubmitting: Bool = false
 
     enum EnqueueKind: String, CaseIterable, Identifiable {
-        case pr = "Pull Request"
-        case issue = "Issue"
+        case pr
+        case issue
         var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .pr: return String(localized: "Pull Request")
+            case .issue: return String(localized: "Issue")
+            }
+        }
     }
 
     init(store: K9Store, initialTab: K9Tab) {
@@ -38,13 +44,13 @@ struct EnqueueTaskSheet: View {
 
             Picker("Type", selection: $targetKind) {
                 ForEach(EnqueueKind.allCases) { kind in
-                    Text(kind.rawValue).tag(kind)
+                    Text(kind.title).tag(kind)
                 }
             }
             .pickerStyle(.segmented)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(targetKind == .pr ? "Pull Request Number" : "Issue Number")
+                Text(targetKind == .pr ? String(localized: "Pull Request Number") : String(localized: "Issue Number"))
                     .font(.system(size: 12, weight: .semibold))
                 TextField("e.g. 1162", text: $numberText)
                     .textFieldStyle(.roundedBorder)
@@ -56,7 +62,7 @@ struct EnqueueTaskSheet: View {
                 Text("Rex Engine")
                     .font(.system(size: 12, weight: .semibold))
                 Picker("Rex Engine", selection: $selectedEngine) {
-                    Text("Default (\(store.snapshot?.activeEngine ?? "auto"))").tag("")
+                    Text(String(localized: "Default (\(store.snapshot?.activeEngine ?? "auto"))")).tag("")
                     ForEach(store.snapshot?.availableEngines ?? [], id: \.self) { engine in
                         Text(engine).tag(engine)
                     }
@@ -108,7 +114,7 @@ struct EnqueueTaskSheet: View {
 
     private func submit() {
         guard let number = parsedNumber else {
-            validationError = "Enter a valid positive PR or Issue number."
+            validationError = String(localized: "Enter a valid positive PR or Issue number.")
             return
         }
         validationError = nil
@@ -125,7 +131,7 @@ struct EnqueueTaskSheet: View {
             if ok {
                 dismiss()
             } else {
-                validationError = store.errorMessage ?? "Failed to enqueue #\(number)."
+                validationError = store.errorMessage ?? String(localized: "Failed to enqueue #\(String(number)).")
             }
         }
     }
@@ -144,7 +150,7 @@ struct DraftPublishConfirmationSheet: View {
                     .font(.system(size: 28))
                     .foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Publish Draft #\(String(draft.id)) to GitHub?")
+                    Text(String(localized: "Publish Draft #\(String(draft.id)) to GitHub?"))
                         .font(.system(size: 15, weight: .bold))
                     Text("\(draft.targetLabel) · \(draft.kind.rawValue.capitalized)")
                         .font(.system(size: 12, design: .monospaced))
@@ -248,8 +254,8 @@ struct MergePRSheet: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(
                         context.pushFixes
-                            ? "Push Fixes & Merge PR #\(String(context.task.number))"
-                            : "Merge PR #\(String(context.task.number))"
+                            ? String(localized: "Push Fixes & Merge PR #\(String(context.task.number))")
+                            : String(localized: "Merge PR #\(String(context.task.number))")
                     )
                     .font(.system(size: 15, weight: .bold))
                     Text(context.task.title)
@@ -299,7 +305,9 @@ struct MergePRSheet: View {
                         }
                         Spacer()
                         K9MetaTag(
-                            text: "\(String(commitsToShow.count)) \(commitsToShow.count == 1 ? "commit" : "commits")",
+                            text: commitsToShow.count == 1
+                                ? String(localized: "1 commit")
+                                : String(localized: "\(String(commitsToShow.count)) commits"),
                             symbolName: "arrow.up.to.line",
                             tint: Color(nsColor: .systemPurple)
                         )
@@ -384,7 +392,7 @@ struct MergePRSheet: View {
                             .controlSize(.small)
                             .frame(width: 96)
                     } else {
-                        Text(pushFixes ? "Push & Merge" : "Confirm Merge")
+                        Text(pushFixes ? String(localized: "Push & Merge") : String(localized: "Confirm Merge"))
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -406,7 +414,7 @@ struct MergePRSheet: View {
             if ok {
                 dismiss()
             } else {
-                submitError = store.errorMessage ?? "Failed to merge PR #\(String(context.task.number))."
+                submitError = store.errorMessage ?? String(localized: "Failed to merge PR #\(String(context.task.number)).")
             }
         }
     }
@@ -434,7 +442,11 @@ struct CloseTaskSheet: View {
                     .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(Color(nsColor: .systemRed))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Close \(context.task.isPR ? "PR" : "Issue") #\(String(context.task.number)) on GitHub?")
+                    Text(
+                        context.task.isPR
+                            ? String(localized: "Close PR #\(String(context.task.number)) on GitHub?")
+                            : String(localized: "Close Issue #\(String(context.task.number)) on GitHub?")
+                    )
                         .font(.system(size: 15, weight: .bold))
                     Text(context.task.title)
                         .font(.system(size: 12.5))
@@ -522,7 +534,7 @@ struct CloseTaskSheet: View {
             if ok {
                 dismiss()
             } else {
-                submitError = store.errorMessage ?? "Failed to close \(context.task.id)."
+                submitError = store.errorMessage ?? String(localized: "Failed to close \(context.task.id).")
             }
         }
     }
@@ -684,7 +696,7 @@ struct ScreenshotLightboxSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if let check = matchingCheck {
                         K9StatusBadge(
-                            text: check.passed ? "Check Passed" : "Check Flagged",
+                            text: check.passed ? String(localized: "Check Passed") : String(localized: "Check Flagged"),
                             tone: check.passed ? .green : .amber,
                             symbolName: check.passed ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
                         )
@@ -701,20 +713,20 @@ struct ScreenshotLightboxSheet: View {
                             .font(.system(size: 14, weight: .semibold))
                             .textSelection(.enabled)
                     } else {
-                        Text(currentShot?.filename ?? "Simulator Capture")
+                        Text(currentShot?.filename ?? String(localized: "Simulator Capture"))
                             .font(.system(size: 15, weight: .bold))
                     }
 
-                    K9SectionCard(title: "Capture Metadata", symbolName: "info.circle") {
+                    K9SectionCard(title: String(localized: "Capture Metadata"), symbolName: "info.circle") {
                         EmptyView()
                     } content: {
                         VStack(alignment: .leading, spacing: 7) {
-                            metadataRow("File", currentShot?.filename ?? "-")
+                            metadataRow(String(localized: "File"), currentShot?.filename ?? "-")
                             if let img = loadedImage {
-                                metadataRow("Resolution", "\(String(Int(img.size.width))) × \(String(Int(img.size.height)))")
+                                metadataRow(String(localized: "Resolution"), "\(String(Int(img.size.width))) × \(String(Int(img.size.height)))")
                             }
                             if let simName = context.simulatorName {
-                                metadataRow("Simulator", simName)
+                                metadataRow(String(localized: "Simulator"), simName)
                             }
                             if let simUdid = context.task.simulatorUdid {
                                 metadataRow("UDID", String(simUdid.prefix(12)))

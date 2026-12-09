@@ -25,7 +25,11 @@ struct TaskListView: View {
                     .font(.system(size: 13.5, weight: .semibold))
                     .tracking(-0.15)
                 Spacer()
-                K9MetaTag(text: "\(String(displayedCount)) \(displayedCount == 1 ? "item" : "items")")
+                K9MetaTag(
+                    text: displayedCount == 1
+                        ? String(localized: "1 item")
+                        : String(localized: "\(String(displayedCount)) items")
+                )
                 if store.selectedTab == .prs || store.selectedTab == .issues {
                     Button(action: onEnqueueTap) {
                         Image(systemName: "plus")
@@ -37,7 +41,7 @@ struct TaskListView: View {
                             )
                     }
                     .buttonStyle(K9PressableStyle())
-                    .help("Enqueue PR or Issue (⌘N)")
+                    .help(String(localized: "Enqueue PR or Issue (⌘N)"))
                 }
             }
 
@@ -83,12 +87,16 @@ struct TaskListView: View {
             } else if store.selectedTab == .inbox {
                 HStack(spacing: 6) {
                     K9MetaTag(
-                        text: "\(String(store.decisionCount)) \(store.decisionCount == 1 ? "Decision" : "Decisions")",
+                        text: store.decisionCount == 1
+                            ? String(localized: "1 Decision")
+                            : String(localized: "\(String(store.decisionCount)) Decisions"),
                         symbolName: "diamond.fill",
                         tint: store.decisionCount > 0 ? Color(nsColor: .systemPurple) : nil
                     )
                     K9MetaTag(
-                        text: "\(String(store.pendingDraftCount)) \(store.pendingDraftCount == 1 ? "Draft" : "Drafts")",
+                        text: store.pendingDraftCount == 1
+                            ? String(localized: "1 Draft")
+                            : String(localized: "\(String(store.pendingDraftCount)) Drafts"),
                         symbolName: "doc.text",
                         tint: store.pendingDraftCount > 0 ? Color(nsColor: .systemOrange) : nil
                     )
@@ -149,8 +157,8 @@ struct TaskListView: View {
             if items.isEmpty {
                 emptyStateView(
                     symbolName: "tray",
-                    title: "Inbox Clear",
-                    subtitle: "No maintainer decisions or pending GitHub drafts right now."
+                    title: String(localized: "Inbox Clear"),
+                    subtitle: String(localized: "No maintainer decisions or pending GitHub drafts right now.")
                 )
             } else {
                 ScrollView {
@@ -167,10 +175,12 @@ struct TaskListView: View {
             if tasks.isEmpty {
                 emptyStateView(
                     symbolName: store.selectedTab.symbolName,
-                    title: store.searchQuery.isEmpty ? "No Tasks in \(store.filterMode.title)" : "No Matching Tasks",
+                    title: store.searchQuery.isEmpty
+                        ? String(localized: "No Tasks in \(store.filterMode.title)")
+                        : String(localized: "No Matching Tasks"),
                     subtitle: store.searchQuery.isEmpty
-                        ? "Try switching filter pills or enqueue a new PR or Issue."
-                        : "Clear the search query or switch filters to see more items."
+                        ? String(localized: "Try switching filter pills or enqueue a new PR or Issue.")
+                        : String(localized: "Clear the search query or switch filters to see more items.")
                 )
             } else {
                 ScrollView {
@@ -191,10 +201,10 @@ struct TaskListView: View {
         let pendingDrafts = store.drafts(for: task.id)
         let statusLabel: String = {
             if task.status == .awaitingInput {
-                return "INPUT!"
+                return task.status.shortLabel
             }
             if task.status == .running && task.clampedProgress > 0 {
-                return "\(task.clampedProgress)%"
+                return "\(String(task.clampedProgress))%"
             }
             return task.status.shortLabel
         }()
@@ -258,7 +268,7 @@ struct TaskListView: View {
 
                     if task.needsDevice {
                         rowMiniPill(
-                            text: "Dev",
+                            text: String(localized: "Dev"),
                             symbol: "iphone",
                             color: Color(nsColor: .systemOrange),
                             inverted: isSelected
@@ -267,7 +277,7 @@ struct TaskListView: View {
 
                     if !pendingDrafts.isEmpty {
                         rowMiniPill(
-                            text: "Draft",
+                            text: String(localized: "Draft"),
                             symbol: "doc.text",
                             color: Color(nsColor: .systemOrange),
                             inverted: isSelected
@@ -341,7 +351,7 @@ struct TaskListView: View {
                             .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(isSelected ? Color.white.opacity(0.9) : Color.secondary)
                         Spacer()
-                        K9StatusBadge(text: "Decision", tone: .purple, inverted: isSelected)
+                        K9StatusBadge(text: String(localized: "Decision"), tone: .purple, inverted: isSelected)
                     }
                     Text(task.title)
                         .font(.system(size: 12.5, weight: .semibold))
@@ -357,11 +367,11 @@ struct TaskListView: View {
                         Image(systemName: "doc.text.fill")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(isSelected ? Color.white : Color(nsColor: .systemOrange))
-                        Text("Draft #\(String(draft.id)) · \(draft.targetLabel)")
+                        Text(String(localized: "Draft #\(String(draft.id)) · \(draft.targetLabel)"))
                             .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(isSelected ? Color.white.opacity(0.9) : Color.secondary)
                         Spacer()
-                        K9StatusBadge(text: draft.kind.rawValue, tone: .amber, inverted: isSelected)
+                        K9StatusBadge(text: localizedDraftKind(draft.kind), tone: .amber, inverted: isSelected)
                     }
                     Text(relatedTask?.title ?? draft.body)
                         .font(.system(size: 12.5, weight: .semibold))
@@ -462,5 +472,13 @@ struct TaskListView: View {
             ? store.tasks.filter { $0.kind == .pr }
             : store.tasks.filter { $0.kind != .pr }
         return base.filter { mode.matches($0) }.count
+    }
+
+    private func localizedDraftKind(_ kind: DraftKind) -> String {
+        switch kind {
+        case .comment: return String(localized: "comment")
+        case .close: return String(localized: "close")
+        case .merge: return String(localized: "merge")
+        }
     }
 }

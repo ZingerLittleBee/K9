@@ -89,7 +89,7 @@ struct SidebarView: View {
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
                 if store.snapshot?.paused == true {
-                    K9StatusBadge(text: "Paused", tone: .amber)
+                    K9StatusBadge(text: String(localized: "Paused"), tone: .amber)
                         .fixedSize()
                 }
             }
@@ -107,7 +107,7 @@ struct SidebarView: View {
 
     private var queuesSection: some View {
         VStack(alignment: .leading, spacing: 3) {
-            sectionHeader("Queues")
+            sectionHeader(String(localized: "Queues"))
 
             ForEach(K9Tab.allCases) { tab in
                 tabRow(tab)
@@ -119,7 +119,7 @@ struct SidebarView: View {
     private var simulatorsSection: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 4) {
-                Text("SIMULATORS")
+                Text(String(localized: "Simulators").uppercased())
                     .font(.system(size: 10.5, weight: .semibold))
                     .tracking(0.5)
                     .foregroundStyle(.tertiary)
@@ -160,14 +160,14 @@ struct SidebarView: View {
 
     private var controlsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            sectionHeader("Controls")
+            sectionHeader(String(localized: "Controls"))
 
             controlRow(
                 id: "api",
-                label: "API Provider",
+                label: String(localized: "API Provider"),
                 activeValue: store.snapshot?.activeProvider ?? "-",
                 effort: store.snapshot?.providerEffort,
-                chain: store.snapshot?.providerChainLabel ?? "Connecting...",
+                chain: store.snapshot?.providerChainLabel ?? String(localized: "Connecting..."),
                 symbolName: "cpu",
                 tooltip: providerTooltip,
                 action: {
@@ -177,10 +177,10 @@ struct SidebarView: View {
 
             controlRow(
                 id: "engine",
-                label: "Rex Engine",
+                label: String(localized: "Rex Engine"),
                 activeValue: store.snapshot?.activeEngine ?? "-",
                 effort: store.snapshot?.engineEffort,
-                chain: store.snapshot?.engineChainLabel ?? "Connecting...",
+                chain: store.snapshot?.engineChainLabel ?? String(localized: "Connecting..."),
                 symbolName: "bolt.horizontal.circle",
                 tooltip: engineTooltip,
                 action: {
@@ -342,7 +342,7 @@ struct SidebarView: View {
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                        Text(sim.isBusy ? "\(sim.taskId ?? "Busy") · Active" : "\(shortId) · Ready")
+                        Text(sim.isBusy ? String(localized: "\(sim.taskId ?? String(localized: "Busy")) · Active") : String(localized: "\(shortId) · Ready"))
                             .font(.system(size: 10, weight: .regular, design: .monospaced))
                             .foregroundStyle(sim.isBusy ? Color.accentColor : .secondary)
                             .lineLimit(1)
@@ -388,7 +388,11 @@ struct SidebarView: View {
                 hoveredSimulatorId = hovering ? sim.id : (hoveredSimulatorId == sim.id ? nil : hoveredSimulatorId)
             }
         }
-        .help("\(sim.name) (\(sim.udid)): \(sim.isBusy ? "Busy on \(sim.taskId ?? "task")" : "Ready")")
+        .help(
+            sim.isBusy
+                ? String(localized: "\(sim.name) (\(sim.udid)): Busy on \(sim.taskId ?? "task")")
+                : String(localized: "\(sim.name) (\(sim.udid)): Ready")
+        )
     }
 
     private func controlRow(
@@ -529,7 +533,7 @@ struct SidebarView: View {
                         }
                     }
                 } label: {
-                    Text(store.connectionState.isConnected ? "Stop" : "Start")
+                    Text(store.connectionState.isConnected ? String(localized: "Stop") : String(localized: "Start"))
                         .font(.system(size: 11, weight: .semibold))
                 }
                 .buttonStyle(.bordered)
@@ -593,32 +597,32 @@ struct SidebarView: View {
             if let pid = store.snapshot?.pid {
                 return "pid \(String(pid))"
             }
-            return "connected"
+            return String(localized: "connected")
         case .connecting:
-            return "connecting..."
+            return String(localized: "connecting...")
         case .disconnected:
-            return "reconnecting..."
+            return String(localized: "reconnecting...")
         case .serverStopped:
-            return "stopped"
+            return String(localized: "stopped")
         }
     }
 
     private var providerTooltip: String {
-        guard let snap = store.snapshot else { return "API Provider (Click to switch)" }
-        return "API Provider: \(snap.providerChainLabel) (effort: \(snap.providerEffort)). Click to switch."
+        guard let snap = store.snapshot else { return String(localized: "API Provider (Click to switch)") }
+        return String(localized: "API Provider: \(snap.providerChainLabel) (effort: \(snap.providerEffort)). Click to switch.")
     }
 
     private var engineTooltip: String {
-        guard let snap = store.snapshot else { return "Rex Engine (Click to switch)" }
-        return "Rex Engine: \(snap.engineChainLabel) (effort: \(snap.engineEffort)). Click to switch."
+        guard let snap = store.snapshot else { return String(localized: "Rex Engine (Click to switch)") }
+        return String(localized: "Rex Engine: \(snap.engineChainLabel) (effort: \(snap.engineEffort)). Click to switch.")
     }
 
     private var serverTooltip: String {
         if store.connectionState.isConnected {
-            let pidText = store.snapshot.map { "pid \(String($0.pid))" } ?? "running"
-            return "k9 server: Running (\(pidText)). Click to stop."
+            let pidText = store.snapshot.map { "pid \(String($0.pid))" } ?? String(localized: "running")
+            return String(localized: "k9 server: Running (\(pidText)). Click to stop.")
         }
-        return "k9 server: \(store.connectionState.label). Click to start."
+        return String(localized: "k9 server: \(store.connectionState.label). Click to start.")
     }
 
     private func count(for tab: K9Tab) -> Int {

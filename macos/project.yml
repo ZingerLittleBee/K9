@@ -1,6 +1,10 @@
 name: K9
 options:
   bundleIdPrefix: com.k9
+  developmentRegion: en
+  knownRegions:
+    - en
+    - zh-Hans
   deploymentTarget:
     macOS: "15.0"
   createIntermediateGroups: true

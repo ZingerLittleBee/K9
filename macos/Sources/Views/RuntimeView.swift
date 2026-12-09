@@ -64,12 +64,13 @@ struct RuntimeView: View {
             spacing: 12
         ) {
             telemetryCard(
-                title: "K9 Server",
+                title: String(localized: "K9 Server"),
                 symbol: "server.rack",
                 value: store.connectionState.label,
                 tone: serverTone,
-                detail: store.snapshot.map { "PID \(String($0.pid)) · up \(K9Formatter.formatAge($0.startedAt))" } ?? "Not connected",
-                actionTitle: store.connectionState.isConnected ? "Stop Server" : "Start Server"
+                detail: store.snapshot.map { String(localized: "PID \(String($0.pid)) · up \(K9Formatter.formatAge($0.startedAt))") } ?? String(localized: "Not connected"),
+                actionTitle: store.connectionState.isConnected ? String(localized: "Stop Server") : String(localized: "Start Server"),
+                requiresConnection: store.connectionState.isConnected
             ) {
                 Task {
                     if store.connectionState.isConnected {
@@ -81,34 +82,37 @@ struct RuntimeView: View {
             }
 
             telemetryCard(
-                title: "GitHub Polling",
+                title: String(localized: "GitHub Polling"),
                 symbol: "arrow.triangle.2.circlepath",
-                value: store.snapshot?.paused == true ? "Paused" : "Active",
+                value: store.snapshot?.paused == true ? String(localized: "Paused") : String(localized: "Active"),
                 tone: store.snapshot?.paused == true ? .amber : .green,
                 detail: pollingDetail,
-                actionTitle: store.snapshot?.paused == true ? "Resume" : "Pause"
+                actionTitle: store.snapshot?.paused == true ? String(localized: "Resume") : String(localized: "Pause"),
+                requiresConnection: true
             ) {
                 Task { await store.togglePausePolling() }
             }
 
             telemetryCard(
-                title: "API Dispatcher",
+                title: String(localized: "API Dispatcher"),
                 symbol: "cpu",
                 value: store.snapshot?.activeProvider ?? "-",
                 tone: .blue,
                 detail: store.snapshot.map { "\($0.providerChainLabel) · \($0.providerEffort)" } ?? "-",
-                actionTitle: "Cycle API"
+                actionTitle: String(localized: "Cycle API"),
+                requiresConnection: true
             ) {
                 Task { await store.cycleProvider() }
             }
 
             telemetryCard(
-                title: "Rex Executor",
+                title: String(localized: "Rex Executor"),
                 symbol: "bolt.horizontal.circle",
                 value: store.snapshot?.activeEngine ?? "-",
                 tone: .purple,
-                detail: store.snapshot.map { "\($0.engineChainLabel) · max \($0.maxConcurrency)" } ?? "-",
-                actionTitle: "Cycle Engine"
+                detail: store.snapshot.map { String(localized: "\($0.engineChainLabel) · max \(String($0.maxConcurrency))") } ?? "-",
+                actionTitle: String(localized: "Cycle Engine"),
+                requiresConnection: true
             ) {
                 Task { await store.cycleEngine() }
             }
@@ -122,6 +126,7 @@ struct RuntimeView: View {
         tone: K9StatusTone,
         detail: String,
         actionTitle: String,
+        requiresConnection: Bool,
         action: @escaping () -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -150,7 +155,7 @@ struct RuntimeView: View {
             Button(actionTitle, action: action)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(store.isPerformingAction || (actionTitle != "Start Server" && !store.connectionState.isConnected))
+                .disabled(store.isPerformingAction || (requiresConnection && !store.connectionState.isConnected))
         }
         .padding(13)
         .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
@@ -165,8 +170,8 @@ struct RuntimeView: View {
     }
 
     private var simulatorsCard: some View {
-        K9SectionCard(title: "iOS Simulator Pool", symbolName: "iphone") {
-            Text("\(store.busySimulatorCount) / \(store.simulators.count) leased")
+        K9SectionCard(title: String(localized: "iOS Simulator Pool"), symbolName: "iphone") {
+            Text(String(localized: "\(String(store.busySimulatorCount)) / \(String(store.simulators.count)) leased"))
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)
         } content: {
@@ -206,7 +211,7 @@ struct RuntimeView: View {
                                 }
                                 .buttonStyle(K9PressableStyle())
                             } else {
-                                K9StatusBadge(text: "Ready", tone: .green)
+                                K9StatusBadge(text: String(localized: "Ready"), tone: .green)
                             }
                         }
                         .padding(.horizontal, 13)
@@ -229,8 +234,8 @@ struct RuntimeView: View {
     }
 
     private var rexSessionsCard: some View {
-        K9SectionCard(title: "Active Rex Sessions", symbolName: "terminal") {
-            Text("\(store.rexSessions.count) active")
+        K9SectionCard(title: String(localized: "Active Rex Sessions"), symbolName: "terminal") {
+            Text(String(localized: "\(String(store.rexSessions.count)) active"))
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)
         } content: {
@@ -304,7 +309,7 @@ struct RuntimeView: View {
                 Label("Server Logs", systemImage: "text.alignleft")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white)
-                Text("\(filteredLogs.count) lines")
+                Text(String(localized: "\(String(filteredLogs.count)) lines"))
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(0.6))
                 Spacer()
@@ -380,9 +385,9 @@ struct RuntimeView: View {
     }
 
     private var pollingDetail: String {
-        guard let snap = store.snapshot else { return "Waiting for snapshot" }
-        let last = snap.lastTickAt.map { K9Formatter.formatAge($0) } ?? "never"
-        return "every \(snap.pollIntervalSeconds)s · last \(last)"
+        guard let snap = store.snapshot else { return String(localized: "Waiting for snapshot") }
+        let last = snap.lastTickAt.map { K9Formatter.formatAge($0) } ?? String(localized: "never")
+        return String(localized: "every \(String(snap.pollIntervalSeconds))s · last \(last)")
     }
 
     private func shortSessionId(_ raw: String) -> String {

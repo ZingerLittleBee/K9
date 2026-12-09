@@ -140,7 +140,7 @@ struct InspectorView: View {
                     .font(.system(size: 12, weight: .semibold))
                 Text("/")
                     .foregroundStyle(.tertiary)
-                Text("Draft #\(String(draft.id))")
+                Text(String(localized: "Draft #\(String(draft.id))"))
                     .font(.system(size: 12, weight: .semibold))
                 K9MetaTag(text: draft.targetLabel, monospaced: true)
                 Spacer()
@@ -224,7 +224,7 @@ struct InspectorView: View {
                         isLiveRexButtonHovered = hovering
                     }
                 }
-                .help("Toggle Live Rex Output Pane (⌘L)")
+                .help(String(localized: "Toggle Live Rex Output Pane (⌘L)"))
             }
         }
         .padding(.horizontal, 18)
@@ -258,10 +258,10 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(K9PressableStyle())
-                    .help("Reveal worktree in Finder: \(worktree)")
+                    .help(String(localized: "Reveal worktree in Finder: \(worktree)"))
                 }
                 Spacer(minLength: 4)
-                Text("Updated \(task.relativeUpdatedAge)")
+                Text(String(localized: "Updated \(task.relativeUpdatedAge)"))
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
             }
@@ -335,7 +335,7 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if !card.problemAndImpact.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("WHAT CHANGED & IMPACT")
+                        Text(String(localized: "What Changed & Impact").uppercased())
                             .font(.system(size: 10, weight: .bold))
                             .tracking(0.5)
                             .foregroundStyle(.tertiary)
@@ -361,7 +361,7 @@ struct InspectorView: View {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(Color(nsColor: .systemGreen))
-                            Text("VERIFIED")
+                            Text(String(localized: "Verified").uppercased())
                                 .font(.system(size: 10, weight: .bold))
                                 .tracking(0.5)
                                 .foregroundStyle(Color(nsColor: .systemGreen))
@@ -405,7 +405,7 @@ struct InspectorView: View {
                             Image(systemName: card.unverifiedGaps.isEmpty ? "checkmark.shield" : "eye.slash.fill")
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(card.unverifiedGaps.isEmpty ? Color.secondary : Color(nsColor: .systemOrange))
-                            Text("UNVERIFIED / BLIND SPOTS")
+                            Text(String(localized: "Unverified / Blind Spots").uppercased())
                                 .font(.system(size: 10, weight: .bold))
                                 .tracking(0.5)
                                 .foregroundStyle(card.unverifiedGaps.isEmpty ? Color.secondary : Color(nsColor: .systemOrange))
@@ -460,7 +460,7 @@ struct InspectorView: View {
                             Image(systemName: "info.circle.fill")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(Color(nsColor: .systemPurple))
-                            Text("REVIEW CAVEATS")
+                            Text(String(localized: "Review Caveats").uppercased())
                                 .font(.system(size: 10, weight: .bold))
                                 .tracking(0.5)
                                 .foregroundStyle(.secondary)
@@ -500,7 +500,7 @@ struct InspectorView: View {
                                 Image(systemName: "doc.on.doc")
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(.secondary)
-                                Text("Changed Files (\(String(changedFiles.count)))")
+                                Text(String(localized: "Changed Files (\(String(changedFiles.count)))"))
                                     .font(.system(size: 11.5, weight: .semibold))
                                     .foregroundStyle(.secondary)
                                 Spacer()
@@ -549,10 +549,15 @@ struct InspectorView: View {
         }()
         let shotCount = max(task.screenshotCount, artifacts.screenshots.count)
 
-        return K9SectionCard(title: "Execution Progress", symbolName: "gauge.with.dots.needle.67percent") {
+        return K9SectionCard(title: String(localized: "Execution Progress"), symbolName: "gauge.with.dots.needle.67percent") {
             HStack(spacing: 8) {
                 if shotCount > 0 {
-                    K9MetaTag(text: "\(String(shotCount)) \(shotCount == 1 ? "shot" : "shots")", symbolName: "photo")
+                    K9MetaTag(
+                        text: shotCount == 1
+                            ? String(localized: "1 shot")
+                            : String(localized: "\(String(shotCount)) shots"),
+                        symbolName: "photo"
+                    )
                 }
                 Text("\(String(task.clampedProgress))%")
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
@@ -589,7 +594,7 @@ struct InspectorView: View {
                         }
                     }
                     Spacer()
-                    Text("Activity \(task.relativeActivityAge)")
+                    Text(String(localized: "Activity \(task.relativeActivityAge)"))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.tertiary)
                 }
@@ -610,7 +615,7 @@ struct InspectorView: View {
                     .font(.system(size: 12.5, weight: .bold))
                 Text(
                     nonEmpty(task.liveActivity)
-                        ?? "The active Rex session is paused waiting for interactive confirmation or folder trust."
+                        ?? String(localized: "The active Rex session is paused waiting for interactive confirmation or folder trust.")
                 )
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
@@ -669,7 +674,7 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: 7) {
                 Text("Maintainer Decision Needed")
                     .font(.system(size: 12.5, weight: .bold))
-                Text("Approve to create an isolated worktree, lease an available simulator, and run \(engineLabel) in Rex, or skip to archive from active triage.")
+                Text(String(localized: "Approve to create an isolated worktree, lease an available simulator, and run \(engineLabel) in Rex, or skip to archive from active triage."))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
 
@@ -748,7 +753,11 @@ struct InspectorView: View {
             .controlSize(.regular)
             .fixedSize()
             .disabled(!hasWorktree || !store.connectionState.isConnected || store.isPerformingAction)
-            .help(hasWorktree ? "Run `make install` in this task's worktree to deploy to connected iPhone" : "Worktree not available on disk")
+            .help(
+                hasWorktree
+                    ? String(localized: "Run `make install` in this task's worktree to deploy to connected iPhone")
+                    : String(localized: "Worktree not available on disk")
+            )
         }
         .padding(12)
         .background(
@@ -771,14 +780,14 @@ struct InspectorView: View {
         }()
         let statusText: String = {
             switch draft.status {
-            case .pending: return "Pending Approval"
-            case .approved: return "Published"
-            case .dismissed: return "Dismissed"
+            case .pending: return String(localized: "Pending Approval")
+            case .approved: return String(localized: "Published")
+            case .dismissed: return String(localized: "Dismissed")
             }
         }()
 
         return K9SectionCard(
-            title: "GitHub \(draft.kind.rawValue.capitalized) Draft #\(String(draft.id)) · \(draft.targetLabel)",
+            title: String(localized: "GitHub Draft #\(String(draft.id)) · \(draft.targetLabel)"),
             symbolName: "doc.text.fill"
         ) {
             K9StatusBadge(text: statusText, tone: tone)
@@ -804,7 +813,7 @@ struct InspectorView: View {
 
                 if draft.status == .pending {
                     HStack {
-                        Text("Created \(draft.relativeCreatedAge)")
+                        Text(String(localized: "Created \(draft.relativeCreatedAge)"))
                             .font(.system(size: 11))
                             .foregroundStyle(.tertiary)
                         Spacer()
@@ -858,7 +867,7 @@ struct InspectorView: View {
                         .foregroundStyle(Color.white.opacity(0.85))
                 }
                 .buttonStyle(K9PressableStyle())
-                .help("Refresh Rex capture now")
+                .help(String(localized: "Refresh Rex capture now"))
 
                 Button {
                     withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
@@ -870,7 +879,7 @@ struct InspectorView: View {
                         .foregroundStyle(Color.white.opacity(0.7))
                 }
                 .buttonStyle(K9PressableStyle())
-                .help("Hide Live Rex Output")
+                .help(String(localized: "Hide Live Rex Output"))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -885,8 +894,8 @@ struct InspectorView: View {
                         Text(
                             store.liveRexOutput.isEmpty
                                 ? (task.rexSessionId == nil
-                                    ? "No active Rex session attached to this task."
-                                    : "Waiting for Rex pane output...")
+                                    ? String(localized: "No active Rex session attached to this task.")
+                                    : String(localized: "Waiting for Rex pane output..."))
                                 : store.liveRexOutput
                         )
                         .font(.system(size: 11.5, design: .monospaced))
@@ -924,8 +933,12 @@ struct InspectorView: View {
         checks: [RunCheckItem],
         simulatorName: String?
     ) -> some View {
-        K9SectionCard(title: "Simulator Screenshot Gallery", symbolName: "iphone") {
-            Text("\(String(screenshots.count)) \(screenshots.count == 1 ? "capture" : "captures") · Click to inspect")
+        K9SectionCard(title: String(localized: "Simulator Screenshot Gallery"), symbolName: "iphone") {
+            Text(
+                screenshots.count == 1
+                    ? String(localized: "1 capture · Click to inspect")
+                    : String(localized: "\(String(screenshots.count)) captures · Click to inspect")
+            )
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
         } content: {
@@ -958,8 +971,12 @@ struct InspectorView: View {
     }
 
     private func fixesAppliedCard(fixes: [String]) -> some View {
-        K9SectionCard(title: "Agent Fixes Applied", symbolName: "wrench.and.screwdriver.fill") {
-            Text("\(String(fixes.count)) \(fixes.count == 1 ? "fix" : "fixes")")
+        K9SectionCard(title: String(localized: "Agent Fixes Applied"), symbolName: "wrench.and.screwdriver.fill") {
+            Text(
+                fixes.count == 1
+                    ? String(localized: "1 fix")
+                    : String(localized: "\(String(fixes.count)) fixes")
+            )
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
         } content: {
@@ -992,8 +1009,8 @@ struct InspectorView: View {
     ) -> some View {
         let passedCount = checks.filter(\.passed).count
 
-        return K9SectionCard(title: "Verification Checks", symbolName: "checkmark.seal.fill") {
-            Text("\(String(passedCount)) / \(String(checks.count)) passed")
+        return K9SectionCard(title: String(localized: "Verification Checks"), symbolName: "checkmark.seal.fill") {
+            Text(String(localized: "\(String(passedCount)) / \(String(checks.count)) passed"))
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .foregroundStyle(passedCount == checks.count ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange))
         } content: {
@@ -1053,8 +1070,8 @@ struct InspectorView: View {
     }
 
     private func detailsMarkdownCard(markdown: String) -> some View {
-        K9SectionCard(title: "Detailed Verification Notes", symbolName: "doc.plaintext") {
-            Button(showDetailsMarkdown ? "Collapse" : "Expand") {
+        K9SectionCard(title: String(localized: "Detailed Verification Notes"), symbolName: "doc.plaintext") {
+            Button(showDetailsMarkdown ? String(localized: "Collapse") : String(localized: "Expand")) {
                 withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                     showDetailsMarkdown.toggle()
                 }
@@ -1101,7 +1118,7 @@ struct InspectorView: View {
             .controlSize(.regular)
             .fixedSize(horizontal: true, vertical: false)
             .disabled(!hasReport)
-            .help("Open HTML Report")
+            .help(String(localized: "Open HTML Report"))
 
             Button {
                 store.openGitHubURL(for: task)
@@ -1111,7 +1128,7 @@ struct InspectorView: View {
             .buttonStyle(.bordered)
             .controlSize(.regular)
             .fixedSize(horizontal: true, vertical: false)
-            .help("Open on GitHub")
+            .help(String(localized: "Open on GitHub"))
 
             Button {
                 store.revealWorktreeInFinder(for: task)
@@ -1122,7 +1139,7 @@ struct InspectorView: View {
             .controlSize(.regular)
             .fixedSize(horizontal: true, vertical: false)
             .disabled(!hasWorktree)
-            .help("Reveal Worktree in Finder")
+            .help(String(localized: "Reveal Worktree in Finder"))
 
             if hasRexSession {
                 Button {
@@ -1133,7 +1150,7 @@ struct InspectorView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
                 .fixedSize(horizontal: true, vertical: false)
-                .help("Open in Rex and copy session reference")
+                .help(String(localized: "Open in Rex and copy session reference"))
             }
 
             Spacer(minLength: 6)
@@ -1237,7 +1254,7 @@ struct InspectorView: View {
                         )
                     )
                 } label: {
-                    Label(task.isPR ? "Close PR" : "Close Issue", systemImage: "xmark.octagon.fill")
+                    Label(task.isPR ? String(localized: "Close PR") : String(localized: "Close Issue"), systemImage: "xmark.octagon.fill")
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemRed))

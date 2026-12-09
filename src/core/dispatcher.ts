@@ -211,6 +211,22 @@ export async function dispatchStructured<T>(
   throw new Error(`All dispatcher providers failed (${errors.join(" | ")})`);
 }
 
+function buildReportLanguageDirective(
+  reportLanguage: string,
+  maintainerFields: string[],
+  githubDraftField: string
+): string {
+  const normalized = (reportLanguage || "zh-CN").trim() || "zh-CN";
+  const targetDescription = normalized.toLowerCase().startsWith("zh")
+    ? "concise, natural Simplified Chinese (zh-CN)"
+    : normalized;
+  return [
+    "Language Requirements:",
+    `- Write maintainer-facing fields (${maintainerFields.join(", ")}) in ${targetDescription}.`,
+    `- Keep ${githubDraftField} in clear, polite English for international contributors on GitHub.`,
+  ].join("\n");
+}
+
 const TRIAGE_SYSTEM_PROMPT = `You are the strict gatekeeper dispatcher for Heeler, a native iOS (SwiftUI) companion app for herdr, herdr-core, tmux, and Rex over SSH.
 Your job is to filter incoming GitHub issues BEFORE spinning up local Mac worktrees, simulators, or execution agents.
 You ONLY read issue metadata (title, body, labels). You do NOT access local source code.
@@ -237,17 +253,24 @@ export async function triageIssueMetadata(
   config: K9Config,
   issue: GitHubIssue
 ): Promise<DispatchOutcome<IssueTriageDecision>> {
+  const reportLanguage = config.report_language || "zh-CN";
+  const systemPrompt = `${TRIAGE_SYSTEM_PROMPT}\n\n${buildReportLanguageDirective(
+    reportLanguage,
+    ["summary", "decision_reason", "missing_info"],
+    "draft_followup"
+  )}`;
   const userPrompt = [
     `Issue #${issue.number}`,
     `Title: ${issue.title}`,
     `Author: ${issue.author?.login || "unknown"}`,
     `Existing labels: ${(issue.labels || []).map((l) => l.name).join(", ") || "none"}`,
+    `Report language for maintainer fields: ${reportLanguage}`,
     "",
     "Body:",
     (issue.body || "(empty)").slice(0, 6000),
   ].join("\n");
 
-  return dispatchStructured<IssueTriageDecision>(config, TRIAGE_SYSTEM_PROMPT, userPrompt);
+  return dispatchStructured<IssueTriageDecision>(config, systemPrompt, userPrompt);
 }
 
 const SENSITIVE_PATH_PATTERNS = [
@@ -330,12 +353,19 @@ export async function screenPRDiff(
   files: string[],
   diff: string
 ): Promise<DispatchOutcome<PRScreenDecision>> {
+  const reportLanguage = config.report_language || "zh-CN";
+  const systemPrompt = `${PR_SCREEN_SYSTEM_PROMPT}\n\n${buildReportLanguageDirective(
+    reportLanguage,
+    ["summary", "decision_reason", "security_findings"],
+    "draft_comment"
+  )}`;
   const prioritized = prioritizeDiffForScreening(diff);
   const userPrompt = [
     `PR #${pr.number}`,
     `Title: ${pr.title}`,
     `Author: ${pr.author?.login || "unknown"}`,
     `Changed files (${files.length}): ${files.join(", ") || "unknown"}`,
+    `Report language for maintainer fields: ${reportLanguage}`,
     "",
     "Description:",
     (pr.body || "(empty)").slice(0, 2000),
@@ -344,5 +374,5 @@ export async function screenPRDiff(
     prioritized || "(empty diff)",
   ].join("\n");
 
-  return dispatchStructured<PRScreenDecision>(config, PR_SCREEN_SYSTEM_PROMPT, userPrompt);
+  return dispatchStructured<PRScreenDecision>(config, systemPrompt, userPrompt);
 }

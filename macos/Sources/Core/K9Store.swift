@@ -215,7 +215,7 @@ public final class K9Store {
         Task { [weak self] in
             guard let self else { return }
             if !(await self.client.isServerAlive()) {
-                self.noticeMessage = "Starting K9 server..."
+                self.noticeMessage = String(localized: "Starting K9 server...")
                 do {
                     try await self.client.startServer()
                 } catch {
@@ -312,11 +312,12 @@ public final class K9Store {
         if let engine, !engine.isEmpty {
             payload["engine"] = .string(engine)
         }
+        let numberText = String(number)
         let ok = await performIPCAction(
-            label: "Enqueuing PR #\(number)...",
+            label: String(localized: "Enqueuing PR #\(numberText)..."),
             action: .enqueuePr,
             payload: payload,
-            successNotice: "Enqueued PR #\(number)"
+            successNotice: String(localized: "Enqueued PR #\(numberText)")
         )
         if ok {
             selectedTab = .prs
@@ -331,11 +332,12 @@ public final class K9Store {
         if let engine, !engine.isEmpty {
             payload["engine"] = .string(engine)
         }
+        let numberText = String(number)
         let ok = await performIPCAction(
-            label: "Enqueuing Issue #\(number)...",
+            label: String(localized: "Enqueuing Issue #\(numberText)..."),
             action: .enqueueIssue,
             payload: payload,
-            successNotice: "Enqueued Issue #\(number)"
+            successNotice: String(localized: "Enqueued Issue #\(numberText)")
         )
         if ok {
             selectedTab = .issues
@@ -350,10 +352,10 @@ public final class K9Store {
             payload["engine"] = .string(engine)
         }
         await performIPCAction(
-            label: "Dispatching \(taskId) to Rex...",
+            label: String(localized: "Dispatching \(taskId) to Rex..."),
             action: .dispatchTask,
             payload: payload,
-            successNotice: "Dispatched \(taskId) to Rex"
+            successNotice: String(localized: "Dispatched \(taskId) to Rex")
         )
     }
 
@@ -363,82 +365,84 @@ public final class K9Store {
             payload["engine"] = .string(engine)
         }
         await performIPCAction(
-            label: "Rerunning \(taskId)...",
+            label: String(localized: "Rerunning \(taskId)..."),
             action: .rerunTask,
             payload: payload,
-            successNotice: "Rerunning \(taskId)"
+            successNotice: String(localized: "Rerunning \(taskId)")
         )
     }
 
     public func killTask(_ taskId: String) async {
         await performIPCAction(
-            label: "Stopping Rex for \(taskId)...",
+            label: String(localized: "Stopping Rex for \(taskId)..."),
             action: .killTask,
             payload: ["task_id": .string(taskId)],
-            successNotice: "Stopped Rex session for \(taskId)"
+            successNotice: String(localized: "Stopped Rex session for \(taskId)")
         )
     }
 
     public func skipTask(_ taskId: String) async {
         await performIPCAction(
-            label: "Skipping \(taskId)...",
+            label: String(localized: "Skipping \(taskId)..."),
             action: .skipTask,
             payload: ["task_id": .string(taskId)],
-            successNotice: "Skipped \(taskId)"
+            successNotice: String(localized: "Skipped \(taskId)")
         )
     }
 
     public func approveDraft(_ draftId: Int) async {
+        let draftIdText = String(draftId)
         await performIPCAction(
-            label: "Publishing draft #\(draftId)...",
+            label: String(localized: "Publishing draft #\(draftIdText)..."),
             action: .approveDraft,
             payload: ["id": .int(draftId)],
-            successNotice: "Approved and published draft #\(draftId)"
+            successNotice: String(localized: "Approved and published draft #\(draftIdText)")
         )
     }
 
     public func dismissDraft(_ draftId: Int) async {
+        let draftIdText = String(draftId)
         await performIPCAction(
-            label: "Dismissing draft #\(draftId)...",
+            label: String(localized: "Dismissing draft #\(draftIdText)..."),
             action: .dismissDraft,
             payload: ["id": .int(draftId)],
-            successNotice: "Dismissed draft #\(draftId)"
+            successNotice: String(localized: "Dismissed draft #\(draftIdText)")
         )
     }
 
     public func cycleProvider() async {
         await performIPCAction(
-            label: "Switching API provider...",
+            label: String(localized: "Switching API provider..."),
             action: .cycleProvider,
             payload: nil,
-            successNotice: "Switched active API provider"
+            successNotice: String(localized: "Switched active API provider")
         )
     }
 
     public func cycleEngine() async {
         await performIPCAction(
-            label: "Switching Rex engine...",
+            label: String(localized: "Switching Rex engine..."),
             action: .cycleEngine,
             payload: nil,
-            successNotice: "Switched active Rex engine"
+            successNotice: String(localized: "Switched active Rex engine")
         )
     }
 
     public func pausePolling() async {
         await performIPCAction(
-            label: "Pausing polling...",
+            label: String(localized: "Pausing polling..."),
             action: .pause,
             payload: nil,
-            successNotice: "Polling paused"
+            successNotice: String(localized: "Polling paused")
         )
     }
 
     public func resumePolling() async {
         await performIPCAction(
-            label: "Resuming polling...",
+            label: String(localized: "Resuming polling..."),
             action: .resume,
             payload: nil,
-            successNotice: "Polling resumed"
+            successNotice: String(localized: "Polling resumed")
         )
     }
 
@@ -452,19 +456,19 @@ public final class K9Store {
 
     public func syncNow() async {
         await performIPCAction(
-            label: "Syncing with GitHub...",
+            label: String(localized: "Syncing with GitHub..."),
             action: .tick,
             payload: nil,
-            successNotice: "Triggered sync"
+            successNotice: String(localized: "Triggered sync")
         )
     }
 
     public func runGC() async {
         await performIPCAction(
-            label: "Running garbage collection...",
+            label: String(localized: "Running garbage collection..."),
             action: .gc,
             payload: nil,
-            successNotice: "GC completed"
+            successNotice: String(localized: "GC completed")
         )
     }
 
@@ -479,10 +483,12 @@ public final class K9Store {
             "method": .string(method.rawValue),
             "push_fixes": .bool(pushFixes)
         ]
+        let numberText = String(task.number)
         let label = pushFixes
-            ? "Pushing fixes and merging PR #\(String(task.number))..."
-            : "Merging PR #\(String(task.number))..."
-        let notice = "Merged PR #\(String(task.number)) (\(method.title.lowercased()))"
+            ? String(localized: "Pushing fixes and merging PR #\(numberText)...")
+            : String(localized: "Merging PR #\(numberText)...")
+        let methodTitle = method.title
+        let notice = String(localized: "Merged PR #\(numberText) (\(methodTitle))")
         return await performIPCAction(
             label: label,
             action: .mergePr,
@@ -498,10 +504,10 @@ public final class K9Store {
             payload["comment"] = .string(comment.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return await performIPCAction(
-            label: "Closing \(task.id) on GitHub...",
+            label: String(localized: "Closing \(task.id) on GitHub..."),
             action: .closeTask,
             payload: payload,
-            successNotice: "Closed \(task.id) on GitHub"
+            successNotice: String(localized: "Closed \(task.id) on GitHub")
         )
     }
 
@@ -510,7 +516,7 @@ public final class K9Store {
         errorMessage = nil
         installingTaskId = task.id
         isPerformingAction = true
-        activeActionLabel = "Installing \(task.id) on iPhone..."
+        activeActionLabel = String(localized: "Installing \(task.id) on iPhone...")
         defer {
             installingTaskId = nil
             isPerformingAction = false
@@ -524,10 +530,10 @@ public final class K9Store {
                 timeoutSeconds: 250.0
             )
             if response.ok == true {
-                noticeMessage = "Installed \(task.id) on iPhone"
+                noticeMessage = String(localized: "Installed \(task.id) on iPhone")
                 return true
             } else {
-                errorMessage = response.error ?? "Failed to install \(task.id) on iPhone"
+                errorMessage = response.error ?? String(localized: "Failed to install \(task.id) on iPhone")
                 return false
             }
         } catch {
@@ -550,9 +556,9 @@ public final class K9Store {
                 )
                 if response.ok == true {
                     self.activateRexApp()
-                    self.noticeMessage = "Switched Rex to \(label)"
+                    self.noticeMessage = String(localized: "Switched Rex to \(label)")
                 } else {
-                    self.errorMessage = response.error ?? "Rex session \"\(label)\" is no longer active"
+                    self.errorMessage = response.error ?? String(localized: "Rex session \"\(label)\" is no longer active")
                 }
             } catch {
                 self.errorMessage = error.localizedDescription
@@ -583,7 +589,7 @@ public final class K9Store {
     public func startServer() async {
         errorMessage = nil
         isPerformingAction = true
-        activeActionLabel = "Starting K9 server..."
+        activeActionLabel = String(localized: "Starting K9 server...")
         connectionState = .connecting
         defer {
             isPerformingAction = false
@@ -592,7 +598,7 @@ public final class K9Store {
 
         do {
             try await client.startServer()
-            noticeMessage = "K9 server started"
+            noticeMessage = String(localized: "K9 server started")
             client.reconnectNow()
         } catch {
             connectionState = .serverStopped
@@ -603,7 +609,7 @@ public final class K9Store {
     public func stopServer() async {
         errorMessage = nil
         isPerformingAction = true
-        activeActionLabel = "Stopping K9 server..."
+        activeActionLabel = String(localized: "Stopping K9 server...")
         defer {
             isPerformingAction = false
             activeActionLabel = nil
@@ -612,7 +618,7 @@ public final class K9Store {
         do {
             try await client.stopServer()
             connectionState = .serverStopped
-            noticeMessage = "K9 server stopped"
+            noticeMessage = String(localized: "K9 server stopped")
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -643,7 +649,7 @@ public final class K9Store {
                 let raw = response.data?["output"]?.stringValue ?? ""
                 liveRexOutput = K9Formatter.stripAnsi(raw)
             } else if let err = response.error {
-                liveRexOutput = "Failed to capture Rex output: \(err)"
+                liveRexOutput = String(localized: "Failed to capture Rex output: \(err)")
             }
         } catch {
             if selectedTask?.id == targetTaskId {
@@ -663,7 +669,7 @@ public final class K9Store {
         if FileManager.default.fileExists(atPath: defaultReport.path) {
             NSWorkspace.shared.open(defaultReport)
         } else {
-            errorMessage = "HTML report not found for \(task.id)"
+            errorMessage = String(localized: "HTML report not found for \(task.id)")
         }
     }
 
@@ -673,7 +679,7 @@ public final class K9Store {
 
     public func openURL(_ urlString: String) {
         guard let url = URL(string: urlString) else {
-            errorMessage = "Invalid URL: \(urlString)"
+            errorMessage = String(localized: "Invalid URL: \(urlString)")
             return
         }
         NSWorkspace.shared.open(url)
@@ -681,11 +687,11 @@ public final class K9Store {
 
     public func revealWorktreeInFinder(for task: TaskRecord) {
         guard let worktreePath = task.worktreePath, !worktreePath.isEmpty else {
-            errorMessage = "No worktree path recorded for \(task.id)"
+            errorMessage = String(localized: "No worktree path recorded for \(task.id)")
             return
         }
         guard FileManager.default.fileExists(atPath: worktreePath) else {
-            errorMessage = "Worktree path does not exist: \(worktreePath)"
+            errorMessage = String(localized: "Worktree path does not exist: \(worktreePath)")
             return
         }
         let url = URL(fileURLWithPath: worktreePath, isDirectory: true)
@@ -695,7 +701,7 @@ public final class K9Store {
     public func revealRunDirectoryInFinder(for taskId: String) {
         let dir = client.runsDirectoryURL.appendingPathComponent(taskId, isDirectory: true)
         guard FileManager.default.fileExists(atPath: dir.path) else {
-            errorMessage = "Run directory does not exist for \(taskId)"
+            errorMessage = String(localized: "Run directory does not exist for \(taskId)")
             return
         }
         NSWorkspace.shared.activateFileViewerSelecting([dir])
@@ -703,7 +709,7 @@ public final class K9Store {
 
     public func openServerLog() {
         guard FileManager.default.fileExists(atPath: client.logFileURL.path) else {
-            errorMessage = "Server log file not found"
+            errorMessage = String(localized: "Server log file not found")
             return
         }
         NSWorkspace.shared.open(client.logFileURL)
@@ -733,7 +739,7 @@ public final class K9Store {
                 noticeMessage = successNotice
                 return true
             } else {
-                errorMessage = response.error ?? "Action \(action.rawValue) failed"
+                errorMessage = response.error ?? String(localized: "Action \(action.rawValue) failed")
                 return false
             }
         } catch {
@@ -751,7 +757,7 @@ public final class K9Store {
         case .connected:
             connectionState = .connected
             errorMessage = nil
-            noticeMessage = "Connected to K9 server"
+            noticeMessage = String(localized: "Connected to K9 server")
             if liveRexMode {
                 restartLiveRexPolling()
             }
@@ -1145,8 +1151,9 @@ public final class K9Store {
         if let diffSummary, diffSummary.fileCount > 0 {
             scopeSummary = diffSummary.statLabel
         } else if !checks.isEmpty {
-            let passedCount = checks.filter(\.passed).count
-            scopeSummary = "\(String(passedCount))/\(String(checks.count)) verification checks passed"
+            let passedText = String(checks.filter(\.passed).count)
+            let totalText = String(checks.count)
+            scopeSummary = String(localized: "\(passedText)/\(totalText) verification checks passed")
         } else {
             scopeSummary = task.kind.displayLabel
         }
@@ -1174,7 +1181,12 @@ public final class K9Store {
             verifiedHighlights.append(check.name)
         }
         if verifiedHighlights.isEmpty && !screenshots.isEmpty {
-            verifiedHighlights.append("Captured \(String(screenshots.count)) Simulator verification screenshot(s)")
+            let countText = String(screenshots.count)
+            verifiedHighlights.append(
+                screenshots.count == 1
+                    ? String(localized: "Captured \(countText) Simulator verification screenshot")
+                    : String(localized: "Captured \(countText) Simulator verification screenshots")
+            )
         }
 
         var unverifiedGaps: [String] = []
@@ -1183,21 +1195,21 @@ public final class K9Store {
                 let firstSentence = notes.split(separator: ".").first.map(String.init) ?? notes
                 unverifiedGaps.append("\(check.name): \(firstSentence)")
             } else {
-                unverifiedGaps.append("\(check.name) did not pass")
+                unverifiedGaps.append(String(localized: "\(check.name) did not pass"))
             }
         }
         if needsDevice {
             if let deviceNote = extractMarkdownLine(matching: "Physical Device Note", from: runResult?.detailsMarkdown) {
                 unverifiedGaps.append(deviceNote)
             } else {
-                unverifiedGaps.append("Physical iOS device verification not yet run (Simulator only)")
+                unverifiedGaps.append(String(localized: "Physical iOS device verification not yet run (Simulator only)"))
             }
         }
         if (task.kind == .pr || task.kind == .issueBug)
             && screenshots.isEmpty
             && task.status != .needsDecision
             && task.status != .skipped {
-            unverifiedGaps.append("No Simulator UI screenshots captured")
+            unverifiedGaps.append(String(localized: "No Simulator UI screenshots captured"))
         }
 
         var reviewCaveats: [String] = []
@@ -1206,12 +1218,21 @@ public final class K9Store {
         }
         if task.status == .tookOverAndFixed {
             if let ahead = diffSummary?.aheadCommits, !ahead.isEmpty {
-                let unit = ahead.count == 1 ? "commit" : "commits"
-                reviewCaveats.append("Includes \(String(ahead.count)) local Agent takeover \(unit) ready to push before merge")
+                let countText = String(ahead.count)
+                reviewCaveats.append(
+                    ahead.count == 1
+                        ? String(localized: "Includes \(countText) local Agent takeover commit ready to push before merge")
+                        : String(localized: "Includes \(countText) local Agent takeover commits ready to push before merge")
+                )
             } else {
                 let fixCount = runResult?.fixesAppliedByAgent?.count ?? task.fixes.count
                 if fixCount > 0 {
-                    reviewCaveats.append("Agent applied \(String(fixCount)) takeover fix(es) on this branch")
+                    let countText = String(fixCount)
+                    reviewCaveats.append(
+                        fixCount == 1
+                            ? String(localized: "Agent applied \(countText) takeover fix on this branch")
+                            : String(localized: "Agent applied \(countText) takeover fixes on this branch")
+                    )
                 }
             }
         }
