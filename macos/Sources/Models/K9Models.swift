@@ -375,6 +375,7 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let worktreePath: String?
     public let branchName: String?
     public let rexSessionId: String?
+    public let rexWindowId: String?
     public let rexSessionLabel: String?
     public let simulatorUdid: String?
     public let summary: String?
@@ -418,6 +419,7 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         case worktreePath = "worktree_path"
         case branchName = "branch_name"
         case rexSessionId = "rex_session_id"
+        case rexWindowId = "rex_window_id"
         case rexSessionLabel = "rex_session_label"
         case simulatorUdid = "simulator_udid"
         case summary
@@ -463,6 +465,7 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         worktreePath = try container.decodeIfPresent(String.self, forKey: .worktreePath)
         branchName = try container.decodeIfPresent(String.self, forKey: .branchName)
         rexSessionId = try container.decodeIfPresent(String.self, forKey: .rexSessionId)
+        rexWindowId = try container.decodeIfPresent(String.self, forKey: .rexWindowId)
         rexSessionLabel = try container.decodeIfPresent(String.self, forKey: .rexSessionLabel)
         simulatorUdid = try container.decodeIfPresent(String.self, forKey: .simulatorUdid)
         summary = try container.decodeIfPresent(String.self, forKey: .summary)
@@ -606,6 +609,17 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         status == .running || status == .awaitingInput
     }
 
+    public var canOpenInRex: Bool {
+        rexSessionId != nil || (worktreePath != nil && !(worktreePath?.isEmpty ?? true))
+    }
+
+    public var rexDisplayTabLabel: String {
+        if let rexSessionLabel, !rexSessionLabel.isEmpty {
+            return rexSessionLabel
+        }
+        return isPR ? "PR #\(String(number))" : "Issue #\(String(number))"
+    }
+
     public var isFinishedForDecisionCard: Bool {
         !(status == .running || status == .queued || status == .triaging || status == .awaitingInput)
     }
@@ -689,17 +703,32 @@ public struct SimulatorLease: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+public struct RexWindowInfo: Codable, Identifiable, Hashable, Sendable {
+    public let windowId: String
+    public let label: String
+
+    public var id: String { windowId }
+
+    enum CodingKeys: String, CodingKey {
+        case windowId = "window_id"
+        case label
+    }
+}
+
 public struct RexSessionInfo: Codable, Identifiable, Hashable, Sendable {
     public let sessionId: String
     public let label: String
     public let activeWindowId: String?
+    public let windows: [RexWindowInfo]?
 
     public var id: String { sessionId }
+    public var windowList: [RexWindowInfo] { windows ?? [] }
 
     enum CodingKeys: String, CodingKey {
         case sessionId = "session_id"
         case label
         case activeWindowId = "active_window_id"
+        case windows
     }
 }
 

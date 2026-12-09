@@ -825,7 +825,11 @@ public final class K9Store {
     }
 
     public func openInRex(for task: TaskRecord) {
-        let label = task.rexSessionLabel ?? task.id
+        guard task.canOpenInRex else {
+            errorMessage = String(localized: "No active Rex tab or local worktree for \(task.rexDisplayTabLabel)")
+            return
+        }
+        let label = task.rexDisplayTabLabel
         errorMessage = nil
 
         Task { [weak self] in
@@ -834,11 +838,19 @@ public final class K9Store {
                 let response = try await self.client.send(
                     action: .focusRex,
                     payload: ["task_id": .string(task.id)],
-                    timeoutSeconds: 15.0
+                    timeoutSeconds: 20.0
                 )
                 if response.ok == true {
+                    if let updated = response.snapshot {
+                        self.applySnapshot(updated)
+                    }
                     self.activateRexApp()
-                    self.noticeMessage = String(localized: "Switched Rex to \(label)")
+                    let tabLabel = response.data?["label"]?.stringValue ?? label
+                    if response.data?["openedFresh"]?.boolValue == true {
+                        self.noticeMessage = String(localized: "Opened \(tabLabel) in Rex")
+                    } else {
+                        self.noticeMessage = String(localized: "Switched Rex to \(tabLabel)")
+                    }
                 } else {
                     self.errorMessage = response.error ?? String(localized: "Rex session \"\(label)\" is no longer active")
                 }

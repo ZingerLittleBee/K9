@@ -31,7 +31,13 @@ import {
 } from "./engine";
 import { isServerAlive } from "./ipc";
 import { LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
-import { captureRexSessionTail, focusRexSession, listRexSessions } from "./rex";
+import { getRexFinalLogPath } from "./prompts";
+import {
+  captureRexTaskTail,
+  focusRexTaskTab,
+  formatRexTabLabel,
+  listRexSessionsWithWindows,
+} from "./rex";
 import type { IpcEvent, IpcRequest, RexSessionInfo, ServerSnapshot } from "./types";
 
 export async function runServerDaemon(): Promise<void> {
@@ -93,7 +99,7 @@ export async function runServerDaemon(): Promise<void> {
 
   const refreshRexSessions = async () => {
     try {
-      cachedRexSessions = await listRexSessions();
+      cachedRexSessions = await listRexSessionsWithWindows();
     } catch {}
   };
 
@@ -315,25 +321,42 @@ export async function runServerDaemon(): Promise<void> {
             case "capture_rex": {
               const taskId = String(req.payload?.task_id || "");
               const task = db.getTask(taskId);
-              const target = task?.rex_session_id || task?.rex_session_label || taskId;
-              const output = await captureRexSessionTail(target);
+              const output = await captureRexTaskTail(
+                task?.rex_session_id || null,
+                task?.rex_window_id || null,
+                task?.rex_session_label || taskId,
+                getRexFinalLogPath(taskId)
+              );
               sendResp(true, { output });
               break;
             }
             case "focus_rex": {
               const taskId = String(req.payload?.task_id || "");
               const task = db.getTask(taskId);
-              const target =
-                task?.rex_session_id && task.rex_session_id.startsWith("session:")
-                  ? task.rex_session_id
-                  : task?.rex_session_label || taskId;
-              const fallbackLabel = task?.rex_session_label || taskId;
-              const result = await focusRexSession(target, fallbackLabel);
+              const tabLabel = task ? formatRexTabLabel(task.kind, task.number) : taskId;
+              const result = await focusRexTaskTab({
+                sessionId: task?.rex_session_id || null,
+                windowId: task?.rex_window_id || null,
+                tabLabel,
+                worktreePath: task?.worktree_path || null,
+              });
               if (!result.focused) {
-                sendResp(false, result, result.error || `Could not focus Rex session for ${taskId}`);
+                sendResp(false, result, result.error || `Could not focus Rex tab for ${taskId}`);
                 break;
               }
-              log(`Focused Rex session ${fallbackLabel} (${result.sessionId})`);
+              if (result.openedFresh && task && result.sessionId) {
+                db.updateTask(taskId, {
+                  rex_session_id: result.sessionId,
+                  rex_window_id: result.windowId || null,
+                  rex_session_label: result.label || tabLabel,
+                });
+                await refreshRexSessions();
+                broadcastSnapshot();
+                log(`Opened fresh Rex tab "${result.label || tabLabel}" (${result.windowId || result.sessionId})`);
+                sendResp(true, result, undefined, buildSnapshot());
+                break;
+              }
+              log(`Focused Rex tab "${result.label || tabLabel}" (${result.windowId || result.sessionId})`);
               sendResp(true, result);
               break;
             }

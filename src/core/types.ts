@@ -103,6 +103,7 @@ export interface TaskRecord {
   worktree_path: string | null;
   branch_name: string | null;
   rex_session_id: string | null;
+  rex_window_id: string | null;
   rex_session_label: string | null;
   simulator_udid: string | null;
   summary: string | null;
@@ -207,10 +208,16 @@ export interface RunResult {
   decision_card?: DecisionCard;
 }
 
+export interface RexWindowInfo {
+  window_id: string;
+  label: string;
+}
+
 export interface RexSessionInfo {
   session_id: string;
   label: string;
   active_window_id?: string;
+  windows?: RexWindowInfo[];
 }
 
 export interface ServerSnapshot {

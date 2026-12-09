@@ -38,11 +38,19 @@ import {
   getImplementRequestPath,
   getProgressPath,
   getResultPath,
+  getRexFinalLogPath,
   getRunDir,
   renderPromptFile,
 } from "./prompts";
 import { renderHtmlReport } from "./report";
-import { captureRexSessionTail, killRexSession, launchRexAgent, listRexSessionsResult } from "./rex";
+import {
+  captureRexTaskTail,
+  closeRexTaskTab,
+  formatRexTabLabel,
+  isRexTaskTabAlive,
+  launchRexAgent,
+  renameRexTaskTab,
+} from "./rex";
 import { discoverSimulators } from "./sim-pool";
 import type {
   DecisionCard,
@@ -173,6 +181,8 @@ export async function enqueuePR(
     lastTailHash.delete(taskId);
     db.updateTask(taskId, {
       rex_session_id: null,
+      rex_window_id: null,
+      rex_session_label: null,
       simulator_udid: null,
       progress_percent: 0,
       progress_step: null,
@@ -593,6 +603,8 @@ export async function skipTaskAction(
   const updated = db.updateTask(taskId, {
     status: "archived",
     rex_session_id: null,
+    rex_window_id: null,
+    rex_session_label: null,
     simulator_udid: null,
     live_activity: null,
     summary: "Skipped and archived by maintainer",
@@ -617,6 +629,8 @@ export async function killTaskSession(
   const updated = db.updateTask(taskId, {
     status: "stalled",
     rex_session_id: null,
+    rex_window_id: null,
+    rex_session_label: null,
     simulator_udid: null,
     live_activity: null,
     progress_step: "Stopped by maintainer",
@@ -646,6 +660,8 @@ export async function rerunTaskAction(
     status: "queued",
     engine: nextEngine,
     rex_session_id: null,
+    rex_window_id: null,
+    rex_session_label: null,
     simulator_udid: null,
     progress_percent: 0,
     progress_step: null,
@@ -795,13 +811,15 @@ export async function dispatchQueuedTasks(
         MAINTAINER_GUIDANCE: maintainerGuidance.slice(0, 2000),
       });
 
+      const tabLabel = formatRexTabLabel(task.kind, task.number);
       const rex = await launchRexAgent({
         config,
-        label: task.id,
+        label: tabLabel,
         cwd: worktreePath,
         promptPath,
         resultPath,
         preferredEngine: task.engine,
+        existingWindowId: task.rex_window_id,
       });
 
       const nowIso = new Date().toISOString();
@@ -811,6 +829,7 @@ export async function dispatchQueuedTasks(
         worktree_path: worktreePath,
         branch_name: branchName,
         rex_session_id: rex.sessionId,
+        rex_window_id: rex.windowId,
         rex_session_label: rex.label,
         simulator_udid: simUdid || null,
         started_at: nowIso,
@@ -822,7 +841,7 @@ export async function dispatchQueuedTasks(
         summary: `Running in Rex (${rex.engine})`,
       });
 
-      log(`Launched ${task.id} in Rex session ${rex.sessionId} using ${rex.engine}`);
+      log(`Launched ${task.id} in Rex tab "${rex.label}" (${rex.windowId || rex.sessionId}) using ${rex.engine}`);
     } catch (err) {
       if (needsSim) {
         db.releaseSimulator(task.id);
@@ -858,15 +877,9 @@ const lastTailHash = new Map<string, string>();
 const notifiedInputForTask = new Set<string>();
 
 async function stopOwnedRexSession(
-  task: Pick<TaskRecord, "rex_session_id" | "rex_session_label">
+  task: Pick<TaskRecord, "rex_session_id" | "rex_window_id" | "rex_session_label">
 ): Promise<void> {
-  if (task.rex_session_id) {
-    await killRexSession(task.rex_session_id);
-    return;
-  }
-  if (task.rex_session_label && /^(pr|issue)-\d+$/.test(task.rex_session_label)) {
-    await killRexSession(task.rex_session_label);
-  }
+  await closeRexTaskTab(task.rex_session_id, task.rex_window_id, task.rex_session_label);
 }
 
 function stripAnsi(raw: string): string {
@@ -991,13 +1004,6 @@ export async function reapCompletedAndStalledRuns(
   }
 
   let changed = false;
-  const sessionsRes = await listRexSessionsResult();
-  const activeIds = new Set<string>();
-  for (const s of sessionsRes.sessions) {
-    if (s.session_id) activeIds.add(s.session_id);
-    if (s.label) activeIds.add(s.label);
-  }
-
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const stallLimitMs = config.stall_timeout_minutes * 60 * 1000;
@@ -1016,6 +1022,19 @@ export async function reapCompletedAndStalledRuns(
             unlinkSync(implementReqPath);
           } catch {}
         }
+
+        try {
+          const finalTail = await captureRexTaskTail(
+            task.rex_session_id,
+            task.rex_window_id,
+            task.rex_session_label
+          );
+          if (finalTail.trim()) {
+            writeFileSync(getRexFinalLogPath(task.id), `${finalTail}\n`, "utf8");
+          }
+        } catch {}
+
+        await closeRexTaskTab(task.rex_session_id, task.rex_window_id, task.rex_session_label);
         db.releaseSimulator(task.id);
         notifiedInputForTask.delete(task.id);
         lastTailHash.delete(task.id);
@@ -1028,6 +1047,10 @@ export async function reapCompletedAndStalledRuns(
             ? JSON.stringify(result.fixes_applied_by_agent)
             : null,
           needs_device: result.needs_physical_device ? 1 : 0,
+          rex_session_id: null,
+          rex_window_id: null,
+          rex_session_label: null,
+          simulator_udid: null,
           progress_percent: 100,
           progress_step: `Finished (${result.status})`,
           live_activity: null,
@@ -1069,29 +1092,38 @@ export async function reapCompletedAndStalledRuns(
       }
     }
 
-    const sessionAlive =
-      (task.rex_session_id && activeIds.has(task.rex_session_id)) ||
-      (task.rex_session_label && activeIds.has(task.rex_session_label));
+    const tabState = await isRexTaskTabAlive(
+      task.rex_session_id,
+      task.rex_window_id,
+      task.rex_session_label
+    );
 
-    if (sessionsRes.ok && !sessionAlive) {
+    if (tabState.ok && !tabState.alive) {
       db.releaseSimulator(task.id);
       notifiedInputForTask.delete(task.id);
       lastTailHash.delete(task.id);
       db.updateTask(task.id, {
         status: "stalled",
+        rex_session_id: null,
+        rex_window_id: null,
+        rex_session_label: null,
+        simulator_udid: null,
         live_activity: null,
-        progress_step: "Rex session exited without result.json",
-        summary: "Rex session exited before writing result.json",
+        progress_step: "Rex tab closed without result.json",
+        summary: "Rex tab closed before writing result.json",
       });
       if (config.notifications.macos_popup) {
-        notifyMacOS(`K9 · ${task.id} Stalled`, "Rex session ended without result.json", task.title);
+        notifyMacOS(`K9 · ${task.id} Stalled`, "Rex tab closed without result.json", task.title);
       }
-      log(`Marked ${task.id} stalled (Rex session missing)`);
+      log(`Marked ${task.id} stalled (Rex tab missing)`);
       changed = true;
       continue;
     }
 
     const patch: Partial<TaskRecord> = {};
+    if (tabState.windowId && tabState.windowId !== task.rex_window_id) {
+      patch.rex_window_id = tabState.windowId;
+    }
     if (shotCount !== task.screenshot_count) {
       patch.screenshot_count = shotCount;
     }
@@ -1124,10 +1156,14 @@ export async function reapCompletedAndStalledRuns(
       } catch {}
     }
 
-    const target = task.rex_session_id || task.rex_session_label;
+    const effectiveWindowId = patch.rex_window_id ?? task.rex_window_id;
     let cleanTail = "";
-    if (target) {
-      const tail = await captureRexSessionTail(target);
+    if (task.rex_session_id) {
+      const tail = await captureRexTaskTail(
+        task.rex_session_id,
+        effectiveWindowId,
+        task.rex_session_label
+      );
       if (tail) {
         cleanTail = stripAnsi(tail);
         const hash = String(Bun.hash(cleanTail));
@@ -1149,9 +1185,12 @@ export async function reapCompletedAndStalledRuns(
 
     if (waitingLabel) {
       if (task.status !== "awaiting_input") {
+        const alertTabLabel = formatRexTabLabel(task.kind, task.number, true);
+        await renameRexTaskTab(task.rex_session_id, effectiveWindowId, alertTabLabel);
         patch.status = "awaiting_input";
+        patch.rex_session_label = alertTabLabel;
         patch.progress_step = waitingLabel;
-        patch.summary = `${waitingLabel} (open Rex session "${task.rex_session_label || task.id}")`;
+        patch.summary = `${waitingLabel} (open Rex tab "${alertTabLabel}")`;
         if (!notifiedInputForTask.has(task.id)) {
           notifiedInputForTask.add(task.id);
           log(`${task.id} awaiting input: ${waitingLabel}`);
@@ -1159,7 +1198,7 @@ export async function reapCompletedAndStalledRuns(
             notifyMacOS(
               `K9 · ${task.id} Needs Input`,
               waitingLabel,
-              `Switch to Rex session ${task.rex_session_label || task.id}`
+              `Switch to Rex tab ${alertTabLabel}`
             );
           }
         }
@@ -1167,7 +1206,10 @@ export async function reapCompletedAndStalledRuns(
     } else {
       if (task.status === "awaiting_input") {
         notifiedInputForTask.delete(task.id);
+        const normalTabLabel = formatRexTabLabel(task.kind, task.number, false);
+        await renameRexTaskTab(task.rex_session_id, effectiveWindowId, normalTabLabel);
         patch.status = "running";
+        patch.rex_session_label = normalTabLabel;
         if (!patch.progress_step && (!task.progress_step || /Waiting for/i.test(task.progress_step))) {
           patch.progress_step = "Running in Rex";
         }
@@ -1266,6 +1308,8 @@ export async function runGC(
     db.updateTask(task.id, {
       status: "archived",
       rex_session_id: null,
+      rex_window_id: null,
+      rex_session_label: null,
       simulator_udid: null,
       live_activity: null,
       summary: `Cleaned up (${state})`,
@@ -1663,6 +1707,8 @@ export async function implementIssueAction(
     status: "queued",
     engine: nextEngine,
     rex_session_id: null,
+    rex_window_id: null,
+    rex_session_label: null,
     simulator_udid: null,
     progress_percent: 0,
     progress_step: "Queued for fix & PR preparation",
@@ -1752,7 +1798,11 @@ export async function createPRFromIssueAction(
   const prTaskId = `pr-${created.number}`;
   const worktreePath = task.worktree_path;
   const rexSessionId = task.rex_session_id;
-  const rexSessionLabel = task.rex_session_label;
+  const rexWindowId = task.rex_window_id;
+  const rexSessionLabel = rexWindowId ? formatRexTabLabel("pr", created.number) : task.rex_session_label;
+  if (rexSessionId && rexWindowId && rexSessionLabel) {
+    await renameRexTaskTab(rexSessionId, rexWindowId, rexSessionLabel);
+  }
   const engine = task.engine;
   const summary = task.summary || title;
   const needsDevice = task.needs_device;
@@ -1765,6 +1815,7 @@ export async function createPRFromIssueAction(
     linked_pr_url: created.url,
     worktree_path: null,
     rex_session_id: null,
+    rex_window_id: null,
     rex_session_label: null,
     summary: `PR #${created.number} created: ${title}`,
   })!;
@@ -1831,6 +1882,7 @@ export async function createPRFromIssueAction(
     worktree_path: worktreePath,
     branch_name: branchName,
     rex_session_id: rexSessionId,
+    rex_window_id: rexWindowId,
     rex_session_label: rexSessionLabel,
     needs_device: needsDevice,
     fixes_json: fixesJson,
@@ -1897,6 +1949,8 @@ async function cleanupAndArchiveTask(
   const updated = db.updateTask(task.id, {
     status: "archived",
     rex_session_id: null,
+    rex_window_id: null,
+    rex_session_label: null,
     simulator_udid: null,
     live_activity: null,
     auto_merge_method: null,
@@ -1968,6 +2022,8 @@ export async function holdTaskAction(
     hold_previous_status: prevStatus,
     hold_comment_count: commentsCount,
     rex_session_id: null,
+    rex_window_id: null,
+    rex_session_label: null,
     simulator_udid: null,
     live_activity: null,
     auto_merge_method: null,

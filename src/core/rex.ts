@@ -1,5 +1,8 @@
+import { existsSync, readFileSync } from "node:fs";
 import { runCommand } from "./exec";
-import type { EngineConfig, K9Config } from "./types";
+import type { EngineConfig, K9Config, RexSessionInfo, RexWindowInfo, TaskKind } from "./types";
+
+export const K9_REX_SESSION_LABEL = "k9";
 
 export interface RexSessionSummary {
   session_id: string;
@@ -7,10 +10,56 @@ export interface RexSessionSummary {
   active_window_id?: string;
 }
 
+export interface RexInspectedWindow {
+  window_id: string;
+  label: string;
+  focused_block_id?: string;
+}
+
+export interface RexInspectedSession {
+  session_id: string;
+  label: string;
+  active_window_id?: string;
+  windows: RexInspectedWindow[];
+}
+
 export interface RexLaunchResult {
   sessionId: string;
+  windowId: string | null;
   label: string;
   engine: string;
+}
+
+export interface RexFocusResult {
+  focused: boolean;
+  sessionId?: string;
+  windowId?: string | null;
+  label?: string;
+  clientId?: string;
+  openedFresh?: boolean;
+  error?: string;
+}
+
+interface RexClientEntry {
+  client_id: string;
+  connection_state?: string;
+  info?: {
+    kind?: string;
+    platform?: string;
+    name?: string;
+  };
+  principal?: {
+    transport?: string;
+  };
+}
+
+export function formatRexTabLabel(kind: TaskKind, number: number, awaitingInput = false): string {
+  const base = kind === "pr" ? `PR #${number}` : `Issue #${number}`;
+  return awaitingInput ? `⚠ ${base}` : base;
+}
+
+function normalizeTabBase(label: string): string {
+  return label.replace(/^⚠\s*/, "").trim();
 }
 
 export function getEngineOrder(config: K9Config, preferredEngine?: string | null): string[] {
@@ -50,6 +99,104 @@ async function isCommandAvailable(command: string): Promise<boolean> {
   return res.exitCode === 0 && res.stdout.trim().length > 0;
 }
 
+export async function inspectRexSession(
+  sessionIdOrLabel: string
+): Promise<RexInspectedSession | null> {
+  const res = await runCommand(["rex", "session", "inspect", sessionIdOrLabel, "--json"], {
+    timeoutMs: 10000,
+  });
+  if (res.exitCode !== 0) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(res.stdout) as {
+      session_id?: string;
+      label?: string;
+      active_window_id?: string;
+      windows?: Array<{ window_id: string; label?: string; focused_block_id?: string }>;
+    };
+    if (!parsed.session_id) {
+      return null;
+    }
+    const windows: RexInspectedWindow[] = Array.isArray(parsed.windows)
+      ? parsed.windows.map((w) => ({
+          window_id: w.window_id,
+          label: w.label || "",
+          focused_block_id: w.focused_block_id,
+        }))
+      : [];
+    return {
+      session_id: parsed.session_id,
+      label: parsed.label || "",
+      active_window_id: parsed.active_window_id,
+      windows,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function matchWindowInSession(
+  inspected: RexInspectedSession,
+  windowId?: string | null,
+  fallbackLabel?: string | null
+): RexInspectedWindow | null {
+  if (windowId) {
+    const byId = inspected.windows.find((w) => w.window_id === windowId);
+    if (byId) {
+      return byId;
+    }
+  }
+  if (fallbackLabel) {
+    const targetBase = normalizeTabBase(fallbackLabel);
+    const byLabel = inspected.windows.find(
+      (w) => w.label === fallbackLabel || normalizeTabBase(w.label) === targetBase
+    );
+    if (byLabel) {
+      return byLabel;
+    }
+  }
+  if (inspected.label !== K9_REX_SESSION_LABEL) {
+    return (
+      inspected.windows.find((w) => w.window_id === inspected.active_window_id) ||
+      inspected.windows[0] ||
+      null
+    );
+  }
+  return null;
+}
+
+async function renameBlockBestEffort(
+  sessionId: string,
+  windowId: string | null,
+  blockId: string | null | undefined,
+  label: string
+): Promise<void> {
+  if (!blockId) {
+    return;
+  }
+  const args = ["rex", "block", "rename", "-s", sessionId];
+  if (windowId) {
+    args.push("-w", windowId);
+  }
+  args.push(blockId, label);
+  await runCommand(args, { timeoutMs: 5000 });
+}
+
+export async function renameRexTaskTab(
+  sessionId: string | null,
+  windowId: string | null,
+  label: string
+): Promise<boolean> {
+  if (!sessionId || !windowId) {
+    return false;
+  }
+  const res = await runCommand(["rex", "window", "rename", "-s", sessionId, windowId, label], {
+    timeoutMs: 5000,
+  });
+  return res.exitCode === 0;
+}
+
 export async function launchRexAgent(input: {
   config: K9Config;
   label: string;
@@ -57,6 +204,7 @@ export async function launchRexAgent(input: {
   promptPath: string;
   resultPath: string;
   preferredEngine?: string | null;
+  existingWindowId?: string | null;
 }): Promise<RexLaunchResult> {
   const order = getEngineOrder(input.config, input.preferredEngine);
   if (order.length === 0) {
@@ -75,8 +223,87 @@ export async function launchRexAgent(input: {
     }
 
     const agentCmd = buildEngineCommand(engine, input.config.executor.effort, instruction);
+    const sessions = await listRexSessions();
+    const existingK9 = sessions.find((s) => s.label === K9_REX_SESSION_LABEL) || null;
+
+    if (existingK9) {
+      const inspectedBefore = await inspectRexSession(existingK9.session_id);
+      if (inspectedBefore) {
+        const stale = matchWindowInSession(inspectedBefore, input.existingWindowId, input.label);
+        if (stale) {
+          await closeRexTaskTab(existingK9.session_id, stale.window_id, input.label);
+        }
+      }
+
+      const res = await runCommand(
+        [
+          "rex",
+          "window",
+          "new",
+          "-s",
+          existingK9.session_id,
+          input.label,
+          "--cwd",
+          input.cwd,
+          "--keep-open",
+          "--focus=false",
+          "--json",
+          "--",
+          ...agentCmd,
+        ],
+        { timeoutMs: 20000 }
+      );
+      if (res.exitCode !== 0) {
+        errors.push(`${engineName}: rex window new failed (${res.stderr.trim() || res.stdout.trim()})`);
+        continue;
+      }
+
+      let windowId: string | null = null;
+      let blockId: string | null = null;
+      try {
+        const parsed = JSON.parse(res.stdout) as {
+          window_id?: string;
+          id?: string;
+          focused_block_id?: string;
+          block_id?: string;
+        };
+        windowId = parsed.window_id || parsed.id || null;
+        blockId = parsed.focused_block_id || parsed.block_id || null;
+      } catch {}
+
+      if (!windowId || !blockId) {
+        const inspectedAfter = await inspectRexSession(existingK9.session_id);
+        if (inspectedAfter) {
+          const created = matchWindowInSession(inspectedAfter, windowId, input.label);
+          if (created) {
+            windowId = created.window_id;
+            blockId = blockId || created.focused_block_id || null;
+          }
+        }
+      }
+
+      await renameBlockBestEffort(existingK9.session_id, windowId, blockId, input.label);
+
+      return {
+        sessionId: existingK9.session_id,
+        windowId,
+        label: input.label,
+        engine: engineName,
+      };
+    }
+
     const res = await runCommand(
-      ["rex", "new", input.label, "--cwd", input.cwd, "--keep-open", "--json", "--", ...agentCmd],
+      [
+        "rex",
+        "new",
+        K9_REX_SESSION_LABEL,
+        "--cwd",
+        input.cwd,
+        "--keep-open",
+        "--json",
+        "--",
+        ...agentCmd,
+      ],
       { timeoutMs: 20000 }
     );
 
@@ -85,10 +312,21 @@ export async function launchRexAgent(input: {
       continue;
     }
 
-    let sessionId = input.label;
+    let sessionId = K9_REX_SESSION_LABEL;
+    let windowId: string | null = null;
+    let blockId: string | null = null;
     try {
-      const parsed = JSON.parse(res.stdout) as { session_id?: string; id?: string };
-      sessionId = parsed.session_id || parsed.id || input.label;
+      const parsed = JSON.parse(res.stdout) as {
+        session_id?: string;
+        id?: string;
+        window_id?: string;
+        active_window_id?: string;
+        focused_block_id?: string;
+        block_id?: string;
+      };
+      sessionId = parsed.session_id || parsed.id || K9_REX_SESSION_LABEL;
+      windowId = parsed.window_id || parsed.active_window_id || null;
+      blockId = parsed.focused_block_id || parsed.block_id || null;
     } catch {
       const line = res.stdout.trim().split("\n").pop();
       if (line) {
@@ -96,8 +334,26 @@ export async function launchRexAgent(input: {
       }
     }
 
+    const inspected = await inspectRexSession(sessionId);
+    if (inspected) {
+      sessionId = inspected.session_id;
+      const firstWin =
+        inspected.windows.find((w) => w.window_id === inspected.active_window_id) ||
+        inspected.windows[0];
+      if (firstWin) {
+        windowId = windowId || firstWin.window_id;
+        blockId = blockId || firstWin.focused_block_id || null;
+      }
+    }
+
+    if (windowId) {
+      await renameRexTaskTab(sessionId, windowId, input.label);
+    }
+    await renameBlockBestEffort(sessionId, windowId, blockId, input.label);
+
     return {
       sessionId,
+      windowId,
       label: input.label,
       engine: engineName,
     };
@@ -134,24 +390,131 @@ export async function listRexSessions(): Promise<RexSessionSummary[]> {
   return res.sessions;
 }
 
-export interface RexFocusResult {
-  focused: boolean;
-  sessionId?: string;
-  clientId?: string;
-  error?: string;
+export async function listRexSessionsWithWindows(): Promise<RexSessionInfo[]> {
+  const sessions = await listRexSessions();
+  const enriched: RexSessionInfo[] = [];
+  for (const s of sessions) {
+    if (s.label === K9_REX_SESSION_LABEL) {
+      const inspected = await inspectRexSession(s.session_id);
+      const windows: RexWindowInfo[] = inspected
+        ? inspected.windows.map((w) => ({ window_id: w.window_id, label: w.label }))
+        : [];
+      enriched.push({
+        session_id: s.session_id,
+        label: s.label,
+        active_window_id: inspected?.active_window_id || s.active_window_id,
+        windows,
+      });
+    } else {
+      enriched.push({
+        session_id: s.session_id,
+        label: s.label,
+        active_window_id: s.active_window_id,
+      });
+    }
+  }
+  return enriched;
 }
 
-interface RexClientEntry {
-  client_id: string;
-  connection_state?: string;
-  info?: {
-    kind?: string;
-    platform?: string;
-    name?: string;
-  };
-  principal?: {
-    transport?: string;
-  };
+export async function isRexTaskTabAlive(
+  sessionId: string | null,
+  windowId: string | null,
+  fallbackLabel?: string | null
+): Promise<{ ok: boolean; alive: boolean; windowId: string | null }> {
+  if (!sessionId) {
+    return { ok: true, alive: false, windowId: null };
+  }
+  const sessionsRes = await listRexSessionsResult();
+  if (!sessionsRes.ok) {
+    return { ok: false, alive: true, windowId };
+  }
+  const exists = sessionsRes.sessions.some((s) => s.session_id === sessionId || s.label === sessionId);
+  if (!exists) {
+    return { ok: true, alive: false, windowId: null };
+  }
+  const inspected = await inspectRexSession(sessionId);
+  if (!inspected) {
+    return { ok: false, alive: true, windowId };
+  }
+  const matched = matchWindowInSession(inspected, windowId, fallbackLabel);
+  if (matched) {
+    return { ok: true, alive: true, windowId: matched.window_id };
+  }
+  return { ok: true, alive: false, windowId: null };
+}
+
+export async function closeRexTaskTab(
+  sessionId: string | null,
+  windowId: string | null,
+  fallbackLabel?: string | null
+): Promise<boolean> {
+  if (sessionId) {
+    const inspected = await inspectRexSession(sessionId);
+    if (!inspected) {
+      return false;
+    }
+    if (windowId || inspected.label === K9_REX_SESSION_LABEL) {
+      const matched = matchWindowInSession(inspected, windowId, fallbackLabel);
+      if (!matched) {
+        return false;
+      }
+      const res = await runCommand(
+        ["rex", "window", "close", "-s", inspected.session_id, matched.window_id],
+        { timeoutMs: 10000 }
+      );
+      return res.exitCode === 0;
+    }
+    const res = await runCommand(["rex", "session", "kill", inspected.session_id], {
+      timeoutMs: 10000,
+    });
+    return res.exitCode === 0;
+  }
+
+  if (fallbackLabel && /^(pr|issue)-\d+$/.test(fallbackLabel)) {
+    const sessions = await listRexSessions();
+    const legacy = sessions.find(
+      (s) => s.label === fallbackLabel && s.label !== K9_REX_SESSION_LABEL
+    );
+    if (legacy) {
+      const res = await runCommand(["rex", "session", "kill", legacy.session_id], {
+        timeoutMs: 10000,
+      });
+      return res.exitCode === 0;
+    }
+  }
+
+  return false;
+}
+
+export async function captureRexTaskTail(
+  sessionId: string | null,
+  windowId?: string | null,
+  fallbackLabel?: string | null,
+  finalLogPath?: string | null
+): Promise<string> {
+  if (sessionId) {
+    const inspected = await inspectRexSession(sessionId);
+    if (inspected) {
+      const targetWin = matchWindowInSession(inspected, windowId, fallbackLabel);
+      if (targetWin?.focused_block_id) {
+        const capRes = await runCommand(
+          ["rex", "capture", "-s", inspected.session_id, "-b", targetWin.focused_block_id, "--trim"],
+          { timeoutMs: 10000 }
+        );
+        if (capRes.exitCode === 0) {
+          return capRes.stdout.split("\n").slice(-50).join("\n");
+        }
+      }
+    }
+  }
+
+  if (finalLogPath && existsSync(finalLogPath)) {
+    try {
+      return readFileSync(finalLogPath, "utf8").split("\n").slice(-50).join("\n");
+    } catch {}
+  }
+
+  return "";
 }
 
 async function findLocalRexAppClientId(): Promise<string | null> {
@@ -176,26 +539,133 @@ async function findLocalRexAppClientId(): Promise<string | null> {
   }
 }
 
-export async function focusRexSession(
-  sessionIdOrLabel: string,
-  fallbackLabel?: string | null
-): Promise<RexFocusResult> {
-  const sessions = await listRexSessions();
-  let matched: RexSessionSummary | undefined;
-  if (sessionIdOrLabel.startsWith("session:")) {
-    matched = sessions.find((s) => s.session_id === sessionIdOrLabel);
+export async function focusRexTaskTab(input: {
+  sessionId: string | null;
+  windowId: string | null;
+  tabLabel: string;
+  worktreePath: string | null;
+}): Promise<RexFocusResult> {
+  let matchedSessionId: string | null = null;
+  let matchedWindowId: string | null = null;
+  let openedFresh = false;
+
+  if (input.sessionId) {
+    const inspected = await inspectRexSession(input.sessionId);
+    if (inspected) {
+      const win = matchWindowInSession(inspected, input.windowId, input.tabLabel);
+      if (win) {
+        matchedSessionId = inspected.session_id;
+        matchedWindowId = win.window_id;
+      }
+    }
   }
-  if (!matched) {
-    matched = sessions.find((s) => s.label === sessionIdOrLabel);
+
+  if (!matchedSessionId) {
+    const sessions = await listRexSessions();
+    const k9Session = sessions.find((s) => s.label === K9_REX_SESSION_LABEL);
+    if (k9Session) {
+      const inspected = await inspectRexSession(k9Session.session_id);
+      if (inspected) {
+        const win = matchWindowInSession(inspected, input.windowId, input.tabLabel);
+        if (win) {
+          matchedSessionId = inspected.session_id;
+          matchedWindowId = win.window_id;
+        }
+      }
+    }
   }
-  if (!matched && fallbackLabel) {
-    matched = sessions.find((s) => s.label === fallbackLabel);
+
+  if (!matchedSessionId && input.worktreePath && existsSync(input.worktreePath)) {
+    const sessions = await listRexSessions();
+    const k9Session = sessions.find((s) => s.label === K9_REX_SESSION_LABEL);
+    if (k9Session) {
+      const res = await runCommand(
+        [
+          "rex",
+          "window",
+          "new",
+          "-s",
+          k9Session.session_id,
+          input.tabLabel,
+          "--cwd",
+          input.worktreePath,
+          "--json",
+        ],
+        { timeoutMs: 15000 }
+      );
+      if (res.exitCode === 0) {
+        matchedSessionId = k9Session.session_id;
+        let blockId: string | null = null;
+        try {
+          const parsed = JSON.parse(res.stdout) as {
+            window_id?: string;
+            id?: string;
+            focused_block_id?: string;
+            block_id?: string;
+          };
+          matchedWindowId = parsed.window_id || parsed.id || null;
+          blockId = parsed.focused_block_id || parsed.block_id || null;
+        } catch {}
+        if (!matchedWindowId || !blockId) {
+          const inspected = await inspectRexSession(k9Session.session_id);
+          if (inspected) {
+            const win = matchWindowInSession(inspected, matchedWindowId, input.tabLabel);
+            if (win) {
+              matchedWindowId = win.window_id;
+              blockId = blockId || win.focused_block_id || null;
+            }
+          }
+        }
+        await renameBlockBestEffort(k9Session.session_id, matchedWindowId, blockId, input.tabLabel);
+        openedFresh = true;
+      }
+    } else {
+      const res = await runCommand(
+        ["rex", "new", K9_REX_SESSION_LABEL, "--cwd", input.worktreePath, "--json"],
+        { timeoutMs: 15000 }
+      );
+      if (res.exitCode === 0) {
+        let newSessionId = K9_REX_SESSION_LABEL;
+        let blockId: string | null = null;
+        try {
+          const parsed = JSON.parse(res.stdout) as {
+            session_id?: string;
+            id?: string;
+            window_id?: string;
+            active_window_id?: string;
+            focused_block_id?: string;
+            block_id?: string;
+          };
+          newSessionId = parsed.session_id || parsed.id || K9_REX_SESSION_LABEL;
+          matchedWindowId = parsed.window_id || parsed.active_window_id || null;
+          blockId = parsed.focused_block_id || parsed.block_id || null;
+        } catch {}
+        const inspected = await inspectRexSession(newSessionId);
+        if (inspected) {
+          matchedSessionId = inspected.session_id;
+          const firstWin =
+            inspected.windows.find((w) => w.window_id === inspected.active_window_id) ||
+            inspected.windows[0];
+          if (firstWin) {
+            matchedWindowId = matchedWindowId || firstWin.window_id;
+            blockId = blockId || firstWin.focused_block_id || null;
+          }
+        } else {
+          matchedSessionId = newSessionId;
+        }
+        if (matchedSessionId && matchedWindowId) {
+          await renameRexTaskTab(matchedSessionId, matchedWindowId, input.tabLabel);
+          await renameBlockBestEffort(matchedSessionId, matchedWindowId, blockId, input.tabLabel);
+        }
+        openedFresh = true;
+      }
+    }
   }
-  if (!matched) {
-    const display = fallbackLabel || sessionIdOrLabel;
+
+  if (!matchedSessionId) {
     return {
       focused: false,
-      error: `Rex session "${display}" not found (it may have been closed)`,
+      error: `No active Rex tab or local worktree for "${input.tabLabel}"`,
     };
   }
 
@@ -208,66 +678,59 @@ export async function focusRexSession(
   if (!clientId) {
     return {
       focused: false,
-      sessionId: matched.session_id,
+      sessionId: matchedSessionId,
+      windowId: matchedWindowId,
       error: "No connected local Rex.app client found",
     };
   }
 
-  const selectRes = await runCommand(
-    ["rex", "-C", clientId, "do", "session.select", `session_id=${matched.session_id}`],
-    { timeoutMs: 10000 }
-  );
+  if (matchedWindowId) {
+    await runCommand(["rex", "window", "focus", "-s", matchedSessionId, matchedWindowId], {
+      timeoutMs: 5000,
+    });
+  }
+
+  const selectArgs = ["rex", "-C", clientId, "do", "session.select", `session_id=${matchedSessionId}`];
+  if (matchedWindowId) {
+    selectArgs.push(`window_id=${matchedWindowId}`);
+  }
+  let selectRes = await runCommand(selectArgs, { timeoutMs: 10000 });
+  if (selectRes.exitCode !== 0 && matchedWindowId) {
+    selectRes = await runCommand(
+      ["rex", "-C", clientId, "do", "session.select", `session_id=${matchedSessionId}`],
+      { timeoutMs: 10000 }
+    );
+  }
   if (selectRes.exitCode !== 0) {
     const detail = selectRes.stderr.trim() || selectRes.stdout.trim() || `exit ${selectRes.exitCode}`;
     return {
       focused: false,
-      sessionId: matched.session_id,
+      sessionId: matchedSessionId,
+      windowId: matchedWindowId,
       clientId,
-      error: `Failed to select Rex session: ${detail}`,
+      error: `Failed to select Rex tab: ${detail}`,
     };
   }
 
   await runCommand(["open", "-a", "Rex"], { timeoutMs: 5000 });
   return {
     focused: true,
-    sessionId: matched.session_id,
+    sessionId: matchedSessionId,
+    windowId: matchedWindowId,
+    label: input.tabLabel,
     clientId,
+    openedFresh,
   };
 }
 
 export async function killRexSession(sessionIdOrLabel: string): Promise<boolean> {
+  if (sessionIdOrLabel === K9_REX_SESSION_LABEL) {
+    return false;
+  }
+  const inspected = await inspectRexSession(sessionIdOrLabel);
+  if (inspected && inspected.label === K9_REX_SESSION_LABEL) {
+    return false;
+  }
   const res = await runCommand(["rex", "session", "kill", sessionIdOrLabel], { timeoutMs: 10000 });
   return res.exitCode === 0;
-}
-
-export async function captureRexSessionTail(sessionIdOrLabel: string): Promise<string> {
-  const inspectRes = await runCommand(["rex", "session", "inspect", sessionIdOrLabel, "--json"], {
-    timeoutMs: 10000,
-  });
-  if (inspectRes.exitCode !== 0) {
-    return "";
-  }
-  try {
-    const data = JSON.parse(inspectRes.stdout) as {
-      session_id?: string;
-      active_window_id?: string;
-      windows?: Array<{ window_id: string; focused_block_id?: string }>;
-    };
-    const activeWindow =
-      data.windows?.find((w) => w.window_id === data.active_window_id) || data.windows?.[0];
-    if (!activeWindow?.focused_block_id) {
-      return "";
-    }
-    const targetSession = data.session_id || sessionIdOrLabel;
-    const capRes = await runCommand(
-      ["rex", "capture", "-s", targetSession, "-b", activeWindow.focused_block_id, "--trim"],
-      { timeoutMs: 10000 }
-    );
-    if (capRes.exitCode !== 0) {
-      return "";
-    }
-    return capRes.stdout.split("\n").slice(-50).join("\n");
-  } catch {
-    return "";
-  }
 }

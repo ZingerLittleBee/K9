@@ -24,6 +24,10 @@ export function getImplementRequestPath(taskId: string): string {
   return join(getRunDir(taskId), "implement_request.json");
 }
 
+export function getRexFinalLogPath(taskId: string): string {
+  return join(getRunDir(taskId), "rex-final.log");
+}
+
 export function renderPromptFile(
   taskId: string,
   templateName: "pr-qa.md" | "issue-repro.md" | "issue-feature.md" | "issue-fix.md",
