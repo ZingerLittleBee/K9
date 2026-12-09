@@ -30,11 +30,19 @@ export function getEngineOrder(config: K9Config, preferredEngine?: string | null
   return ordered;
 }
 
-function buildEngineCommand(engine: EngineConfig, instruction: string): string[] {
-  if (engine.prompt_mode === "flag_i") {
-    return [engine.command, ...engine.args, "-i", instruction];
+function buildEngineCommand(
+  engine: EngineConfig,
+  effort: K9Config["executor"]["effort"],
+  instruction: string
+): string[] {
+  const args = [...engine.args];
+  if (effort && !args.includes("--effort")) {
+    args.push("--effort", effort);
   }
-  return [engine.command, ...engine.args, instruction];
+  if (engine.prompt_mode === "flag_i") {
+    return [engine.command, ...args, "-i", instruction];
+  }
+  return [engine.command, ...args, instruction];
 }
 
 async function isCommandAvailable(command: string): Promise<boolean> {
@@ -66,7 +74,7 @@ export async function launchRexAgent(input: {
       continue;
     }
 
-    const agentCmd = buildEngineCommand(engine, instruction);
+    const agentCmd = buildEngineCommand(engine, input.config.executor.effort, instruction);
     const res = await runCommand(
       ["rex", "new", input.label, "--cwd", input.cwd, "--keep-open", "--json", "--", ...agentCmd],
       { timeoutMs: 20000 }

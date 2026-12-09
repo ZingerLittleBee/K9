@@ -223,8 +223,12 @@ async function main(): Promise<void> {
     console.log(`Secrets file: ${ENV_PATH} (chmod 600, never passed to Rex)`);
     console.log(`Repo: ${cfg.repo} (${cfg.repo_path})`);
     console.log(`Worktree root: ${cfg.worktree_root}`);
-    console.log(`Active API provider: ${cfg.dispatcher.active_provider} (fallback: ${cfg.dispatcher.fallback_providers.join(", ") || "none"})`);
-    console.log(`Active Rex engine: ${cfg.executor.active_engine} (fallback: ${cfg.executor.fallback_engines.join(", ") || "none"})`);
+    console.log(
+      `Active API provider: ${cfg.dispatcher.active_provider} (effort: ${cfg.dispatcher.effort}, fallback: ${cfg.dispatcher.fallback_providers.join(", ") || "none"})`
+    );
+    console.log(
+      `Active Rex engine: ${cfg.executor.active_engine} (effort: ${cfg.executor.effort}, fallback: ${cfg.executor.fallback_engines.join(", ") || "none"})`
+    );
     return;
   }
 

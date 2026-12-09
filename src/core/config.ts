@@ -17,6 +17,7 @@ macos_popup = true
 [dispatcher]
 active_provider = "claude"
 fallback_providers = ["gemini"]
+effort = "medium"
 
 [dispatcher.providers.claude]
 type = "anthropic"
@@ -31,6 +32,7 @@ api_key_env = "GEMINI_API_KEY"
 [executor]
 active_engine = "agy"
 fallback_engines = ["claude"]
+effort = "high"
 
 [executor.engines.agy]
 command = "agy"
@@ -88,11 +90,13 @@ export function loadConfig(): K9Config {
     dispatcher: {
       active_provider: parsed.dispatcher?.active_provider || "claude",
       fallback_providers: parsed.dispatcher?.fallback_providers || [],
+      effort: parsed.dispatcher?.effort || "medium",
       providers: parsed.dispatcher?.providers || {},
     },
     executor: {
       active_engine: parsed.executor?.active_engine || "agy",
       fallback_engines: parsed.executor?.fallback_engines || [],
+      effort: parsed.executor?.effort || "high",
       engines: parsed.executor?.engines || {},
     },
     simulators: {

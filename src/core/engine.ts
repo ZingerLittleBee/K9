@@ -1,13 +1,15 @@
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { K9Database } from "./db";
-import { triageIssueMetadata } from "./dispatcher";
+import { hasSensitiveBuildFiles, screenPRDiff, triageIssueMetadata } from "./dispatcher";
 import {
   addIssueLabels,
   closeItem,
   getIssue,
   getItemState,
   getPR,
+  getPRDiff,
+  getPRFiles,
   listOpenIssues,
   listOpenPRs,
   postComment,
@@ -42,6 +44,92 @@ export async function enqueuePR(
     return existing;
   }
 
+  let files: string[] = [];
+  let diff = "";
+  try {
+    [files, diff] = await Promise.all([
+      getPRFiles(config.repo, pr.number),
+      getPRDiff(config.repo, pr.number),
+    ]);
+  } catch (err) {
+    log(`Could not fetch diff for ${taskId}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  let screenSummary = "Queued for PR verification";
+  try {
+    const outcome = await screenPRDiff(config, pr, files, diff);
+    const screen = outcome.result;
+    screenSummary = `[${outcome.provider}] ${screen.summary}`;
+    log(`Screened ${taskId} -> ${screen.decision} via ${outcome.provider}`);
+
+    if (screen.decision === "security_blocked" || screen.decision === "close_recommended") {
+      const task = db.upsertTask({
+        id: taskId,
+        kind: "pr",
+        number: pr.number,
+        title: pr.title,
+        url: pr.url,
+        author: pr.author?.login || "unknown",
+        head_sha: pr.headRefOid,
+        status: screen.decision,
+        summary: screenSummary,
+      });
+
+      const reportPath = renderHtmlReport(task, {
+        task_id: taskId,
+        kind: "pr_qa",
+        engine: outcome.provider,
+        status: screen.decision,
+        summary: screenSummary,
+        details_markdown:
+          screen.security_findings.length > 0
+            ? `## Security Findings\n${screen.security_findings.map((f) => `- ${f}`).join("\n")}`
+            : `Pre-screen decision: ${screen.decision}`,
+        draft_github_comment: screen.draft_comment || "",
+      });
+
+      db.updateTask(taskId, {
+        report_path: reportPath,
+        finished_at: new Date().toISOString(),
+      });
+
+      if (screen.decision === "close_recommended" && screen.draft_comment.trim()) {
+        db.createDraft({
+          task_id: taskId,
+          target_type: "pr",
+          target_number: pr.number,
+          kind: "close",
+          body: screen.draft_comment.trim(),
+        });
+      }
+
+      if (config.notifications.macos_popup) {
+        notifyMacOS(`K9 · ${taskId} (${screen.decision})`, screen.summary, pr.title);
+      }
+      return db.getTask(taskId) || task;
+    }
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    log(`PR pre-screen error for ${taskId}: ${errMsg}`);
+    if (hasSensitiveBuildFiles(files)) {
+      const task = db.upsertTask({
+        id: taskId,
+        kind: "pr",
+        number: pr.number,
+        title: pr.title,
+        url: pr.url,
+        author: pr.author?.login || "unknown",
+        head_sha: pr.headRefOid,
+        status: "security_blocked",
+        summary: `Blocked: touches build/script files and API pre-screen failed (${errMsg.slice(0, 90)})`,
+      });
+      if (config.notifications.macos_popup) {
+        notifyMacOS(`K9 · ${taskId} Blocked`, "Build/script changes could not be pre-screened", pr.title);
+      }
+      return task;
+    }
+  }
+
   const task = db.upsertTask({
     id: taskId,
     kind: "pr",
@@ -52,7 +140,7 @@ export async function enqueuePR(
     head_sha: pr.headRefOid,
     status: "queued",
     engine: options.preferredEngine || existing?.engine || null,
-    summary: "Queued for PR verification",
+    summary: screenSummary,
   });
 
   log(`Queued ${taskId} (${pr.title})`);

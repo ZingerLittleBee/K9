@@ -118,6 +118,30 @@ export async function getIssue(repo: string, number: number): Promise<GitHubIssu
   return JSON.parse(res.stdout) as GitHubIssue;
 }
 
+export async function getPRDiff(repo: string, number: number): Promise<string> {
+  const res = await runCommand(["gh", "pr", "diff", String(number), "--repo", repo], {
+    timeoutMs: 25000,
+  });
+  if (res.exitCode !== 0) {
+    throw new Error(`gh pr diff #${number} failed: ${res.stderr.trim()}`);
+  }
+  return res.stdout;
+}
+
+export async function getPRFiles(repo: string, number: number): Promise<string[]> {
+  const res = await runCommand(
+    ["gh", "pr", "view", String(number), "--repo", repo, "--json", "files", "--jq", ".files[].path"],
+    { timeoutMs: 20000 }
+  );
+  if (res.exitCode !== 0) {
+    throw new Error(`gh pr files #${number} failed: ${res.stderr.trim()}`);
+  }
+  return res.stdout
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 export async function getItemState(repo: string, type: "pr" | "issue", number: number): Promise<string> {
   const res = await runCommand(
     ["gh", type, "view", String(number), "--repo", repo, "--json", "state", "--jq", ".state"],

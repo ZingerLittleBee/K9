@@ -15,6 +15,8 @@ export interface EngineConfig {
   prompt_mode: PromptMode;
 }
 
+export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max";
+
 export interface K9Config {
   repo: string;
   repo_path: string;
@@ -30,11 +32,13 @@ export interface K9Config {
   dispatcher: {
     active_provider: string;
     fallback_providers: string[];
+    effort: EffortLevel;
     providers: Record<string, ProviderConfig>;
   };
   executor: {
     active_engine: string;
     fallback_engines: string[];
+    effort: EffortLevel;
     engines: Record<string, EngineConfig>;
   };
   simulators: {
