@@ -31,7 +31,8 @@ Example milestones: `30` (reading codebase), `80` (writing evaluation).
 
 ## Output Contract
 
-Write all human-facing explanation fields (`summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`. Keep `draft_github_comment` in clear, polite English.
+Write all human-facing explanation fields (`summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
+For `draft_github_comment`: leave it as `""` unless a brief reply to the requester is genuinely needed. When non-empty, write natural English in 1-2 short sentences max (under 35 words), sounding like a real busy maintainer, with zero internal filenames or checklists.
 
 When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}`:
 

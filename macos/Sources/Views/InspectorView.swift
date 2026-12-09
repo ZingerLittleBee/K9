@@ -329,52 +329,87 @@ struct InspectorView: View {
     }
 
     private func onHoldBanner(task: TaskRecord) -> some View {
-        HStack(alignment: .center, spacing: 11) {
-            K9SheetHeaderIcon(
-                symbolName: "pause.circle.fill",
-                color: Color(nsColor: .systemIndigo),
-                size: 32
-            )
+        let isAI = task.isAIHeld
+        let accentColor: Color = isAI ? Color(nsColor: .systemPurple) : Color(nsColor: .systemIndigo)
+        let titleText = isAI
+            ? String(localized: "AI Placed on Hold")
+            : String(localized: "Manually On Hold")
+        let reasonText = nonEmpty(task.holdReason)
+            ?? (isAI
+                ? String(localized: "Automatically parked by AI triage.")
+                : String(localized: "Parked out of active queues while waiting for updates."))
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text("On Hold")
-                    .font(.system(size: 12.5, weight: .bold))
-                Text(
-                    nonEmpty(task.holdReason)
-                        ?? String(localized: "Parked out of active queues. K9 will automatically wake this item when a new reply or commit arrives on GitHub.")
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 11) {
+                K9SheetHeaderIcon(
+                    symbolName: isAI ? "sparkles" : "pause.circle.fill",
+                    color: accentColor,
+                    size: 32
                 )
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(titleText)
+                        .font(.system(size: 12.5, weight: .bold))
+                    Text(reasonText)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Will automatically wake when a new GitHub comment, commit, or Ready-for-Review update arrives.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 8)
             }
 
-            Spacer(minLength: 8)
+            HStack(spacing: 8) {
+                Button {
+                    Task { await store.approveAndRunTask(task.id) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Run in Rex"),
+                        symbolName: "play.fill",
+                        iconSize: 10.5,
+                        fontSize: 11.5,
+                        weight: .semibold
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accentColor)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
-            Button {
-                Task { await store.unholdTask(task) }
-            } label: {
-                K9ActionButtonLabel(
-                    title: String(localized: "Resume Processing"),
-                    symbolName: "play.circle.fill",
-                    iconSize: 11.5,
-                    fontSize: 11.5,
-                    weight: .semibold
-                )
+                Button {
+                    Task { await store.unholdTask(task) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Resume Processing"),
+                        symbolName: "play.circle",
+                        iconSize: 11.5,
+                        fontSize: 11.5,
+                        weight: .medium
+                    )
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Spacer()
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color(nsColor: .systemIndigo))
-            .controlSize(.regular)
-            .fixedSize(horizontal: true, vertical: false)
-            .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            .padding(.leading, 43)
         }
         .padding(12)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .systemIndigo).opacity(0.11))
+                .fill(accentColor.opacity(0.11))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color(nsColor: .systemIndigo).opacity(0.32), lineWidth: 0.75)
+                .strokeBorder(accentColor.opacity(0.32), lineWidth: 0.75)
         )
     }
 
@@ -1039,7 +1074,7 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: 7) {
                 Text("Maintainer Decision Needed")
                     .font(.system(size: 12.5, weight: .bold))
-                Text(String(localized: "Approve to create an isolated worktree, lease an available simulator, and run \(engineLabel) in Rex, or skip to archive from active triage."))
+                Text(String(localized: "Approve to create an isolated worktree, lease an available simulator, and run \(engineLabel) in Rex, or put on hold until a new reply or update arrives."))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
 
@@ -1061,10 +1096,14 @@ struct InspectorView: View {
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
                     Button {
-                        Task { await store.skipTask(task.id) }
+                        Task { await store.holdTask(task) }
                     } label: {
-                        Text("Skip")
-                            .font(.system(size: 12, weight: .medium))
+                        K9ActionButtonLabel(
+                            title: String(localized: "Hold"),
+                            symbolName: "pause.circle",
+                            iconSize: 11,
+                            fontSize: 12
+                        )
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -1550,7 +1589,7 @@ struct InspectorView: View {
                 .help(String(localized: "Open in Rex and copy session reference"))
             }
 
-            if task.status != .archived && task.status != .onHold {
+            if task.status != .archived && task.status != .onHold && task.status != .needsDecision {
                 Button {
                     Task { await store.holdTask(task) }
                 } label: {
@@ -1567,25 +1606,26 @@ struct InspectorView: View {
 
             if task.status == .onHold {
                 Button {
-                    Task { await store.rerunTask(task.id) }
+                    Task { await store.unholdTask(task) }
                 } label: {
-                    K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
+                    K9ActionButtonLabel(title: String(localized: "Resume Processing"), symbolName: "play.circle")
                 }
                 .buttonStyle(.bordered)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
                 Button {
-                    Task { await store.unholdTask(task) }
+                    Task { await store.approveAndRunTask(task.id) }
                 } label: {
                     K9ActionButtonLabel(
-                        title: String(localized: "Resume Processing"),
-                        symbolName: "play.circle.fill",
+                        title: String(localized: "Run in Rex"),
+                        symbolName: "play.fill",
+                        iconSize: 10.5,
                         weight: .semibold
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemIndigo))
+                .tint(task.isAIHeld ? Color(nsColor: .systemPurple) : Color(nsColor: .systemIndigo))
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.isRunningInRex {
@@ -1598,9 +1638,11 @@ struct InspectorView: View {
                 .tint(Color(nsColor: .systemRed))
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-            } else if task.canApproveToRex {
-                Button("Skip") {
-                    Task { await store.skipTask(task.id) }
+            } else if task.status == .needsDecision {
+                Button {
+                    Task { await store.holdTask(task) }
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Hold"), symbolName: "pause.circle")
                 }
                 .buttonStyle(.bordered)
                 .fixedSize(horizontal: true, vertical: false)

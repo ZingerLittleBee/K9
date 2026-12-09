@@ -90,6 +90,7 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN conflict_files_json TEXT",
       "ALTER TABLE tasks ADD COLUMN auto_merge_method TEXT",
       "ALTER TABLE tasks ADD COLUMN auto_merge_sha TEXT",
+      "ALTER TABLE tasks ADD COLUMN hold_by TEXT",
       "ALTER TABLE tasks ADD COLUMN hold_reason TEXT",
       "ALTER TABLE tasks ADD COLUMN hold_previous_status TEXT",
       "ALTER TABLE tasks ADD COLUMN hold_comment_count INTEGER",
@@ -99,6 +100,17 @@ export class K9Database {
         this.db.exec(sql);
       } catch {}
     }
+
+    this.db.exec(`
+      UPDATE tasks
+      SET status = 'on_hold',
+          hold_by = 'ai',
+          hold_reason = CASE
+            WHEN summary LIKE '%Draft PR%' THEN 'Draft PR (waiting until marked Ready for Review)'
+            ELSE COALESCE(NULLIF(hold_reason, ''), NULLIF(summary, ''), 'Automatically placed on hold by AI')
+          END
+      WHERE status = 'skipped';
+    `);
   }
 
   close(): void {
@@ -292,11 +304,17 @@ export class K9Database {
     return this.getDraft(Number(res.lastInsertRowid))!;
   }
 
-  resolveDraft(id: number, status: "approved" | "dismissed"): DraftRecord | null {
+  resolveDraft(id: number, status: "approved" | "dismissed", editedBody?: string): DraftRecord | null {
     const now = new Date().toISOString();
-    this.db
-      .query("UPDATE drafts SET status = ?, resolved_at = ? WHERE id = ?")
-      .run(status, now, id);
+    if (typeof editedBody === "string" && editedBody.trim()) {
+      this.db
+        .query("UPDATE drafts SET status = ?, body = ?, resolved_at = ? WHERE id = ?")
+        .run(status, editedBody.trim(), now, id);
+    } else {
+      this.db
+        .query("UPDATE drafts SET status = ?, resolved_at = ? WHERE id = ?")
+        .run(status, now, id);
+    }
     return this.getDraft(id);
   }
 

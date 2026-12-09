@@ -426,14 +426,22 @@ public final class K9Store {
         )
     }
 
-    public func approveDraft(_ draftId: Int) async {
+    public func approveDraft(_ draftId: Int, editedBody: String? = nil) async {
         let draftIdText = String(draftId)
+        var payload: [String: JSONValue] = ["id": .int(draftId)]
+        if let editedBody, !editedBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["body"] = .string(editedBody.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
         await performIPCAction(
             label: String(localized: "Publishing draft #\(draftIdText)..."),
             action: .approveDraft,
-            payload: ["id": .int(draftId)],
+            payload: payload,
             successNotice: String(localized: "Approved and published draft #\(draftIdText)")
         )
+    }
+
+    public func approveDraft(_ draft: DraftRecord, editedBody: String? = nil) async {
+        await approveDraft(draft.id, editedBody: editedBody)
     }
 
     public func dismissDraft(_ draftId: Int) async {
@@ -1286,7 +1294,7 @@ public final class K9Store {
         if (task.kind == .pr || task.kind == .issueBug)
             && screenshots.isEmpty
             && task.status != .needsDecision
-            && task.status != .skipped {
+            && task.status != .onHold {
             unverifiedGaps.append(String(localized: "No Simulator UI screenshots captured"))
         }
 

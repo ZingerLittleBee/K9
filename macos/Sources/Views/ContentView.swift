@@ -211,8 +211,8 @@ struct ContentView: View {
             DraftPublishConfirmationSheet(
                 draft: draft,
                 relatedTask: store.task(for: draft.taskId),
-                onConfirm: {
-                    Task { await store.approveDraft(draft.id) }
+                onConfirm: { editedBody in
+                    Task { await store.approveDraft(draft, editedBody: editedBody) }
                 }
             )
         }

@@ -29,7 +29,7 @@ export function statusColor(status: string): string {
     case "stalled":
     case "failed":
       return "red";
-    case "skipped":
+    case "on_hold":
     case "archived":
       return "gray";
     default:
@@ -63,7 +63,7 @@ export function statusGlyph(status: string): string {
     case "stalled":
     case "failed":
       return "✗";
-    case "skipped":
+    case "on_hold":
     case "archived":
       return "○";
     default:
@@ -118,6 +118,8 @@ export function statusShortLabel(status: string): string {
       return "close-rec";
     case "security_blocked":
       return "sec-block";
+    case "on_hold":
+      return "on-hold";
     default:
       return status;
   }

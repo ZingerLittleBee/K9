@@ -64,7 +64,6 @@ export type TaskStatus =
   | "running"
   | "awaiting_input"
   | "needs_decision"
-  | "skipped"
   | "ready_to_merge"
   | "took_over_and_fixed"
   | "needs_device"
@@ -120,6 +119,7 @@ export interface TaskRecord {
   conflict_files_json: string | null;
   auto_merge_method: "squash" | "merge" | "rebase" | null;
   auto_merge_sha: string | null;
+  hold_by: "ai" | "manual" | null;
   hold_reason: string | null;
   hold_previous_status: string | null;
   hold_comment_count: number | null;

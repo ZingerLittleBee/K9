@@ -528,6 +528,40 @@
         }
       }
     },
+    "AI Held": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI Held"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 搁置"
+          }
+        }
+      }
+    },
+    "AI Placed on Hold": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI Placed on Hold"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 自动搁置"
+          }
+        }
+      }
+    },
     "API Dispatcher": {
       "extractionState": "manual",
       "localizations": {
@@ -834,19 +868,19 @@
         }
       }
     },
-    "Approve to create an isolated worktree, lease an available simulator, and run %@ in Rex, or skip to archive from active triage.": {
+    "Approve to create an isolated worktree, lease an available simulator, and run %@ in Rex, or put on hold until a new reply or update arrives.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Approve to create an isolated worktree, lease an available simulator, and run %@ in Rex, or skip to archive from active triage."
+            "value": "Approve to create an isolated worktree, lease an available simulator, and run %@ in Rex, or put on hold until a new reply or update arrives."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "批准后将创建隔离 Worktree、租用空闲模拟器并在 Rex 中启动 %@，或点击跳过将其移出当前队列。"
+            "value": "批准后将创建隔离 Worktree、租用空闲模拟器并在 Rex 中启动 %@，或点击搁置等待新回复或更新。"
           }
         }
       }
@@ -1017,6 +1051,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "已开启自动合并 (%@)"
+          }
+        }
+      }
+    },
+    "Automatically parked by AI triage.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically parked by AI triage."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由 AI 初筛自动搁置。"
           }
         }
       }
@@ -1646,6 +1697,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "折叠侧边栏为图标栏 (⌘⌥S)"
+          }
+        }
+      }
+    },
+    "Comment Text (Editable)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comment Text (Editable)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "评论内容 (发布前可直接编辑)"
           }
         }
       }
@@ -3384,6 +3452,40 @@
         }
       }
     },
+    "Manual": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manual"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动"
+          }
+        }
+      }
+    },
+    "Manually On Hold": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manually On Hold"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动搁置"
+          }
+        }
+      }
+    },
     "Medium Risk": {
       "extractionState": "manual",
       "localizations": {
@@ -4200,19 +4302,19 @@
         }
       }
     },
-    "Parked out of active queues. K9 will automatically wake this item when a new reply or commit arrives on GitHub.": {
+    "Parked out of active queues while waiting for updates.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Parked out of active queues. K9 will automatically wake this item when a new reply or commit arrives on GitHub."
+            "value": "Parked out of active queues while waiting for updates."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已移出活跃队列，等待回复或更新。收到新的 GitHub 评论或提交后将自动唤醒。"
+            "value": "已移出活跃队列，等待回复或更新。"
           }
         }
       }
@@ -5458,6 +5560,23 @@
         }
       }
     },
+    "Run in Rex": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run in Rex"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交给 Rex 执行"
+          }
+        }
+      }
+    },
     "Running": {
       "extractionState": "manual",
       "localizations": {
@@ -5713,23 +5832,6 @@
         }
       }
     },
-    "Skip": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skip"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "跳过"
-          }
-        }
-      }
-    },
     "Skipped": {
       "extractionState": "manual",
       "localizations": {
@@ -5742,41 +5844,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已跳过"
-          }
-        }
-      }
-    },
-    "Skipped %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skipped %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已跳过 %@"
-          }
-        }
-      }
-    },
-    "Skipping %@...": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skipping %@..."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在跳过 %@..."
+            "value": "已略过"
           }
         }
       }
@@ -6529,6 +6597,23 @@
         }
       }
     },
+    "Will automatically wake when a new GitHub comment, commit, or Ready-for-Review update arrives.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Will automatically wake when a new GitHub comment, commit, or Ready-for-Review update arrives."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收到新的 GitHub 评论、提交或草稿转正后将自动唤醒。"
+          }
+        }
+      }
+    },
     "Will merge immediately without waiting for CI to finish.": {
       "extractionState": "manual",
       "localizations": {
@@ -7120,23 +7205,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "安全拦截"
-          }
-        }
-      }
-    },
-    "skipped": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "skipped"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已跳过"
           }
         }
       }

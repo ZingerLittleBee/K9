@@ -4,18 +4,20 @@ import type { EffortLevel, K9Config, ProviderConfig } from "./types";
 
 export interface IssueTriageDecision {
   kind: "bug" | "feature" | "question" | "duplicate";
-  action: "dispatch_repro" | "needs_info" | "needs_decision" | "skip";
+  action: "dispatch_repro" | "needs_info" | "needs_decision" | "on_hold";
   has_enough_info: boolean;
   missing_info: string[];
   decision_reason: string;
+  hold_reason: string;
   summary: string;
   draft_followup: string;
 }
 
 export interface PRScreenDecision {
-  decision: "proceed" | "needs_decision" | "close_recommended" | "security_blocked" | "skip";
+  decision: "proceed" | "needs_decision" | "close_recommended" | "security_blocked" | "on_hold";
   touches_build_scripts: boolean;
   decision_reason: string;
+  hold_reason: string;
   summary: string;
   security_findings: string[];
   draft_comment: string;
@@ -221,9 +223,9 @@ function buildReportLanguageDirective(
     ? "concise, natural Simplified Chinese (zh-CN)"
     : normalized;
   return [
-    "Language Requirements:",
+    "Language & Style Requirements:",
     `- Write maintainer-facing fields (${maintainerFields.join(", ")}) in ${targetDescription}.`,
-    `- Keep ${githubDraftField} in clear, polite English for international contributors on GitHub.`,
+    `- Keep ${githubDraftField} in natural English, 1-2 short sentences max (under 35 words), sounding like a busy human maintainer. Never list internal filenames, refactor details, or test checklists. Leave ${githubDraftField} as "" unless a public reply is actually needed.`,
   ].join("\n");
 }
 
@@ -234,10 +236,11 @@ You ONLY read issue metadata (title, body, labels). You do NOT access local sour
 Return a single JSON object with exact keys:
 {
   "kind": "bug" | "feature" | "question" | "duplicate",
-  "action": "dispatch_repro" | "needs_info" | "needs_decision" | "skip",
+  "action": "dispatch_repro" | "needs_info" | "needs_decision" | "on_hold",
   "has_enough_info": boolean,
   "missing_info": string[],
   "decision_reason": string,
+  "hold_reason": string,
   "summary": string,
   "draft_followup": string
 }
@@ -246,8 +249,8 @@ Strict Gatekeeping Rules:
 1. "dispatch_repro": ONLY for concrete, actionable bugs that have enough reproduction steps/context AND can plausibly be reproduced in a local iOS Simulator / local environment.
 2. "needs_info": For bugs missing concrete reproduction steps, expected vs actual behavior, or required environment details (iOS/app version, backend type). Provide a concise English draft_followup asking for missing_info.
 3. "needs_decision": For ALL feature requests / enhancements, product/UX/architecture proposals, breaking-change suggestions, or bugs requiring maintainer product judgment or hardware/external environments that cannot be reproduced locally. Explain clearly in decision_reason what the maintainer needs to decide.
-4. "skip": For spam, off-topic issues, duplicate reports, empty posts, or simple usage questions that do not need an execution agent (optionally put a concise English answer in draft_followup).
-5. Keep summary under 120 characters and decision_reason under 180 characters.`;
+4. "on_hold": For spam, off-topic issues, duplicate reports, empty posts, simple usage Q&A, or items waiting on upstream/external dependencies that do not need a local execution agent right now. Whenever selecting "on_hold", you MUST provide a concise, specific hold_reason explaining WHY it is placed on hold (leave hold_reason as "" otherwise; optionally put a concise English answer in draft_followup).
+5. Keep summary under 120 characters and decision_reason / hold_reason under 180 characters.`;
 
 export async function triageIssueMetadata(
   config: K9Config,
@@ -256,7 +259,7 @@ export async function triageIssueMetadata(
   const reportLanguage = config.report_language || "zh-CN";
   const systemPrompt = `${TRIAGE_SYSTEM_PROMPT}\n\n${buildReportLanguageDirective(
     reportLanguage,
-    ["summary", "decision_reason", "missing_info"],
+    ["summary", "decision_reason", "hold_reason", "missing_info"],
     "draft_followup"
   )}`;
   const userPrompt = [
@@ -333,19 +336,20 @@ Do NOT blindly send every PR to the local worktree and Simulator execution layer
    - Changes to release/signing/CI/privacy/licensing files (release.yml, PRIVACY.md, LICENSE, entitlements)
    Explain concretely in decision_reason what the maintainer must decide before execution.
 3. NO VALUE ("close_recommended"): Spam, empty/nonsense edits, or clearly off-scope PRs. Provide a polite concise English draft_comment.
-4. SKIP LOCAL SIMULATOR ("skip"): Trivial docs-only or typo-only PRs (README/docs only, zero app/code changes) that do not need a Simulator build.
+4. PLACE ON HOLD ("on_hold"): Trivial docs-only or typo-only PRs (README/docs only, zero app/code changes) that do not need a Simulator build, or PRs explicitly waiting on upstream/external dependencies. Whenever selecting "on_hold", you MUST provide a concise, specific hold_reason explaining WHY it is placed on hold (leave hold_reason as "" otherwise).
 5. PROCEED ("proceed"): Safe, well-scoped bugfixes or clear, aligned improvements ready for local Simulator verification and agent takeover polish (note: minor missing changelog/localization/lint issues are fine to "proceed" because our local agent fixes them).
 
 Return a single JSON object with exact keys:
 {
-  "decision": "proceed" | "needs_decision" | "close_recommended" | "security_blocked" | "skip",
+  "decision": "proceed" | "needs_decision" | "close_recommended" | "security_blocked" | "on_hold",
   "touches_build_scripts": boolean,
   "decision_reason": string,
+  "hold_reason": string,
   "summary": string,
   "security_findings": string[],
   "draft_comment": string
 }
-Keep summary under 140 characters and decision_reason under 180 characters.`;
+Keep summary under 140 characters and decision_reason / hold_reason under 180 characters.`;
 
 export async function screenPRDiff(
   config: K9Config,
@@ -356,7 +360,7 @@ export async function screenPRDiff(
   const reportLanguage = config.report_language || "zh-CN";
   const systemPrompt = `${PR_SCREEN_SYSTEM_PROMPT}\n\n${buildReportLanguageDirective(
     reportLanguage,
-    ["summary", "decision_reason", "security_findings"],
+    ["summary", "decision_reason", "hold_reason", "security_findings"],
     "draft_comment"
   )}`;
   const prioritized = prioritizeDiffForScreening(diff);

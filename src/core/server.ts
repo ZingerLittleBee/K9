@@ -400,7 +400,9 @@ export async function runServerDaemon(): Promise<void> {
             case "approve_draft": {
               const cfg = loadConfig();
               const draftId = Number(req.payload?.id);
-              const draft = await approveDraftAction(cfg, db, draftId);
+              const editedBody =
+                typeof req.payload?.body === "string" ? req.payload.body : undefined;
+              const draft = await approveDraftAction(cfg, db, draftId, editedBody);
               log(`Approved draft #${draftId} for ${draft.task_id}`);
               broadcastSnapshot();
               sendResp(true, { draft }, undefined, buildSnapshot());

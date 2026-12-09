@@ -151,8 +151,24 @@ struct EnqueueTaskSheet: View {
 struct DraftPublishConfirmationSheet: View {
     let draft: DraftRecord
     let relatedTask: TaskRecord?
-    var onConfirm: () -> Void
+    var onConfirm: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var editedBody: String
+
+    init(
+        draft: DraftRecord,
+        relatedTask: TaskRecord?,
+        onConfirm: @escaping (String) -> Void
+    ) {
+        self.draft = draft
+        self.relatedTask = relatedTask
+        self.onConfirm = onConfirm
+        _editedBody = State(initialValue: draft.body)
+    }
+
+    private var trimmedBody: String {
+        editedBody.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -202,22 +218,22 @@ struct DraftPublishConfirmationSheet: View {
                     .strokeBorder(Color(nsColor: .systemOrange).opacity(0.32), lineWidth: 0.5)
             )
 
-            ScrollView {
-                Text(draft.body)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Comment Text (Editable)")
+                    .font(.system(size: 12, weight: .semibold))
+                TextEditor(text: $editedBody)
                     .font(.system(size: 12.5))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
+                    .frame(minHeight: 130, maxHeight: 240)
+                    .padding(6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(nsColor: .controlBackgroundColor))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
+                    )
             }
-            .frame(minHeight: 140, maxHeight: 260)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
-            )
 
             Divider()
 
@@ -229,10 +245,12 @@ struct DraftPublishConfirmationSheet: View {
                 .keyboardShortcut(.cancelAction)
 
                 Button("Publish to GitHub") {
+                    let finalBody = trimmedBody
                     dismiss()
-                    onConfirm()
+                    onConfirm(finalBody)
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(trimmedBody.isEmpty)
                 .keyboardShortcut(.defaultAction)
             }
         }

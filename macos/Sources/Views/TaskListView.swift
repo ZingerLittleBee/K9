@@ -244,6 +244,14 @@ struct TaskListView: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
+                if task.status == .onHold, let reason = task.holdReason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
+                    Text(reason)
+                        .font(.system(size: 11))
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.84) : Color.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+
                 HStack(spacing: 6) {
                     Text("@\(task.author) · \(task.relativeUpdatedAge)")
                         .font(.system(size: 11))
@@ -251,6 +259,15 @@ struct TaskListView: View {
                         .lineLimit(1)
 
                     Spacer(minLength: 4)
+
+                    if task.status == .onHold {
+                        rowMiniPill(
+                            text: task.isAIHeld ? String(localized: "AI Held") : String(localized: "Manual"),
+                            symbol: task.isAIHeld ? "sparkles" : "pause.circle",
+                            color: task.isAIHeld ? Color(nsColor: .systemPurple) : Color(nsColor: .secondaryLabelColor),
+                            inverted: isSelected
+                        )
+                    }
 
                     if task.isPR && task.isAutoMergeArmed {
                         rowMiniPill(

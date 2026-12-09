@@ -154,7 +154,7 @@ export function HelpModal(props: { maxWidth: number; maxHeight: number }): React
     ["n", "Open modal to enqueue a PR or Issue number directly"],
     ["v or Enter", "Open scrollable full-screen reader (details, checks, draft, or Rex output)"],
     ["l", "Toggle live Rex terminal preview inside Inspector"],
-    ["y", "Approve needs_decision / skipped / failed task and dispatch to Rex"],
+    ["y", "Approve needs_decision / on_hold / failed task and dispatch to Rex"],
     ["r", "Re-run selected task in Rex with current active engine"],
     ["K (Shift+k)", "Stop running Rex session and release simulator lock"],
     ["x", "Skip and archive selected task"],

@@ -58,7 +58,8 @@ If the PR is valuable and has build errors, failing invariants, missing localiza
 
 ## Output Contract
 
-Write all human-facing explanation fields (`summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`. Keep `draft_github_comment` in clear, polite English.
+Write all human-facing explanation fields (`summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
+For `draft_github_comment`: leave it as `""` unless a public reply is genuinely needed (e.g. closing a PR or briefly thanking a contributor after a takeover fix). When non-empty, write natural English in 1-2 short sentences max (under 35 words), sounding like a real busy maintainer, and NEVER list internal filenames, refactor details, or simulator/test checklists (example: `"Merged main and fixed a small conflict, looks good, thanks!"` or `"Thanks for the PR, but this is out of scope for Heeler so closing for now."`).
 
 When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}` with this exact JSON schema:
 

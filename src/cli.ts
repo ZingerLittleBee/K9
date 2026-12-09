@@ -33,7 +33,7 @@ Usage:
   k9 server logs                  Print recent server logs
   k9 pr <number> [--engine NAME]  Screen and enqueue PR verification and takeover workflow
   k9 issue <number> [--engine N]  Screen and enqueue issue triage / bug repro
-  k9 run <task_id> [--engine N]   Approve a needs_decision/skipped task to run in Rex
+  k9 run <task_id> [--engine N]   Approve a needs_decision/on_hold task to run in Rex
   k9 progress <id> <pct> <step>   Report live progress for an active task
   k9 open <task_id>               Open HTML report for a task (e.g. pr-456)
   k9 approve <draft_id>           Approve and publish a pending GitHub draft

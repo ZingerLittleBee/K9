@@ -37,7 +37,7 @@ const FILTER_ORDER: FilterMode[] = ["active", "needs_decision", "running", "read
 function matchesFilter(task: TaskRecord, filter: FilterMode): boolean {
   switch (filter) {
     case "active":
-      return task.status !== "archived";
+      return task.status !== "archived" && task.status !== "on_hold";
     case "needs_decision":
       return task.status === "needs_decision" || task.status === "needs_review";
     case "running":

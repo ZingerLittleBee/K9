@@ -56,6 +56,22 @@ export async function syncSimulatorPool(config: K9Config, db: K9Database): Promi
   db.syncSimulators(devices);
 }
 
+function draftPRHoldReason(config: K9Config): string {
+  const lang = (config.report_language || "zh-CN").toLowerCase();
+  if (lang.startsWith("zh")) {
+    return "草稿 PR，作者尚未标记为 Ready for Review，转正后将自动唤醒。";
+  }
+  return "Draft PR (not yet Ready for Review); will auto-wake when ready.";
+}
+
+function isHeldAsDraftPR(task: TaskRecord): boolean {
+  if (task.hold_by !== "ai") {
+    return false;
+  }
+  const combined = `${task.hold_reason || ""} ${task.summary || ""}`;
+  return /draft pr|草稿\s*pr/i.test(combined);
+}
+
 function normalizeMergeable(value?: string | null): MergeableStatus {
   const upper = (value || "UNKNOWN").toUpperCase();
   if (upper === "MERGEABLE" || upper === "CONFLICTING") {
@@ -152,6 +168,7 @@ export async function enqueuePR(
   }
 
   if (pr.isDraft && !options.force) {
+    const reason = draftPRHoldReason(config);
     const task = db.upsertTask({
       id: taskId,
       kind: "pr",
@@ -160,12 +177,18 @@ export async function enqueuePR(
       url: pr.url,
       author: pr.author?.login || "unknown",
       head_sha: pr.headRefOid,
-      status: "skipped",
-      summary: "Skipped: Draft PR (waiting until ready for review)",
+      status: "on_hold",
+      summary: reason,
+    });
+    db.updateTask(taskId, {
+      hold_by: "ai",
+      hold_reason: reason,
+      hold_previous_status: null,
+      hold_comment_count: pr.commentsCount,
     });
     db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
     await syncPRMergeState(config, db, taskId, pr);
-    log(`Skipped ${taskId} (Draft PR)`);
+    log(`Placed ${taskId} on hold (Draft PR)`);
     return db.getTask(taskId) || task;
   }
 
@@ -191,19 +214,26 @@ export async function enqueuePR(
       log(`Screened ${taskId} -> ${screen.decision} via ${outcome.provider}`);
 
       if (screen.decision !== "proceed") {
-        const mappedStatus =
-          screen.decision === "skip"
-            ? "skipped"
+        const mappedStatus: TaskStatus =
+          screen.decision === "on_hold"
+            ? "on_hold"
             : screen.decision === "needs_decision"
               ? "needs_decision"
               : screen.decision === "security_blocked" || screen.decision === "close_recommended"
                 ? screen.decision
                 : "needs_decision";
 
+        const aiHoldReason =
+          (typeof screen.hold_reason === "string" && screen.hold_reason.trim()) ||
+          screen.summary ||
+          "Automatically placed on hold by AI";
+
         const detailText =
-          mappedStatus === "needs_decision"
-            ? `Needs decision: ${screen.decision_reason || screen.summary}`
-            : screenSummary;
+          mappedStatus === "on_hold"
+            ? aiHoldReason
+            : mappedStatus === "needs_decision"
+              ? `Needs decision: ${screen.decision_reason || screen.summary}`
+              : screenSummary;
 
         const task = db.upsertTask({
           id: taskId,
@@ -232,6 +262,7 @@ export async function enqueuePR(
           summary: detailText,
           details_markdown: [
             `Decision: ${screen.decision}`,
+            mappedStatus === "on_hold" ? `\n## Hold Reason\n${aiHoldReason}` : "",
             screen.decision_reason ? `\n## Why Maintainer Decision Is Needed\n${screen.decision_reason}` : "",
             findings.length > 0
               ? `\n## Security Findings\n${findings.map((f) => `- ${f}`).join("\n")}`
@@ -246,6 +277,10 @@ export async function enqueuePR(
         db.updateTask(taskId, {
           report_path: reportPath,
           finished_at: new Date().toISOString(),
+          hold_by: mappedStatus === "on_hold" ? "ai" : null,
+          hold_reason: mappedStatus === "on_hold" ? aiHoldReason : null,
+          hold_previous_status: null,
+          hold_comment_count: mappedStatus === "on_hold" ? pr.commentsCount : null,
         });
         db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
         await syncPRMergeState(config, db, taskId, pr);
@@ -260,7 +295,7 @@ export async function enqueuePR(
           });
         }
 
-        if (config.notifications.macos_popup && mappedStatus !== "skipped") {
+        if (config.notifications.macos_popup && mappedStatus !== "on_hold") {
           notifyMacOS(`K9 · ${taskId} (${mappedStatus})`, detailText, pr.title);
         }
         return db.getTask(taskId) || task;
@@ -326,9 +361,10 @@ export async function enqueueIssue(
   }
 
   let kind: TaskKind = "issue_bug";
-  let action: "dispatch_repro" | "needs_info" | "needs_decision" | "skip" = "needs_decision";
+  let action: "dispatch_repro" | "needs_info" | "needs_decision" | "on_hold" = "needs_decision";
   let summary = "Awaiting screening";
   let decisionReason = "";
+  let holdReason = "";
   let draftFollowup = "";
   let providerName = "manual";
 
@@ -347,10 +383,11 @@ export async function enqueueIssue(
         decision.action === "dispatch_repro" ||
         decision.action === "needs_info" ||
         decision.action === "needs_decision" ||
-        decision.action === "skip"
+        decision.action === "on_hold"
           ? decision.action
           : "needs_decision";
       decisionReason = typeof decision.decision_reason === "string" ? decision.decision_reason : "";
+      holdReason = typeof decision.hold_reason === "string" ? decision.hold_reason.trim() : "";
       draftFollowup = typeof decision.draft_followup === "string" ? decision.draft_followup : "";
 
       if (decision.kind === "feature") {
@@ -440,7 +477,8 @@ export async function enqueueIssue(
     return db.getTask(taskId) || task;
   }
 
-  if (action === "skip") {
+  if (action === "on_hold") {
+    const effectiveHoldReason = holdReason || summary;
     const task = db.upsertTask({
       id: taskId,
       kind,
@@ -448,8 +486,14 @@ export async function enqueueIssue(
       title: issue.title,
       url: issue.url,
       author: issue.author?.login || "unknown",
-      status: "skipped",
-      summary,
+      status: "on_hold",
+      summary: effectiveHoldReason,
+    });
+    db.updateTask(taskId, {
+      hold_by: "ai",
+      hold_reason: effectiveHoldReason,
+      hold_previous_status: null,
+      hold_comment_count: issue.commentsCount,
     });
     if (draftFollowup.trim()) {
       db.createDraft({
@@ -460,7 +504,7 @@ export async function enqueueIssue(
         body: draftFollowup.trim(),
       });
     }
-    return task;
+    return db.getTask(taskId) || task;
   }
 
   const task = db.upsertTask({
@@ -505,6 +549,7 @@ export async function approveTaskForExecution(
     screenshot_count: 0,
     last_activity_at: null,
     finished_at: null,
+    hold_by: null,
     hold_reason: null,
     hold_previous_status: null,
     hold_comment_count: null,
@@ -592,6 +637,7 @@ export async function rerunTaskAction(
     screenshot_count: 0,
     last_activity_at: null,
     finished_at: null,
+    hold_by: null,
     hold_reason: null,
     hold_previous_status: null,
     hold_comment_count: null,
@@ -1209,19 +1255,34 @@ export async function pollGitHubNewItems(
         await syncPRMergeState(config, db, taskId, pr);
       }
       if (existing?.status === "on_hold") {
-        if (existing.head_sha && existing.head_sha !== pr.headRefOid) {
+        const heldAsDraft = isHeldAsDraftPR(existing);
+        if (pr.isDraft && heldAsDraft) {
+          const localizedReason = draftPRHoldReason(config);
+          if (
+            existing.hold_reason !== localizedReason ||
+            existing.hold_comment_count === null
+          ) {
+            db.updateTask(taskId, {
+              hold_by: "ai",
+              hold_reason: localizedReason,
+              hold_comment_count: existing.hold_comment_count ?? pr.commentsCount,
+              summary: localizedReason,
+            });
+          }
+        }
+        if ((!pr.isDraft && heldAsDraft) || (existing.head_sha && existing.head_sha !== pr.headRefOid)) {
           db.updateTask(taskId, {
+            hold_by: null,
             hold_reason: null,
             hold_previous_status: null,
             hold_comment_count: null,
           });
           await enqueuePR(config, db, pr.number, { log });
           if (config.notifications.macos_popup) {
-            notifyMacOS(
-              "K9 · Resumed from On Hold",
-              `PR #${pr.number} updated with new commits; resumed from On Hold`,
-              pr.title
-            );
+            const wakeMsg = !pr.isDraft && heldAsDraft
+              ? `PR #${pr.number} marked Ready for Review; resumed from On Hold`
+              : `PR #${pr.number} updated with new commits; resumed from On Hold`;
+            notifyMacOS("K9 · Resumed from On Hold", wakeMsg, pr.title);
           }
         } else if (
           typeof existing.hold_comment_count === "number" &&
@@ -1238,16 +1299,7 @@ export async function pollGitHubNewItems(
         }
         continue;
       }
-      const becameReadyFromDraft =
-        existing &&
-        existing.status === "skipped" &&
-        !pr.isDraft &&
-        Boolean(existing.summary?.includes("Draft PR"));
-      if (
-        !existing ||
-        (existing.head_sha && existing.head_sha !== pr.headRefOid) ||
-        becameReadyFromDraft
-      ) {
+      if (!existing || (existing.head_sha && existing.head_sha !== pr.headRefOid)) {
         await enqueuePR(config, db, pr.number, { log });
       }
     }
@@ -1302,7 +1354,8 @@ export async function runTick(
 export async function approveDraftAction(
   config: K9Config,
   db: K9Database,
-  draftId: number
+  draftId: number,
+  editedBody?: string
 ): Promise<DraftRecord> {
   const draft = db.getDraft(draftId);
   if (!draft) {
@@ -1311,12 +1364,14 @@ export async function approveDraftAction(
   if (draft.status !== "pending") {
     return draft;
   }
+  const finalBody =
+    typeof editedBody === "string" && editedBody.trim() ? editedBody.trim() : draft.body;
   if (draft.kind === "close") {
-    await closeItem(config.repo, draft.target_type, draft.target_number, draft.body);
+    await closeItem(config.repo, draft.target_type, draft.target_number, finalBody);
   } else {
-    await postComment(config.repo, draft.target_type, draft.target_number, draft.body);
+    await postComment(config.repo, draft.target_type, draft.target_number, finalBody);
   }
-  return db.resolveDraft(draftId, "approved")!;
+  return db.resolveDraft(draftId, "approved", finalBody)!;
 }
 
 export function dismissDraftAction(db: K9Database, draftId: number): DraftRecord {
@@ -1357,6 +1412,7 @@ async function cleanupAndArchiveTask(
     live_activity: null,
     auto_merge_method: null,
     auto_merge_sha: null,
+    hold_by: null,
     hold_reason: null,
     hold_previous_status: null,
     hold_comment_count: null,
@@ -1377,7 +1433,6 @@ const SAFE_RESTORE_STATUSES = new Set<TaskStatus>([
   "needs_decision",
   "close_recommended",
   "security_blocked",
-  "skipped",
   "stalled",
   "failed",
 ]);
@@ -1417,6 +1472,7 @@ export async function holdTaskAction(
 
   const updated = db.updateTask(taskId, {
     status: "on_hold",
+    hold_by: "manual",
     hold_reason: trimmedReason,
     hold_previous_status: prevStatus,
     hold_comment_count: commentsCount,
@@ -1451,6 +1507,7 @@ export function unholdTaskAction(
 
   const updated = db.updateTask(taskId, {
     status: restoredStatus,
+    hold_by: null,
     hold_reason: null,
     hold_previous_status: null,
     hold_comment_count: null,

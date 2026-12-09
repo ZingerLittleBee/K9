@@ -53,7 +53,6 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
     case running = "running"
     case awaitingInput = "awaiting_input"
     case needsDecision = "needs_decision"
-    case skipped = "skipped"
     case readyToMerge = "ready_to_merge"
     case tookOverAndFixed = "took_over_and_fixed"
     case needsDevice = "needs_device"
@@ -67,6 +66,21 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
     case onHold = "on_hold"
     case archived = "archived"
 
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        if raw == "skipped" {
+            self = .onHold
+        } else if let value = TaskStatus(rawValue: raw) {
+            self = value
+        } else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unknown TaskStatus: \(raw)"
+            )
+        }
+    }
+
     public var shortLabel: String {
         switch self {
         case .queued: return String(localized: "queued")
@@ -74,7 +88,6 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         case .running: return String(localized: "running")
         case .awaitingInput: return String(localized: "INPUT!")
         case .needsDecision: return String(localized: "decision")
-        case .skipped: return String(localized: "skipped")
         case .readyToMerge: return String(localized: "ready")
         case .tookOverAndFixed: return String(localized: "fixed+ready")
         case .needsDevice: return String(localized: "needs-dev")
@@ -97,7 +110,6 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         case .running: return String(localized: "Running")
         case .awaitingInput: return String(localized: "Awaiting Input")
         case .needsDecision: return String(localized: "Needs Decision")
-        case .skipped: return String(localized: "Skipped")
         case .readyToMerge: return String(localized: "Ready to Merge")
         case .tookOverAndFixed: return String(localized: "Fixed & Ready")
         case .needsDevice: return String(localized: "Needs Device")
@@ -130,7 +142,6 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         case .closeRecommended: return "xmark.octagon.fill"
         case .stalled: return "hourglass.bottomhalf.filled"
         case .failed: return "xmark.circle.fill"
-        case .skipped: return "forward.circle"
         case .onHold: return "pause.circle.fill"
         case .archived: return "archivebox"
         }
@@ -148,7 +159,7 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
             return .amber
         case .closeRecommended, .securityBlocked, .stalled, .failed:
             return .red
-        case .skipped, .onHold, .archived:
+        case .onHold, .archived:
             return .gray
         }
     }
@@ -374,6 +385,7 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let conflictFilesJson: String?
     public let autoMergeMethod: String?
     public let autoMergeSha: String?
+    public let holdBy: String?
     public let holdReason: String?
     public let holdPreviousStatus: String?
     public let holdCommentCount: Int?
@@ -414,6 +426,7 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         case conflictFilesJson = "conflict_files_json"
         case autoMergeMethod = "auto_merge_method"
         case autoMergeSha = "auto_merge_sha"
+        case holdBy = "hold_by"
         case holdReason = "hold_reason"
         case holdPreviousStatus = "hold_previous_status"
         case holdCommentCount = "hold_comment_count"
@@ -468,6 +481,7 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         conflictFilesJson = try container.decodeIfPresent(String.self, forKey: .conflictFilesJson)
         autoMergeMethod = try container.decodeIfPresent(String.self, forKey: .autoMergeMethod)
         autoMergeSha = try container.decodeIfPresent(String.self, forKey: .autoMergeSha)
+        holdBy = try container.decodeIfPresent(String.self, forKey: .holdBy)
         holdReason = try container.decodeIfPresent(String.self, forKey: .holdReason)
         holdPreviousStatus = try container.decodeIfPresent(String.self, forKey: .holdPreviousStatus)
         holdCommentCount = try? container.decodeIfPresent(Int.self, forKey: .holdCommentCount)
@@ -567,7 +581,11 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     }
 
     public var canApproveToRex: Bool {
-        status == .needsDecision || status == .skipped
+        status == .needsDecision || status == .onHold
+    }
+
+    public var isAIHeld: Bool {
+        holdBy == "ai"
     }
 
     public var isRunningInRex: Bool {
