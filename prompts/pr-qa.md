@@ -9,6 +9,8 @@ You are verifying Pull Request #{{NUMBER}} for `{{REPO}}` in an isolated worktre
 - **Dedicated Simulator UDID:** `{{SIMULATOR_UDID}}`
 - **Run Artifact Directory:** `{{RUN_DIR}}`
 - **Shared SwiftPM Cache:** `{{SOURCE_PACKAGES_PATH}}`
+- **Dedicated Simulator DerivedData:** `{{SIM_DERIVED_PATH}}`
+- **Shared Device DerivedData (for maintainer `make install`):** `{{DEVICE_DERIVED_PATH}}`
 - **Report Language:** `{{REPORT_LANGUAGE}}`
 
 ## PR Description
@@ -36,8 +38,8 @@ Run these checks in the worktree (skip any target that does not exist on an olde
 - `make check-test-membership`
 - `python3 scripts/check-localizations.py`
 - Lint: run `make check-lint` when JS/TS files under `plugin/`, `relay/`, or `adhoc-host/` changed (install dependencies first if `node_modules` is missing in the worktree); for Swift/Python-only PRs without JS/TS changes, run `uvx ruff check scripts/` directly instead of failing on uninstalled JS dependencies.
-- Build, install, and launch on ONLY the assigned simulator:
-  `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}"`
+- Build, install, and launch on ONLY the assigned simulator (`DERIVED` is dedicated to this simulator slot; `COMPILATION_CACHE_CAS_PATH` inside `BUILD_FLAGS` is safely shared across worktrees):
+  `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
 
 ### Step 3: End-to-End Simulator Acceptance & Screenshots
 1. Derive a concrete user-flow verification checklist directly from the PR diff.

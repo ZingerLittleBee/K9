@@ -17,6 +17,13 @@ export interface EngineConfig {
 
 export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max";
 
+export interface BuildCacheConfig {
+  enabled: boolean;
+  root: string;
+  device_derived_path: string;
+  enable_cas: boolean;
+}
+
 export interface K9Config {
   repo: string;
   repo_path: string;
@@ -46,6 +53,7 @@ export interface K9Config {
     udids: string[];
     names: string[];
   };
+  build_cache: BuildCacheConfig;
 }
 
 export type TaskKind = "pr" | "issue_bug" | "issue_feature" | "issue_question";

@@ -1,4 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { CONFIG_PATH, ENV_PATH, K9_HOME, RUNS_DIR, RUNTIME_DIR, expandHome } from "./paths";
 import type { K9Config } from "./types";
 
@@ -48,6 +49,12 @@ prompt_mode = "positional"
 [simulators]
 names = ["Heeler-QA-1", "Heeler-QA-2"]
 udids = []
+
+[build_cache]
+enabled = true
+root = "~/.k9/cache"
+device_derived_path = ""
+enable_cas = true
 `;
 
 const DEFAULT_ENV_TEMPLATE = `ANTHROPIC_API_KEY=
@@ -75,6 +82,13 @@ export function loadConfig(): K9Config {
   ensureK9Home();
   const raw = readFileSync(CONFIG_PATH, "utf8");
   const parsed = Bun.TOML.parse(raw) as unknown as K9Config;
+
+  const cacheRoot = expandHome(parsed.build_cache?.root || "~/.k9/cache");
+  const rawDeviceDerived =
+    typeof parsed.build_cache?.device_derived_path === "string"
+      ? parsed.build_cache.device_derived_path.trim()
+      : "";
+  const deviceDerivedPath = rawDeviceDerived ? expandHome(rawDeviceDerived) : "";
 
   return {
     ...parsed,
@@ -108,7 +122,46 @@ export function loadConfig(): K9Config {
       names: parsed.simulators?.names || [],
       udids: parsed.simulators?.udids || [],
     },
+    build_cache: {
+      enabled: parsed.build_cache?.enabled !== false,
+      root: cacheRoot,
+      device_derived_path: deviceDerivedPath,
+      enable_cas: parsed.build_cache?.enable_cas !== false,
+    },
   };
+}
+
+export function resolveDeviceDerivedPath(config: K9Config): string {
+  const dir = config.build_cache.device_derived_path || join(config.build_cache.root, "derived-device");
+  if (config.build_cache.enabled) {
+    mkdirSync(dir, { recursive: true });
+  }
+  return dir;
+}
+
+export function resolveSimDerivedPath(config: K9Config, udid: string): string {
+  const safeUdid = udid.trim() || "default";
+  const dir = join(config.build_cache.root, `derived-sim-${safeUdid}`);
+  if (config.build_cache.enabled) {
+    mkdirSync(dir, { recursive: true });
+  }
+  return dir;
+}
+
+export function resolveXcodeCasPath(config: K9Config): string {
+  const dir = join(config.build_cache.root, "xcode-cas");
+  if (config.build_cache.enabled && config.build_cache.enable_cas) {
+    mkdirSync(dir, { recursive: true });
+  }
+  return dir;
+}
+
+export function resolveSimBuildFlags(config: K9Config): string {
+  if (!config.build_cache.enabled || !config.build_cache.enable_cas) {
+    return "";
+  }
+  const casPath = resolveXcodeCasPath(config);
+  return `COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH=${casPath}`;
 }
 
 export function updateConfigKey(section: "dispatcher" | "executor", key: string, value: string): void {

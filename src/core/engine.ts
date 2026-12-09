@@ -1,5 +1,10 @@
 import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import {
+  resolveDeviceDerivedPath,
+  resolveSimBuildFlags,
+  resolveSimDerivedPath,
+} from "./config";
 import type { K9Database } from "./db";
 import { hasSensitiveBuildFiles, screenPRDiff, triageIssueMetadata } from "./dispatcher";
 import { runCommand } from "./exec";
@@ -587,6 +592,14 @@ export async function dispatchQueuedTasks(
             : "issue-feature.md";
 
       const chosenEngine = task.engine || config.executor.active_engine;
+      const simDerivedPath =
+        config.build_cache.enabled && simUdid
+          ? resolveSimDerivedPath(config, simUdid)
+          : "build/DerivedData-simulator";
+      const simBuildFlags = resolveSimBuildFlags(config);
+      const deviceDerivedPath = config.build_cache.enabled
+        ? resolveDeviceDerivedPath(config)
+        : "build/DerivedData-device";
       const promptPath = renderPromptFile(task.id, templateName, {
         TASK_ID: task.id,
         REPO: config.repo,
@@ -600,6 +613,9 @@ export async function dispatchQueuedTasks(
         RUN_DIR: runDir,
         RESULT_PATH: resultPath,
         SOURCE_PACKAGES_PATH: join(config.repo_path, ".ci", "source-packages"),
+        SIM_DERIVED_PATH: simDerivedPath,
+        SIM_BUILD_FLAGS: simBuildFlags,
+        DEVICE_DERIVED_PATH: deviceDerivedPath,
         ENGINE: chosenEngine,
         REPORT_LANGUAGE: config.report_language,
       });
@@ -1301,6 +1317,8 @@ export async function closeTaskAction(
   return updated;
 }
 
+let installingDeviceInFlight: string | null = null;
+
 export async function installOnDeviceAction(
   config: K9Config,
   db: K9Database,
@@ -1315,39 +1333,57 @@ export async function installOnDeviceAction(
   if (!task.worktree_path || !existsSync(task.worktree_path)) {
     throw new Error(`Worktree not found for ${taskId}; rerun task to recreate worktree`);
   }
-
-  log(`Installing ${taskId} on physical iOS device (make install)...`);
-  const res = await runCommand(["make", "install"], {
-    cwd: task.worktree_path,
-    timeoutMs: 240000,
-  });
-
-  const combined = stripAnsi(`${res.stdout}\n${res.stderr}`).trim();
-  const tailLines = combined
-    .split("\n")
-    .map((l) => l.trimEnd())
-    .filter(Boolean)
-    .slice(-40)
-    .join("\n");
-
-  if (res.exitCode !== 0) {
-    log(`make install failed for ${taskId} (exit ${res.exitCode})`);
-    if (res.exitCode === 124) {
-      throw new Error("make install timed out after 240s; unlock your iPhone and check USB/Wi-Fi connection.");
-    }
-    if (/no connected|no eligible|unable to find a destination|not connected/i.test(combined)) {
-      throw new Error("No unlocked physical iPhone detected. Connect and unlock your device, then retry.");
-    }
-    if (/locked|passcode/i.test(combined)) {
-      throw new Error("Physical iPhone appears locked. Unlock your device and retry make install.");
-    }
-    const shortErr = tailLines.split("\n").slice(-6).join(" | ");
-    throw new Error(`make install failed (exit ${res.exitCode}): ${shortErr || "unknown build/install error"}`);
+  if (installingDeviceInFlight) {
+    throw new Error(
+      `Another device install (${installingDeviceInFlight}) is already in progress; wait for it to finish.`
+    );
   }
 
-  log(`Installed ${taskId} on physical iOS device`);
-  if (config.notifications.macos_popup) {
-    notifyMacOS(`K9 · Installed ${taskId}`, "make install succeeded on iPhone", task.title);
+  installingDeviceInFlight = taskId;
+  try {
+    const makeArgs = ["make", "install"];
+    if (config.build_cache.enabled) {
+      const deviceDerived = resolveDeviceDerivedPath(config);
+      makeArgs.push(`DERIVED=${deviceDerived}`);
+      log(`Installing ${taskId} on physical iOS device (make install DERIVED=${deviceDerived})...`);
+    } else {
+      log(`Installing ${taskId} on physical iOS device (make install)...`);
+    }
+
+    const res = await runCommand(makeArgs, {
+      cwd: task.worktree_path,
+      timeoutMs: 240000,
+    });
+
+    const combined = stripAnsi(`${res.stdout}\n${res.stderr}`).trim();
+    const tailLines = combined
+      .split("\n")
+      .map((l) => l.trimEnd())
+      .filter(Boolean)
+      .slice(-40)
+      .join("\n");
+
+    if (res.exitCode !== 0) {
+      log(`make install failed for ${taskId} (exit ${res.exitCode})`);
+      if (res.exitCode === 124) {
+        throw new Error("make install timed out after 240s; unlock your iPhone and check USB/Wi-Fi connection.");
+      }
+      if (/no connected|no eligible|unable to find a destination|not connected/i.test(combined)) {
+        throw new Error("No unlocked physical iPhone detected. Connect and unlock your device, then retry.");
+      }
+      if (/locked|passcode/i.test(combined)) {
+        throw new Error("Physical iPhone appears locked. Unlock your device and retry make install.");
+      }
+      const shortErr = tailLines.split("\n").slice(-6).join(" | ");
+      throw new Error(`make install failed (exit ${res.exitCode}): ${shortErr || "unknown build/install error"}`);
+    }
+
+    log(`Installed ${taskId} on physical iOS device`);
+    if (config.notifications.macos_popup) {
+      notifyMacOS(`K9 · Installed ${taskId}`, "make install succeeded on iPhone", task.title);
+    }
+    return { output: tailLines };
+  } finally {
+    installingDeviceInFlight = null;
   }
-  return { output: tailLines };
 }

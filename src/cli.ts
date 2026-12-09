@@ -3,7 +3,12 @@ import React from "react";
 import { render } from "ink";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ensureK9Home, loadConfig } from "./core/config";
+import {
+  ensureK9Home,
+  loadConfig,
+  resolveDeviceDerivedPath,
+  resolveXcodeCasPath,
+} from "./core/config";
 import { K9Database } from "./core/db";
 import { reportTaskProgress, runGC } from "./core/engine";
 import {
@@ -313,6 +318,13 @@ async function main(): Promise<void> {
     );
     console.log(
       `Active Rex engine: ${cfg.executor.active_engine} (effort: ${cfg.executor.effort}, fallback: ${cfg.executor.fallback_engines.join(", ") || "none"})`
+    );
+    console.log(
+      `Build cache: ${cfg.build_cache.enabled ? `enabled (${cfg.build_cache.root})` : "disabled"}`
+    );
+    console.log(`Device DerivedData: ${resolveDeviceDerivedPath(cfg)}`);
+    console.log(
+      `Xcode CAS: ${cfg.build_cache.enabled && cfg.build_cache.enable_cas ? resolveXcodeCasPath(cfg) : "disabled"}`
     );
     return;
   }
