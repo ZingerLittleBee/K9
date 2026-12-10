@@ -122,10 +122,11 @@ struct LiveRexView: View {
                     Task { await store.refreshSnapshot() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .frame(width: 22, height: 22)
+                        .font(.system(size: K9IconSize.compact, weight: .medium))
+                        .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel(String(localized: "Refresh Rex Sessions"))
                 .help(String(localized: "Refresh Rex Sessions"))
 
                 newTerminalMenu

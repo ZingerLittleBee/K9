@@ -3,6 +3,7 @@ import SwiftUI
 struct RuntimeView: View {
     @Bindable var store: K9Store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var logFilter: String = ""
     @State private var hoveredSimId: String?
     @State private var hoveredSessionId: String?
@@ -31,10 +32,10 @@ struct RuntimeView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Runtime & Logs")
-                    .font(.system(size: 18, weight: .bold))
-                    .tracking(-0.25)
+                    .font(K9Type.pageTitle)
+                    .tracking(-0.3)
                 Text("Live daemon telemetry, leased simulators, active Rex sessions, and server event stream.")
-                    .font(.system(size: 12))
+                    .font(K9Type.subhead)
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -158,11 +159,11 @@ struct RuntimeView: View {
             }
 
             Text(value)
-                .font(.system(size: 16, weight: .bold))
+                .font(K9Type.heroTitle)
                 .lineLimit(1)
 
             Text(detail)
-                .font(.system(size: 10.5, design: .monospaced))
+                .font(K9Type.microMono)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -174,15 +175,15 @@ struct RuntimeView: View {
                 .controlSize(.small)
                 .disabled(store.isPerformingAction || (requiresConnection && !store.connectionState.isConnected))
         }
-        .padding(13)
+        .padding(14)
         .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.5))
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .fill(K9Surface.cardFill(colorScheme))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
     }
 
@@ -219,12 +220,12 @@ struct RuntimeView: View {
             HStack(alignment: .center, spacing: 8) {
                 K9HarnessBadge(name: activeValue, size: 22, fallbackSymbol: symbol)
                 Text(K9HarnessMark.displayTitle(for: activeValue))
-                    .font(.system(size: 15.5, weight: .bold))
+                    .font(K9Type.heroTitle)
                     .lineLimit(1)
             }
 
             Text(detail)
-                .font(.system(size: 10.5, design: .monospaced))
+                .font(K9Type.microMono)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -247,15 +248,15 @@ struct RuntimeView: View {
             .fixedSize()
             .disabled(store.isPerformingAction || !store.connectionState.isConnected || options.isEmpty)
         }
-        .padding(13)
+        .padding(14)
         .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.5))
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .fill(K9Surface.cardFill(colorScheme))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
     }
 
@@ -324,14 +325,14 @@ struct RuntimeView: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.vertical, 12)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.5))
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .fill(K9Surface.cardFill(colorScheme))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
     }
 

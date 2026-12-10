@@ -6,6 +6,7 @@ struct ContentView: View {
     @Binding var isEnqueueSheetPresented: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var lightboxContext: ScreenshotLightboxContext?
     @State private var pendingPublishDraft: DraftRecord?
     @State private var mergePRContext: MergePRContext?
@@ -47,33 +48,33 @@ struct ContentView: View {
                         RuntimeView(store: store)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
-                        TaskListView(
-                            store: store,
-                            onEnqueueTap: { isEnqueueSheetPresented = true }
-                        )
-                        .frame(minWidth: 314, idealWidth: 344, maxWidth: 386)
+                        HSplitView {
+                            TaskListView(
+                                store: store,
+                                onEnqueueTap: { isEnqueueSheetPresented = true }
+                            )
+                            .frame(minWidth: 280, idealWidth: 336, maxWidth: 460)
 
-                        Divider()
-
-                        InspectorView(
-                            store: store,
-                            onOpenLightbox: { context in
-                                lightboxContext = context
-                            },
-                            onRequestPublishDraft: { draft in
-                                pendingPublishDraft = draft
-                            },
-                            onRequestMergePR: { context in
-                                mergePRContext = context
-                            },
-                            onRequestCreatePR: { context in
-                                createPRContext = context
-                            },
-                            onRequestCloseTask: { context in
-                                closeTaskContext = context
-                            }
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            InspectorView(
+                                store: store,
+                                onOpenLightbox: { context in
+                                    lightboxContext = context
+                                },
+                                onRequestPublishDraft: { draft in
+                                    pendingPublishDraft = draft
+                                },
+                                onRequestMergePR: { context in
+                                    mergePRContext = context
+                                },
+                                onRequestCreatePR: { context in
+                                    createPRContext = context
+                                },
+                                onRequestCloseTask: { context in
+                                    closeTaskContext = context
+                                }
+                            )
+                            .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+                        }
                     }
                 }
                 .animation(
@@ -94,6 +95,11 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: "sidebar.left")
                 }
+                .accessibilityLabel(
+                    store.isSidebarCollapsed
+                        ? String(localized: "Expand Sidebar")
+                        : String(localized: "Collapse Sidebar")
+                )
                 .help(store.isSidebarCollapsed ? String(localized: "Expand Sidebar (⌘⌥S)") : String(localized: "Collapse Sidebar to Icon Rail (⌘⌥S)"))
             }
 
@@ -188,6 +194,7 @@ struct ContentView: View {
                     Image(systemName: "plus")
                 }
                 .disabled(!store.connectionState.isConnected)
+                .accessibilityLabel(String(localized: "Enqueue PR or Issue"))
                 .help(String(localized: "Enqueue PR or Issue (⌘N)"))
 
                 Button {
@@ -196,6 +203,7 @@ struct ContentView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+                .accessibilityLabel(String(localized: "Sync Now"))
                 .help(String(localized: "Sync Now with GitHub (⌘R)"))
 
                 Button {
@@ -204,30 +212,12 @@ struct ContentView: View {
                     Image(systemName: store.snapshot?.paused == true ? "play.fill" : "pause.fill")
                 }
                 .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+                .accessibilityLabel(
+                    store.snapshot?.paused == true
+                        ? String(localized: "Resume Polling")
+                        : String(localized: "Pause Polling")
+                )
                 .help(store.snapshot?.paused == true ? String(localized: "Resume Polling (⌘P)") : String(localized: "Pause Polling (⌘P)"))
-
-                Button {
-                    Task { await store.runGC() }
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .disabled(!store.connectionState.isConnected || store.isPerformingAction)
-                .help(String(localized: "Run Garbage Collection (⌘⇧G)"))
-
-                Button {
-                    Task {
-                        if store.connectionState.isConnected {
-                            await store.stopServer()
-                        } else {
-                            await store.startServer()
-                        }
-                    }
-                } label: {
-                    Image(systemName: store.connectionState.isConnected ? "stop.circle" : "play.circle")
-                        .foregroundStyle(store.connectionState.isConnected ? Color(nsColor: .systemRed) : Color(nsColor: .systemGreen))
-                }
-                .disabled(store.isPerformingAction)
-                .help(store.connectionState.isConnected ? String(localized: "Stop K9 Server") : String(localized: "Start K9 Server"))
             }
         }
         .sheet(isPresented: $isEnqueueSheetPresented) {
@@ -275,19 +265,31 @@ struct ContentView: View {
         guard sidebarShortcutMonitor == nil else { return }
         sidebarShortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            let isSidebarKey = event.charactersIgnoringModifiers?.lowercased() == "s" || event.keyCode == 1
-            guard flags == [.command, .option], isSidebarKey else {
-                return event
+            let keyChar = event.charactersIgnoringModifiers?.lowercased()
+            if flags == [.command, .option], (keyChar == "s" || event.keyCode == 1) {
+                guard NSApp.keyWindow?.attachedSheet == nil else {
+                    return event
+                }
+                MainActor.assumeIsolated {
+                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                        store.toggleSidebar()
+                    }
+                }
+                return nil
             }
-            guard NSApp.keyWindow?.attachedSheet == nil else {
-                return event
-            }
-            MainActor.assumeIsolated {
-                withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                    store.toggleSidebar()
+            if flags == [.command], keyChar == "f" {
+                guard NSApp.keyWindow?.attachedSheet == nil else {
+                    return event
+                }
+                let tab = MainActor.assumeIsolated { store.selectedTab }
+                if tab == .prs || tab == .issues || tab == .inbox {
+                    MainActor.assumeIsolated {
+                        store.searchFocusRequestId += 1
+                    }
+                    return nil
                 }
             }
-            return nil
+            return event
         }
     }
 
@@ -353,42 +355,47 @@ struct ContentView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.secondary)
-                            .frame(width: 14, height: 14, alignment: .center)
+                            .frame(width: 20, height: 20, alignment: .center)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(K9PressableStyle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Dismiss error"))
                 }
                 .padding(.horizontal, 13)
                 .padding(.vertical, 9)
-                .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(maxWidth: 380, alignment: .leading)
+                .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color(nsColor: .systemRed).opacity(0.4), lineWidth: 0.75)
+                    RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                        .strokeBorder(Color(nsColor: .systemRed).opacity(0.35), lineWidth: 0.5)
                 )
-                .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.12), radius: 12, y: 4)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
 
-            if let notice = store.noticeMessage, store.errorMessage == nil {
+            if let notice = store.noticeMessage, store.errorMessage == nil, store.selectedTab != .liveRex {
                 HStack(alignment: .center, spacing: 8) {
                     K9LineAlignedIcon(
                         symbolName: "checkmark.circle.fill",
                         color: Color(nsColor: .systemGreen),
-                        iconSize: 13,
+                        iconSize: K9IconSize.standard,
                         boxWidth: 15,
                         lineHeight: 16
                     )
                     Text(notice)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(K9Type.subhead)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 .padding(.horizontal, 13)
                 .padding(.vertical, 8)
-                .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(maxWidth: 340, alignment: .leading)
+                .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.7), lineWidth: 0.5)
+                    RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
                 )
-                .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.10), radius: 10, y: 4)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }

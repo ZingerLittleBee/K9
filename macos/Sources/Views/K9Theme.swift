@@ -1,6 +1,109 @@
 import AppKit
 import SwiftUI
 
+enum K9Type {
+    static let pageTitle: Font = .system(size: 18, weight: .bold)
+    static let heroTitle: Font = .system(size: 16, weight: .semibold)
+    static let sectionTitle: Font = .system(size: 13, weight: .semibold)
+    static let body: Font = .system(size: 13, weight: .regular)
+    static let bodyMedium: Font = .system(size: 13, weight: .medium)
+    static let subhead: Font = .system(size: 12, weight: .medium)
+    static let caption: Font = .system(size: 11, weight: .medium)
+    static let captionSemibold: Font = .system(size: 11, weight: .semibold)
+    static let micro: Font = .system(size: 10, weight: .semibold)
+    static let microMono: Font = .system(size: 10, weight: .medium, design: .monospaced)
+    static let code: Font = .system(size: 11, weight: .medium, design: .monospaced)
+}
+
+enum K9Radius {
+    static let control: CGFloat = 6
+    static let card: CGFloat = 10
+    static let sheet: CGFloat = 12
+}
+
+enum K9IconSize {
+    static let compact: CGFloat = 11
+    static let standard: CGFloat = 13
+    static let prominent: CGFloat = 15
+}
+
+enum K9Surface {
+    static func cardFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.04)
+            : Color(nsColor: .controlBackgroundColor)
+    }
+
+    static func cardHeaderFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.03)
+            : Color.black.opacity(0.025)
+    }
+
+    static func subtleFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.06)
+            : Color.black.opacity(0.045)
+    }
+
+    static func hoverFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.07)
+            : Color.black.opacity(0.05)
+    }
+
+    static func hairlineBorder(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.09)
+            : Color.black.opacity(0.10)
+    }
+
+    static func strongBorder(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.16)
+            : Color.black.opacity(0.16)
+    }
+
+    static func inputFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.055)
+            : Color(nsColor: .textBackgroundColor)
+    }
+}
+
+struct K9SheetCloseButton: View {
+    let action: () -> Void
+    var accessibilityLabelText: String = String(localized: "Close")
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .frame(width: 24, height: 24, alignment: .center)
+                .background(
+                    Circle()
+                        .fill(
+                            isHovered
+                                ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10))
+                                : (colorScheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.05))
+                        )
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
+        .accessibilityLabel(Text(accessibilityLabelText))
+        .help(String(localized: "Close (Esc)"))
+    }
+}
+
 enum K9Motion {
     static func sidebarSpring(reduceMotion: Bool) -> Animation {
         reduceMotion ? .easeInOut(duration: 0.14) : .spring(response: 0.28, dampingFraction: 0.88)
@@ -48,14 +151,12 @@ struct K9LineAlignedIcon: View {
 struct K9SheetHeaderIcon: View {
     let symbolName: String
     let color: Color
-    var size: CGFloat = 36
+    var size: CGFloat = 28
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(color.opacity(0.15))
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(color.opacity(0.32), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: (size * 0.28).rounded(), style: .continuous)
+                .fill(color.opacity(0.14))
             Image(systemName: symbolName)
                 .font(.system(size: size * 0.48, weight: .semibold))
                 .foregroundStyle(color)
@@ -121,16 +222,27 @@ extension K9StatusTone {
 }
 
 struct K9StatusBadge: View {
+    enum VisualStyle {
+        case pill
+        case subtleDot
+    }
+
     let text: String
     let tone: K9StatusTone
     var symbolName: String? = nil
     var inverted: Bool = false
+    var style: VisualStyle = .pill
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(alignment: .center, spacing: 4.5) {
-            if let symbolName {
+            if style == .subtleDot {
+                Circle()
+                    .fill(inverted ? Color.white : tone.foregroundColor)
+                    .frame(width: 6, height: 6)
+            } else if let symbolName {
                 Image(systemName: symbolName)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: K9IconSize.compact, weight: .semibold))
                     .frame(height: 14, alignment: .center)
             } else {
                 Circle()
@@ -138,22 +250,26 @@ struct K9StatusBadge: View {
                     .frame(width: 6, height: 6)
             }
             Text(text)
-                .font(.system(size: 11, weight: .semibold))
+                .font(style == .subtleDot ? K9Type.caption : K9Type.captionSemibold)
                 .lineLimit(1)
         }
-        .foregroundStyle(inverted ? Color.white : tone.foregroundColor)
-        .padding(.horizontal, 8)
+        .foregroundStyle(
+            inverted
+                ? Color.white
+                : (style == .subtleDot ? Color.secondary : tone.foregroundColor)
+        )
+        .padding(.horizontal, style == .subtleDot ? 7.5 : 8)
         .padding(.vertical, 3)
         .background(
-            Capsule()
-                .fill(inverted ? Color.white.opacity(0.22) : tone.softBackgroundColor)
-        )
-        .overlay(
-            Capsule()
-                .strokeBorder(
-                    inverted ? Color.white.opacity(0.3) : tone.borderColor,
-                    lineWidth: 0.5
-                )
+            Group {
+                if style == .subtleDot {
+                    RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                        .fill(inverted ? Color.white.opacity(0.20) : K9Surface.subtleFill(colorScheme))
+                } else {
+                    Capsule()
+                        .fill(inverted ? Color.white.opacity(0.22) : tone.softBackgroundColor)
+                }
+            }
         )
     }
 }
@@ -163,16 +279,17 @@ struct K9MetaTag: View {
     var symbolName: String? = nil
     var monospaced: Bool = false
     var tint: Color? = nil
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(alignment: .center, spacing: 4.5) {
             if let symbolName {
                 Image(systemName: symbolName)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: K9IconSize.compact, weight: .medium))
                     .frame(height: 14, alignment: .center)
             }
             Text(text)
-                .font(monospaced ? .system(size: 10.5, weight: .medium, design: .monospaced) : .system(size: 11, weight: .medium))
+                .font(monospaced ? K9Type.code : K9Type.caption)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
@@ -180,8 +297,8 @@ struct K9MetaTag: View {
         .padding(.horizontal, 7.5)
         .padding(.vertical, 3)
         .background(
-            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                .fill(tint?.opacity(0.12) ?? Color.primary.opacity(0.06))
+            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                .fill(tint?.opacity(0.12) ?? K9Surface.subtleFill(colorScheme))
         )
     }
 }
@@ -192,28 +309,30 @@ struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
     var expandVertically: Bool = false
     @ViewBuilder let headerTrailing: () -> HeaderTrailing
     @ViewBuilder let content: () -> Content
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
                 HStack(alignment: .center, spacing: 6) {
                     Image(systemName: symbolName)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: K9IconSize.standard, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: 15, height: 15, alignment: .center)
                     Text(title)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(K9Type.sectionTitle)
                         .foregroundStyle(Color.primary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 headerTrailing()
             }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 9)
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(K9Surface.cardHeaderFill(colorScheme))
 
             Divider()
+                .opacity(colorScheme == .dark ? 0.55 : 0.75)
 
             content()
 
@@ -222,11 +341,11 @@ struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: expandVertically ? .infinity : nil, alignment: .topLeading)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.38))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(K9Surface.cardFill(colorScheme))
+        .clipShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.75), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
     }
 }
@@ -239,6 +358,8 @@ struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
     let onToggle: () -> Void
     @ViewBuilder let headerTrailing: () -> HeaderTrailing
     @ViewBuilder let content: () -> Content
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHeaderHovered: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -250,41 +371,47 @@ struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
                 HStack(alignment: .center, spacing: 8) {
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(isHeaderHovered ? Color.primary : Color.secondary)
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
                             .frame(width: 12, height: 15, alignment: .center)
                         Image(systemName: symbolName)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: K9IconSize.standard, weight: .medium))
                             .foregroundStyle(.secondary)
                             .frame(width: 15, height: 15, alignment: .center)
                         Text(title)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(K9Type.sectionTitle)
                             .foregroundStyle(Color.primary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
                     headerTrailing()
                 }
-                .padding(.horizontal, 13)
-                .padding(.vertical, 9)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+                .background(isHeaderHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.cardHeaderFill(colorScheme))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hovering in
+                withAnimation(K9Motion.hoverEase) {
+                    isHeaderHovered = hovering
+                }
+            }
 
             if isExpanded {
                 Divider()
+                    .opacity(colorScheme == .dark ? 0.55 : 0.75)
                 content()
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.38))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(K9Surface.cardFill(colorScheme))
+        .clipShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.75), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
     }
 }

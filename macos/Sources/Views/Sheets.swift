@@ -30,17 +30,18 @@ struct EnqueueTaskSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .center, spacing: 12) {
-                K9BrandGlyph(size: 34)
+            HStack(alignment: .top, spacing: 12) {
+                K9BrandGlyph(size: 30)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Enqueue PR or Issue")
-                        .font(.system(size: 15, weight: .bold))
+                        .font(K9Type.heroTitle)
                     Text("Fetch from GitHub and run through K9's verification pipeline.")
-                        .font(.system(size: 12))
+                        .font(K9Type.subhead)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+                Spacer(minLength: 8)
+                K9SheetCloseButton { dismiss() }
             }
 
             Picker("Type", selection: $targetKind) {
@@ -52,20 +53,25 @@ struct EnqueueTaskSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(targetKind == .pr ? String(localized: "Pull Request Number") : String(localized: "Issue Number"))
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(K9Type.subhead)
                 TextField("e.g. 1162", text: $numberText)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 13, design: .monospaced))
+                    .onChange(of: numberText) {
+                        if validationError != nil {
+                            validationError = nil
+                        }
+                    }
                     .onSubmit { submit() }
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Rex Engine")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(K9Type.subhead)
                 Picker("Rex Engine", selection: $selectedEngine) {
-                    Text(String(localized: "Default (\(store.snapshot?.activeEngine ?? "auto"))")).tag("")
+                    Text(String(localized: "Default (\(K9HarnessMark.displayTitle(for: store.snapshot?.activeEngine)))")).tag("")
                     ForEach(store.snapshot?.availableEngines ?? [], id: \.self) { engine in
-                        Text(engine).tag(engine)
+                        Text(K9HarnessMark.displayTitle(for: engine)).tag(engine)
                     }
                 }
                 .labelsHidden()
@@ -110,7 +116,7 @@ struct EnqueueTaskSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .fixedSize(horizontal: true, vertical: false)
-                .disabled(isSubmitting || parsedNumber == nil)
+                .disabled(isSubmitting)
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -155,6 +161,7 @@ struct DraftPublishConfirmationSheet: View {
     let relatedTask: TaskRecord?
     var onConfirm: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @State private var editedBody: String
 
     init(
@@ -174,19 +181,20 @@ struct DraftPublishConfirmationSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
                 K9SheetHeaderIcon(
                     symbolName: "paperplane.fill",
                     color: Color.accentColor
                 )
                 VStack(alignment: .leading, spacing: 2) {
                     Text(String(localized: "Publish Draft #\(String(draft.id)) to GitHub?"))
-                        .font(.system(size: 15, weight: .bold))
+                        .font(K9Type.heroTitle)
                     Text("\(draft.targetLabel) · \(draft.kind.rawValue.capitalized)")
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(K9Type.code)
                         .foregroundStyle(.secondary)
                 }
-                Spacer()
+                Spacer(minLength: 8)
+                K9SheetCloseButton { dismiss() }
             }
 
             if let relatedTask {
@@ -224,16 +232,17 @@ struct DraftPublishConfirmationSheet: View {
                 Text("Comment Text (Editable)")
                     .font(.system(size: 12, weight: .semibold))
                 TextEditor(text: $editedBody)
-                    .font(.system(size: 12.5))
+                    .font(K9Type.body)
                     .frame(minHeight: 130, maxHeight: 240)
                     .padding(6)
+                    .scrollContentBackground(.hidden)
                     .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color(nsColor: .controlBackgroundColor))
+                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                            .fill(K9Surface.inputFill(colorScheme))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
+                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                            .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
                     )
             }
 
@@ -328,7 +337,7 @@ struct MergePRSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
                 K9SheetHeaderIcon(
                     symbolName: context.pushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge",
                     color: Color(nsColor: .systemGreen)
@@ -339,13 +348,14 @@ struct MergePRSheet: View {
                             ? String(localized: "Push Fixes & Merge PR #\(String(context.task.number))")
                             : String(localized: "Merge PR #\(String(context.task.number))")
                     )
-                    .font(.system(size: 15, weight: .bold))
+                    .font(K9Type.heroTitle)
                     Text(context.task.title)
-                        .font(.system(size: 12.5))
+                        .font(K9Type.subhead)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
-                Spacer()
+                Spacer(minLength: 8)
+                K9SheetCloseButton { dismiss() }
             }
 
             HStack(alignment: .center, spacing: 6) {
@@ -357,7 +367,8 @@ struct MergePRSheet: View {
                     )
                     K9StatusBadge(
                         text: card.riskLevel.displayLabel,
-                        tone: card.riskLevel.tone
+                        tone: card.riskLevel.tone,
+                        style: .subtleDot
                     )
                 }
                 if let stat = context.diffSummary?.statLabel {
@@ -782,21 +793,22 @@ struct CreatePRSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
                 K9SheetHeaderIcon(
                     symbolName: "arrow.up.doc.fill",
                     color: Color(nsColor: .systemGreen)
                 )
                 VStack(alignment: .leading, spacing: 3) {
                     Text(String(localized: "Create Pull Request · Issue #\(String(context.task.number))"))
-                        .font(.system(size: 15, weight: .bold))
+                        .font(K9Type.heroTitle)
                     Text("\(context.branchName) → main")
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(K9Type.code)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                Spacer()
+                Spacer(minLength: 8)
+                K9SheetCloseButton { dismiss() }
             }
 
             HStack(alignment: .center, spacing: 6) {
@@ -808,7 +820,8 @@ struct CreatePRSheet: View {
                     )
                     K9StatusBadge(
                         text: card.riskLevel.displayLabel,
-                        tone: card.riskLevel.tone
+                        tone: card.riskLevel.tone,
+                        style: .subtleDot
                     )
                 }
                 if let stat = context.diffSummary?.statLabel {
@@ -1038,6 +1051,7 @@ struct CloseTaskSheet: View {
     @Bindable var store: K9Store
     let context: CloseTaskContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var commentText: String
     @State private var isSubmitting: Bool = false
@@ -1051,7 +1065,7 @@ struct CloseTaskSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
                 K9SheetHeaderIcon(
                     symbolName: "xmark.octagon.fill",
                     color: Color(nsColor: .systemRed)
@@ -1062,29 +1076,31 @@ struct CloseTaskSheet: View {
                             ? String(localized: "Close PR #\(String(context.task.number)) on GitHub?")
                             : String(localized: "Close Issue #\(String(context.task.number)) on GitHub?")
                     )
-                        .font(.system(size: 15, weight: .bold))
+                    .font(K9Type.heroTitle)
                     Text(context.task.title)
-                        .font(.system(size: 12.5))
+                        .font(K9Type.subhead)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
-                Spacer()
+                Spacer(minLength: 8)
+                K9SheetCloseButton { dismiss() }
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Closing Comment (Optional)")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(K9Type.subhead)
                 TextEditor(text: $commentText)
-                    .font(.system(size: 12.5))
+                    .font(K9Type.body)
                     .frame(minHeight: 110, maxHeight: 190)
                     .padding(6)
+                    .scrollContentBackground(.hidden)
                     .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color(nsColor: .controlBackgroundColor))
+                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                            .fill(K9Surface.inputFill(colorScheme))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
+                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                            .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
                     )
             }
 
@@ -1401,100 +1417,139 @@ struct ScreenshotLightboxSheet: View {
             }
 
             if let shot = currentShot {
-                HStack(spacing: 4) {
-                    Button {
+                lightboxToolbarGroup {
+                    lightboxIconButton(
+                        symbolName: "folder",
+                        helpText: String(localized: "Reveal PNG"),
+                        accessibilityLabelText: String(localized: "Reveal screenshot in Finder")
+                    ) {
                         NSWorkspace.shared.activateFileViewerSelecting([shot.url])
-                    } label: {
-                        Image(systemName: "folder")
-                            .frame(width: 14, height: 14)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help(String(localized: "Reveal PNG"))
-
-                    Button {
+                    lightboxGroupDivider
+                    lightboxIconButton(
+                        symbolName: "arrow.up.right.square",
+                        helpText: String(localized: "Open in Preview"),
+                        accessibilityLabelText: String(localized: "Open screenshot in Preview")
+                    ) {
                         NSWorkspace.shared.open(shot.url)
-                    } label: {
-                        Image(systemName: "arrow.up.right.square")
-                            .frame(width: 14, height: 14)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help(String(localized: "Open in Preview"))
                 }
             }
 
-            HStack(spacing: 4) {
-                Button {
+            lightboxToolbarGroup {
+                lightboxIconButton(
+                    symbolName: "minus.magnifyingglass",
+                    helpText: String(localized: "Zoom Out (⌘-)"),
+                    accessibilityLabelText: String(localized: "Zoom Out"),
+                    disabled: zoomScale <= 0.75
+                ) {
                     adjustZoom(to: max(0.75, zoomScale - 0.25))
-                } label: {
-                    Image(systemName: "minus.magnifyingglass")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(zoomScale <= 0.75)
                 .keyboardShortcut("-", modifiers: .command)
-                .help(String(localized: "Zoom Out (⌘-)"))
+
+                lightboxGroupDivider
 
                 Button {
                     adjustZoom(to: 1.0)
                 } label: {
                     Text("\(String(Int(zoomScale * 100)))%")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .font(K9Type.microMono)
                         .monospacedDigit()
-                        .frame(width: 40)
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 24, alignment: .center)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(.plain)
                 .keyboardShortcut("0", modifiers: .command)
+                .accessibilityLabel(String(localized: "Reset Zoom"))
                 .help(String(localized: "Reset Zoom (⌘0)"))
 
-                Button {
+                lightboxGroupDivider
+
+                lightboxIconButton(
+                    symbolName: "plus.magnifyingglass",
+                    helpText: String(localized: "Zoom In (⌘=)"),
+                    accessibilityLabelText: String(localized: "Zoom In"),
+                    disabled: zoomScale >= 3.0
+                ) {
                     adjustZoom(to: min(3.0, zoomScale + 0.25))
-                } label: {
-                    Image(systemName: "plus.magnifyingglass")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(zoomScale >= 3.0)
                 .keyboardShortcut("=", modifiers: .command)
-                .help(String(localized: "Zoom In (⌘=)"))
             }
 
-            HStack(spacing: 4) {
-                Button {
+            lightboxToolbarGroup {
+                lightboxIconButton(
+                    symbolName: "chevron.left",
+                    helpText: String(localized: "Previous Screenshot (⌘[)"),
+                    accessibilityLabelText: String(localized: "Previous Screenshot"),
+                    disabled: viewMode == .compare || currentIndex <= 0
+                ) {
                     step(-1)
-                } label: {
-                    Image(systemName: "chevron.left")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(viewMode == .compare || currentIndex <= 0)
                 .keyboardShortcut("[", modifiers: .command)
-                .help(String(localized: "Previous Screenshot (⌘[)"))
 
-                Button {
+                lightboxGroupDivider
+
+                lightboxIconButton(
+                    symbolName: "chevron.right",
+                    helpText: String(localized: "Next Screenshot (⌘])"),
+                    accessibilityLabelText: String(localized: "Next Screenshot"),
+                    disabled: viewMode == .compare || currentIndex >= context.screenshots.count - 1
+                ) {
                     step(1)
-                } label: {
-                    Image(systemName: "chevron.right")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(viewMode == .compare || currentIndex >= context.screenshots.count - 1)
                 .keyboardShortcut("]", modifiers: .command)
-                .help(String(localized: "Next Screenshot (⌘])"))
             }
 
-            Button("Done") {
+            K9SheetCloseButton {
                 dismiss()
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
             .keyboardShortcut(.cancelAction)
+            .padding(.leading, 4)
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.8))
+        .background(.bar)
+    }
+
+    private var lightboxGroupDivider: some View {
+        Rectangle()
+            .fill(Color(nsColor: .separatorColor).opacity(0.5))
+            .frame(width: 0.5, height: 14)
+    }
+
+    private func lightboxToolbarGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 0) {
+            content()
+        }
+        .background(
+            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 0.5)
+        )
+    }
+
+    private func lightboxIconButton(
+        symbolName: String,
+        helpText: String,
+        accessibilityLabelText: String,
+        disabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbolName)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(disabled ? Color.secondary.opacity(0.4) : Color.primary)
+                .frame(width: 28, height: 24, alignment: .center)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .accessibilityLabel(Text(accessibilityLabelText))
+        .help(helpText)
     }
 
     private var leftThumbnailRail: some View {

@@ -51,6 +51,7 @@ public final class K9Store {
     public var noticeMessage: String?
     public var errorMessage: String?
     public var isSidebarCollapsed: Bool = false
+    public var searchFocusRequestId: Int = 0
     public var isPerformingAction: Bool = false
     public var activeActionLabel: String?
     public var installingTaskId: String?
@@ -1369,7 +1370,6 @@ public final class K9Store {
             connectionState = .connected
             applySnapshot(incoming)
         case .log(let message):
-            noticeMessage = message
             liveLogs.append(message)
             if liveLogs.count > 200 {
                 liveLogs.removeFirst(liveLogs.count - 200)

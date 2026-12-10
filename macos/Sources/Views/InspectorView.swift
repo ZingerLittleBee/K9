@@ -9,6 +9,7 @@ struct InspectorView: View {
     var onRequestCloseTask: (CloseTaskContext) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var highlightsExpandedByTaskId: [String: Bool] = [:]
     @State private var changedFilesExpandedByTaskId: [String: Bool] = [:]
     @State private var ciChecksExpandedByTaskId: [String: Bool] = [:]
@@ -261,7 +262,7 @@ struct InspectorView: View {
         }
         .padding(.horizontal, 18)
         .frame(height: 44)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
+        .background(.bar)
     }
 
     private func heroSection(task: TaskRecord, conflictState: MergeConflictState, summary: String?) -> some View {
@@ -768,13 +769,6 @@ struct InspectorView: View {
         conflictState: MergeConflictState
     ) -> some View {
         let changedFiles = mergedChangedFiles(card: card, diffSummary: diffSummary)
-        let riskSymbol: String = {
-            switch card.riskLevel {
-            case .low: return "shield.lefthalf.filled.badge.checkmark"
-            case .medium: return "exclamationmark.shield.fill"
-            case .high: return "flame.fill"
-            }
-        }()
         let effectiveVerdict: (text: String, tone: K9StatusTone, symbol: String) = {
             if card.verdict == .close || task.status == .closeRecommended || task.status == .securityBlocked {
                 return (card.verdict.displayLabel, card.verdict.tone, card.verdict.symbolName)
@@ -816,7 +810,7 @@ struct InspectorView: View {
                 K9StatusBadge(
                     text: card.riskLevel.displayLabel,
                     tone: card.riskLevel.tone,
-                    symbolName: riskSymbol
+                    style: .subtleDot
                 )
                 Spacer(minLength: 8)
                 if let statLabel = diffSummary?.statLabel {
@@ -946,7 +940,8 @@ struct InspectorView: View {
                                     if !card.verifiedHighlights.isEmpty {
                                         K9StatusBadge(
                                             text: String(localized: "\(String(card.verifiedHighlights.count)) verified"),
-                                            tone: .green
+                                            tone: .green,
+                                            style: .subtleDot
                                         )
                                     }
                                     if !card.unverifiedGaps.isEmpty {
@@ -954,7 +949,8 @@ struct InspectorView: View {
                                             text: card.unverifiedGaps.count == 1
                                                 ? String(localized: "1 blind spot")
                                                 : String(localized: "\(String(card.unverifiedGaps.count)) blind spots"),
-                                            tone: .amber
+                                            tone: .amber,
+                                            style: .subtleDot
                                         )
                                     }
                                     if !card.reviewCaveats.isEmpty {
@@ -962,7 +958,8 @@ struct InspectorView: View {
                                             text: card.reviewCaveats.count == 1
                                                 ? String(localized: "1 caveat")
                                                 : String(localized: "\(String(card.reviewCaveats.count)) caveats"),
-                                            tone: .purple
+                                            tone: .purple,
+                                            style: .subtleDot
                                         )
                                     }
                                 }
@@ -1160,11 +1157,11 @@ struct InspectorView: View {
             }
             .padding(14)
         }
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .background(K9Surface.cardFill(colorScheme))
+        .clipShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(effectiveVerdict.tone.borderColor.opacity(0.85), lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
     }
 
@@ -1546,124 +1543,47 @@ struct InspectorView: View {
     }
 
     private func decisionCallout(task: TaskRecord) -> some View {
-        let engineLabel = store.snapshot?.activeEngine ?? "Rex"
+        let engineLabel = K9HarnessMark.displayTitle(for: store.snapshot?.activeEngine)
         let isActionableIssue = !task.isPR && (task.kind == .issueFeature || task.kind == .issueBug)
-        let isImplementing = store.implementingTaskId == task.id
-        let isDisabled = store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected
 
         return HStack(alignment: .top, spacing: 11) {
             K9LineAlignedIcon(
                 symbolName: "diamond.fill",
                 color: Color(nsColor: .systemPurple),
-                iconSize: 14,
+                iconSize: K9IconSize.standard,
                 boxWidth: 18,
                 lineHeight: 18
             )
 
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text("Maintainer Decision Needed")
-                    .font(.system(size: 12.5, weight: .bold))
+                    .font(K9Type.sectionTitle)
                 if isActionableIssue {
                     Text(
                         task.kind == .issueFeature
                             ? String(localized: "Dispatch \(engineLabel) in Rex directly to implement this feature and prepare a PR, evaluate it first, or put on hold.")
                             : String(localized: "Dispatch \(engineLabel) in Rex directly to fix this bug and prepare a PR, reproduce it first, or put on hold.")
                     )
-                    .font(.system(size: 12))
+                    .font(K9Type.subhead)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text(String(localized: "Approve to create an isolated worktree, lease an available simulator, and run \(engineLabel) in Rex, or put on hold until a new reply or update arrives."))
-                        .font(.system(size: 12))
+                        .font(K9Type.subhead)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-
-                HStack(spacing: 8) {
-                    if isActionableIssue {
-                        Button {
-                            Task { await store.implementIssue(task) }
-                        } label: {
-                            K9ActionButtonLabel(
-                                title: task.kind == .issueFeature
-                                    ? String(localized: "Implement & Prepare PR")
-                                    : String(localized: "Fix & Prepare PR"),
-                                symbolName: task.kind == .issueFeature ? "hammer.fill" : "wrench.and.screwdriver.fill",
-                                iconSize: 10.5,
-                                fontSize: 12,
-                                weight: .semibold,
-                                isLoading: isImplementing
-                            )
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Color(nsColor: .systemGreen))
-                        .controlSize(.small)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .disabled(isDisabled)
-
-                        Button {
-                            Task { await store.approveAndRunTask(task.id) }
-                        } label: {
-                            K9ActionButtonLabel(
-                                title: task.kind == .issueFeature
-                                    ? String(localized: "Evaluate First")
-                                    : String(localized: "Reproduce First"),
-                                symbolName: "play.fill",
-                                iconSize: 10.5,
-                                fontSize: 12,
-                                weight: .medium
-                            )
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .disabled(isDisabled)
-                    } else {
-                        Button {
-                            Task { await store.approveAndRunTask(task.id) }
-                        } label: {
-                            K9ActionButtonLabel(
-                                title: String(localized: "Approve & Run in Rex"),
-                                symbolName: "play.fill",
-                                iconSize: 10.5,
-                                fontSize: 12,
-                                weight: .semibold
-                            )
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Color(nsColor: .systemPurple))
-                        .controlSize(.small)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .disabled(isDisabled)
-                    }
-
-                    Button {
-                        Task { await store.holdTask(task) }
-                    } label: {
-                        K9ActionButtonLabel(
-                            title: String(localized: "Hold"),
-                            symbolName: "pause.circle",
-                            iconSize: 11,
-                            fontSize: 12
-                        )
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .disabled(isDisabled)
-                }
-                .padding(.top, 1)
             }
             Spacer(minLength: 4)
         }
         .padding(13)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .systemPurple).opacity(0.12))
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .fill(Color(nsColor: .systemPurple).opacity(colorScheme == .dark ? 0.11 : 0.08))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color(nsColor: .systemPurple).opacity(0.32), lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .strokeBorder(Color(nsColor: .systemPurple).opacity(0.26), lineWidth: 0.5)
         )
     }
 
@@ -2894,7 +2814,7 @@ struct InspectorView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
+        .background(.bar)
     }
 
     private var emptyInspector: some View {

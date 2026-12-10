@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct TaskListView: View {
@@ -5,17 +6,35 @@ struct TaskListView: View {
     var onEnqueueTap: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.colorScheme) private var colorScheme
     @Namespace private var filterPillNamespace
+    @FocusState private var isSearchFocused: Bool
     @State private var hoveredRowId: String?
     @State private var hoveredFilterMode: K9FilterMode?
+    @State private var arrowKeyMonitor: Any?
+
+    private var isWindowKey: Bool {
+        controlActiveState == .key || controlActiveState == .active
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             listHeader
             Divider()
+                .opacity(colorScheme == .dark ? 0.55 : 0.8)
             listBody
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .onChange(of: store.searchFocusRequestId) {
+            isSearchFocused = true
+        }
+        .onAppear {
+            installArrowKeyMonitor()
+        }
+        .onDisappear {
+            removeArrowKeyMonitor()
+        }
     }
 
     private var listHeader: some View {
@@ -33,26 +52,28 @@ struct TaskListView: View {
                 if store.selectedTab == .prs || store.selectedTab == .issues {
                     Button(action: onEnqueueTap) {
                         Image(systemName: "plus")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .frame(width: 22, height: 22)
+                            .font(.system(size: K9IconSize.compact, weight: .semibold))
+                            .frame(width: 24, height: 24)
                             .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Color.primary.opacity(0.06))
+                                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                                    .fill(K9Surface.subtleFill(colorScheme))
                             )
                     }
                     .buttonStyle(K9PressableStyle())
+                    .accessibilityLabel(String(localized: "Enqueue PR or Issue"))
                     .help(String(localized: "Enqueue PR or Issue (⌘N)"))
                 }
             }
 
             HStack(alignment: .center, spacing: 6) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: K9IconSize.compact, weight: .medium))
                     .foregroundStyle(.tertiary)
                     .frame(width: 14, height: 14, alignment: .center)
                 TextField("Filter by #number, title, author...", text: $store.searchQuery)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
+                    .font(K9Type.body)
+                    .focused($isSearchFocused)
                 if !store.searchQuery.isEmpty {
                     Button {
                         store.searchQuery = ""
@@ -60,31 +81,50 @@ struct TaskListView: View {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 12))
                             .foregroundStyle(.tertiary)
-                            .frame(width: 14, height: 14, alignment: .center)
+                            .frame(width: 22, height: 22, alignment: .center)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Clear search"))
                     .transition(.opacity)
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5.5)
+            .padding(.leading, 8)
+            .padding(.trailing, store.searchQuery.isEmpty ? 8 : 3)
+            .frame(minHeight: 28)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(0.055))
+                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                    .fill(K9Surface.inputFill(colorScheme))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                    .strokeBorder(
+                        isSearchFocused ? Color.accentColor.opacity(0.65) : K9Surface.hairlineBorder(colorScheme),
+                        lineWidth: isSearchFocused ? 1 : 0.5
+                    )
             )
 
             if store.selectedTab == .prs || store.selectedTab == .issues {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 3) {
+                    HStack(spacing: 4) {
                         ForEach(K9FilterMode.allCases) { mode in
                             filterPill(mode)
                         }
                     }
                     .padding(.vertical, 1)
+                    .padding(.trailing, 14)
+                }
+                .overlay(alignment: .trailing) {
+                    LinearGradient(
+                        colors: [
+                            Color(nsColor: .windowBackgroundColor).opacity(0),
+                            Color(nsColor: .windowBackgroundColor)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 16)
+                    .allowsHitTesting(false)
                 }
             } else if store.selectedTab == .inbox {
                 HStack(spacing: 6) {
@@ -119,20 +159,20 @@ struct TaskListView: View {
                 store.filterMode = mode
             }
         } label: {
-            HStack(alignment: .center, spacing: 3) {
+            HStack(alignment: .center, spacing: 3.5) {
                 Text(mode.title)
-                    .font(.system(size: 10.5, weight: isActive ? .semibold : .medium))
+                    .font(isActive ? K9Type.captionSemibold : K9Type.caption)
                 if count > 0 {
                     Text(String(count))
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .font(K9Type.micro)
                         .monospacedDigit()
-                        .opacity(isActive ? 0.9 : 0.7)
+                        .opacity(isActive ? 0.9 : 0.65)
                 }
             }
-            .frame(minHeight: 14)
+            .frame(minHeight: 16)
             .foregroundStyle(isActive ? Color.white : (isHovered ? Color.primary : Color.secondary))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 3.5)
             .background {
                 ZStack {
                     Capsule()
@@ -164,13 +204,30 @@ struct TaskListView: View {
                     subtitle: String(localized: "No maintainer decisions or pending GitHub drafts right now.")
                 )
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 3) {
-                        ForEach(items) { item in
-                            inboxRow(item)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 3) {
+                            ForEach(items) { item in
+                                inboxRow(item)
+                                    .id(item.id)
+                            }
+                        }
+                        .padding(6)
+                    }
+                    .onChange(of: store.selectedTaskId) { _, newId in
+                        if let newId {
+                            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                proxy.scrollTo("decision:\(newId)", anchor: .center)
+                            }
                         }
                     }
-                    .padding(6)
+                    .onChange(of: store.selectedDraftId) { _, newId in
+                        if let newId {
+                            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                proxy.scrollTo("draft:\(newId)", anchor: .center)
+                            }
+                        }
+                    }
                 }
             }
         } else {
@@ -186,13 +243,23 @@ struct TaskListView: View {
                         : String(localized: "Clear the search query or switch filters to see more items.")
                 )
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 3) {
-                        ForEach(tasks) { task in
-                            taskRow(task)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 3) {
+                            ForEach(tasks) { task in
+                                taskRow(task)
+                                    .id(task.id)
+                            }
+                        }
+                        .padding(6)
+                    }
+                    .onChange(of: store.selectedTaskId) { _, newId in
+                        if let newId {
+                            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                proxy.scrollTo(newId, anchor: .center)
+                            }
                         }
                     }
-                    .padding(6)
                 }
             }
         }
@@ -200,6 +267,7 @@ struct TaskListView: View {
 
     private func taskRow(_ task: TaskRecord) -> some View {
         let isSelected = store.selectedTaskId == task.id && store.selectedDraftId == nil
+        let isEmphasized = isSelected && isWindowKey
         let isHovered = hoveredRowId == task.id
         let pendingDrafts = store.drafts(for: task.id)
         let statusLabel: String = {
@@ -213,20 +281,18 @@ struct TaskListView: View {
         }()
 
         return Button {
-            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                store.selectTask(task.id)
-            }
+            store.selectTask(task.id)
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .center, spacing: 6) {
                     HStack(alignment: .center, spacing: 5) {
                         Image(systemName: task.status.symbolName)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(isSelected ? Color.white : task.status.tone.foregroundColor)
+                            .font(.system(size: K9IconSize.compact, weight: .semibold))
+                            .foregroundStyle(isEmphasized ? Color.white : task.status.tone.foregroundColor)
                             .frame(width: 14, height: 14, alignment: .center)
                         Text("\(task.kind.shortLabel) #\(String(task.number))")
-                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(isSelected ? Color.white.opacity(0.92) : Color.secondary)
+                            .font(K9Type.code)
+                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.92) : Color.secondary)
                     }
 
                     Spacer(minLength: 6)
@@ -234,28 +300,28 @@ struct TaskListView: View {
                     K9StatusBadge(
                         text: statusLabel,
                         tone: task.status.tone,
-                        inverted: isSelected
+                        inverted: isEmphasized
                     )
                 }
 
                 Text(task.title)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(isSelected ? Color.white : Color.primary)
+                    .font(K9Type.bodyMedium)
+                    .foregroundStyle(isEmphasized ? Color.white : Color.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
                 if task.status == .onHold, let reason = task.holdReason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
                     Text(reason)
-                        .font(.system(size: 11))
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.84) : Color.secondary)
+                        .font(K9Type.caption)
+                        .foregroundStyle(isEmphasized ? Color.white.opacity(0.84) : Color.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
 
                 HStack(spacing: 6) {
                     Text("@\(task.author) · \(task.relativeUpdatedAge)")
-                        .font(.system(size: 11))
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.8) : Color.secondary)
+                        .font(K9Type.caption)
+                        .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : Color.secondary)
                         .lineLimit(1)
 
                     Spacer(minLength: 4)
@@ -264,8 +330,8 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: task.isAIHeld ? String(localized: "AI Held") : String(localized: "Manual"),
                             symbol: task.isAIHeld ? "sparkles" : "pause.circle",
-                            color: task.isAIHeld ? Color(nsColor: .systemPurple) : Color(nsColor: .secondaryLabelColor),
-                            inverted: isSelected
+                            color: Color(nsColor: .secondaryLabelColor),
+                            inverted: isEmphasized
                         )
                     }
 
@@ -274,7 +340,7 @@ struct TaskListView: View {
                             text: "PR #\(String(prNumber))",
                             symbol: "arrow.triangle.pull",
                             color: Color(nsColor: .systemBlue),
-                            inverted: isSelected
+                            inverted: isEmphasized
                         )
                     }
 
@@ -283,7 +349,7 @@ struct TaskListView: View {
                             text: "CI \(max(1, task.ciFixAttempt))/\(max(1, task.ciFixMaxAttempts))",
                             symbol: "wrench.and.screwdriver.fill",
                             color: Color(nsColor: .systemOrange),
-                            inverted: isSelected
+                            inverted: isEmphasized
                         )
                         .help(
                             String(
@@ -296,8 +362,8 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: String(localized: "automerge.pill", defaultValue: "Auto"),
                             symbol: "clock.badge.checkmark",
-                            color: Color(nsColor: .systemCyan),
-                            inverted: isSelected
+                            color: Color(nsColor: .systemBlue),
+                            inverted: isEmphasized
                         )
                         .help(
                             String(
@@ -313,7 +379,7 @@ struct TaskListView: View {
                                 text: conflictState.shortLabel,
                                 symbol: conflictState.symbolName,
                                 color: conflictState.tone.foregroundColor,
-                                inverted: isSelected
+                                inverted: isEmphasized
                             )
                             .help(conflictTooltip(for: task, state: conflictState))
                         }
@@ -324,7 +390,7 @@ struct TaskListView: View {
                             text: "CI",
                             symbol: ciStatus.symbolName,
                             color: ciStatus.tone.foregroundColor,
-                            inverted: isSelected
+                            inverted: isEmphasized
                         )
                         .help(ciTooltip(for: task, status: ciStatus))
                     }
@@ -333,8 +399,8 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: "+\(task.fixes.count)",
                             symbol: "wrench.and.screwdriver",
-                            color: Color(nsColor: .systemPurple),
-                            inverted: isSelected
+                            color: Color(nsColor: .secondaryLabelColor),
+                            inverted: isEmphasized
                         )
                     }
 
@@ -342,8 +408,8 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: "\(task.screenshotCount)",
                             symbol: "photo",
-                            color: Color(nsColor: .systemBlue),
-                            inverted: isSelected
+                            color: Color(nsColor: .secondaryLabelColor),
+                            inverted: isEmphasized
                         )
                     }
 
@@ -352,7 +418,7 @@ struct TaskListView: View {
                             text: String(localized: "Dev"),
                             symbol: "iphone",
                             color: Color(nsColor: .systemOrange),
-                            inverted: isSelected
+                            inverted: isEmphasized
                         )
                     }
 
@@ -360,8 +426,8 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: String(localized: "Draft"),
                             symbol: "doc.text",
-                            color: Color(nsColor: .systemOrange),
-                            inverted: isSelected
+                            color: Color(nsColor: .secondaryLabelColor),
+                            inverted: isEmphasized
                         )
                     }
                 }
@@ -370,10 +436,10 @@ struct TaskListView: View {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule()
-                                .fill(isSelected ? Color.white.opacity(0.24) : Color.primary.opacity(0.08))
+                                .fill(isEmphasized ? Color.white.opacity(0.24) : Color.primary.opacity(0.08))
                             Capsule()
                                 .fill(
-                                    isSelected
+                                    isEmphasized
                                         ? Color.white
                                         : (task.status == .awaitingInput ? Color(nsColor: .systemOrange) : Color.accentColor)
                                 )
@@ -388,16 +454,16 @@ struct TaskListView: View {
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
                     .fill(
                         isSelected
-                            ? Color.accentColor
-                            : (isHovered ? Color.primary.opacity(0.055) : Color.clear)
+                            ? (isWindowKey ? Color.accentColor : K9Surface.hoverFill(colorScheme))
+                            : (isHovered ? K9Surface.subtleFill(colorScheme) : Color.clear)
                     )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
         }
-        .buttonStyle(K9PressableStyle(pressedScale: 0.99))
+        .buttonStyle(.plain)
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 hoveredRowId = hovering ? task.id : (hoveredRowId == task.id ? nil : hoveredRowId)
@@ -521,56 +587,55 @@ struct TaskListView: View {
                 return store.selectedDraftId == draft.id
             }
         }()
+        let isEmphasized = isSelected && isWindowKey
         let isHovered = hoveredRowId == item.id
 
         return Button {
-            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                store.selectInboxItem(item)
-            }
+            store.selectInboxItem(item)
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 switch item {
                 case .decision(let task):
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "diamond.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(isSelected ? Color.white : Color(nsColor: .systemPurple))
+                            .font(.system(size: K9IconSize.compact, weight: .semibold))
+                            .foregroundStyle(isEmphasized ? Color.white : Color(nsColor: .systemPurple))
                             .frame(width: 14, height: 14, alignment: .center)
                         Text("\(task.kind.shortLabel) #\(String(task.number))")
-                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(isSelected ? Color.white.opacity(0.9) : Color.secondary)
+                            .font(K9Type.code)
+                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.9) : Color.secondary)
                         Spacer()
-                        K9StatusBadge(text: String(localized: "Decision"), tone: .purple, inverted: isSelected)
+                        K9StatusBadge(text: String(localized: "Decision"), tone: .purple, inverted: isEmphasized)
                     }
                     Text(task.title)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        .font(K9Type.bodyMedium)
+                        .foregroundStyle(isEmphasized ? Color.white : Color.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     Text("@\(task.author) · \(task.relativeUpdatedAge)")
-                        .font(.system(size: 11))
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.8) : Color.secondary)
+                        .font(K9Type.caption)
+                        .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : Color.secondary)
 
                 case .draft(let draft, let relatedTask):
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "doc.text.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(isSelected ? Color.white : Color(nsColor: .systemOrange))
+                            .font(.system(size: K9IconSize.compact, weight: .semibold))
+                            .foregroundStyle(isEmphasized ? Color.white : Color(nsColor: .systemOrange))
                             .frame(width: 14, height: 14, alignment: .center)
                         Text(String(localized: "Draft #\(String(draft.id)) · \(draft.targetLabel)"))
-                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(isSelected ? Color.white.opacity(0.9) : Color.secondary)
+                            .font(K9Type.code)
+                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.9) : Color.secondary)
                         Spacer()
-                        K9StatusBadge(text: localizedDraftKind(draft.kind), tone: .amber, inverted: isSelected)
+                        K9StatusBadge(text: localizedDraftKind(draft.kind), tone: .amber, inverted: isEmphasized)
                     }
                     Text(relatedTask?.title ?? draft.body)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        .font(K9Type.bodyMedium)
+                        .foregroundStyle(isEmphasized ? Color.white : Color.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     Text(draft.body.replacingOccurrences(of: "\n", with: " "))
-                        .font(.system(size: 11))
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.8) : Color.secondary)
+                        .font(K9Type.caption)
+                        .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : Color.secondary)
                         .lineLimit(1)
                 }
             }
@@ -578,16 +643,16 @@ struct TaskListView: View {
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
                     .fill(
                         isSelected
-                            ? Color.accentColor
-                            : (isHovered ? Color.primary.opacity(0.055) : Color.clear)
+                            ? (isWindowKey ? Color.accentColor : K9Surface.hoverFill(colorScheme))
+                            : (isHovered ? K9Surface.subtleFill(colorScheme) : Color.clear)
                     )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
         }
-        .buttonStyle(K9PressableStyle(pressedScale: 0.99))
+        .buttonStyle(.plain)
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 hoveredRowId = hovering ? item.id : (hoveredRowId == item.id ? nil : hoveredRowId)
@@ -705,5 +770,83 @@ struct TaskListView: View {
         case .none:
             return String(localized: "No CI Checks")
         }
+    }
+
+    private func installArrowKeyMonitor() {
+        guard arrowKeyMonitor == nil else { return }
+        arrowKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard flags.isEmpty || flags == [.numericPad, .function] || flags == [.function] else {
+                return event
+            }
+            guard NSApp.keyWindow?.attachedSheet == nil else {
+                return event
+            }
+            if NSApp.keyWindow?.firstResponder is NSTextView {
+                if event.keyCode == 53 {
+                    MainActor.assumeIsolated {
+                        isSearchFocused = false
+                    }
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    return nil
+                }
+                let inSearchField = MainActor.assumeIsolated { isSearchFocused }
+                if !inSearchField {
+                    return event
+                }
+            }
+            if event.keyCode == 126 {
+                MainActor.assumeIsolated {
+                    stepSelection(delta: -1)
+                }
+                return nil
+            }
+            if event.keyCode == 125 {
+                MainActor.assumeIsolated {
+                    stepSelection(delta: 1)
+                }
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func removeArrowKeyMonitor() {
+        if let arrowKeyMonitor {
+            NSEvent.removeMonitor(arrowKeyMonitor)
+            self.arrowKeyMonitor = nil
+        }
+    }
+
+    private func stepSelection(delta: Int) {
+        if store.selectedTab == .inbox {
+            let items = store.inboxItems
+            guard !items.isEmpty else { return }
+            let currentIdx = items.firstIndex { item in
+                switch item {
+                case .decision(let t): return store.selectedTaskId == t.id && store.selectedDraftId == nil
+                case .draft(let d, _): return store.selectedDraftId == d.id
+                }
+            }
+            let nextIdx: Int
+            if let currentIdx {
+                nextIdx = max(0, min(items.count - 1, currentIdx + delta))
+            } else {
+                nextIdx = delta > 0 ? 0 : items.count - 1
+            }
+            store.selectInboxItem(items[nextIdx])
+            return
+        }
+
+        let tasks = currentTasks
+        guard !tasks.isEmpty else { return }
+        let currentIdx = tasks.firstIndex { $0.id == store.selectedTaskId }
+        let nextIdx: Int
+        if let currentIdx {
+            nextIdx = max(0, min(tasks.count - 1, currentIdx + delta))
+        } else {
+            nextIdx = delta > 0 ? 0 : tasks.count - 1
+        }
+        store.selectTask(tasks[nextIdx].id)
     }
 }
