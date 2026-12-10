@@ -1250,6 +1250,8 @@ public final class K9Store {
         let fm = FileManager.default
         let runDir = client.runsDirectoryURL.appendingPathComponent(taskId, isDirectory: true)
         let resultURL = runDir.appendingPathComponent("result.json")
+        let priorResultURL = runDir.appendingPathComponent("result-prior.json")
+        let reproResultURL = runDir.appendingPathComponent("result-repro.json")
         let reportFileURL = runDir.appendingPathComponent("index.html")
 
         var parsedResult: RunResult?
@@ -1257,17 +1259,79 @@ public final class K9Store {
             parsedResult = try? JSONDecoder().decode(RunResult.self, from: data)
         }
 
+        let reproResult: RunResult? = (try? Data(contentsOf: reproResultURL)).flatMap {
+            try? JSONDecoder().decode(RunResult.self, from: $0)
+        }
+        let priorResult: RunResult? = (try? Data(contentsOf: priorResultURL)).flatMap {
+            try? JSONDecoder().decode(RunResult.self, from: $0)
+        }
+
         var captionByFilename: [String: String] = [:]
-        if let checks = parsedResult?.checks {
+        var phaseByFilename: [String: ScreenshotPhase] = [:]
+        var checkByFilename: [String: RunCheckItem] = [:]
+
+        func absorbChecks(_ result: RunResult?, defaultPhase: ScreenshotPhase?) {
+            guard let checks = result?.checks else { return }
             for check in checks {
-                if let shot = check.screenshot, !shot.isEmpty {
-                    if let notes = check.notes, !notes.isEmpty {
-                        captionByFilename[shot] = "\(check.name): \(notes)"
-                    } else {
-                        captionByFilename[shot] = check.name
-                    }
+                guard let shot = check.screenshot, !shot.isEmpty else { continue }
+                let safeName = URL(fileURLWithPath: shot).lastPathComponent
+                if let notes = check.notes, !notes.isEmpty {
+                    captionByFilename[safeName] = "\(check.name): \(notes)"
+                } else {
+                    captionByFilename[safeName] = check.name
                 }
+                if let explicitPhase = check.phase ?? defaultPhase {
+                    phaseByFilename[safeName] = explicitPhase
+                }
+                checkByFilename[safeName] = check
             }
+        }
+
+        absorbChecks(reproResult, defaultPhase: .before)
+        absorbChecks(priorResult, defaultPhase: priorResult?.kind == "issue_repro" ? .before : nil)
+        let currentDefaultPhase: ScreenshotPhase? = {
+            if parsedResult?.kind == "issue_repro" {
+                return .before
+            }
+            if parsedResult?.kind == "issue_fix" || parsedResult?.kind == "pr_qa" {
+                return .after
+            }
+            if let task, !task.isPR && task.status == .reproduced {
+                return .before
+            }
+            return nil
+        }()
+        absorbChecks(parsedResult, defaultPhase: currentDefaultPhase)
+
+        var mergedChecks: [RunCheckItem] = parsedResult?.checks ?? []
+        let existingShotNames = Set(
+            mergedChecks.compactMap { check -> String? in
+                guard let shot = check.screenshot, !shot.isEmpty else { return nil }
+                return URL(fileURLWithPath: shot).lastPathComponent
+            }
+        )
+        for (shotName, priorCheck) in checkByFilename where !existingShotNames.contains(shotName) {
+            mergedChecks.append(priorCheck)
+        }
+
+        func inferPhase(for filename: String) -> ScreenshotPhase? {
+            if let mapped = phaseByFilename[filename] {
+                return mapped
+            }
+            let lower = filename.lowercased()
+            if lower.hasPrefix("before-") || lower.hasPrefix("before_") || lower.hasPrefix("repro-") || lower.hasPrefix("repro_") {
+                return .before
+            }
+            if lower.hasPrefix("after-") || lower.hasPrefix("after_") || lower.hasPrefix("fix-") || lower.hasPrefix("fix_") || lower.hasPrefix("followup-") || lower.hasPrefix("followup_") {
+                return .after
+            }
+            if let currentDefaultPhase {
+                return currentDefaultPhase
+            }
+            if let task {
+                return task.isPR ? .after : .before
+            }
+            return nil
         }
 
         var screenshots: [TaskScreenshot] = []
@@ -1281,17 +1345,23 @@ public final class K9Store {
                     let ext = url.pathExtension.lowercased()
                     return ext == "png" || ext == "jpg" || ext == "jpeg"
                 }
-                .sorted { lhs, rhs in
-                    lhs.lastPathComponent.localizedStandardCompare(rhs.lastPathComponent) == .orderedAscending
-                }
 
             screenshots = imageURLs.map { url in
                 let name = url.lastPathComponent
                 return TaskScreenshot(
                     filename: name,
                     url: url,
-                    caption: captionByFilename[name]
+                    caption: captionByFilename[name],
+                    phase: inferPhase(for: name)
                 )
+            }
+            .sorted { lhs, rhs in
+                let lhsRank = lhs.phase == .before ? 0 : (lhs.phase == .after ? 1 : 2)
+                let rhsRank = rhs.phase == .before ? 0 : (rhs.phase == .after ? 1 : 2)
+                if lhsRank != rhsRank {
+                    return lhsRank < rhsRank
+                }
+                return lhs.filename.localizedStandardCompare(rhs.filename) == .orderedAscending
             }
         }
 
@@ -1309,6 +1379,7 @@ public final class K9Store {
             runDirectoryURL: runDir,
             runResult: parsedResult,
             screenshots: screenshots,
+            screenshotChecks: mergedChecks,
             reportURL: resolvedReportURL,
             diffSummary: diffSummary,
             decisionCard: decisionCard
@@ -1347,6 +1418,7 @@ public final class K9Store {
                             runDirectoryURL: existing.runDirectoryURL,
                             runResult: existing.runResult,
                             screenshots: existing.screenshots,
+                            screenshotChecks: existing.screenshotChecks,
                             reportURL: existing.reportURL,
                             diffSummary: summary,
                             decisionCard: updatedCard

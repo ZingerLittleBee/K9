@@ -166,11 +166,14 @@ export interface SimulatorLease {
   leased_at: string | null;
 }
 
+export type ScreenshotPhase = "before" | "after";
+
 export interface RunCheckItem {
   name: string;
   passed: boolean;
   notes?: string;
   screenshot?: string;
+  phase?: ScreenshotPhase;
 }
 
 export type DecisionVerdict = "merge" | "merge_after_device_check" | "needs_review" | "close";

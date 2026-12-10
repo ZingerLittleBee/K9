@@ -1843,6 +1843,12 @@ export async function implementIssueAction(
       if (prior.details_markdown) {
         priorParts.push(`Details:\n${prior.details_markdown.slice(0, 4000)}`);
       }
+      const reproBackupPath = join(runDir, "result-repro.json");
+      if (prior.kind === "issue_repro" && !existsSync(reproBackupPath)) {
+        try {
+          copyFileSync(resultPath, reproBackupPath);
+        } catch {}
+      }
     } catch {}
     try {
       copyFileSync(resultPath, join(runDir, "result-prior.json"));
@@ -2015,7 +2021,7 @@ export async function createPRFromIssueAction(
 
   try {
     for (const file of readdirSync(issueRunDir)) {
-      if (file === "implement_request.json" || file === "result-prior.json" || file === "progress.json") {
+      if (file === "implement_request.json" || file === "followup_request.json" || file === "progress.json") {
         continue;
       }
       const src = join(issueRunDir, file);
@@ -2153,6 +2159,12 @@ export async function followupTaskAction(
       }
       if (prior.details_markdown) {
         priorParts.push(`Details:\n${prior.details_markdown.slice(0, 3500)}`);
+      }
+      const reproBackupPath = join(runDir, "result-repro.json");
+      if (prior.kind === "issue_repro" && !existsSync(reproBackupPath)) {
+        try {
+          copyFileSync(resultPath, reproBackupPath);
+        } catch {}
       }
     } catch {}
     try {

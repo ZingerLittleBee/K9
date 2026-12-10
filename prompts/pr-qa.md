@@ -45,7 +45,9 @@ Run these checks in the worktree (skip any target that does not exist on an olde
 1. Derive a concrete user-flow verification checklist directly from the PR diff.
 2. Exercise the affected flows on simulator `{{SIMULATOR_UDID}}` using `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` when backend connectivity is affected).
 3. Capture screenshots into `{{RUN_DIR}}/` at every key verification step via:
-   `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/step-1.png`
+   - For bug-fix PRs where pre-fix behavior can be observed or reproduced, capture pre-fix evidence as `before-1.png` (`"phase": "before"`) when practical, and NEVER delete existing `before-*.png` / `repro-*.png` files.
+   - Capture post-fix verification screenshots as `after-1.png`, `after-2.png`, ... (`"phase": "after"`) via:
+     `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/after-1.png`
 4. Inspect every screenshot and accessibility dump carefully for regressions, layout glitches, or crashes.
 5. Flag `needs_physical_device: true` if the PR touches hardware-only capabilities (external keyboards, haptics, background SSH keepalive, physical device networking).
 
@@ -77,7 +79,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "fixes_applied_by_agent": [],
   "checks": [
     { "name": "make check-invariants", "passed": true },
-    { "name": "Affected UI flow", "passed": true, "screenshot": "step-1.png", "notes": "Verified cleanly" }
+    { "name": "Affected UI flow", "passed": true, "screenshot": "after-1.png", "phase": "after", "notes": "Verified cleanly" }
   ],
   "needs_physical_device": false,
   "summary": "Concise 1-2 sentence verdict in {{REPORT_LANGUAGE}}",

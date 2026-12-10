@@ -736,14 +736,41 @@ public struct RexSessionInfo: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+public enum ScreenshotPhase: String, Codable, CaseIterable, Hashable, Sendable {
+    case before = "before"
+    case after = "after"
+
+    public var shortLabel: String {
+        switch self {
+        case .before: return String(localized: "Before")
+        case .after: return String(localized: "After")
+        }
+    }
+
+    public var detailedLabel: String {
+        switch self {
+        case .before: return String(localized: "Before Fix (Repro)")
+        case .after: return String(localized: "After Fix (Verified)")
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .before: return .amber
+        case .after: return .green
+        }
+    }
+}
+
 public struct RunCheckItem: Codable, Identifiable, Hashable, Sendable {
     public let name: String
     public let passed: Bool
     public let notes: String?
     public let screenshot: String?
+    public let phase: ScreenshotPhase?
 
     public var id: String {
-        "\(name)|\(screenshot ?? "")|\(passed)"
+        "\(name)|\(screenshot ?? "")|\(passed)|\(phase?.rawValue ?? "")"
     }
 }
 
@@ -960,12 +987,19 @@ public struct TaskScreenshot: Identifiable, Hashable, Sendable {
     public let filename: String
     public let url: URL
     public let caption: String?
+    public let phase: ScreenshotPhase?
 
-    public init(filename: String, url: URL, caption: String? = nil) {
+    public init(
+        filename: String,
+        url: URL,
+        caption: String? = nil,
+        phase: ScreenshotPhase? = nil
+    ) {
         self.id = filename
         self.filename = filename
         self.url = url
         self.caption = caption
+        self.phase = phase
     }
 }
 
@@ -974,6 +1008,7 @@ public struct TaskArtifacts: Hashable, Sendable {
     public let runDirectoryURL: URL
     public let runResult: RunResult?
     public let screenshots: [TaskScreenshot]
+    public let screenshotChecks: [RunCheckItem]
     public let reportURL: URL?
     public let diffSummary: WorktreeDiffSummary?
     public let decisionCard: DecisionCard?
@@ -987,6 +1022,7 @@ public struct TaskArtifacts: Hashable, Sendable {
         runDirectoryURL: URL,
         runResult: RunResult?,
         screenshots: [TaskScreenshot],
+        screenshotChecks: [RunCheckItem] = [],
         reportURL: URL?,
         diffSummary: WorktreeDiffSummary? = nil,
         decisionCard: DecisionCard? = nil
@@ -995,6 +1031,7 @@ public struct TaskArtifacts: Hashable, Sendable {
         self.runDirectoryURL = runDirectoryURL
         self.runResult = runResult
         self.screenshots = screenshots
+        self.screenshotChecks = screenshotChecks
         self.reportURL = reportURL
         self.diffSummary = diffSummary
         self.decisionCard = decisionCard

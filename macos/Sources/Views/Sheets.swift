@@ -1161,7 +1161,24 @@ struct ScreenshotLightboxSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    enum LightboxViewMode: String, CaseIterable, Identifiable {
+        case single
+        case compare
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .single: return String(localized: "Single")
+            case .compare: return String(localized: "Compare")
+            }
+        }
+    }
+
+    @State private var viewMode: LightboxViewMode
     @State private var currentIndex: Int
+    @State private var compareLeftIndex: Int
+    @State private var compareRightIndex: Int
     @State private var zoomScale: CGFloat = 1.0
     @State private var imageCache: [URL: NSImage]
     @State private var hoveredThumbIndex: Int?
@@ -1175,17 +1192,37 @@ struct ScreenshotLightboxSheet: View {
     init(store: K9Store, context: ScreenshotLightboxContext) {
         self.store = store
         self.context = context
-        let clamped = min(max(0, context.initialIndex), max(0, context.screenshots.count - 1))
+        let count = context.screenshots.count
+        let clamped = min(max(0, context.initialIndex), max(0, count - 1))
+        let startCompare = context.initialCompareMode && count >= 2
+        _viewMode = State(initialValue: startCompare ? .compare : .single)
         _currentIndex = State(initialValue: clamped)
-        let initialSelected: Set<String> = context.screenshots.indices.contains(clamped)
-            ? [context.screenshots[clamped].filename]
-            : []
+
+        let defaultLeft = context.screenshots.firstIndex { $0.phase == .before } ?? 0
+        var defaultRight = context.screenshots.firstIndex { $0.phase == .after } ?? min(1, max(0, count - 1))
+        if count >= 2 && defaultRight == defaultLeft {
+            defaultRight = defaultLeft == 0 ? 1 : 0
+        }
+        _compareLeftIndex = State(initialValue: min(defaultLeft, max(0, count - 1)))
+        _compareRightIndex = State(initialValue: min(defaultRight, max(0, count - 1)))
+
+        var initialSelected: Set<String> = []
+        if startCompare && count >= 2 {
+            initialSelected.insert(context.screenshots[min(defaultLeft, count - 1)].filename)
+            initialSelected.insert(context.screenshots[min(defaultRight, count - 1)].filename)
+            _hasManualSelection = State(initialValue: true)
+        } else if context.screenshots.indices.contains(clamped) {
+            initialSelected.insert(context.screenshots[clamped].filename)
+        }
         _selectedFilenames = State(initialValue: initialSelected)
+
         var initialCache: [URL: NSImage] = [:]
-        if context.screenshots.indices.contains(clamped),
-           let img = NSImage(contentsOf: context.screenshots[clamped].url)
-        {
-            initialCache[context.screenshots[clamped].url] = img
+        let eagerIndices = Set([clamped, defaultLeft, defaultRight].filter { $0 >= 0 && $0 < count })
+        for idx in eagerIndices {
+            let url = context.screenshots[idx].url
+            if let img = NSImage(contentsOf: url) {
+                initialCache[url] = img
+            }
         }
         _imageCache = State(initialValue: initialCache)
     }
@@ -1195,14 +1232,41 @@ struct ScreenshotLightboxSheet: View {
         return context.screenshots[currentIndex]
     }
 
+    private var compareLeftShot: TaskScreenshot? {
+        guard compareLeftIndex >= 0 && compareLeftIndex < context.screenshots.count else { return nil }
+        return context.screenshots[compareLeftIndex]
+    }
+
+    private var compareRightShot: TaskScreenshot? {
+        guard compareRightIndex >= 0 && compareRightIndex < context.screenshots.count else { return nil }
+        return context.screenshots[compareRightIndex]
+    }
+
     private var currentImage: NSImage? {
         guard let url = currentShot?.url else { return nil }
         return imageCache[url]
     }
 
+    private func image(for shot: TaskScreenshot?) -> NSImage? {
+        guard let url = shot?.url else { return nil }
+        return imageCache[url]
+    }
+
+    private func matchingCheck(for shot: TaskScreenshot?) -> RunCheckItem? {
+        guard let shot else { return nil }
+        return context.checks.first {
+            guard let name = $0.screenshot else { return false }
+            return URL(fileURLWithPath: name).lastPathComponent == shot.filename
+        }
+    }
+
     private var matchingCheck: RunCheckItem? {
-        guard let shot = currentShot else { return nil }
-        return context.checks.first { $0.screenshot == shot.filename }
+        matchingCheck(for: currentShot)
+    }
+
+    private var areBothCompareSelected: Bool {
+        guard let left = compareLeftShot, let right = compareRightShot else { return false }
+        return selectedFilenames.contains(left.filename) && selectedFilenames.contains(right.filename)
     }
 
     private var selectedOrderedShots: [(index: Int, shot: TaskScreenshot)] {
@@ -1274,16 +1338,24 @@ struct ScreenshotLightboxSheet: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: 16, height: 16, alignment: .center)
-            Text("\(context.task.kind.shortLabel) #\(String(context.task.number)) · \(currentShot?.filename ?? String(localized: "Screenshot"))")
+            Text(
+                viewMode == .compare
+                    ? "\(context.task.kind.shortLabel) #\(String(context.task.number)) · \(String(localized: "Before / After Compare"))"
+                    : "\(context.task.kind.shortLabel) #\(String(context.task.number)) · \(currentShot?.filename ?? String(localized: "Screenshot"))"
+            )
                 .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
                 .truncationMode(.middle)
 
-            Text("\(String(currentIndex + 1)) / \(String(max(1, context.screenshots.count)))")
+            Text(
+                viewMode == .compare
+                    ? "\(String(compareLeftIndex + 1)) ↔ \(String(compareRightIndex + 1))"
+                    : "\(String(currentIndex + 1)) / \(String(max(1, context.screenshots.count)))"
+            )
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-                .frame(minWidth: 44, alignment: .center)
+                .frame(minWidth: 48, alignment: .center)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(
@@ -1292,6 +1364,21 @@ struct ScreenshotLightboxSheet: View {
                 )
 
             Spacer(minLength: 8)
+
+            if context.screenshots.count >= 2 {
+                Picker("View Mode", selection: $viewMode) {
+                    ForEach(LightboxViewMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(width: 112)
+                .onChange(of: viewMode) {
+                    zoomScale = 1.0
+                }
+            }
 
             if let shot = currentShot {
                 HStack(spacing: 4) {
@@ -1362,7 +1449,7 @@ struct ScreenshotLightboxSheet: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(currentIndex <= 0)
+                .disabled(viewMode == .compare || currentIndex <= 0)
                 .keyboardShortcut("[", modifiers: .command)
                 .help(String(localized: "Previous Screenshot (⌘[)"))
 
@@ -1373,7 +1460,7 @@ struct ScreenshotLightboxSheet: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(currentIndex >= context.screenshots.count - 1)
+                .disabled(viewMode == .compare || currentIndex >= context.screenshots.count - 1)
                 .keyboardShortcut("]", modifiers: .command)
                 .help(String(localized: "Next Screenshot (⌘])"))
             }
@@ -1410,29 +1497,51 @@ struct ScreenshotLightboxSheet: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 10) {
                     ForEach(Array(context.screenshots.enumerated()), id: \.element.id) { idx, shot in
-                        let isCurrent = idx == currentIndex
+                        let isCurrent = viewMode == .single && idx == currentIndex
+                        let isCompareLeft = viewMode == .compare && idx == compareLeftIndex
+                        let isCompareRight = viewMode == .compare && idx == compareRightIndex
                         let isSelected = selectedFilenames.contains(shot.filename)
                         let isHovered = hoveredThumbIndex == idx
+                        let borderColor: Color = {
+                            if isCurrent { return Color.accentColor }
+                            if isCompareLeft { return Color(nsColor: .systemOrange) }
+                            if isCompareRight { return Color(nsColor: .systemGreen) }
+                            if isSelected { return Color.accentColor.opacity(0.65) }
+                            return isHovered ? Color.primary.opacity(0.32) : Color(nsColor: .separatorColor)
+                        }()
+                        let borderWidth: CGFloat = (isCurrent || isCompareLeft || isCompareRight) ? 2 : (isSelected ? 1.25 : 0.75)
 
                         VStack(spacing: 4) {
                             ZStack(alignment: .topTrailing) {
                                 Button {
-                                    jump(to: idx)
+                                    handleRailTap(index: idx, shot: shot)
                                 } label: {
-                                    K9AsyncThumbnailImage(url: shot.url)
-                                        .frame(width: 54, height: 112)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .strokeBorder(
-                                                    isCurrent
-                                                        ? Color.accentColor
-                                                        : (isSelected
-                                                            ? Color.accentColor.opacity(0.65)
-                                                            : (isHovered ? Color.primary.opacity(0.32) : Color(nsColor: .separatorColor))),
-                                                    lineWidth: isCurrent ? 2 : (isSelected ? 1.25 : 0.75)
+                                    ZStack(alignment: .bottomLeading) {
+                                        K9AsyncThumbnailImage(url: shot.url)
+                                            .frame(width: 54, height: 112)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                    .strokeBorder(borderColor, lineWidth: borderWidth)
+                                            )
+
+                                        if let phase = shot.phase {
+                                            Text(phase == .before ? String(localized: "B") : String(localized: "A"))
+                                                .font(.system(size: 8.5, weight: .bold))
+                                                .foregroundStyle(.white)
+                                                .padding(.horizontal, 4.5)
+                                                .padding(.vertical, 1.5)
+                                                .background(
+                                                    Capsule()
+                                                        .fill(
+                                                            phase == .before
+                                                                ? Color(nsColor: .systemOrange).opacity(0.92)
+                                                                : Color(nsColor: .systemGreen).opacity(0.92)
+                                                        )
                                                 )
-                                        )
+                                                .padding(4)
+                                        }
+                                    }
                                 }
                                 .buttonStyle(.plain)
 
@@ -1490,30 +1599,79 @@ struct ScreenshotLightboxSheet: View {
     private var centerPreviewStage: some View {
         VStack(spacing: 0) {
             GeometryReader { geo in
-                let fitMaxHeight = max(220, geo.size.height - 44)
-                let fitMaxWidth = max(180, geo.size.width - 48)
-
                 ZStack {
                     Color(nsColor: .underPageBackgroundColor)
 
-                    if let img = currentImage {
+                    if viewMode == .compare && context.screenshots.count >= 2 {
+                        let slotMaxWidth = max(140, (geo.size.width - 56) / 2)
+                        let slotMaxHeight = max(180, geo.size.height - 96)
                         if zoomScale <= 1.01 {
-                            phoneBezel(image: img, maxWidth: fitMaxWidth, maxHeight: fitMaxHeight)
-                                .frame(width: geo.size.width, height: geo.size.height)
+                            HStack(alignment: .center, spacing: 16) {
+                                compareSlotView(
+                                    slotLabel: String(localized: "Before"),
+                                    accentColor: Color(nsColor: .systemOrange),
+                                    selectedIndex: $compareLeftIndex,
+                                    shot: compareLeftShot,
+                                    maxWidth: slotMaxWidth,
+                                    maxHeight: slotMaxHeight
+                                )
+                                compareSlotView(
+                                    slotLabel: String(localized: "After"),
+                                    accentColor: Color(nsColor: .systemGreen),
+                                    selectedIndex: $compareRightIndex,
+                                    shot: compareRightShot,
+                                    maxWidth: slotMaxWidth,
+                                    maxHeight: slotMaxHeight
+                                )
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(width: geo.size.width, height: geo.size.height)
                         } else {
                             ScrollView([.horizontal, .vertical], showsIndicators: true) {
-                                phoneBezel(
-                                    image: img,
-                                    maxWidth: fitMaxWidth * zoomScale,
-                                    maxHeight: fitMaxHeight * zoomScale
-                                )
+                                HStack(alignment: .center, spacing: 18) {
+                                    compareSlotView(
+                                        slotLabel: String(localized: "Before"),
+                                        accentColor: Color(nsColor: .systemOrange),
+                                        selectedIndex: $compareLeftIndex,
+                                        shot: compareLeftShot,
+                                        maxWidth: slotMaxWidth * zoomScale,
+                                        maxHeight: slotMaxHeight * zoomScale
+                                    )
+                                    compareSlotView(
+                                        slotLabel: String(localized: "After"),
+                                        accentColor: Color(nsColor: .systemGreen),
+                                        selectedIndex: $compareRightIndex,
+                                        shot: compareRightShot,
+                                        maxWidth: slotMaxWidth * zoomScale,
+                                        maxHeight: slotMaxHeight * zoomScale
+                                    )
+                                }
                                 .padding(20)
                                 .frame(minWidth: geo.size.width, minHeight: geo.size.height)
                             }
                         }
                     } else {
-                        ProgressView()
-                            .frame(width: geo.size.width, height: geo.size.height)
+                        let fitMaxHeight = max(220, geo.size.height - 44)
+                        let fitMaxWidth = max(180, geo.size.width - 48)
+                        if let img = currentImage {
+                            if zoomScale <= 1.01 {
+                                phoneBezel(image: img, maxWidth: fitMaxWidth, maxHeight: fitMaxHeight)
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                            } else {
+                                ScrollView([.horizontal, .vertical], showsIndicators: true) {
+                                    phoneBezel(
+                                        image: img,
+                                        maxWidth: fitMaxWidth * zoomScale,
+                                        maxHeight: fitMaxHeight * zoomScale
+                                    )
+                                    .padding(20)
+                                    .frame(minWidth: geo.size.width, minHeight: geo.size.height)
+                                }
+                            }
+                        } else {
+                            ProgressView()
+                                .frame(width: geo.size.width, height: geo.size.height)
+                        }
                     }
                 }
             }
@@ -1522,9 +1680,62 @@ struct ScreenshotLightboxSheet: View {
 
             Divider()
 
-            HStack {
+            HStack(spacing: 10) {
                 Spacer()
-                if let shot = currentShot {
+                if viewMode == .compare && context.screenshots.count >= 2 {
+                    Button {
+                        swap(&compareLeftIndex, &compareRightIndex)
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Swap"),
+                            symbolName: "arrow.left.arrow.right",
+                            iconSize: 10.5,
+                            fontSize: 11.5
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    Button {
+                        attachComparePairToChat()
+                    } label: {
+                        HStack(alignment: .center, spacing: 6) {
+                            Image(systemName: areBothCompareSelected ? "checkmark.circle.fill" : "plus.circle")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(areBothCompareSelected ? Color.white : Color.primary)
+                                .frame(width: 14, height: 14, alignment: .center)
+                            Text(
+                                areBothCompareSelected
+                                    ? String(localized: "Both in chat")
+                                    : String(localized: "Attach both to chat")
+                            )
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(areBothCompareSelected ? Color.white : Color.primary)
+                            .lineLimit(1)
+                        }
+                        .frame(width: 164, height: 28, alignment: .center)
+                        .background(
+                            Capsule()
+                                .fill(
+                                    areBothCompareSelected
+                                        ? Color.accentColor
+                                        : Color(nsColor: .windowBackgroundColor)
+                                )
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    areBothCompareSelected
+                                        ? Color.white.opacity(0.22)
+                                        : Color(nsColor: .separatorColor).opacity(0.8),
+                                    lineWidth: 0.5
+                                )
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else if let shot = currentShot {
                     Button {
                         toggleSelection(for: shot.filename)
                     } label: {
@@ -1572,6 +1783,80 @@ struct ScreenshotLightboxSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func compareSlotView(
+        slotLabel: String,
+        accentColor: Color,
+        selectedIndex: Binding<Int>,
+        shot: TaskScreenshot?,
+        maxWidth: CGFloat,
+        maxHeight: CGFloat
+    ) -> some View {
+        let phaseBadgeText = shot?.phase?.shortLabel ?? slotLabel
+        let phaseColor: Color = {
+            if let phase = shot?.phase {
+                return phase == .before ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)
+            }
+            return accentColor
+        }()
+
+        return VStack(spacing: 8) {
+            HStack(alignment: .center, spacing: 6) {
+                Text(phaseBadgeText)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(phaseColor))
+
+                Menu {
+                    ForEach(Array(context.screenshots.enumerated()), id: \.element.id) { idx, item in
+                        Button {
+                            selectedIndex.wrappedValue = idx
+                        } label: {
+                            let phaseTag = item.phase.map { " [\($0.shortLabel)]" } ?? ""
+                            Text("\(String(localized: "Shot \(String(idx + 1))"))\(phaseTag) · \(item.filename)")
+                        }
+                    }
+                } label: {
+                    Text(
+                        shot.map { "\(String(localized: "Shot \(String(selectedIndex.wrappedValue + 1))")) · \($0.filename)" }
+                            ?? String(localized: "Select Screenshot")
+                    )
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color(nsColor: .controlBackgroundColor))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.75), lineWidth: 0.5)
+                    )
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(height: 26)
+
+            if let img = image(for: shot) {
+                phoneBezel(image: img, maxWidth: maxWidth, maxHeight: maxHeight)
+            } else {
+                ProgressView()
+                    .frame(width: min(220, maxWidth), height: min(380, maxHeight))
+            }
+
+            Text(matchingCheck(for: shot)?.name ?? shot?.caption ?? shot?.filename ?? "")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: maxWidth, minHeight: 16, maxHeight: 16)
+        }
+    }
+
     private func phoneBezel(image: NSImage, maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
         Image(nsImage: image)
             .resizable()
@@ -1598,12 +1883,31 @@ struct ScreenshotLightboxSheet: View {
             VStack(alignment: .leading, spacing: 0) {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 8) {
-                        if let check = matchingCheck {
-                            K9StatusBadge(
-                                text: check.passed ? String(localized: "Check Passed") : String(localized: "Check Flagged"),
-                                tone: check.passed ? .green : .amber,
-                                symbolName: check.passed ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                        if viewMode == .compare && context.screenshots.count >= 2 {
+                            compareDetailSummaryRow(
+                                label: compareLeftShot?.phase?.shortLabel ?? String(localized: "Before"),
+                                tone: compareLeftShot?.phase?.tone ?? .amber,
+                                index: compareLeftIndex,
+                                shot: compareLeftShot
                             )
+                            Divider()
+                            compareDetailSummaryRow(
+                                label: compareRightShot?.phase?.shortLabel ?? String(localized: "After"),
+                                tone: compareRightShot?.phase?.tone ?? .green,
+                                index: compareRightIndex,
+                                shot: compareRightShot
+                            )
+                        } else if let check = matchingCheck {
+                            HStack(alignment: .center, spacing: 6) {
+                                if let phase = currentShot?.phase {
+                                    K9StatusBadge(text: phase.detailedLabel, tone: phase.tone)
+                                }
+                                K9StatusBadge(
+                                    text: check.passed ? String(localized: "Check Passed") : String(localized: "Check Flagged"),
+                                    tone: check.passed ? .green : .amber,
+                                    symbolName: check.passed ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                                )
+                            }
                             Text(check.name)
                                 .font(.system(size: 14, weight: .bold))
                                 .fixedSize(horizontal: false, vertical: true)
@@ -1616,11 +1920,17 @@ struct ScreenshotLightboxSheet: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         } else if let caption = currentShot?.caption, !caption.isEmpty {
+                            if let phase = currentShot?.phase {
+                                K9StatusBadge(text: phase.detailedLabel, tone: phase.tone)
+                            }
                             Text(caption)
                                 .font(.system(size: 14, weight: .semibold))
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else {
+                            if let phase = currentShot?.phase {
+                                K9StatusBadge(text: phase.detailedLabel, tone: phase.tone)
+                            }
                             Text(currentShot?.filename ?? String(localized: "Simulator Capture"))
                                 .font(.system(size: 14, weight: .bold))
                         }
@@ -1632,43 +1942,45 @@ struct ScreenshotLightboxSheet: View {
                 }
                 .frame(maxHeight: .infinity)
 
-                HStack(alignment: .center, spacing: 6) {
-                    if let filename = currentShot?.filename {
-                        K9MetaTag(text: filename, symbolName: "doc.text", monospaced: true)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    if let img = currentImage {
-                        K9MetaTag(
-                            text: "\(String(Int(img.size.width))) × \(String(Int(img.size.height)))",
-                            symbolName: "aspectratio",
-                            monospaced: true
-                        )
-                        .fixedSize(horizontal: true, vertical: false)
-                    }
-                    if let simName = context.simulatorName {
-                        HStack(alignment: .center, spacing: 4) {
-                            Image(systemName: "iphone")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .frame(height: 14, alignment: .center)
-                            Text(simName.replacingOccurrences(of: "Heeler ", with: ""))
-                                .font(.system(size: 11, weight: .medium))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
+                if viewMode == .single {
+                    HStack(alignment: .center, spacing: 6) {
+                        if let filename = currentShot?.filename {
+                            K9MetaTag(text: filename, symbolName: "doc.text", monospaced: true)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
-                        .foregroundStyle(Color.secondary)
-                        .padding(.horizontal, 7.5)
-                        .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                                .fill(Color.primary.opacity(0.06))
-                        )
-                        .layoutPriority(-1)
-                        .help(simName)
+                        if let img = currentImage {
+                            K9MetaTag(
+                                text: "\(String(Int(img.size.width))) × \(String(Int(img.size.height)))",
+                                symbolName: "aspectratio",
+                                monospaced: true
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        if let simName = context.simulatorName {
+                            HStack(alignment: .center, spacing: 4) {
+                                Image(systemName: "iphone")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .frame(height: 14, alignment: .center)
+                                Text(simName.replacingOccurrences(of: "Heeler ", with: ""))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                            .foregroundStyle(Color.secondary)
+                            .padding(.horizontal, 7.5)
+                            .padding(.vertical, 3)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                    .fill(Color.primary.opacity(0.06))
+                            )
+                            .layoutPriority(-1)
+                            .help(simName)
+                        }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
             }
             .frame(height: 176)
 
@@ -1887,6 +2199,59 @@ struct ScreenshotLightboxSheet: View {
         }
         .frame(width: 360)
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func compareDetailSummaryRow(
+        label: String,
+        tone: K9StatusTone,
+        index: Int,
+        shot: TaskScreenshot?
+    ) -> some View {
+        let check = matchingCheck(for: shot)
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .center, spacing: 6) {
+                K9StatusBadge(text: label, tone: tone)
+                Text("\(String(localized: "Shot \(String(index + 1))")) · \(shot?.filename ?? "-")")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Text(check?.name ?? shot?.caption ?? shot?.filename ?? "-")
+                .font(.system(size: 12, weight: .semibold))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func handleRailTap(index: Int, shot: TaskScreenshot) {
+        if viewMode == .single {
+            jump(to: index)
+            return
+        }
+        let hasBefore = context.screenshots.contains { $0.phase == .before }
+        let hasAfter = context.screenshots.contains { $0.phase == .after }
+        if hasBefore && hasAfter {
+            if shot.phase == .before {
+                compareLeftIndex = index
+            } else if shot.phase == .after {
+                compareRightIndex = index
+            }
+        } else if index != compareLeftIndex {
+            compareRightIndex = index
+        }
+    }
+
+    private func attachComparePairToChat() {
+        guard let left = compareLeftShot, let right = compareRightShot else { return }
+        hasManualSelection = true
+        if areBothCompareSelected {
+            selectedFilenames.remove(left.filename)
+            selectedFilenames.remove(right.filename)
+        } else {
+            selectedFilenames.insert(left.filename)
+            selectedFilenames.insert(right.filename)
+        }
     }
 
     private func adjustZoom(to value: CGFloat) {

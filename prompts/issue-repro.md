@@ -28,8 +28,9 @@ Example milestones: `20` (reading code), `50` (building & launching simulator), 
 2. Build, install, and launch Heeler on ONLY the assigned simulator (`DERIVED` is dedicated to this simulator slot; `COMPILATION_CACHE_CAS_PATH` inside `BUILD_FLAGS` is safely shared across worktrees):
    `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
 3. Attempt to reproduce the reported bug step by step using `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` if SSH/herdr backend interaction is involved).
-4. Capture evidence screenshots into `{{RUN_DIR}}/` via:
-   `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/repro-1.png`
+4. Capture bug reproduction evidence screenshots into `{{RUN_DIR}}/` named `before-1.png`, `before-2.png`, ... via:
+   `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/before-1.png`
+   Tag every reproduction screenshot check with `"phase": "before"` so K9 can compare them side-by-side against post-fix screenshots later.
 5. Decide outcome:
    - **Reproduced:** Set `status: "reproduced"`, document exact reproduction steps, suspected root cause (with file paths), and attach screenshots.
    - **Not reproduced:** Set `status: "needs_info"`, document every step and environment tested, and write a concise, polite English `draft_github_comment` asking the reporter for the exact missing details needed to reproduce.
@@ -53,7 +54,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "simulator_udid": "{{SIMULATOR_UDID}}",
   "checks": [
     { "name": "Build and launch on simulator", "passed": true },
-    { "name": "Reproduce reported behavior", "passed": true, "screenshot": "repro-1.png", "notes": "Crash / bug observed" }
+    { "name": "Reproduce reported behavior", "passed": true, "screenshot": "before-1.png", "phase": "before", "notes": "Crash / bug observed" }
   ],
   "summary": "Concise 1-2 sentence outcome in {{REPORT_LANGUAGE}}",
   "decision_card": {

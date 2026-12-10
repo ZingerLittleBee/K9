@@ -142,7 +142,7 @@ struct InspectorView: View {
                         screenshotGalleryCard(
                             task: task,
                             screenshots: artifacts.screenshots,
-                            checks: checks,
+                            checks: artifacts.screenshotChecks.isEmpty ? checks : artifacts.screenshotChecks,
                             simulatorName: simulator?.name
                         )
                     }
@@ -1773,18 +1773,66 @@ struct InspectorView: View {
         checks: [RunCheckItem],
         simulatorName: String?
     ) -> some View {
-        K9SectionCard(title: String(localized: "Simulator Screenshot Gallery"), symbolName: "iphone") {
-            Text(
-                screenshots.count == 1
-                    ? String(localized: "1 capture · Click to inspect")
-                    : String(localized: "\(String(screenshots.count)) captures · Click to inspect")
-            )
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+        let beforeCount = screenshots.filter { $0.phase == .before }.count
+        let afterCount = screenshots.filter { $0.phase == .after }.count
+        let hasBeforeAndAfter = beforeCount > 0 && afterCount > 0
+        let firstAfterIndex = screenshots.firstIndex { $0.phase == .after }
+
+        return K9SectionCard(title: String(localized: "Simulator Screenshot Gallery"), symbolName: "iphone") {
+            HStack(alignment: .center, spacing: 8) {
+                if hasBeforeAndAfter {
+                    Text(String(localized: "Before \(String(beforeCount)) · After \(String(afterCount))"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(
+                        screenshots.count == 1
+                            ? String(localized: "1 capture · Click to inspect")
+                            : String(localized: "\(String(screenshots.count)) captures · Click to inspect")
+                    )
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                }
+
+                if screenshots.count >= 2 {
+                    Button {
+                        onOpenLightbox(
+                            ScreenshotLightboxContext(
+                                task: task,
+                                screenshots: screenshots,
+                                checks: checks,
+                                simulatorName: simulatorName,
+                                initialIndex: 0,
+                                initialCompareMode: true
+                            )
+                        )
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: hasBeforeAndAfter
+                                ? String(localized: "Compare Before / After")
+                                : String(localized: "Compare"),
+                            symbolName: "rectangle.split.2x1",
+                            iconSize: 10.5,
+                            fontSize: 11,
+                            weight: .semibold
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+            }
         } content: {
             ScrollView(.horizontal, showsIndicators: true) {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(Array(screenshots.enumerated()), id: \.element.id) { index, shot in
+                        if hasBeforeAndAfter, let splitIdx = firstAfterIndex, index == splitIdx {
+                            Rectangle()
+                                .fill(Color(nsColor: .separatorColor).opacity(0.65))
+                                .frame(width: 1, height: 244)
+                                .padding(.vertical, 8)
+                        }
+
                         ScreenshotThumbnailCard(
                             index: index,
                             shot: shot,
@@ -1796,7 +1844,8 @@ struct InspectorView: View {
                                     screenshots: screenshots,
                                     checks: checks,
                                     simulatorName: simulatorName,
-                                    initialIndex: index
+                                    initialIndex: index,
+                                    initialCompareMode: false
                                 )
                             )
                         }
@@ -2685,18 +2734,38 @@ private struct ScreenshotThumbnailCard: View {
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 6) {
-                K9AsyncThumbnailImage(url: shot.url)
-                    .frame(width: 112, height: 236)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .fill(Color(red: 0.09, green: 0.095, blue: 0.11))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
-                    )
+                ZStack(alignment: .topLeading) {
+                    K9AsyncThumbnailImage(url: shot.url)
+                        .frame(width: 112, height: 236)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .fill(Color(red: 0.09, green: 0.095, blue: 0.11))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                        )
+
+                    if let phase = shot.phase {
+                        Text(phase.shortLabel)
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background(
+                                Capsule()
+                                    .fill(
+                                        phase == .before
+                                            ? Color(nsColor: .systemOrange).opacity(0.92)
+                                            : Color(nsColor: .systemGreen).opacity(0.92)
+                                    )
+                            )
+                            .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                            .padding(8)
+                    }
+                }
 
                 Text("\(String(index + 1)). \(shot.caption ?? shot.filename)")
                     .font(.system(size: 11, weight: .semibold))

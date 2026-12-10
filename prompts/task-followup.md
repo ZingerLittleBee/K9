@@ -43,8 +43,8 @@ Example milestones: `15` (inspecting attached screenshots & code), `50` (applyin
      2. Run affected deterministic checks (`make check-invariants`, `make check-test-membership`, `python3 scripts/check-localizations.py`, and lint if JS/TS files changed).
      3. Rebuild, install, and re-verify on simulator `{{SIMULATOR_UDID}}` using shared cache:
         `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
-     4. Capture fresh verification screenshots into `{{RUN_DIR}}/` (`followup-1.png`, `followup-2.png`, ...) via:
-        `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/followup-1.png`
+     4. NEVER delete or overwrite existing `before-*.png`, `repro-*.png`, or prior screenshots in `{{RUN_DIR}}/`. Capture fresh post-fix verification screenshots into `{{RUN_DIR}}/` (`after-followup-1.png`, `after-followup-2.png`, ...) with `"phase": "after"` via:
+        `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/after-followup-1.png`
      5. Commit your changes locally on `{{BRANCH_NAME}}` using Conventional Commits (imperative, lowercase subject under 72 characters; NO AI attribution trailers; NEVER push or merge!).
    - **If the maintainer is asking a question or clarification without requesting code changes:**
      1. Inspect the screenshots and relevant code thoroughly.
@@ -68,7 +68,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "simulator_udid": "{{SIMULATOR_UDID}}",
   "fixes_applied_by_agent": [],
   "checks": [
-    { "name": "Follow-up verification", "passed": true, "screenshot": "followup-1.png", "notes": "Verified cleanly" }
+    { "name": "Follow-up verification", "passed": true, "screenshot": "after-followup-1.png", "phase": "after", "notes": "Verified cleanly" }
   ],
   "needs_physical_device": false,
   "summary": "Concise 1-2 sentence follow-up outcome in {{REPORT_LANGUAGE}}",

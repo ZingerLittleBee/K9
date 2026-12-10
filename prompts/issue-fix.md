@@ -46,8 +46,11 @@ Example milestones: `15` (reading codebase & prior findings), `45` (implementing
    - If JS/TS files under `plugin/`, `relay/`, or `adhoc-host/` changed, run the relevant lint/check target; for Swift/Python-only changes run `uvx ruff check scripts/`.
 4. Build, install, and launch on ONLY the assigned simulator (`DERIVED` is dedicated to this simulator slot; `COMPILATION_CACHE_CAS_PATH` inside `BUILD_FLAGS` is safely shared across worktrees):
    `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
-5. Verify the fix or feature end to end on simulator `{{SIMULATOR_UDID}}` using `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` when backend connectivity is involved), and capture clear evidence screenshots (`fix-1.png`, `fix-2.png`, ...) into `{{RUN_DIR}}/` via:
-   `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/fix-1.png`
+5. Verify the fix or feature end to end on simulator `{{SIMULATOR_UDID}}` using `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` when backend connectivity is involved):
+   - NEVER delete or overwrite existing `before-*.png` or `repro-*.png` bug reproduction screenshots in `{{RUN_DIR}}/` so the maintainer can compare before vs after side-by-side.
+   - Capture clear post-fix evidence screenshots named `after-1.png`, `after-2.png`, ... into `{{RUN_DIR}}/` via:
+     `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/after-1.png`
+   - Tag every post-fix screenshot check with `"phase": "after"` in `checks`.
 6. Commit all changes cleanly locally on `{{BRANCH_NAME}}` using Conventional Commits (imperative, lowercase subject under 72 characters; NO AI attribution trailers).
    - NEVER push to GitHub.
    - NEVER run `gh pr create` or post comments to GitHub.
@@ -76,7 +79,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "fixes_applied_by_agent": ["Brief summary of changes committed on branch"],
   "checks": [
     { "name": "make check-invariants", "passed": true },
-    { "name": "End-to-end Simulator verification", "passed": true, "screenshot": "fix-1.png", "notes": "Verified cleanly" }
+    { "name": "End-to-end Simulator verification", "passed": true, "screenshot": "after-1.png", "phase": "after", "notes": "Verified cleanly" }
   ],
   "needs_physical_device": false,
   "summary": "Concise 1-2 sentence outcome in {{REPORT_LANGUAGE}}",

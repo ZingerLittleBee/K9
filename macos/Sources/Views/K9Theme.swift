@@ -341,6 +341,23 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
     let checks: [RunCheckItem]
     let simulatorName: String?
     let initialIndex: Int
+    let initialCompareMode: Bool
+
+    init(
+        task: TaskRecord,
+        screenshots: [TaskScreenshot],
+        checks: [RunCheckItem],
+        simulatorName: String?,
+        initialIndex: Int,
+        initialCompareMode: Bool = false
+    ) {
+        self.task = task
+        self.screenshots = screenshots
+        self.checks = checks
+        self.simulatorName = simulatorName
+        self.initialIndex = initialIndex
+        self.initialCompareMode = initialCompareMode
+    }
 }
 
 struct MergePRContext: Identifiable, Equatable {
