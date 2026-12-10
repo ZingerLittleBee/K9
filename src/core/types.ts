@@ -34,6 +34,7 @@ export interface AutonomyConfig {
   auto_fix_ci_and_conflicts: boolean;
   auto_triage_review_threads: boolean;
   auto_advance_reproduced_issue: boolean;
+  auto_verify_after_qa: boolean;
   require_independent_verifier: boolean;
   verifier_harness: string;
   auto_restack_children: boolean;

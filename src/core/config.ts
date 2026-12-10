@@ -3,6 +3,17 @@ import { join } from "node:path";
 import { CONFIG_PATH, ENV_PATH, K9_HOME, RUNS_DIR, RUNTIME_DIR, expandHome } from "./paths";
 import type { AutonomyConfig, AutonomyLevel, K9Config, SelfPRMode } from "./types";
 
+export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
+  default_level: "babysit",
+  auto_fix_ci_and_conflicts: true,
+  auto_triage_review_threads: true,
+  auto_advance_reproduced_issue: false,
+  auto_verify_after_qa: false,
+  require_independent_verifier: false,
+  verifier_harness: "claude",
+  auto_restack_children: true,
+};
+
 const DEFAULT_CONFIG_TOML = `repo = "ZingerLittleBee/Heeler"
 repo_path = "~/Documents/Heeler"
 worktree_root = "~/.heeler/worktrees/Heeler"
@@ -22,9 +33,10 @@ self_pr_mode = "track_only"
 
 [autonomy]
 default_level = "babysit"
-auto_fix_ci_and_conflicts = false
-auto_triage_review_threads = false
+auto_fix_ci_and_conflicts = true
+auto_triage_review_threads = true
 auto_advance_reproduced_issue = false
+auto_verify_after_qa = false
 require_independent_verifier = false
 verifier_harness = "claude"
 auto_restack_children = true
@@ -121,18 +133,37 @@ export function loadConfig(): K9Config {
   const defaultAutonomyLevel: AutonomyLevel =
     rawDefaultLevel === "manual" || rawDefaultLevel === "babysit" || rawDefaultLevel === "autopilot"
       ? rawDefaultLevel
-      : "babysit";
+      : DEFAULT_AUTONOMY_CONFIG.default_level;
   const autonomy: AutonomyConfig = {
     default_level: defaultAutonomyLevel,
-    auto_fix_ci_and_conflicts: parsed.autonomy?.auto_fix_ci_and_conflicts === true,
-    auto_triage_review_threads: parsed.autonomy?.auto_triage_review_threads === true,
-    auto_advance_reproduced_issue: parsed.autonomy?.auto_advance_reproduced_issue === true,
-    require_independent_verifier: parsed.autonomy?.require_independent_verifier === true,
+    auto_fix_ci_and_conflicts:
+      parsed.autonomy?.auto_fix_ci_and_conflicts !== undefined
+        ? parsed.autonomy.auto_fix_ci_and_conflicts === true
+        : DEFAULT_AUTONOMY_CONFIG.auto_fix_ci_and_conflicts,
+    auto_triage_review_threads:
+      parsed.autonomy?.auto_triage_review_threads !== undefined
+        ? parsed.autonomy.auto_triage_review_threads === true
+        : DEFAULT_AUTONOMY_CONFIG.auto_triage_review_threads,
+    auto_advance_reproduced_issue:
+      parsed.autonomy?.auto_advance_reproduced_issue !== undefined
+        ? parsed.autonomy.auto_advance_reproduced_issue === true
+        : DEFAULT_AUTONOMY_CONFIG.auto_advance_reproduced_issue,
+    auto_verify_after_qa:
+      parsed.autonomy?.auto_verify_after_qa !== undefined
+        ? parsed.autonomy.auto_verify_after_qa === true
+        : DEFAULT_AUTONOMY_CONFIG.auto_verify_after_qa,
+    require_independent_verifier:
+      parsed.autonomy?.require_independent_verifier !== undefined
+        ? parsed.autonomy.require_independent_verifier === true
+        : DEFAULT_AUTONOMY_CONFIG.require_independent_verifier,
     verifier_harness:
       typeof parsed.autonomy?.verifier_harness === "string" && parsed.autonomy.verifier_harness.trim()
         ? parsed.autonomy.verifier_harness.trim()
-        : "claude",
-    auto_restack_children: parsed.autonomy?.auto_restack_children !== false,
+        : DEFAULT_AUTONOMY_CONFIG.verifier_harness,
+    auto_restack_children:
+      parsed.autonomy?.auto_restack_children !== undefined
+        ? parsed.autonomy.auto_restack_children === true
+        : DEFAULT_AUTONOMY_CONFIG.auto_restack_children,
   };
 
   return {
@@ -288,6 +319,10 @@ export function updateAutonomyConfig(patch: Partial<AutonomyConfig>): AutonomyCo
       typeof patch.auto_advance_reproduced_issue === "boolean"
         ? patch.auto_advance_reproduced_issue
         : current.auto_advance_reproduced_issue,
+    auto_verify_after_qa:
+      typeof patch.auto_verify_after_qa === "boolean"
+        ? patch.auto_verify_after_qa
+        : current.auto_verify_after_qa,
     require_independent_verifier:
       typeof patch.require_independent_verifier === "boolean"
         ? patch.require_independent_verifier
@@ -309,6 +344,7 @@ export function updateAutonomyConfig(patch: Partial<AutonomyConfig>): AutonomyCo
     ["auto_fix_ci_and_conflicts", String(next.auto_fix_ci_and_conflicts)],
     ["auto_triage_review_threads", String(next.auto_triage_review_threads)],
     ["auto_advance_reproduced_issue", String(next.auto_advance_reproduced_issue)],
+    ["auto_verify_after_qa", String(next.auto_verify_after_qa)],
     ["require_independent_verifier", String(next.require_independent_verifier)],
     ["verifier_harness", `"${next.verifier_harness.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`],
     ["auto_restack_children", String(next.auto_restack_children)],

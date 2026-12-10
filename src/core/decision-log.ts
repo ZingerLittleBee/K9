@@ -43,6 +43,7 @@ export interface KetchupBriefingInput {
     ci_status?: CIStatus | string | null;
     mergeable?: string | null;
     merge_state_status?: string | null;
+    local_merge_clean?: number | null;
     blocker_tier?: string | null;
     review_decision?: string | null;
     unresolved_threads_count?: number | null;
@@ -62,6 +63,9 @@ export interface KetchupBriefingInput {
   verifierSummary?: string | null;
   decisions?: DecisionEntry[];
   runDir?: string;
+  language?: string;
+  requireIndependentVerifier?: boolean;
+  commentSlopMustKillCount?: number;
 }
 
 export function sanitizeTsvCell(value: string): string {
@@ -176,15 +180,19 @@ function summarizeChecksForBriefing(checks?: CICheckItem[]): {
   return { total, passed, failing, pending };
 }
 
-function formatListPreview(items: string[], maxItems = 5): string {
+function formatListPreview(items: string[], maxItems = 5, isZh = false): string {
   if (items.length <= maxItems) {
-    return items.join(", ");
+    return items.join(isZh ? "、" : ", ");
   }
-  return `${items.slice(0, maxItems).join(", ")} (+${items.length - maxItems} more)`;
+  const suffix = isZh
+    ? ` (其余 ${items.length - maxItems} 项)`
+    : ` (+${items.length - maxItems} more)`;
+  return `${items.slice(0, maxItems).join(isZh ? "、" : ", ")}${suffix}`;
 }
 
 export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBriefing {
   const { task, result } = input;
+  const isZh = (input.language || "").trim().toLowerCase().startsWith("zh");
   const card = result?.decision_card;
   const decisions =
     input.decisions ?? (input.runDir ? readDecisionLog(input.runDir) : []);
@@ -198,6 +206,7 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   const verifierVerdict = (input.verifierVerdict ?? task.verifier_verdict ?? "").trim().toUpperCase();
   const verifierSummary = (input.verifierSummary ?? task.verifier_summary ?? "").trim();
   const needsDevice = Boolean(task.needs_device || result?.needs_physical_device);
+  const commentSlopCount = Math.max(0, Number(input.commentSlopMustKillCount ?? 0));
 
   const whyParts: string[] = [];
   if (card?.problem_solved) {
@@ -209,9 +218,13 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     whyParts.push(label.trim());
   }
   if (task.existing_fix_ref) {
-    whyParts.push(`Existing fix reference: ${task.existing_fix_ref}`);
+    whyParts.push(
+      isZh
+        ? `已有相关修复: ${task.existing_fix_ref}`
+        : `Existing fix reference: ${task.existing_fix_ref}`
+    );
   }
-  const why = whyParts.join(" ");
+  const why = whyParts.join(isZh ? "。" : " ");
 
   const whatChangedParts: string[] = [];
   if (card?.solution_summary) {
@@ -221,32 +234,42 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   } else if (task.summary) {
     whatChangedParts.push(task.summary.trim());
   } else {
-    whatChangedParts.push(`Task status is ${task.status}.`);
+    whatChangedParts.push(isZh ? `当前任务状态为 ${task.status}。` : `Task status is ${task.status}.`);
   }
   if (result?.fixes_applied_by_agent && result.fixes_applied_by_agent.length > 0) {
     whatChangedParts.push(
-      `Fixes applied: ${formatListPreview(result.fixes_applied_by_agent, 3)}.`
+      isZh
+        ? `已接管修复: ${formatListPreview(result.fixes_applied_by_agent, 3, true)}。`
+        : `Fixes applied: ${formatListPreview(result.fixes_applied_by_agent, 3, false)}.`
     );
   }
   const whatChanged = whatChangedParts.join(" ");
 
   const blastParts: string[] = [];
   if (card?.risk_level) {
-    blastParts.push(`Risk: ${card.risk_level}.`);
+    const zhRisk =
+      card.risk_level === "low" ? "低风险" : card.risk_level === "medium" ? "中风险" : "高风险";
+    blastParts.push(isZh ? `${zhRisk}。` : `Risk: ${card.risk_level}.`);
   }
   if (card?.scope_summary) {
     blastParts.push(card.scope_summary.trim());
   }
   if (card?.files_changed && card.files_changed.length > 0) {
     blastParts.push(
-      `${card.files_changed.length} file(s): ${formatListPreview(card.files_changed, 5)}.`
+      isZh
+        ? `涉及 ${card.files_changed.length} 个文件: ${formatListPreview(card.files_changed, 5, true)}。`
+        : `${card.files_changed.length} file(s): ${formatListPreview(card.files_changed, 5, false)}.`
     );
   } else if (task.branch_name) {
     const target = task.base_branch ? ` -> ${task.base_branch}` : "";
-    blastParts.push(`Branch ${task.branch_name}${target}.`);
+    blastParts.push(isZh ? `分支 ${task.branch_name}${target}。` : `Branch ${task.branch_name}${target}.`);
   }
   const blastRadius =
-    blastParts.length > 0 ? blastParts.join(" ") : "Scope not yet reported.";
+    blastParts.length > 0
+      ? blastParts.join(" ")
+      : isZh
+        ? "暂未上报影响范围。"
+        : "Scope not yet reported.";
 
   const tradeoffItems: string[] = [];
   if (card?.review_caveats && card.review_caveats.length > 0) {
@@ -254,98 +277,167 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   }
   if (card?.unverified_gaps && card.unverified_gaps.length > 0) {
     tradeoffItems.push(
-      ...card.unverified_gaps.map((item) => `Unverified: ${item.trim()}`).filter(Boolean)
+      ...card.unverified_gaps
+        .map((item) => (isZh ? `未覆盖: ${item.trim()}` : `Unverified: ${item.trim()}`))
+        .filter(Boolean)
     );
   }
   const tradeoffs =
     tradeoffItems.length > 0
-      ? tradeoffItems.join(" | ")
-      : "No tradeoffs or review caveats recorded.";
+      ? tradeoffItems.join(isZh ? "；" : " | ")
+      : isZh
+        ? "暂无明显取舍或审查盲点。"
+        : "No tradeoffs or review caveats recorded.";
 
   const verificationParts: string[] = [];
   if (checkSummary.total > 0) {
-    const ciDetail = `CI ${checkSummary.passed}/${checkSummary.total} passing`;
+    const ciDetail = isZh
+      ? `CI 通过 ${checkSummary.passed}/${checkSummary.total}`
+      : `CI ${checkSummary.passed}/${checkSummary.total} passing`;
     if (checkSummary.failing.length > 0) {
-      verificationParts.push(`${ciDetail} (failing: ${formatListPreview(checkSummary.failing, 3)})`);
+      verificationParts.push(
+        isZh
+          ? `${ciDetail} (失败: ${formatListPreview(checkSummary.failing, 3, true)})`
+          : `${ciDetail} (failing: ${formatListPreview(checkSummary.failing, 3, false)})`
+      );
     } else if (checkSummary.pending.length > 0) {
-      verificationParts.push(`${ciDetail} (${checkSummary.pending.length} pending)`);
+      verificationParts.push(
+        isZh
+          ? `${ciDetail} (${checkSummary.pending.length} 项运行中)`
+          : `${ciDetail} (${checkSummary.pending.length} pending)`
+      );
     } else {
-      verificationParts.push(`${ciDetail} (green)`);
+      verificationParts.push(isZh ? `${ciDetail} (全部通过)` : `${ciDetail} (green)`);
     }
   } else if (task.ci_status) {
-    verificationParts.push(`CI: ${task.ci_status}`);
+    verificationParts.push(isZh ? `CI 状态: ${task.ci_status}` : `CI: ${task.ci_status}`);
   }
 
   if (verifierVerdict) {
     const engineSuffix = task.verifier_engine ? ` (${task.verifier_engine})` : "";
     const noteSuffix = verifierSummary ? `: ${verifierSummary}` : "";
-    verificationParts.push(`Independent verifier ${verifierVerdict}${engineSuffix}${noteSuffix}`);
+    verificationParts.push(
+      isZh
+        ? `独立验证 ${verifierVerdict}${engineSuffix}${noteSuffix}`
+        : `Independent verifier ${verifierVerdict}${engineSuffix}${noteSuffix}`
+    );
   }
 
   if (result?.checks && result.checks.length > 0) {
     const passedChecks = result.checks.filter((check) => check.passed).length;
-    verificationParts.push(`QA checks ${passedChecks}/${result.checks.length} passed`);
+    verificationParts.push(
+      isZh
+        ? `自动化验证 ${passedChecks}/${result.checks.length} 通过`
+        : `QA checks ${passedChecks}/${result.checks.length} passed`
+    );
   }
   if (card?.verified_highlights && card.verified_highlights.length > 0) {
     verificationParts.push(
-      `Verified: ${formatListPreview(card.verified_highlights, 3)}`
+      isZh
+        ? `已验证: ${formatListPreview(card.verified_highlights, 3, true)}`
+        : `Verified: ${formatListPreview(card.verified_highlights, 3, false)}`
     );
   }
   if ((task.screenshot_count ?? 0) > 0) {
-    verificationParts.push(`${task.screenshot_count} screenshot(s) captured`);
+    verificationParts.push(
+      isZh
+        ? `已采集 ${task.screenshot_count} 张截图`
+        : `${task.screenshot_count} screenshot(s) captured`
+    );
   }
   const verification =
     verificationParts.length > 0
-      ? `${verificationParts.join(". ")}.`
-      : "No verification evidence recorded yet.";
+      ? `${verificationParts.join(isZh ? "；" : ". ")}${isZh ? "。" : "."}`
+      : isZh
+        ? "暂无验证记录。"
+        : "No verification evidence recorded yet.";
 
   const attention: string[] = [];
   const mergeable = (task.mergeable || "").trim().toUpperCase();
   const mergeState = (task.merge_state_status || "").trim().toUpperCase();
   const reviewDecision = (task.review_decision || "").trim().toUpperCase();
+  const hasUnresolvedConflict =
+    (mergeable === "CONFLICTING" || mergeState === "DIRTY" || task.blocker_tier === "merge-conflicts") &&
+    task.local_merge_clean !== 1;
 
-  if (mergeable === "CONFLICTING" || mergeState === "DIRTY") {
-    attention.push("Merge conflicts detected against target base branch.");
+  if (hasUnresolvedConflict) {
+    attention.push(
+      isZh
+        ? "与目标基准分支存在合并冲突，需先解决冲突。"
+        : "Merge conflicts detected against target base branch."
+    );
+  } else if ((mergeable === "CONFLICTING" || mergeState === "DIRTY") && task.local_merge_clean === 1) {
+    attention.push(
+      isZh
+        ? "远端存在冲突但本地已解决，推送即可同步。"
+        : "Remote conflict already resolved locally; push fixes to sync."
+    );
   }
   if (unresolvedCount > 0) {
     const samplePaths = unresolvedThreads
       .map((thread) => thread.path)
       .filter((path): path is string => Boolean(path));
-    const suffix = samplePaths.length > 0 ? ` (${formatListPreview(samplePaths, 2)})` : "";
+    const suffix =
+      samplePaths.length > 0 ? ` (${formatListPreview(samplePaths, 2, isZh)})` : "";
     attention.push(
-      `${unresolvedCount} unresolved review thread${unresolvedCount === 1 ? "" : "s"}${suffix}.`
+      isZh
+        ? `存在 ${unresolvedCount} 条未解决的评审评论${suffix}。`
+        : `${unresolvedCount} unresolved review thread${unresolvedCount === 1 ? "" : "s"}${suffix}.`
     );
   }
   if (checkSummary.failing.length > 0) {
-    attention.push(`Failing CI: ${formatListPreview(checkSummary.failing, 3)}.`);
+    attention.push(
+      isZh
+        ? `CI 失败: ${formatListPreview(checkSummary.failing, 3, true)}。`
+        : `Failing CI: ${formatListPreview(checkSummary.failing, 3, false)}.`
+    );
   } else if (task.ci_status === "failing") {
-    attention.push("CI status is failing.");
+    attention.push(isZh ? "GitHub CI 检查失败。" : "CI status is failing.");
+  }
+  if (commentSlopCount > 0) {
+    attention.push(
+      isZh
+        ? `检测到 ${commentSlopCount} 处新增代码注释或 lint 豁免需清理。`
+        : `${commentSlopCount} newly added code comment(s) or lint suppression(s) must be removed.`
+    );
   }
   if (reviewDecision === "CHANGES_REQUESTED") {
-    attention.push("Reviewer requested changes on this PR.");
+    attention.push(isZh ? "评审者要求修改后重新审查。" : "Reviewer requested changes on this PR.");
   }
   if (verifierVerdict === "FAIL") {
     attention.push(
-      verifierSummary
-        ? `Independent verifier failed: ${verifierSummary}`
-        : "Independent verifier reported FAIL."
+      isZh
+        ? verifierSummary
+          ? `独立验证未通过: ${verifierSummary}`
+          : "独立验证未通过。"
+        : verifierSummary
+          ? `Independent verifier failed: ${verifierSummary}`
+          : "Independent verifier reported FAIL."
     );
   }
   if (needsDevice) {
-    attention.push("Physical iOS device verification is required.");
+    attention.push(isZh ? "建议连接真机 iPhone 完成硬件行为验证。" : "Physical iOS device verification is required.");
   }
   if (task.existing_fix_ref) {
-    attention.push(`Existing fix already exists: ${task.existing_fix_ref}.`);
+    attention.push(
+      isZh
+        ? `已有候选修复: ${task.existing_fix_ref}。`
+        : `Existing fix already exists: ${task.existing_fix_ref}.`
+    );
   }
   if (task.last_error) {
-    attention.push(`Last error: ${task.last_error}`);
+    attention.push(isZh ? `最近错误: ${task.last_error}` : `Last error: ${task.last_error}`);
   }
   if ((task.retry_count ?? 0) >= 2) {
-    attention.push(`Task has retried ${task.retry_count} times.`);
+    attention.push(
+      isZh
+        ? `任务已自动重试 ${task.retry_count} 次。`
+        : `Task has retried ${task.retry_count} times.`
+    );
   }
   if (card?.unverified_gaps && card.unverified_gaps.length > 0) {
     for (const gap of card.unverified_gaps.slice(0, 2)) {
-      attention.push(`Unverified gap: ${gap}`);
+      attention.push(isZh ? `未验证项: ${gap}` : `Unverified gap: ${gap}`);
     }
   }
 
@@ -356,45 +448,52 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     attention.push(`[${entry.phase}] ${entry.decision}: ${entry.result || entry.why}`);
   }
 
+  const isIndependentlyVerified = verifierVerdict === "PASS" || verifierVerdict === "PASS+NOTES";
   let recommendedAction: string;
   if (task.status === "security_blocked") {
-    recommendedAction = "Keep blocked and review security findings before any execution or merge.";
-  } else if (mergeable === "CONFLICTING" || mergeState === "DIRTY" || task.blocker_tier === "merge-conflicts") {
-    recommendedAction = "Resolve merge conflicts and restack onto the base branch.";
+    recommendedAction = isZh ? "安全拦截" : "Blocked";
+  } else if (hasUnresolvedConflict) {
+    recommendedAction = isZh ? "先解冲突" : "Resolve Conflicts";
   } else if (unresolvedCount > 0 || task.blocker_tier === "review-threads") {
-    recommendedAction = `Triage and resolve ${unresolvedCount} unresolved review thread${unresolvedCount === 1 ? "" : "s"}.`;
+    recommendedAction = isZh ? "处理评审" : "Review Threads";
   } else if (checkSummary.failing.length > 0 || task.ci_status === "failing" || task.blocker_tier === "failing-checks") {
-    recommendedAction =
-      checkSummary.failing.length > 0
-        ? `Fix failing CI check(s): ${formatListPreview(checkSummary.failing, 3)}.`
-        : "Investigate and fix failing CI checks.";
+    recommendedAction = isZh ? "修复 CI" : "Fix CI";
   } else if (verifierVerdict === "FAIL") {
-    recommendedAction = "Address independent verifier failures and re-verify.";
+    recommendedAction = isZh ? "独立验证" : "Re-Verify";
+  } else if (commentSlopCount > 0) {
+    recommendedAction = isZh ? "清理注释" : "Clean Comments";
   } else if (task.existing_fix_ref && task.kind !== "pr") {
-    recommendedAction = `Verify existing fix (${task.existing_fix_ref}) instead of authoring a duplicate PR.`;
-  } else if (reviewDecision === "CHANGES_REQUESTED") {
-    recommendedAction = "Address requested review changes and request re-review.";
-  } else if (needsDevice || card?.verdict === "merge_after_device_check") {
-    recommendedAction = "Install and verify on a physical iOS device before merging.";
-  } else if (task.status === "close_recommended" || card?.verdict === "close") {
-    recommendedAction = "Approve closing this item as recommended.";
-  } else if (checkSummary.pending.length > 0 || task.ci_status === "pending") {
-    recommendedAction = "Wait for pending CI checks to complete.";
+    recommendedAction = isZh ? "验证已有修复" : "Verify Fix";
+  } else if (reviewDecision === "CHANGES_REQUESTED" || task.blocker_tier === "merge-gate") {
+    recommendedAction = isZh ? "处理门禁" : "Merge Gate";
+  } else if (task.status === "needs_decision") {
+    recommendedAction = isZh ? "待拍板" : "Needs Decision";
   } else if (
-    (task.status === "ready_to_merge" || task.status === "took_over_and_fixed" || card?.verdict === "merge") &&
-    (!verifierVerdict || verifierVerdict === "PASS" || verifierVerdict === "PASS+NOTES")
+    input.requireIndependentVerifier &&
+    task.kind === "pr" &&
+    !isIndependentlyVerified
   ) {
-    recommendedAction = verifierVerdict
-      ? "Ready to merge."
-      : "Run independent verification or approve merge.";
+    recommendedAction = isZh ? "独立验证" : "Run Verify";
+  } else if (needsDevice || card?.verdict === "merge_after_device_check") {
+    recommendedAction = isZh ? "真机验证" : "Device Check";
+  } else if (task.status === "close_recommended" || card?.verdict === "close") {
+    recommendedAction = isZh ? "建议关闭" : "Close Item";
+  } else if (checkSummary.pending.length > 0 || task.ci_status === "pending") {
+    recommendedAction = isZh ? "等待 CI" : "Wait for CI";
+  } else if (
+    task.status === "ready_to_merge" ||
+    task.status === "took_over_and_fixed" ||
+    card?.verdict === "merge"
+  ) {
+    recommendedAction = isZh ? "可合并" : "Ready to Merge";
   } else if (task.status === "fix_ready_for_pr") {
-    recommendedAction = "Review fix summary and create PR.";
+    recommendedAction = isZh ? "创建 PR" : "Create PR";
   } else if (task.status === "reproduced") {
-    recommendedAction = "Advance reproduced issue to fix implementation.";
+    recommendedAction = isZh ? "继续推进" : "Implement Fix";
   } else if (task.status === "needs_info") {
-    recommendedAction = "Approve draft comment requesting additional details.";
+    recommendedAction = isZh ? "补充信息" : "Request Info";
   } else {
-    recommendedAction = "Review briefing details and choose the next action.";
+    recommendedAction = isZh ? "继续推进" : "Next Step";
   }
 
   return {

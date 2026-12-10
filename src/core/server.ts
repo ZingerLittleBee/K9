@@ -30,6 +30,7 @@ import {
   killTaskSession,
   mergePRAction,
   reapCompletedAndStalledRuns,
+  refreshAllActiveDecisionBriefs,
   refreshDecisionSummaryAction,
   regenerateDraftAction,
   replyReviewThreadAction,
@@ -760,6 +761,7 @@ export async function runServerDaemon(): Promise<void> {
             case "set_autonomy_config": {
               const patch = (req.payload || {}) as Partial<AutonomyConfig>;
               const autonomy = setAutonomyConfigAction(patch, log);
+              refreshAllActiveDecisionBriefs(loadConfig(), db);
               broadcastSnapshot();
               sendResp(true, { autonomy }, undefined, buildSnapshot());
               break;
@@ -961,7 +963,9 @@ export async function runServerDaemon(): Promise<void> {
   server.listen(SOCK_PATH, async () => {
     log(`K9 server started (pid=${process.pid}, socket=${SOCK_PATH})`);
     try {
-      await syncSimulatorPool(loadConfig(), db);
+      const bootCfg = loadConfig();
+      await syncSimulatorPool(bootCfg, db);
+      refreshAllActiveDecisionBriefs(bootCfg, db);
       await refreshRexSessions();
       broadcastSnapshot();
     } catch (err) {

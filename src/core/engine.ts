@@ -221,7 +221,22 @@ function recordTaskDecision(
   } catch {}
 }
 
+const lastTriagedThreadFingerprint = new Map<string, string>();
+
+function computeThreadFingerprint(
+  task: Pick<TaskRecord, "head_sha">,
+  threads: ReviewThreadSummary[]
+): string {
+  const ids = threads
+    .filter((t) => !t.isResolved)
+    .map((t) => t.id)
+    .sort()
+    .join(",");
+  return `${task.head_sha || ""}::${ids}`;
+}
+
 function refreshTaskDecisionBrief(
+  config: K9Config,
   db: K9Database,
   taskId: string,
   explicitResult?: RunResult | null
@@ -242,6 +257,7 @@ function refreshTaskDecisionBrief(
   }
   const reviewThreads = parseJsonSafe<ReviewThreadSummary[]>(task.review_threads_json, []);
   const ciChecks = parseJsonSafe<CICheckItem[]>(task.ci_checks_json, []);
+  const slopReport = parseJsonSafe<CommentSlopReport | null>(task.comment_slop_json, null);
   const decisions = readDecisionLog(runDir);
   try {
     const brief = buildKetchupBriefing({
@@ -253,12 +269,22 @@ function refreshTaskDecisionBrief(
       verifierSummary: task.verifier_summary,
       decisions,
       runDir,
+      language: config.report_language,
+      requireIndependentVerifier: config.autonomy.require_independent_verifier,
+      commentSlopMustKillCount: slopReport?.mustKillCount ?? 0,
     });
     const encoded = JSON.stringify(brief);
     if (encoded !== task.decision_brief_json) {
       db.updateTask(taskId, { decision_brief_json: encoded });
     }
   } catch {}
+}
+
+export function refreshAllActiveDecisionBriefs(config: K9Config, db: K9Database): void {
+  const active = db.listTasks(false);
+  for (const task of active) {
+    refreshTaskDecisionBrief(config, db, task.id);
+  }
 }
 
 function buildWatchSnapshotForTask(
@@ -355,8 +381,8 @@ async function syncPRWatchMetadata(
 
   if (Object.keys(patch).length > 0) {
     db.updateTask(taskId, patch);
-    refreshTaskDecisionBrief(db, taskId);
   }
+  refreshTaskDecisionBrief(config, db, taskId);
 
   return decision;
 }
@@ -703,7 +729,7 @@ export async function enqueuePR(
     evidence: `base=${pr.baseRefName || "main"} sha=${(pr.headRefOid || "").slice(0, 7)}`,
     result: "queued",
   });
-  refreshTaskDecisionBrief(db, taskId);
+  refreshTaskDecisionBrief(config, db, taskId);
 
   log(`Queued ${taskId} (${pr.title})`);
   await dispatchQueuedTasks(config, db, log);
@@ -900,7 +926,7 @@ export async function enqueueIssue(
     evidence: existingFixRef ? `existing_fix=${existingFixRef}` : `kind=${kind}`,
     result: "queued",
   });
-  refreshTaskDecisionBrief(db, taskId);
+  refreshTaskDecisionBrief(config, db, taskId);
 
   log(`Queued ${taskId} (${kind})`);
   await dispatchQueuedTasks(config, db, log);
@@ -1898,9 +1924,10 @@ export async function reapCompletedAndStalledRuns(
           });
         } else if (result.kind === "pr_babysit_threads") {
           const actions = Array.isArray(result.thread_actions) ? result.thread_actions : [];
+          const taskLevel = effectiveAutonomyLevel(config, task);
           const autoReply =
-            config.autonomy.auto_triage_review_threads ||
-            effectiveAutonomyLevel(config, task) === "autopilot";
+            taskLevel !== "manual" &&
+            (taskLevel === "autopilot" || config.autonomy.auto_triage_review_threads);
           let repliedCount = 0;
           if (autoReply && task.kind === "pr") {
             for (const act of actions) {
@@ -1937,24 +1964,66 @@ export async function reapCompletedAndStalledRuns(
         }
 
         db.updateTask(task.id, completionPatch);
-        refreshTaskDecisionBrief(db, task.id, result);
+        refreshTaskDecisionBrief(config, db, task.id, result);
+
+        const refreshedAfterComplete = db.getTask(task.id) || task;
+        const postRunLevel = effectiveAutonomyLevel(config, refreshedAfterComplete);
 
         if (
           result.kind === "issue_repro" &&
           result.status === "reproduced" &&
           !result.existing_fix_verified &&
-          (config.autonomy.auto_advance_reproduced_issue ||
-            effectiveAutonomyLevel(config, task) === "autopilot")
+          postRunLevel !== "manual" &&
+          (postRunLevel === "autopilot" || config.autonomy.auto_advance_reproduced_issue)
         ) {
           log(`Auto-advancing confirmed reproduced ${task.id} into implementation & PR prep`);
           recordTaskDecision(task.id, {
             phase: "autonomy",
             decision: "auto-advance-issue-fix",
             why: "Reproduced issue auto-advanced per autonomy configuration",
-            evidence: `autonomy=${effectiveAutonomyLevel(config, task)}`,
+            evidence: `autonomy=${postRunLevel}`,
             result: "queued",
           });
           void implementIssueAction(config, db, task.id, { log });
+        } else if (
+          (result.kind === "pr_qa" ||
+            result.kind === "pr_babysit_threads" ||
+            result.kind === "local_qa") &&
+          (refreshedAfterComplete.kind === "pr" || refreshedAfterComplete.kind === "local") &&
+          refreshedAfterComplete.ci_fix_loop_active !== 1 &&
+          result.status !== "failed" &&
+          result.status !== "close_recommended" &&
+          result.status !== "security_blocked" &&
+          result.status !== "needs_decision" &&
+          postRunLevel !== "manual" &&
+          (config.autonomy.auto_verify_after_qa ||
+            (postRunLevel === "autopilot" && config.autonomy.require_independent_verifier))
+        ) {
+          let currentHeadSha = refreshedAfterComplete.head_sha;
+          if (refreshedAfterComplete.worktree_path && existsSync(refreshedAfterComplete.worktree_path)) {
+            const headRes = await runCommand(
+              ["git", "-C", refreshedAfterComplete.worktree_path, "rev-parse", "HEAD"],
+              { timeoutMs: 10000 }
+            );
+            if (headRes.exitCode === 0 && headRes.stdout.trim()) {
+              currentHeadSha = headRes.stdout.trim();
+            }
+          }
+          const alreadyVerified =
+            (refreshedAfterComplete.verifier_verdict === "PASS" ||
+              refreshedAfterComplete.verifier_verdict === "PASS+NOTES") &&
+            (!currentHeadSha || refreshedAfterComplete.verified_head_sha === currentHeadSha);
+          if (!alreadyVerified) {
+            log(`Auto-triggering independent verification for ${task.id} after ${result.kind}`);
+            recordTaskDecision(task.id, {
+              phase: "autonomy",
+              decision: "auto-verify-after-qa",
+              why: `Triggered independent verification after ${result.kind}`,
+              evidence: `autonomy=${postRunLevel}`,
+              result: "queued",
+            });
+            void runIndependentVerifyAction(config, db, task.id, { log });
+          }
         }
 
         if (task.kind !== "pr") {
@@ -2594,6 +2663,8 @@ export async function pollGitHubNewItems(
       const latest = db.getTask(taskId);
       if (
         latest &&
+        latest.ci_fix_loop_active !== 1 &&
+        latest.status !== "archived" &&
         latest.status !== "queued" &&
         latest.status !== "running" &&
         latest.status !== "awaiting_input" &&
@@ -2604,21 +2675,35 @@ export async function pollGitHubNewItems(
         latest.status !== "on_hold"
       ) {
         const level = effectiveAutonomyLevel(config, latest);
-        const allowAutoCI =
-          config.autonomy.auto_fix_ci_and_conflicts || level === "autopilot";
-        const allowAutoThreads =
-          config.autonomy.auto_triage_review_threads || level === "autopilot";
-        if (
-          allowAutoCI &&
-          (latest.blocker_tier === "merge-conflicts" || latest.blocker_tier === "failing-checks")
-        ) {
-          try {
-            await fixPRCIAction(config, db, taskId, { log });
-          } catch {}
-        } else if (allowAutoThreads && latest.blocker_tier === "review-threads") {
-          try {
-            await triageReviewThreadsAction(config, db, taskId, { log });
-          } catch {}
+        if (level !== "manual") {
+          const allowAutoCI =
+            level === "autopilot" ||
+            (level === "babysit" && config.autonomy.auto_fix_ci_and_conflicts);
+          const allowAutoThreads =
+            level === "autopilot" ||
+            (level === "babysit" && config.autonomy.auto_triage_review_threads);
+          const remoteConflictAlreadyResolvedLocally =
+            latest.blocker_tier === "merge-conflicts" &&
+            latest.local_merge_clean === 1 &&
+            latest.ci_status !== "failing";
+          if (
+            allowAutoCI &&
+            !remoteConflictAlreadyResolvedLocally &&
+            (latest.ci_fix_attempt || 0) < 5 &&
+            (latest.blocker_tier === "merge-conflicts" || latest.blocker_tier === "failing-checks")
+          ) {
+            try {
+              await fixPRCIAction(config, db, taskId, { log });
+            } catch {}
+          } else if (allowAutoThreads && latest.blocker_tier === "review-threads") {
+            const threads = parseJsonSafe<ReviewThreadSummary[]>(latest.review_threads_json, []);
+            const fingerprint = computeThreadFingerprint(latest, threads);
+            if (threads.length > 0 && lastTriagedThreadFingerprint.get(taskId) !== fingerprint) {
+              try {
+                await triageReviewThreadsAction(config, db, taskId, { log });
+              } catch {}
+            }
+          }
         }
       }
     }
@@ -2668,6 +2753,7 @@ export async function runTick(
   await checkArmedAutoMerges(config, db, log);
   await runGC(config, db, log);
   await pollGitHubNewItems(config, db, log);
+  refreshAllActiveDecisionBriefs(config, db);
   await dispatchQueuedTasks(config, db, log);
   db.setMeta("last_tick_at", new Date().toISOString());
 }
@@ -2931,7 +3017,7 @@ export async function refreshDecisionSummaryAction(
     summary: nextSummary,
     report_path: reportPath,
   })!;
-  refreshTaskDecisionBrief(db, taskId, updatedResult);
+  refreshTaskDecisionBrief(config, db, taskId, updatedResult);
 
   log(`Refreshed decision summary for ${taskId} via ${outcome.provider}`);
   return db.getTask(taskId) || updatedTask;
@@ -3218,7 +3304,7 @@ export async function createPRFromIssueAction(
     finished_at: nowIso,
   });
   syncAllPRStacks(db);
-  refreshTaskDecisionBrief(db, prTaskId);
+  refreshTaskDecisionBrief(config, db, prTaskId);
 
   if (fetchedPR) {
     const ci = summarizePRChecks(fetchedPR.statusCheckRollup);
@@ -4296,7 +4382,7 @@ export async function mergePRAction(
     db.updateTask(taskId, {
       progress_step: `Merge queued on GitHub (${readBack.state}); watching until confirmed merged`,
     });
-    refreshTaskDecisionBrief(db, taskId);
+    refreshTaskDecisionBrief(config, db, taskId);
     return { task: db.getTask(taskId) || armedTask, armed: true };
   }
 
@@ -4653,7 +4739,7 @@ export async function replyReviewThreadAction(
     evidence: `thread=${options.threadId}`,
     result: `unresolved=${unresolvedCount}`,
   });
-  refreshTaskDecisionBrief(db, taskId);
+  refreshTaskDecisionBrief(config, db, taskId);
   log(`Replied to review thread ${options.threadId} on ${taskId}`);
   return { task: db.getTask(taskId) || task, unresolvedCount };
 }
@@ -4677,6 +4763,7 @@ export async function triageReviewThreadsAction(
   if (threads.length === 0) {
     throw new Error(`PR #${task.number} has no unresolved review threads to triage`);
   }
+  lastTriagedThreadFingerprint.set(taskId, computeThreadFingerprint(refreshed, threads));
 
   const threadsSummary = threads
     .map((t, idx) => {
@@ -4797,7 +4884,7 @@ export async function babysitPRAction(
     evidence: `action=${actionTaken}`,
     result: decision.tier,
   });
-  refreshTaskDecisionBrief(db, taskId);
+  refreshTaskDecisionBrief(config, db, taskId);
   log(`Babysit ${taskId}: tier=${decision.tier} -> ${actionTaken}`);
   return { task: db.getTask(taskId) || task, decision, actionTaken };
 }
@@ -5072,7 +5159,7 @@ async function restackSingleChildPR(
     evidence: `patchId=${(newPatchId || "").slice(0, 12)} retained=${verdictRetained}`,
     result: "ok",
   });
-  refreshTaskDecisionBrief(db, child.id);
+  refreshTaskDecisionBrief(config, db, child.id);
   log(`Restacked ${child.id} onto ${newBaseBranch} (verdictRetained=${verdictRetained})`);
   return { taskId: child.id, ok: true, verdictRetained };
 }
@@ -5339,7 +5426,7 @@ export async function enqueueLocalBranchAction(
     evidence: `ahead=${inspected.aheadCount} worktree=${inspected.worktreePath}`,
     result: "queued",
   });
-  refreshTaskDecisionBrief(db, taskId);
+  refreshTaskDecisionBrief(config, db, taskId);
   log(`Enqueued local branch ${inspected.branchName} as ${taskId}`);
   await dispatchQueuedTasks(config, db, log);
   return db.getTask(taskId) || task;
@@ -5370,7 +5457,7 @@ export async function scanCommentSlopAction(
     evidence: `files=${report.scannedFiles} base=${baseRef}`,
     result: report.passed ? "pass" : "fail",
   });
-  refreshTaskDecisionBrief(db, taskId);
+  refreshTaskDecisionBrief(config, db, taskId);
   log(`Scanned comment slop for ${taskId}: ${report.mustKillCount} finding(s)`);
   return { task: db.getTask(taskId) || task, report };
 }
