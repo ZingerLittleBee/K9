@@ -9282,6 +9282,23 @@
           }
         }
       }
+    },
+    "All CI checks are already passing; PR will merge immediately.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All CI checks are already passing; PR will merge immediately."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub CI 已全部通过，将直接合并并清理本地资源。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

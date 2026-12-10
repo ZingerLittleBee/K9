@@ -321,6 +321,53 @@ struct K9AsyncThumbnailImage: View {
     }
 }
 
+struct K9Checkbox: View {
+    @Binding var isOn: Bool
+    var boxWidth: CGFloat = 16
+    var lineHeight: CGFloat = 17
+    var isDisabled: Bool = false
+    var accessibilityTitle: String = ""
+
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button {
+            guard !isDisabled else { return }
+            isOn.toggle()
+        } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(isOn ? Color.accentColor : Color(nsColor: .controlBackgroundColor))
+                    .frame(width: 15, height: 15)
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(
+                        isOn
+                            ? Color.white.opacity(0.18)
+                            : (isHovered ? Color.primary.opacity(0.45) : Color(nsColor: .separatorColor).opacity(0.95)),
+                        lineWidth: isOn ? 0.5 : 1
+                    )
+                    .frame(width: 15, height: 15)
+                if isOn {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+            }
+            .opacity(isDisabled ? 0.45 : 1.0)
+            .frame(width: boxWidth, height: lineHeight, alignment: .center)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .accessibilityLabel(Text(accessibilityTitle))
+        .accessibilityValue(Text(isOn ? "On" : "Off"))
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
 struct K9BrandGlyph: View {
     var size: CGFloat = 24
 

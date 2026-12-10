@@ -418,18 +418,23 @@ struct MergePRSheet: View {
             if context.pushFixes {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .center, spacing: bannerSpacing) {
-                        Toggle("", isOn: $pushFixes)
-                            .toggleStyle(.checkbox)
-                            .labelsHidden()
-                            .frame(width: bannerLeadingWidth, height: bannerLineHeight, alignment: .center)
-                            .accessibilityLabel(Text("Push local Agent fix commits to PR head branch first"))
+                        K9Checkbox(
+                            isOn: $pushFixes,
+                            boxWidth: bannerLeadingWidth,
+                            lineHeight: bannerLineHeight,
+                            isDisabled: isSubmitting,
+                            accessibilityTitle: String(localized: "Push local Agent fix commits to PR head branch first")
+                        )
 
                         Text("Push local Agent fix commits to PR head branch first")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.primary)
+                            .frame(minHeight: bannerLineHeight, alignment: .leading)
                             .contentShape(Rectangle())
                             .onTapGesture {
-                                pushFixes.toggle()
+                                if !isSubmitting {
+                                    pushFixes.toggle()
+                                }
                             }
 
                         Spacer(minLength: 8)
@@ -442,6 +447,7 @@ struct MergePRSheet: View {
                             tint: Color(nsColor: .systemPurple)
                         )
                     }
+                    .padding(.horizontal, bannerHorizontalPadding)
 
                     if !commitsToShow.isEmpty {
                         ScrollView {
@@ -466,6 +472,7 @@ struct MergePRSheet: View {
                             .padding(.vertical, bannerVerticalPadding)
                         }
                         .frame(maxHeight: 130)
+                        .opacity(pushFixes ? 1.0 : 0.48)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(Color(nsColor: .controlBackgroundColor))
@@ -479,11 +486,13 @@ struct MergePRSheet: View {
             }
 
             HStack(alignment: .top, spacing: bannerSpacing) {
-                Toggle("", isOn: $waitForCI)
-                    .toggleStyle(.checkbox)
-                    .labelsHidden()
-                    .frame(width: bannerLeadingWidth, height: bannerLineHeight, alignment: .center)
-                    .accessibilityLabel(Text("Auto-merge after CI passes"))
+                K9Checkbox(
+                    isOn: $waitForCI,
+                    boxWidth: bannerLeadingWidth,
+                    lineHeight: bannerLineHeight,
+                    isDisabled: isSubmitting,
+                    accessibilityTitle: String(localized: "Auto-merge after CI passes")
+                )
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Auto-merge after CI passes")
@@ -492,33 +501,43 @@ struct MergePRSheet: View {
                         .frame(minHeight: bannerLineHeight, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            waitForCI.toggle()
+                            if !isSubmitting {
+                                waitForCI.toggle()
+                            }
                         }
 
-                    if waitForCI {
-                        Text(
-                            pushFixes
-                                ? String(localized: "K9 will push your local commits, check GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
-                                : String(localized: "K9 will monitor GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
-                        )
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    } else if pushFixes || context.task.ciStatus != .passing {
-                        HStack(alignment: .top, spacing: 6) {
-                            K9LineAlignedIcon(
-                                symbolName: "exclamationmark.triangle.fill",
-                                color: Color(nsColor: .systemOrange),
-                                iconSize: 12,
-                                boxWidth: 14,
-                                lineHeight: 16
+                    ZStack(alignment: .topLeading) {
+                        if waitForCI {
+                            Text(
+                                pushFixes
+                                    ? String(localized: "K9 will push your local commits, check GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
+                                    : String(localized: "K9 will monitor GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
                             )
-                            Text("Will merge immediately without waiting for CI to finish.")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(Color(nsColor: .systemOrange))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        } else if pushFixes || context.task.ciStatus != .passing {
+                            HStack(alignment: .top, spacing: 6) {
+                                K9LineAlignedIcon(
+                                    symbolName: "exclamationmark.triangle.fill",
+                                    color: Color(nsColor: .systemOrange),
+                                    iconSize: 12,
+                                    boxWidth: 14,
+                                    lineHeight: 16
+                                )
+                                Text("Will merge immediately without waiting for CI to finish.")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(Color(nsColor: .systemOrange))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        } else {
+                            Text("All CI checks are already passing; PR will merge immediately.")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
+                    .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34, alignment: .topLeading)
                 }
                 Spacer(minLength: 0)
             }
@@ -882,12 +901,13 @@ struct CreatePRSheet: View {
             }
 
             HStack(alignment: .top, spacing: bannerSpacing) {
-                Toggle("", isOn: $isDraft)
-                    .toggleStyle(.checkbox)
-                    .labelsHidden()
-                    .frame(width: bannerLeadingWidth, height: bannerLineHeight, alignment: .center)
-                    .accessibilityLabel(Text("Create as Draft PR"))
-                    .disabled(isSubmitting)
+                K9Checkbox(
+                    isOn: $isDraft,
+                    boxWidth: bannerLeadingWidth,
+                    lineHeight: bannerLineHeight,
+                    isDisabled: isSubmitting,
+                    accessibilityTitle: String(localized: "Create as Draft PR")
+                )
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Create as Draft PR")
@@ -2143,17 +2163,19 @@ struct ScreenshotLightboxSheet: View {
 
                 HStack(alignment: .center, spacing: 8) {
                     HStack(alignment: .center, spacing: 6) {
-                        Toggle("", isOn: $openInRex)
-                            .toggleStyle(.checkbox)
-                            .labelsHidden()
-                            .frame(width: 16, height: 16, alignment: .center)
-                            .accessibilityLabel(Text("Open in Rex after sending"))
-                            .disabled(isSending)
+                        K9Checkbox(
+                            isOn: $openInRex,
+                            boxWidth: 16,
+                            lineHeight: 16,
+                            isDisabled: isSending,
+                            accessibilityTitle: String(localized: "Open in Rex after sending")
+                        )
 
                         Text("Open in Rex after sending")
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                            .frame(minHeight: 16, alignment: .leading)
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 if !isSending {
