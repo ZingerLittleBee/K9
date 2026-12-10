@@ -3,7 +3,6 @@ import SwiftUI
 
 struct TaskListView: View {
     @Bindable var store: K9Store
-    var onEnqueueTap: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var controlActiveState
@@ -22,10 +21,9 @@ struct TaskListView: View {
         VStack(spacing: 0) {
             listHeader
             Divider()
-                .opacity(colorScheme == .dark ? 0.55 : 0.8)
+                .opacity(colorScheme == .dark ? 0.45 : 0.7)
             listBody
         }
-        .background(Color(nsColor: .windowBackgroundColor))
         .onChange(of: store.searchFocusRequestId) {
             isSearchFocused = true
         }
@@ -38,33 +36,7 @@ struct TaskListView: View {
     }
 
     private var listHeader: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 8) {
-                Text(store.selectedTab.title)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .tracking(-0.15)
-                Spacer()
-                K9MetaTag(
-                    text: displayedCount == 1
-                        ? String(localized: "1 item")
-                        : String(localized: "\(String(displayedCount)) items")
-                )
-                if store.selectedTab == .prs || store.selectedTab == .issues {
-                    Button(action: onEnqueueTap) {
-                        Image(systemName: "plus")
-                            .font(.system(size: K9IconSize.compact, weight: .semibold))
-                            .frame(width: 24, height: 24)
-                            .background(
-                                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                                    .fill(K9Surface.subtleFill(colorScheme))
-                            )
-                    }
-                    .buttonStyle(K9PressableStyle())
-                    .accessibilityLabel(String(localized: "Enqueue PR or Issue"))
-                    .help(String(localized: "Enqueue PR or Issue (⌘N)"))
-                }
-            }
-
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: K9IconSize.compact, weight: .medium))
@@ -114,18 +86,17 @@ struct TaskListView: View {
                     .padding(.vertical, 1)
                     .padding(.trailing, 14)
                 }
-                .overlay(alignment: .trailing) {
-                    LinearGradient(
-                        colors: [
-                            Color(nsColor: .windowBackgroundColor).opacity(0),
-                            Color(nsColor: .windowBackgroundColor)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: 16)
-                    .allowsHitTesting(false)
-                }
+                .mask(
+                    HStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(
+                            colors: [.black, .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: 16)
+                    }
+                )
             } else if store.selectedTab == .inbox {
                 HStack(spacing: 6) {
                     K9MetaTag(
@@ -146,7 +117,8 @@ struct TaskListView: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
     }
 
     private func filterPill(_ mode: K9FilterMode) -> some View {
@@ -718,10 +690,6 @@ struct TaskListView: View {
         case .inbox, .liveRex, .runtime:
             return []
         }
-    }
-
-    private var displayedCount: Int {
-        store.selectedTab == .inbox ? store.inboxItems.count : currentTasks.count
     }
 
     private func filterCount(_ mode: K9FilterMode) -> Int {

@@ -17,7 +17,6 @@ struct InspectorView: View {
     @State private var fixesExpandedByTaskId: [String: Bool] = [:]
     @State private var detailsExpandedByTaskId: [String: Bool] = [:]
     @State private var issueGuidanceByTaskId: [String: String] = [:]
-    @State private var isLiveRexButtonHovered: Bool = false
 
     var body: some View {
         Group {
@@ -36,7 +35,6 @@ struct InspectorView: View {
                 emptyInspector
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private func taskInspector(task: TaskRecord, focusedDraft: DraftRecord?) -> some View {
@@ -52,17 +50,14 @@ struct InspectorView: View {
         let hasWorktree = worktreeExists(for: task)
         let conflictState = task.isPR ? task.mergeConflictState(diffSummary: artifacts.diffSummary) : .unknown
 
-        return VStack(spacing: 0) {
-            inspectorSubHeader(task: task, simulator: simulator)
-            Divider()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 15) {
-                    heroSection(
-                        task: task,
-                        conflictState: conflictState,
-                        summary: (showDecisionCard || task.status == .tracking || task.status == .archived) ? nil : effectiveSummary
-                    )
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 15) {
+                heroSection(
+                    task: task,
+                    simulator: simulator,
+                    conflictState: conflictState,
+                    summary: (showDecisionCard || task.status == .tracking || task.status == .archived) ? nil : effectiveSummary
+                )
 
                     if task.status == .archived {
                         archivedBanner(task: task)
@@ -162,67 +157,52 @@ struct InspectorView: View {
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.vertical, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 20)
+        }
+        .id(task.id)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                bottomActionBar(task: task, artifacts: artifacts, hasWorktree: hasWorktree, conflictState: conflictState)
             }
-            .id(task.id)
-
-            Divider()
-            bottomActionBar(task: task, artifacts: artifacts, hasWorktree: hasWorktree, conflictState: conflictState)
         }
     }
 
     private func standaloneDraftInspector(draft: DraftRecord) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(shortRepoName)
-                    .font(.system(size: 12, weight: .semibold))
-                Text("/")
-                    .foregroundStyle(.tertiary)
-                Text(String(localized: "Draft #\(String(draft.id))"))
-                    .font(.system(size: 12, weight: .semibold))
-                K9MetaTag(text: draft.targetLabel, monospaced: true)
-                Spacer()
-            }
-            .padding(.horizontal, 18)
-            .frame(height: 44)
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
-
-            Divider()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    draftCard(draft: draft, task: nil, highlighted: true)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 6) {
+                    Text(shortRepoName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text("/")
+                        .foregroundStyle(.tertiary)
+                    Text(String(localized: "Draft #\(String(draft.id))"))
+                        .font(.system(size: 12, weight: .semibold))
+                    K9MetaTag(text: draft.targetLabel, monospaced: true)
+                    Spacer()
                 }
-                .padding(20)
+                draftCard(draft: draft, task: nil, highlighted: true)
             }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 20)
         }
     }
 
-    private func inspectorSubHeader(task: TaskRecord, simulator: SimulatorLease?) -> some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Text(shortRepoName)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Text("/")
-                    .foregroundStyle(.tertiary)
+    private func heroSection(task: TaskRecord, simulator: SimulatorLease?, conflictState: MergeConflictState, summary: String?) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .center, spacing: 6) {
                 Text("\(task.isPR ? "PR" : "Issue") #\(String(task.number))")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.primary)
-
+                    .foregroundStyle(.secondary)
                 if let branch = nonEmpty(task.branchName) {
                     K9MetaTag(text: branch, symbolName: "arrow.branch", monospaced: true)
                 }
-
                 if let engine = nonEmpty(task.engine) {
                     K9HarnessMetaTag(name: engine)
                 }
-            }
-            .lineLimit(1)
-
-            Spacer(minLength: 8)
-
-            HStack(spacing: 6) {
                 if let simName = simulator?.name {
                     K9MetaTag(
                         text: simName.replacingOccurrences(of: "Heeler ", with: ""),
@@ -232,41 +212,19 @@ struct InspectorView: View {
                 } else if let udid = nonEmpty(task.simulatorUdid) {
                     K9MetaTag(text: String(udid.prefix(8)), symbolName: "iphone", monospaced: true)
                 }
-
-                Button {
-                    Task { await store.openTaskInLiveRex(task) }
-                } label: {
-                    HStack(alignment: .center, spacing: 5) {
-                        Image(systemName: "terminal.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .frame(width: 13, height: 14, alignment: .center)
-                        Text("Live Rex")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(Color.primary)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(isLiveRexButtonHovered ? Color.primary.opacity(0.11) : Color.primary.opacity(0.07))
-                    )
-                }
-                .buttonStyle(K9PressableStyle())
-                .onHover { hovering in
-                    withAnimation(K9Motion.hoverEase) {
-                        isLiveRexButtonHovered = hovering
-                    }
-                }
-                .help(String(localized: "Open this task in the Live Rex terminal tab (⌘L)"))
+                Spacer(minLength: 4)
+                Text(String(localized: "Updated \(task.relativeUpdatedAge)"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
             }
-        }
-        .padding(.horizontal, 18)
-        .frame(height: 44)
-        .background(.bar)
-    }
+            .lineLimit(1)
 
-    private func heroSection(task: TaskRecord, conflictState: MergeConflictState, summary: String?) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+            Text(task.title)
+                .font(.system(size: 18, weight: .bold))
+                .tracking(-0.3)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+
             HStack(alignment: .center, spacing: 6) {
                 K9StatusBadge(
                     text: task.status.displayLabel,
@@ -312,16 +270,7 @@ struct InspectorView: View {
                     .help(String(localized: "Reveal worktree in Finder: \(worktree)"))
                 }
                 Spacer(minLength: 4)
-                Text(String(localized: "Updated \(task.relativeUpdatedAge)"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
             }
-
-            Text(task.title)
-                .font(.system(size: 17, weight: .bold))
-                .tracking(-0.25)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
 
             if let summary {
                 Text(summary)

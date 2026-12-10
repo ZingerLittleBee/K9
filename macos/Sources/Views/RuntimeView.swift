@@ -23,21 +23,17 @@ struct RuntimeView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 logsConsoleCard
             }
-            .padding(20)
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 20)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private var headerRow: some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Runtime & Logs")
-                    .font(K9Type.pageTitle)
-                    .tracking(-0.3)
-                Text("Live daemon telemetry, leased simulators, active Rex sessions, and server event stream.")
-                    .font(K9Type.subhead)
-                    .foregroundStyle(.secondary)
-            }
+            Text("Live daemon telemetry, leased simulators, active Rex sessions, and server event stream.")
+                .font(K9Type.subhead)
+                .foregroundStyle(.secondary)
             Spacer()
             Button {
                 Task { await store.runGC() }

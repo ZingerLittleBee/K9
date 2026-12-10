@@ -7,159 +7,97 @@ struct ContentView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var lightboxContext: ScreenshotLightboxContext?
     @State private var pendingPublishDraft: DraftRecord?
     @State private var mergePRContext: MergePRContext?
     @State private var createPRContext: CreatePRContext?
     @State private var closeTaskContext: CloseTaskContext?
-    @State private var sidebarShortcutMonitor: Any?
+    @State private var shortcutMonitor: Any?
 
     private var isServerStopped: Bool {
         store.connectionState == .serverStopped
     }
 
+    private var activeInspectorTask: TaskRecord? {
+        guard store.selectedTab == .prs || store.selectedTab == .issues || store.selectedTab == .inbox else {
+            return nil
+        }
+        guard let selection = store.inspectorSelection else { return nil }
+        switch selection {
+        case .task(let task):
+            return task
+        case .draft(_, let relatedTask):
+            return relatedTask
+        }
+    }
+
+    private var currentListCount: Int? {
+        switch store.selectedTab {
+        case .prs:
+            return store.filteredPRTasks.count
+        case .issues:
+            return store.filteredIssueTasks.count
+        case .inbox:
+            return store.inboxItems.count
+        case .liveRex, .runtime:
+            return nil
+        }
+    }
+
+    private var navigationSubtitleText: String {
+        if store.isPerformingAction {
+            return store.activeActionLabel ?? String(localized: "Working...")
+        }
+        var parts: [String] = []
+        if let repo = store.snapshot?.repo, !repo.isEmpty {
+            parts.append(repo)
+        }
+        if isServerStopped {
+            parts.append(String(localized: "Server Stopped"))
+        } else if store.snapshot?.paused == true {
+            parts.append(String(localized: "Paused"))
+        } else if let count = currentListCount {
+            parts.append(
+                count == 1
+                    ? String(localized: "1 item")
+                    : String(localized: "\(String(count)) items")
+            )
+        } else if store.runningCount > 0 {
+            parts.append(String(localized: "\(String(store.runningCount)) Running"))
+        }
+        if store.awaitingInputCount > 0 {
+            parts.append(String(localized: "\(String(store.awaitingInputCount)) Input Needed"))
+        }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    if store.isSidebarCollapsed {
-                        Rectangle()
-                            .fill(K9Surface.hairlineBorder(colorScheme))
-                            .frame(height: 0.5)
-                    }
-                    SidebarView(store: store)
-                }
-                .frame(width: store.isSidebarCollapsed ? 58 : 228, alignment: .leading)
-                .background(
-                    Color(nsColor: .windowBackgroundColor)
-                        .ignoresSafeArea(.all, edges: store.isSidebarCollapsed ? .top : [])
-                )
-
-                Rectangle()
-                    .fill(K9Surface.hairlineBorder(colorScheme))
-                    .frame(width: 0.5)
-                    .ignoresSafeArea(.all, edges: store.isSidebarCollapsed ? [] : .top)
-
-                VStack(spacing: 0) {
-                    Rectangle()
-                        .fill(K9Surface.hairlineBorder(colorScheme))
-                        .frame(height: 0.5)
-
-                    VStack(spacing: 0) {
-                        if isServerStopped {
-                            serverStoppedBanner
-                                .transition(
-                                    reduceMotion
-                                        ? .opacity
-                                        : .move(edge: .top).combined(with: .opacity)
-                                )
-                            Divider()
-                        }
-                    }
-                    .clipped()
-                    .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: isServerStopped)
-
-                    if store.selectedTab == .liveRex {
-                        LiveRexView(store: store)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if store.selectedTab == .runtime {
-                        RuntimeView(store: store)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        HSplitView {
-                            TaskListView(
-                                store: store,
-                                onEnqueueTap: { isEnqueueSheetPresented = true }
-                            )
-                            .frame(minWidth: 280, idealWidth: 336, maxWidth: 460)
-
-                            InspectorView(
-                                store: store,
-                                onOpenLightbox: { context in
-                                    lightboxContext = context
-                                },
-                                onRequestPublishDraft: { draft in
-                                    pendingPublishDraft = draft
-                                },
-                                onRequestMergePR: { context in
-                                    mergePRContext = context
-                                },
-                                onRequestCreatePR: { context in
-                                    createPRContext = context
-                                },
-                                onRequestCloseTask: { context in
-                                    closeTaskContext = context
-                                }
-                            )
-                            .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(
-                    Color(nsColor: .windowBackgroundColor)
-                        .ignoresSafeArea(.all, edges: .top)
-                )
+            NavigationSplitView(columnVisibility: $columnVisibility) {
+                SidebarView(store: store)
+                    .navigationSplitViewColumnWidth(min: 204, ideal: 224, max: 276)
+            } detail: {
+                detailWorkspace
+                    .navigationTitle(store.selectedTab.title)
+                    .navigationSubtitle(navigationSubtitleText)
             }
-            .animation(
-                K9Motion.sidebarSpring(reduceMotion: reduceMotion),
-                value: store.isSidebarCollapsed
-            )
+            .navigationSplitViewStyle(.balanced)
 
             toastOverlay
         }
-        .background(K9WindowStyleAccessor())
         .frame(minWidth: 960, minHeight: 620)
         .toolbar {
-            ToolbarItemGroup(placement: .navigation) {
-                Button {
-                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                        store.toggleSidebar()
-                    }
-                } label: {
-                    Image(systemName: "sidebar.left")
-                }
-                .accessibilityLabel(
-                    store.isSidebarCollapsed
-                        ? String(localized: "Expand Sidebar")
-                        : String(localized: "Collapse Sidebar")
-                )
-                .help(store.isSidebarCollapsed ? String(localized: "Expand Sidebar (⌘⌥S)") : String(localized: "Collapse Sidebar to Icon Rail (⌘⌥S)"))
-            }
-
-            ToolbarItem(placement: .principal) {
-                HStack(spacing: 8) {
-                    if store.isPerformingAction {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text(store.activeActionLabel ?? String(localized: "Working..."))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Circle()
-                            .fill(connectionDotColor)
-                            .frame(width: 7, height: 7)
-                        Text(store.snapshot?.repo ?? "K9")
-                            .font(.system(size: 12, weight: .semibold))
-                        if store.awaitingInputCount > 0 {
-                            K9StatusBadge(
-                                text: String(localized: "\(String(store.awaitingInputCount)) Input Needed"),
-                                tone: .amber,
-                                symbolName: "exclamationmark.triangle.fill"
-                            )
-                        } else if store.runningCount > 0 {
-                            K9StatusBadge(
-                                text: String(localized: "\(String(store.runningCount)) Running"),
-                                tone: .blue,
-                                symbolName: "play.circle.fill"
-                            )
-                        }
-                    }
-                }
-                .padding(.horizontal, 8)
-            }
-
             ToolbarItemGroup(placement: .primaryAction) {
+                if let task = activeInspectorTask {
+                    Button {
+                        Task { await store.openTaskInLiveRex(task) }
+                    } label: {
+                        Label(String(localized: "Live Rex"), systemImage: "terminal")
+                    }
+                    .help(String(localized: "Open this task in the Live Rex terminal tab (⌘L)"))
+                }
+
                 Menu {
                     K9HarnessPickerMenuContent(
                         sectionTitle: String(localized: "Choose API Provider"),
@@ -278,29 +216,70 @@ struct ContentView: View {
             }
         }
         .onAppear {
-            installSidebarShortcutMonitor()
+            installShortcutMonitor()
         }
         .onDisappear {
-            removeSidebarShortcutMonitor()
+            removeShortcutMonitor()
         }
     }
 
-    private func installSidebarShortcutMonitor() {
-        guard sidebarShortcutMonitor == nil else { return }
-        sidebarShortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+    @ViewBuilder
+    private var detailWorkspace: some View {
+        Group {
+            if store.selectedTab == .liveRex {
+                LiveRexView(store: store)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if store.selectedTab == .runtime {
+                RuntimeView(store: store)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                HSplitView {
+                    TaskListView(store: store)
+                        .frame(minWidth: 324, idealWidth: 344, maxWidth: 460)
+
+                    InspectorView(
+                        store: store,
+                        onOpenLightbox: { context in
+                            lightboxContext = context
+                        },
+                        onRequestPublishDraft: { draft in
+                            pendingPublishDraft = draft
+                        },
+                        onRequestMergePR: { context in
+                            mergePRContext = context
+                        },
+                        onRequestCreatePR: { context in
+                            createPRContext = context
+                        },
+                        onRequestCloseTask: { context in
+                            closeTaskContext = context
+                        }
+                    )
+                    .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if isServerStopped {
+                VStack(spacing: 0) {
+                    serverStoppedBanner
+                    Divider()
+                }
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .move(edge: .top).combined(with: .opacity)
+                )
+            }
+        }
+        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: isServerStopped)
+    }
+
+    private func installShortcutMonitor() {
+        guard shortcutMonitor == nil else { return }
+        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let keyChar = event.charactersIgnoringModifiers?.lowercased()
-            if flags == [.command, .option], (keyChar == "s" || event.keyCode == 1) {
-                guard NSApp.keyWindow?.attachedSheet == nil else {
-                    return event
-                }
-                MainActor.assumeIsolated {
-                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                        store.toggleSidebar()
-                    }
-                }
-                return nil
-            }
             if flags == [.command], keyChar == "f" {
                 guard NSApp.keyWindow?.attachedSheet == nil else {
                     return event
@@ -317,10 +296,10 @@ struct ContentView: View {
         }
     }
 
-    private func removeSidebarShortcutMonitor() {
-        if let sidebarShortcutMonitor {
-            NSEvent.removeMonitor(sidebarShortcutMonitor)
-            self.sidebarShortcutMonitor = nil
+    private func removeShortcutMonitor() {
+        if let shortcutMonitor {
+            NSEvent.removeMonitor(shortcutMonitor)
+            self.shortcutMonitor = nil
         }
     }
 
@@ -427,16 +406,5 @@ struct ContentView: View {
         .padding(.bottom, 58)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: store.errorMessage)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: store.noticeMessage)
-    }
-
-    private var connectionDotColor: Color {
-        switch store.connectionState {
-        case .connected:
-            return store.snapshot?.paused == true ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)
-        case .connecting, .disconnected:
-            return Color(nsColor: .systemOrange)
-        case .serverStopped:
-            return Color(nsColor: .tertiaryLabelColor)
-        }
     }
 }
