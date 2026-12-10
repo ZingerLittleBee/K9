@@ -28,13 +28,17 @@ export function getFollowupRequestPath(taskId: string): string {
   return join(getRunDir(taskId), "followup_request.json");
 }
 
+export function getFixCIRequestPath(taskId: string): string {
+  return join(getRunDir(taskId), "fix_ci_request.json");
+}
+
 export function getRexFinalLogPath(taskId: string): string {
   return join(getRunDir(taskId), "rex-final.log");
 }
 
 export function renderPromptFile(
   taskId: string,
-  templateName: "pr-qa.md" | "issue-repro.md" | "issue-feature.md" | "issue-fix.md" | "task-followup.md",
+  templateName: "pr-qa.md" | "pr-fix-ci.md" | "issue-repro.md" | "issue-feature.md" | "issue-fix.md" | "task-followup.md",
   vars: Record<string, string>
 ): string {
   const templatePath = join(PROMPTS_DIR, templateName);

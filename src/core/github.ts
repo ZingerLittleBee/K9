@@ -407,3 +407,139 @@ export async function createPullRequest(
     url: urlMatch[0],
   };
 }
+
+export interface FailedCILogEntry {
+  name: string;
+  workflow: string | null;
+  conclusion: string | null;
+  url: string | null;
+  logExcerpt: string;
+}
+
+function stripActionsLogPrefix(line: string): string {
+  const tabParts = line.split("\t");
+  const payload = tabParts.length >= 3 ? tabParts.slice(2).join("\t") : line;
+  return payload.replace(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+/, "");
+}
+
+function extractRelevantFailureLog(rawLog: string, maxChars: number): string {
+  const lines = rawLog.replace(/\r/g, "").split("\n").map(stripActionsLogPrefix);
+
+  let cutoff = lines.length;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (lines[i].includes("##[error]") || lines[i].includes("Process completed with exit code")) {
+      cutoff = Math.min(lines.length, i + 4);
+      break;
+    }
+  }
+  const activeLines = lines.slice(0, cutoff);
+
+  const errorPattern =
+    /(##\[error\]|✘ |recorded an issue|Expectation failed|Test Case .+ failed|BUILD FAILED|\*\* TEST FAILED \*\*|xcodebuild: error|fatal error:|Fatal error|Assertion failed|error:|Process completed with exit code|Traceback \(most recent call last\)|AssertionError|FAIL\b)/;
+
+  const hitIndices: number[] = [];
+  for (let i = 0; i < activeLines.length; i++) {
+    const line = activeLines[i];
+    if (line.startsWith("◇ Test ") || line.startsWith("✔ Test ")) {
+      continue;
+    }
+    if (errorPattern.test(line)) {
+      hitIndices.push(i);
+    }
+  }
+
+  const sections: string[] = [];
+  if (hitIndices.length > 0) {
+    const picked = new Set<number>();
+    const recentHits = hitIndices.slice(-40);
+    for (const idx of recentHits) {
+      const start = Math.max(0, idx - 2);
+      const end = Math.min(activeLines.length - 1, idx + 2);
+      for (let j = start; j <= end; j++) {
+        picked.add(j);
+      }
+    }
+    const sorted = Array.from(picked).sort((a, b) => a - b);
+    const out: string[] = [];
+    let prev = -2;
+    for (const idx of sorted) {
+      if (prev >= 0 && idx > prev + 1) {
+        out.push("...");
+      }
+      out.push(activeLines[idx]);
+      prev = idx;
+    }
+    sections.push(out.join("\n"));
+  }
+
+  const tailLines = activeLines.slice(-45).join("\n");
+  if (sections.length === 0) {
+    sections.push(tailLines);
+  } else {
+    const combined = `${sections.join("\n")}\n\n--- Tail before failure ---\n${tailLines}`;
+    if (combined.length <= maxChars) {
+      return combined.trim();
+    }
+    const errorBlock = sections.join("\n");
+    if (errorBlock.length <= maxChars) {
+      return errorBlock.trim();
+    }
+    return `...[truncated earlier error lines]...\n${errorBlock.slice(-maxChars)}`.trim();
+  }
+
+  const joined = sections.join("\n").trim();
+  if (joined.length > maxChars) {
+    return `...[truncated earlier log lines]...\n${joined.slice(-maxChars)}`;
+  }
+  return joined;
+}
+
+export async function fetchFailedCILogs(
+  repo: string,
+  checks: CICheckItem[],
+  maxPerJobChars = 5500
+): Promise<FailedCILogEntry[]> {
+  const failing = checks.filter(
+    (c) =>
+      c.conclusion &&
+      (CI_FAIL_STATES.has(c.conclusion.toUpperCase()) ||
+        (!CI_PASS_STATES.has(c.conclusion.toUpperCase()) && !CI_PENDING_STATES.has(c.conclusion.toUpperCase())))
+  );
+
+  const results: FailedCILogEntry[] = [];
+  for (const check of failing.slice(0, 4)) {
+    let rawLog = "";
+    const url = check.url || "";
+    const match = url.match(/\/actions\/runs\/(\d+)\/job\/(\d+)/);
+    if (match && match[1] && match[2]) {
+      const [, runId, jobId] = match;
+      const runView = await runCommand(
+        ["gh", "run", "view", runId, "--repo", repo, "--job", jobId, "--log-failed"],
+        { timeoutMs: 25000 }
+      );
+      if (runView.exitCode === 0 && runView.stdout.trim()) {
+        rawLog = runView.stdout.trim();
+      } else {
+        const apiLog = await runCommand(
+          ["gh", "api", `repos/${repo}/actions/jobs/${jobId}/logs`],
+          { timeoutMs: 25000 }
+        );
+        if (apiLog.exitCode === 0 && apiLog.stdout.trim()) {
+          rawLog = apiLog.stdout.trim();
+        }
+      }
+    }
+
+    const excerpt = rawLog ? extractRelevantFailureLog(rawLog, maxPerJobChars) : "";
+
+    results.push({
+      name: check.name,
+      workflow: check.workflow || null,
+      conclusion: check.conclusion || null,
+      url: check.url || null,
+      logExcerpt: excerpt || "(Could not download Actions log automatically; inspect the job URL or reproduce locally.)",
+    });
+  }
+
+  return results;
+}

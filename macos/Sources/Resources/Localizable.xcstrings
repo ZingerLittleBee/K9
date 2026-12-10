@@ -664,6 +664,23 @@
         }
       }
     },
+    "A": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后"
+          }
+        }
+      }
+    },
     "AI Held": {
       "extractionState": "manual",
       "localizations": {
@@ -902,6 +919,40 @@
         }
       }
     },
+    "After": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修复后"
+          }
+        }
+      }
+    },
+    "After Fix (Verified)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After Fix (Verified)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修复后 · 验收"
+          }
+        }
+      }
+    },
     "After merging on GitHub, K9 will automatically stop the Rex session, release the simulator, remove the local worktree and k9/* branch, and archive this task.": {
       "extractionState": "manual",
       "localizations": {
@@ -983,6 +1034,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Agent 会先查看所选截图，在 worktree 中继续处理并更新报告（⌘↩ 发送）。"
+          }
+        }
+      }
+    },
+    "All CI checks are already passing; PR will merge immediately.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All CI checks are already passing; PR will merge immediately."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub CI 已全部通过，将直接合并并清理本地资源。"
           }
         }
       }
@@ -1089,6 +1157,40 @@
         }
       }
     },
+    "Archive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "归档"
+          }
+        }
+      }
+    },
+    "Archive locally and clean up worktree & Rex tab (leaves GitHub item open)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive locally and clean up worktree & Rex tab (leaves GitHub item open)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅在本地归档并清理 Worktree 与 Rex 标签页（不会关闭 GitHub 原条目）"
+          }
+        }
+      }
+    },
     "Archived": {
       "extractionState": "manual",
       "localizations": {
@@ -1102,6 +1204,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "已归档"
+          }
+        }
+      }
+    },
+    "Archived %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archived %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已归档 %@"
+          }
+        }
+      }
+    },
+    "Archived out of active queues. Local worktree and Rex tab have been cleaned up.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archived out of active queues. Local worktree and Rex tab have been cleaned up."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移出活跃队列，本地 Worktree 与 Rex 标签页已清理。"
+          }
+        }
+      }
+    },
+    "Archiving %@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archiving %@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在归档 %@..."
           }
         }
       }
@@ -1153,6 +1306,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在为 PR #%@ 开启 CI 自动合并..."
+          }
+        }
+      }
+    },
+    "Attach both to chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attach both to chat"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "附带两张到对话"
           }
         }
       }
@@ -1272,6 +1442,108 @@
           "stringUnit": {
             "state": "translated",
             "value": "等待输入"
+          }
+        }
+      }
+    },
+    "B": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "B"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前"
+          }
+        }
+      }
+    },
+    "Before": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修复前"
+          }
+        }
+      }
+    },
+    "Before %@ · After %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before %@ · After %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修复前 %@ 张 · 修复后 %@ 张"
+          }
+        }
+      }
+    },
+    "Before / After Compare": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before / After Compare"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前后对比"
+          }
+        }
+      }
+    },
+    "Before Fix (Repro)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before Fix (Repro)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修复前 · 复现"
+          }
+        }
+      }
+    },
+    "Both in chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Both in chat"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "两张已加入对话"
           }
         }
       }
@@ -1922,6 +2194,40 @@
         }
       }
     },
+    "Compare": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compare"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对比"
+          }
+        }
+      }
+    },
+    "Compare Before / After": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compare Before / After"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前后对比"
+          }
+        }
+      }
+    },
     "Confirm Merge": {
       "extractionState": "manual",
       "localizations": {
@@ -2568,6 +2874,23 @@
         }
       }
     },
+    "Dispatched %@ to Rex to fix failing CI": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dispatched %@ to Rex to fix failing CI"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已派发 %@ 到 Rex 修复失败的 CI"
+          }
+        }
+      }
+    },
     "Dispatching %@ for fix & PR...": {
       "extractionState": "manual",
       "localizations": {
@@ -2598,6 +2921,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在派发 %@ 至 Rex..."
+          }
+        }
+      }
+    },
+    "Display-Only Tracking (Self-Authored PR)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Display-Only Tracking (Self-Authored PR)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅跟踪（自建 PR）"
           }
         }
       }
@@ -3146,6 +3486,23 @@
         }
       }
     },
+    "Fetching failed CI logs & dispatching %@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fetching failed CI logs & dispatching %@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在拉取失败 CI 日志并派发 %@..."
+          }
+        }
+      }
+    },
     "File": {
       "extractionState": "manual",
       "localizations": {
@@ -3227,6 +3584,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "修复并准备 PR"
+          }
+        }
+      }
+    },
+    "Fix CI": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix CI"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修复 CI"
+          }
+        }
+      }
+    },
+    "Fix CI in Rex": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix CI in Rex"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修复 CI"
           }
         }
       }
@@ -3979,6 +4370,23 @@
         }
       }
     },
+    "K9 syncs live CI and merge conflicts without automatically screening or running Rex. Click to hand off to K9 when you want simulator QA or fixes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 syncs live CI and merge conflicts without automatically screening or running Rex. Click to hand off to K9 when you want simulator QA or fixes."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 仅同步 CI 与合并冲突状态，不会自动初筛或启动 Rex。需要模拟器验收或接管修复时，可手动交给 K9 处理。"
+          }
+        }
+      }
+    },
     "K9 will monitor GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.": {
       "extractionState": "manual",
       "localizations": {
@@ -4026,6 +4434,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "K9 将推送本地提交，每 20 秒检查 GitHub CI，全部通过后自动合并并清理；若 CI 失败则自动取消并弹窗通知。"
+          }
+        }
+      }
+    },
+    "Let Agent fetch failing job logs, fix on this branch, and verify locally.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let Agent fetch failing job logs, fix on this branch, and verify locally."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动拉取失败的 CI 日志，在当前分支上修复并在本地验证。"
           }
         }
       }
@@ -6410,6 +6835,74 @@
         }
       }
     },
+    "Restore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消归档"
+          }
+        }
+      }
+    },
+    "Restore from Archive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore from Archive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消归档"
+          }
+        }
+      }
+    },
+    "Restored %@ from archive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restored %@ from archive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已从归档恢复 %@"
+          }
+        }
+      }
+    },
+    "Restoring %@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restoring %@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在取消归档 %@..."
+          }
+        }
+      }
+    },
     "Resume": {
       "extractionState": "manual",
       "localizations": {
@@ -6767,6 +7260,23 @@
         }
       }
     },
+    "Run K9 QA": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run K9 QA"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交给 K9 处理"
+          }
+        }
+      }
+    },
     "Run `make install` in this task's worktree to deploy to connected iPhone": {
       "extractionState": "manual",
       "localizations": {
@@ -6933,6 +7443,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "全选"
+          }
+        }
+      }
+    },
+    "Select Screenshot": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select Screenshot"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择截图"
           }
         }
       }
@@ -7226,6 +7753,23 @@
         }
       }
     },
+    "Single": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Single"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "单图"
+          }
+        }
+      }
+    },
     "Skipped": {
       "extractionState": "manual",
       "localizations": {
@@ -7515,6 +8059,23 @@
         }
       }
     },
+    "Swap": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swap"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左右互换"
+          }
+        }
+      }
+    },
     "Switched Rex to %@": {
       "extractionState": "manual",
       "localizations": {
@@ -7800,6 +8361,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "切换侧边栏"
+          }
+        }
+      }
+    },
+    "Tracking Only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tracking Only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅跟踪"
           }
         }
       }
@@ -8773,23 +9351,6 @@
         }
       }
     },
-    "triaging": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "triaging"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "初筛中"
-          }
-        }
-      }
-    },
     "tracking": {
       "extractionState": "manual",
       "localizations": {
@@ -8807,495 +9368,19 @@
         }
       }
     },
-    "Tracking Only": {
+    "triaging": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tracking Only"
+            "value": "triaging"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "仅跟踪"
-          }
-        }
-      }
-    },
-    "Display-Only Tracking (Self-Authored PR)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Display-Only Tracking (Self-Authored PR)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅跟踪（自建 PR）"
-          }
-        }
-      }
-    },
-    "K9 syncs live CI and merge conflicts without automatically screening or running Rex. Click to hand off to K9 when you want simulator QA or fixes.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "K9 syncs live CI and merge conflicts without automatically screening or running Rex. Click to hand off to K9 when you want simulator QA or fixes."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "K9 仅同步 CI 与合并冲突状态，不会自动初筛或启动 Rex。需要模拟器验收或接管修复时，可手动交给 K9 处理。"
-          }
-        }
-      }
-    },
-    "Run K9 QA": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run K9 QA"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "交给 K9 处理"
-          }
-        }
-      }
-    },
-    "Before": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Before"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "修复前"
-          }
-        }
-      }
-    },
-    "After": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "After"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "修复后"
-          }
-        }
-      }
-    },
-    "Before Fix (Repro)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Before Fix (Repro)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "修复前 · 复现"
-          }
-        }
-      }
-    },
-    "After Fix (Verified)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "After Fix (Verified)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "修复后 · 验收"
-          }
-        }
-      }
-    },
-    "Before %@ · After %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Before %@ · After %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "修复前 %@ 张 · 修复后 %@ 张"
-          }
-        }
-      }
-    },
-    "Compare Before / After": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Compare Before / After"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前后对比"
-          }
-        }
-      }
-    },
-    "Compare": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Compare"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "对比"
-          }
-        }
-      }
-    },
-    "Single": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Single"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "单图"
-          }
-        }
-      }
-    },
-    "Before / After Compare": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Before / After Compare"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前后对比"
-          }
-        }
-      }
-    },
-    "Swap": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Swap"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "左右互换"
-          }
-        }
-      }
-    },
-    "Both in chat": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Both in chat"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "两张已加入对话"
-          }
-        }
-      }
-    },
-    "Attach both to chat": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Attach both to chat"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "附带两张到对话"
-          }
-        }
-      }
-    },
-    "Select Screenshot": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Select Screenshot"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择截图"
-          }
-        }
-      }
-    },
-    "B": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "B"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前"
-          }
-        }
-      }
-    },
-    "A": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "后"
-          }
-        }
-      }
-    },
-    "Archive": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Archive"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "归档"
-          }
-        }
-      }
-    },
-    "Restore": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restore"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "取消归档"
-          }
-        }
-      }
-    },
-    "Restore from Archive": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restore from Archive"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "取消归档"
-          }
-        }
-      }
-    },
-    "Archiving %@...": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Archiving %@..."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在归档 %@..."
-          }
-        }
-      }
-    },
-    "Archived %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Archived %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已归档 %@"
-          }
-        }
-      }
-    },
-    "Restoring %@...": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restoring %@..."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在取消归档 %@..."
-          }
-        }
-      }
-    },
-    "Restored %@ from archive": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restored %@ from archive"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已从归档恢复 %@"
-          }
-        }
-      }
-    },
-    "Archived out of active queues. Local worktree and Rex tab have been cleaned up.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Archived out of active queues. Local worktree and Rex tab have been cleaned up."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已移出活跃队列，本地 Worktree 与 Rex 标签页已清理。"
-          }
-        }
-      }
-    },
-    "Archive locally and clean up worktree & Rex tab (leaves GitHub item open)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Archive locally and clean up worktree & Rex tab (leaves GitHub item open)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅在本地归档并清理 Worktree 与 Rex 标签页（不会关闭 GitHub 原条目）"
-          }
-        }
-      }
-    },
-    "All CI checks are already passing; PR will merge immediately.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All CI checks are already passing; PR will merge immediately."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub CI 已全部通过，将直接合并并清理本地资源。"
+            "value": "初筛中"
           }
         }
       }

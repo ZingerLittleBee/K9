@@ -1097,6 +1097,51 @@ struct InspectorView: View {
                     .padding(.vertical, 10)
             } else {
                 VStack(spacing: 0) {
+                    if status == .failing
+                        && !task.isRunningInRex
+                        && task.status != .archived
+                        && task.status != .closeRecommended
+                    {
+                        HStack(alignment: .center, spacing: 10) {
+                            K9LineAlignedIcon(
+                                symbolName: "wrench.and.screwdriver.fill",
+                                color: Color(nsColor: .systemRed),
+                                iconSize: 12.5,
+                                boxWidth: 16,
+                                lineHeight: 16
+                            )
+                            Text("Let Agent fetch failing job logs, fix on this branch, and verify locally.")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            Spacer(minLength: 8)
+
+                            Button {
+                                Task { await store.fixCI(for: task) }
+                            } label: {
+                                K9ActionButtonLabel(
+                                    title: String(localized: "Fix CI in Rex"),
+                                    symbolName: "wrench.and.screwdriver.fill",
+                                    iconSize: 11,
+                                    fontSize: 11.5,
+                                    weight: .semibold,
+                                    isLoading: store.fixingCITaskId == task.id
+                                )
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color(nsColor: .systemOrange))
+                            .controlSize(.regular)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
+                        }
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 9)
+                        .background(Color(nsColor: .systemRed).opacity(0.06))
+
+                        Divider()
+                    }
+
                     ForEach(Array(sortedChecks.enumerated()), id: \.element.id) { idx, check in
                         ciCheckRow(check: check)
                         if idx < sortedChecks.count - 1 {
@@ -2366,27 +2411,65 @@ struct InspectorView: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
-                Button {
-                    onRequestMergePR(
-                        MergePRContext(
-                            task: task,
-                            decisionCard: artifacts.decisionCard,
-                            diffSummary: artifacts.diffSummary,
-                            pushFixes: artifacts.diffSummary?.hasAheadCommits == true,
-                            defaultWaitForCI: false
+                if task.ciStatus == .failing {
+                    Button {
+                        Task { await store.fixCI(for: task) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Fix CI"),
+                            symbolName: "wrench.and.screwdriver.fill",
+                            iconSize: 10.5,
+                            weight: .semibold,
+                            isLoading: store.fixingCITaskId == task.id
                         )
-                    )
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Merge Now"),
-                        symbolName: "arrow.triangle.merge",
-                        weight: .semibold
-                    )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemOrange))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
+
+                    Button {
+                        onRequestMergePR(
+                            MergePRContext(
+                                task: task,
+                                decisionCard: artifacts.decisionCard,
+                                diffSummary: artifacts.diffSummary,
+                                pushFixes: artifacts.diffSummary?.hasAheadCommits == true,
+                                defaultWaitForCI: false
+                            )
+                        )
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Merge Now"),
+                            symbolName: "arrow.triangle.merge"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                } else {
+                    Button {
+                        onRequestMergePR(
+                            MergePRContext(
+                                task: task,
+                                decisionCard: artifacts.decisionCard,
+                                diffSummary: artifacts.diffSummary,
+                                pushFixes: artifacts.diffSummary?.hasAheadCommits == true,
+                                defaultWaitForCI: false
+                            )
+                        )
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Merge Now"),
+                            symbolName: "arrow.triangle.merge",
+                            weight: .semibold
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemGreen))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemGreen))
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.status == .closeRecommended {
                 Button {
                     Task { await store.rerunTask(task.id) }
@@ -2438,26 +2521,63 @@ struct InspectorView: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
-                Button {
-                    onRequestMergePR(
-                        MergePRContext(
-                            task: task,
-                            decisionCard: nil,
-                            diffSummary: artifacts.diffSummary,
-                            pushFixes: false
+                if task.ciStatus == .failing {
+                    Button {
+                        Task { await store.fixCI(for: task) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Fix CI"),
+                            symbolName: "wrench.and.screwdriver.fill",
+                            iconSize: 10.5,
+                            weight: .semibold,
+                            isLoading: store.fixingCITaskId == task.id
                         )
-                    )
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Merge PR"),
-                        symbolName: "arrow.triangle.merge",
-                        weight: .semibold
-                    )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemOrange))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
+
+                    Button {
+                        onRequestMergePR(
+                            MergePRContext(
+                                task: task,
+                                decisionCard: nil,
+                                diffSummary: artifacts.diffSummary,
+                                pushFixes: false
+                            )
+                        )
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Merge PR"),
+                            symbolName: "arrow.triangle.merge"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                } else {
+                    Button {
+                        onRequestMergePR(
+                            MergePRContext(
+                                task: task,
+                                decisionCard: nil,
+                                diffSummary: artifacts.diffSummary,
+                                pushFixes: false
+                            )
+                        )
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Merge PR"),
+                            symbolName: "arrow.triangle.merge",
+                            weight: .semibold
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemGreen))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemGreen))
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.isPR && (task.status == .readyToMerge || task.status == .tookOverAndFixed || task.status == .needsDevice) {
                 let shouldPushFixes = task.status == .tookOverAndFixed
                     || conflictState == .resolvedLocally
@@ -2472,26 +2592,63 @@ struct InspectorView: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
-                Button {
-                    onRequestMergePR(
-                        MergePRContext(
-                            task: task,
-                            decisionCard: artifacts.decisionCard,
-                            diffSummary: artifacts.diffSummary,
-                            pushFixes: shouldPushFixes
+                if task.ciStatus == .failing {
+                    Button {
+                        Task { await store.fixCI(for: task) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Fix CI"),
+                            symbolName: "wrench.and.screwdriver.fill",
+                            iconSize: 10.5,
+                            weight: .semibold,
+                            isLoading: store.fixingCITaskId == task.id
                         )
-                    )
-                } label: {
-                    K9ActionButtonLabel(
-                        title: shouldPushFixes ? String(localized: "Push & Merge") : String(localized: "Merge PR"),
-                        symbolName: shouldPushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge",
-                        weight: .semibold
-                    )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemOrange))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
+
+                    Button {
+                        onRequestMergePR(
+                            MergePRContext(
+                                task: task,
+                                decisionCard: artifacts.decisionCard,
+                                diffSummary: artifacts.diffSummary,
+                                pushFixes: shouldPushFixes
+                            )
+                        )
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: shouldPushFixes ? String(localized: "Push & Merge") : String(localized: "Merge PR"),
+                            symbolName: shouldPushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                } else {
+                    Button {
+                        onRequestMergePR(
+                            MergePRContext(
+                                task: task,
+                                decisionCard: artifacts.decisionCard,
+                                diffSummary: artifacts.diffSummary,
+                                pushFixes: shouldPushFixes
+                            )
+                        )
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: shouldPushFixes ? String(localized: "Push & Merge") : String(localized: "Merge PR"),
+                            symbolName: shouldPushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge",
+                            weight: .semibold
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemGreen))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemGreen))
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if !task.isPR && (task.status == .needsInfo || task.status == .failed) {
                 Button {
                     onRequestCloseTask(makeCloseTaskContext(task: task, artifacts: artifacts))
@@ -2540,14 +2697,41 @@ struct InspectorView: View {
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
             } else {
-                Button {
-                    Task { await store.rerunTask(task.id) }
-                } label: {
-                    K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise", weight: .semibold)
+                if task.isPR && task.ciStatus == .failing {
+                    Button {
+                        Task { await store.rerunTask(task.id) }
+                    } label: {
+                        K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                    Button {
+                        Task { await store.fixCI(for: task) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Fix CI"),
+                            symbolName: "wrench.and.screwdriver.fill",
+                            iconSize: 10.5,
+                            weight: .semibold,
+                            isLoading: store.fixingCITaskId == task.id
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemOrange))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
+                } else {
+                    Button {
+                        Task { await store.rerunTask(task.id) }
+                    } label: {
+                        K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise", weight: .semibold)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
-                .buttonStyle(.borderedProminent)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             }
         }
         .padding(.horizontal, 16)

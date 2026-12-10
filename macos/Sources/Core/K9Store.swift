@@ -68,6 +68,7 @@ public final class K9Store {
     public private(set) var implementingTaskId: String?
     public private(set) var creatingPRTaskId: String?
     public private(set) var sendingFollowupTaskId: String?
+    public private(set) var fixingCITaskId: String?
     public var liveLogs: [String] = []
     public var artifactsByTaskId: [String: TaskArtifacts] = [:]
 
@@ -596,6 +597,52 @@ public final class K9Store {
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Action \(IpcAction.implementIssue.rawValue) failed")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func fixCI(
+        for task: TaskRecord,
+        guidance: String? = nil,
+        engine: String? = nil
+    ) async -> Bool {
+        var payload: [String: JSONValue] = ["task_id": .string(task.id)]
+        if let guidance, !guidance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["guidance"] = .string(guidance.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if let engine, !engine.isEmpty {
+            payload["engine"] = .string(engine)
+        }
+
+        errorMessage = nil
+        fixingCITaskId = task.id
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Fetching failed CI logs & dispatching \(task.id)...")
+        defer {
+            fixingCITaskId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .fixCi,
+                payload: payload,
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                noticeMessage = String(localized: "Dispatched \(task.id) to Rex to fix failing CI")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.fixCi.rawValue) failed")
                 return false
             }
         } catch {

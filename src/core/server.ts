@@ -14,6 +14,7 @@ import {
   dispatchQueuedTasks,
   enqueueIssue,
   enqueuePR,
+  fixPRCIAction,
   followupTaskAction,
   holdTaskAction,
   implementIssueAction,
@@ -545,6 +546,23 @@ export async function runServerDaemon(): Promise<void> {
                 message,
                 screenshots,
                 openInRex,
+                preferredEngine,
+                log,
+              });
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "fix_ci": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const guidance =
+                typeof req.payload?.guidance === "string" ? req.payload.guidance : null;
+              const preferredEngine =
+                typeof req.payload?.engine === "string" ? req.payload.engine : null;
+              const task = await fixPRCIAction(cfg, db, taskId, {
+                guidance,
                 preferredEngine,
                 log,
               });

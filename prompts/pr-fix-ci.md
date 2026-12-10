@@ -1,0 +1,92 @@
+# K9 Failing GitHub CI Fix Task
+
+You are fixing failing GitHub CI check(s) on Pull Request #{{NUMBER}} for `{{REPO}}` inside its isolated worktree.
+
+- **Title:** {{TITLE}}
+- **Author:** {{AUTHOR}}
+- **URL:** {{URL}}
+- **Worktree:** `{{WORKTREE_PATH}}`
+- **Branch:** `{{BRANCH_NAME}}`
+- **Dedicated Simulator UDID:** `{{SIMULATOR_UDID}}`
+- **Run Artifact Directory:** `{{RUN_DIR}}`
+- **Shared SwiftPM Cache:** `{{SOURCE_PACKAGES_PATH}}`
+- **Dedicated Simulator DerivedData:** `{{SIM_DERIVED_PATH}}`
+- **Shared Device DerivedData (for maintainer `make install`):** `{{DEVICE_DERIVED_PATH}}`
+- **Report Language:** `{{REPORT_LANGUAGE}}`
+
+## Failing GitHub CI Checks & Logs
+
+{{FAILED_CI_SUMMARY}}
+
+## Prior Findings & Applied Fixes
+
+{{PRIOR_FINDINGS}}
+
+## Maintainer Guidance
+
+{{MAINTAINER_GUIDANCE}}
+
+## Live Progress Reporting
+
+Report progress to the K9 board at each milestone via:
+`k9 progress {{TASK_ID}} <percent> "<short step description>"`
+Example milestones: `15` (analyzing failing CI logs), `45` (fixing root cause & rerunning failing CI command), `80` (verifying checks & simulator build), `95` (committing locally & writing result.json).
+
+## Workflow
+
+1. Work cleanly inside `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}`, preserving all existing commits on this branch.
+2. Read the failing GitHub CI job names and logs above carefully, and inspect the corresponding workflow step in `.github/workflows/` if needed so you reproduce the EXACT failing CI command locally.
+3. Implement the minimal, clean fix for the failing CI check(s):
+   - Follow `AGENTS.md` strictly (write ZERO code comments, regenerate `Heeler.xcodeproj` via `make generate` if Swift source files or `project.yml` changed).
+   - Keep existing PR behavior and contributor intent intact.
+4. Re-run the exact CI check(s) that failed locally (for example `swift test --package-path Packages/HeelerKit`, `make check-invariants`, `make check-test-membership`, `python3 scripts/check-localizations.py`, `npm --prefix plugin test`, `npm --prefix relay test`, etc.) until every failing check passes cleanly.
+5. If app/UI code changed, also verify the Simulator build on `{{SIMULATOR_UDID}}` using shared cache:
+   `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
+   - NEVER delete or overwrite existing `before-*.png`, `repro-*.png`, `after-*.png`, or `step-*.png` screenshots in `{{RUN_DIR}}/`.
+   - If you capture fresh screenshots after UI edits, name them `after-ci-1.png`, `after-ci-2.png`, ... and tag their checks with `"phase": "after"`.
+6. Commit your CI fix locally on `{{BRANCH_NAME}}` using Conventional Commits (imperative, lowercase subject under 72 characters; NO AI attribution trailers).
+   - NEVER push to GitHub, NEVER merge, and NEVER post comments directly.
+
+## Output Contract
+
+Write all human-facing explanation fields (`summary`, `decision_card.problem_solved`, `decision_card.solution_summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
+Keep `fixes_applied_by_agent` preserving all prior fixes and appending the new CI fix(es).
+Keep `decision_card.problem_solved` focused on the user-facing problem this PR solves (NOT just CI mechanics), and explain both the PR effect and the CI fix cleanly in `decision_card.solution_summary` and `details_markdown`.
+For `draft_github_comment`: leave it as `""` unless a short maintainer reply is genuinely needed.
+
+When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}` with this exact JSON schema:
+
+```json
+{
+  "task_id": "{{TASK_ID}}",
+  "kind": "pr_qa",
+  "engine": "{{ENGINE}}",
+  "status": "took_over_and_fixed",
+  "simulator_udid": "{{SIMULATOR_UDID}}",
+  "fixes_applied_by_agent": ["Prior fixes...", "Fixed failing CI check ..."],
+  "checks": [
+    { "name": "Reproduced and fixed failing CI job", "passed": true, "notes": "Exact command passed locally" }
+  ],
+  "needs_physical_device": false,
+  "summary": "Concise 1-2 sentence outcome in {{REPORT_LANGUAGE}}",
+  "decision_card": {
+    "verdict": "merge",
+    "risk_level": "low",
+    "problem_solved": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} explaining the user problem this PR solves",
+    "solution_summary": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} explaining the PR fix and how the failing CI was resolved",
+    "problem_and_impact": "Combined plain-language overview in {{REPORT_LANGUAGE}}",
+    "scope_summary": "Brief scope summary in {{REPORT_LANGUAGE}}",
+    "files_changed": [],
+    "verified_highlights": ["Key CI checks and flows verified in {{REPORT_LANGUAGE}}"],
+    "unverified_gaps": ["Explicit blind spots if any in {{REPORT_LANGUAGE}}"],
+    "review_caveats": ["Short caveats if any in {{REPORT_LANGUAGE}}"]
+  },
+  "details_markdown": "Root cause of failing CI, fix applied, and verification output",
+  "draft_github_comment": ""
+}
+```
+
+Valid `status` values: `"took_over_and_fixed"`, `"ready_to_merge"`, `"needs_device"`, `"failed"`.
+Valid `decision_card.verdict` values: `"merge"`, `"merge_after_device_check"`, `"needs_review"`, `"close"`.
+Valid `decision_card.risk_level` values: `"low"`, `"medium"`, `"high"`.
+Do NOT push to GitHub, do NOT merge, and do NOT post comments directly.

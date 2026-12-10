@@ -18,6 +18,7 @@ import {
   addIssueLabels,
   closeItem,
   createPullRequest,
+  fetchFailedCILogs,
   getIssue,
   getItemState,
   getPR,
@@ -35,6 +36,7 @@ import {
 } from "./github";
 import { notifyMacOS } from "./notify";
 import {
+  getFixCIRequestPath,
   getFollowupRequestPath,
   getImplementRequestPath,
   getProgressPath,
@@ -755,8 +757,10 @@ export async function dispatchQueuedTasks(
 
     const followupReqPath = getFollowupRequestPath(task.id);
     const isFollowupMode = existsSync(followupReqPath);
+    const fixCIReqPath = getFixCIRequestPath(task.id);
+    const isFixCIMode = !isFollowupMode && task.kind === "pr" && existsSync(fixCIReqPath);
     const implementReqPath = getImplementRequestPath(task.id);
-    const isImplementMode = !isFollowupMode && task.kind !== "pr" && existsSync(implementReqPath);
+    const isImplementMode = !isFollowupMode && !isFixCIMode && task.kind !== "pr" && existsSync(implementReqPath);
     const needsSim = task.kind === "pr" || task.kind === "issue_bug" || isImplementMode || isFollowupMode;
     let simUdid = task.simulator_udid;
 
@@ -777,6 +781,7 @@ export async function dispatchQueuedTasks(
       let maintainerGuidance = "(none)";
       let attachedScreenshots = "(none)";
       let followupMessage = "";
+      let failedCISummary = "(none)";
       let openInRexAfterLaunch = false;
 
       if (isFollowupMode) {
@@ -813,6 +818,31 @@ export async function dispatchQueuedTasks(
               .join("\n");
           }
           openInRexAfterLaunch = Boolean(reqData.open_in_rex);
+        } catch {}
+      } else if (isFixCIMode) {
+        if (task.worktree_path && existsSync(task.worktree_path)) {
+          worktreePath = task.worktree_path;
+          branchName = task.branch_name || `k9/pr-${task.number}`;
+        } else {
+          const wt = await preparePRWorktree(config, task.number);
+          worktreePath = wt.worktreePath;
+          branchName = wt.branchName;
+        }
+        try {
+          const reqData = JSON.parse(readFileSync(fixCIReqPath, "utf8")) as {
+            failed_ci_summary?: string;
+            prior_findings?: string;
+            guidance?: string;
+          };
+          if (reqData.failed_ci_summary && reqData.failed_ci_summary.trim()) {
+            failedCISummary = reqData.failed_ci_summary.trim();
+          }
+          if (reqData.prior_findings && reqData.prior_findings.trim()) {
+            priorFindings = reqData.prior_findings.trim();
+          }
+          if (reqData.guidance && reqData.guidance.trim()) {
+            maintainerGuidance = reqData.guidance.trim();
+          }
         } catch {}
       } else if (task.kind === "pr") {
         const pr = await getPR(config.repo, task.number);
@@ -861,13 +891,15 @@ export async function dispatchQueuedTasks(
 
       const templateName = isFollowupMode
         ? "task-followup.md"
-        : task.kind === "pr"
-          ? "pr-qa.md"
-          : isImplementMode
-            ? "issue-fix.md"
-            : task.kind === "issue_bug"
-              ? "issue-repro.md"
-              : "issue-feature.md";
+        : isFixCIMode
+          ? "pr-fix-ci.md"
+          : task.kind === "pr"
+            ? "pr-qa.md"
+            : isImplementMode
+              ? "issue-fix.md"
+              : task.kind === "issue_bug"
+                ? "issue-repro.md"
+                : "issue-feature.md";
 
       const chosenEngine = task.engine || config.executor.active_engine;
       const simDerivedPath =
@@ -904,6 +936,7 @@ export async function dispatchQueuedTasks(
         MAINTAINER_GUIDANCE: maintainerGuidance.slice(0, 2000),
         ATTACHED_SCREENSHOTS: attachedScreenshots,
         FOLLOWUP_MESSAGE: followupMessage.slice(0, 4000),
+        FAILED_CI_SUMMARY: failedCISummary.slice(0, 15000),
       });
 
       const rex = await launchRexAgent({
@@ -991,7 +1024,11 @@ async function stopOwnedRexSession(
 }
 
 function clearPendingRequestFiles(taskId: string): void {
-  for (const path of [getFollowupRequestPath(taskId), getImplementRequestPath(taskId)]) {
+  for (const path of [
+    getFollowupRequestPath(taskId),
+    getImplementRequestPath(taskId),
+    getFixCIRequestPath(taskId),
+  ]) {
     if (existsSync(path)) {
       try {
         unlinkSync(path);
@@ -2216,6 +2253,147 @@ export async function createPRFromIssueAction(
     issue_task: updatedIssue,
     pr_task: updatedPR,
   };
+}
+
+export async function fixPRCIAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: { guidance?: string | null; preferredEngine?: string | null; log?: LogFn } = {}
+): Promise<TaskRecord> {
+  const log = options.log || (() => {});
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (task.kind !== "pr") {
+    throw new Error(`Task ${taskId} is not a pull request`);
+  }
+  if (task.status === "running" || task.status === "awaiting_input") {
+    throw new Error("Task is already running in Rex; wait for it to finish or open Rex directly");
+  }
+
+  let liveChecks: import("./types").CICheckItem[] = [];
+  try {
+    const livePR = await getPR(config.repo, task.number);
+    const ci = summarizePRChecks(livePR.statusCheckRollup);
+    liveChecks = ci.checks;
+    db.updateTaskCI(taskId, ci.ciStatus, JSON.stringify(ci.checks));
+  } catch {
+    if (task.ci_checks_json) {
+      try {
+        liveChecks = JSON.parse(task.ci_checks_json) as import("./types").CICheckItem[];
+      } catch {}
+    }
+  }
+
+  const failedEntries = await fetchFailedCILogs(config.repo, liveChecks);
+  const failedCISummary =
+    failedEntries.length > 0
+      ? failedEntries
+          .map(
+            (entry, idx) =>
+              [
+                `### ${idx + 1}. ${entry.name}${entry.workflow ? ` (${entry.workflow})` : ""} — ${entry.conclusion || "FAILURE"}`,
+                entry.url ? `URL: ${entry.url}` : "",
+                "```",
+                entry.logExcerpt,
+                "```",
+              ]
+                .filter(Boolean)
+                .join("\n")
+          )
+          .join("\n\n")
+      : "No failing GitHub Actions logs were returned; inspect recent CI checks and run local test targets to verify.";
+
+  const runDir = getRunDir(taskId);
+  const resultPath = getResultPath(taskId);
+  const progressPath = getProgressPath(taskId);
+  const fixCIReqPath = getFixCIRequestPath(taskId);
+
+  const priorParts: string[] = [];
+  if (existsSync(resultPath)) {
+    try {
+      const prior = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
+      if (prior.decision_card?.problem_solved) {
+        priorParts.push(`Problem: ${prior.decision_card.problem_solved}`);
+      }
+      if (prior.decision_card?.solution_summary) {
+        priorParts.push(`Previous Solution: ${prior.decision_card.solution_summary}`);
+      }
+      if (prior.fixes_applied_by_agent && prior.fixes_applied_by_agent.length > 0) {
+        priorParts.push(
+          `Previous Agent Fixes:\n${prior.fixes_applied_by_agent.map((f) => `- ${f}`).join("\n")}`
+        );
+      }
+      if (prior.details_markdown) {
+        priorParts.push(`Details:\n${prior.details_markdown.slice(0, 3000)}`);
+      }
+      const reproBackupPath = join(runDir, "result-repro.json");
+      if (prior.kind === "issue_repro" && !existsSync(reproBackupPath)) {
+        try {
+          copyFileSync(resultPath, reproBackupPath);
+        } catch {}
+      }
+    } catch {}
+    try {
+      copyFileSync(resultPath, join(runDir, "result-prior.json"));
+      unlinkSync(resultPath);
+    } catch {}
+  } else if (task.summary) {
+    priorParts.push(task.summary);
+  }
+
+  if (existsSync(progressPath)) {
+    try {
+      unlinkSync(progressPath);
+    } catch {}
+  }
+
+  writeFileSync(
+    fixCIReqPath,
+    `${JSON.stringify(
+      {
+        failed_ci_summary: failedCISummary,
+        prior_findings: priorParts.join("\n\n").trim() || "(none)",
+        guidance: (options.guidance || "").trim(),
+        requested_at: new Date().toISOString(),
+      },
+      null,
+      2
+    )}\n`,
+    "utf8"
+  );
+
+  await stopOwnedRexSession(task);
+  db.releaseSimulator(taskId);
+  db.setTaskAutoMerge(taskId, null, null);
+  notifiedInputForTask.delete(taskId);
+  lastTailHash.delete(taskId);
+
+  const nextEngine = options.preferredEngine || task.engine || config.executor.active_engine;
+  db.updateTask(taskId, {
+    status: "queued",
+    engine: nextEngine,
+    rex_session_id: null,
+    rex_window_id: null,
+    rex_session_label: null,
+    simulator_udid: null,
+    progress_percent: 0,
+    progress_step: "Queued to fix failing CI",
+    live_activity: null,
+    last_activity_at: null,
+    finished_at: null,
+    hold_by: null,
+    hold_reason: null,
+    hold_previous_status: null,
+    hold_comment_count: null,
+    summary: "Queued to fix failing GitHub CI checks",
+  });
+
+  log(`Queued CI fix for ${taskId} (${failedEntries.length} failing job(s), engine=${nextEngine})`);
+  await dispatchQueuedTasks(config, db, log);
+  return db.getTask(taskId) || task;
 }
 
 export async function followupTaskAction(

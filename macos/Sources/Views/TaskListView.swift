@@ -390,6 +390,22 @@ struct TaskListView: View {
             }
         }
         .contextMenu {
+            if task.isPR
+                && task.ciStatus == .failing
+                && !task.isRunningInRex
+                && task.status != .archived
+                && task.status != .closeRecommended
+            {
+                Button {
+                    Task { await store.fixCI(for: task) }
+                } label: {
+                    Label("Fix CI in Rex", systemImage: "wrench.and.screwdriver.fill")
+                }
+                .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
+
+                Divider()
+            }
+
             if task.isPR && task.status == .tracking {
                 Button {
                     Task { await store.approveAndRunTask(task.id) }

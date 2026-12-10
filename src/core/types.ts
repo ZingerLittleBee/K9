@@ -289,6 +289,7 @@ export interface IpcRequest {
     | "implement_issue"
     | "create_pr_from_issue"
     | "followup_task"
+    | "fix_ci"
     | "merge_pr"
     | "cancel_auto_merge"
     | "close_task"
