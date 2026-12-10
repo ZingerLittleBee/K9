@@ -90,6 +90,27 @@ function draftPRHoldReason(config: K9Config): string {
   return "Draft PR (not yet Ready for Review); will auto-wake when ready.";
 }
 
+function isSelfAuthoredPR(config: K9Config, author?: string | null): boolean {
+  const normalizedAuthor = (author || "").trim().toLowerCase();
+  if (!normalizedAuthor) {
+    return false;
+  }
+  const list = config.pr_policy?.self_authors || [];
+  return list.some((entry) => entry.trim().toLowerCase() === normalizedAuthor);
+}
+
+function selfPRTrackingSummary(config: K9Config, isDraft: boolean): string {
+  const lang = (config.report_language || "zh-CN").toLowerCase();
+  if (lang.startsWith("zh")) {
+    return isDraft
+      ? "维护者本人创建的 Draft PR，仅显示并同步 CI 与冲突，不自动处理。"
+      : "维护者本人创建的 PR，仅显示并同步 CI 与冲突，不自动处理。";
+  }
+  return isDraft
+    ? "Self-authored Draft PR; tracking CI and conflicts only without automatic execution."
+    : "Self-authored PR; tracking CI and conflicts only without automatic execution.";
+}
+
 function isHeldAsDraftPR(task: TaskRecord): boolean {
   if (task.hold_by !== "ai") {
     return false;
@@ -156,7 +177,7 @@ export async function enqueuePR(
   config: K9Config,
   db: K9Database,
   prNumber: number,
-  options: { preferredEngine?: string | null; force?: boolean; log?: LogFn } = {}
+  options: { preferredEngine?: string | null; force?: boolean; fromPoll?: boolean; log?: LogFn } = {}
 ): Promise<TaskRecord> {
   const log = options.log || (() => {});
   const pr = await getPR(config.repo, prNumber);
@@ -164,6 +185,30 @@ export async function enqueuePR(
   const ci = summarizePRChecks(pr.statusCheckRollup);
   const ciChecksJson = JSON.stringify(ci.checks);
   const existing = db.getTask(taskId);
+
+  if (
+    options.fromPoll &&
+    !options.force &&
+    isSelfAuthoredPR(config, pr.author?.login) &&
+    config.pr_policy.self_pr_mode === "track_only"
+  ) {
+    const trackingSummary = selfPRTrackingSummary(config, Boolean(pr.isDraft));
+    const task = db.upsertTask({
+      id: taskId,
+      kind: "pr",
+      number: pr.number,
+      title: pr.title,
+      url: pr.url,
+      author: pr.author?.login || "unknown",
+      head_sha: pr.headRefOid,
+      status: "tracking",
+      summary: trackingSummary,
+    });
+    db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
+    await syncPRMergeState(config, db, taskId, pr);
+    log(`Tracking self-authored ${taskId} (display only)`);
+    return db.getTask(taskId) || task;
+  }
 
   if (
     existing &&
@@ -1416,6 +1461,60 @@ export async function pollGitHubNewItems(
       if (existing) {
         await syncPRMergeState(config, db, taskId, pr);
       }
+      const isSelfPR = isSelfAuthoredPR(config, pr.author?.login);
+      const selfMode = config.pr_policy.self_pr_mode;
+      if (isSelfPR && selfMode === "ignore") {
+        if (existing) {
+          const patch: Partial<TaskRecord> = {};
+          if (existing.title !== pr.title) {
+            patch.title = pr.title;
+          }
+          if (pr.headRefOid && existing.head_sha !== pr.headRefOid) {
+            patch.head_sha = pr.headRefOid;
+          }
+          if (Object.keys(patch).length > 0) {
+            db.updateTask(taskId, patch);
+          }
+        }
+        continue;
+      }
+      if (isSelfPR && selfMode === "track_only") {
+        if (!existing || existing.status === "archived") {
+          const trackingSummary = selfPRTrackingSummary(config, Boolean(pr.isDraft));
+          db.upsertTask({
+            id: taskId,
+            kind: "pr",
+            number: pr.number,
+            title: pr.title,
+            url: pr.url,
+            author: pr.author?.login || "unknown",
+            head_sha: pr.headRefOid,
+            status: "tracking",
+            summary: trackingSummary,
+          });
+          db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
+          await syncPRMergeState(config, db, taskId, pr);
+          log(`Tracking self-authored ${taskId} (display only)`);
+        } else {
+          const patch: Partial<TaskRecord> = {};
+          if (existing.title !== pr.title) {
+            patch.title = pr.title;
+          }
+          if (pr.headRefOid && existing.head_sha !== pr.headRefOid) {
+            patch.head_sha = pr.headRefOid;
+          }
+          if (existing.status === "tracking") {
+            const nextSummary = selfPRTrackingSummary(config, Boolean(pr.isDraft));
+            if (existing.summary !== nextSummary) {
+              patch.summary = nextSummary;
+            }
+          }
+          if (Object.keys(patch).length > 0) {
+            db.updateTask(taskId, patch);
+          }
+        }
+        continue;
+      }
       if (existing?.status === "on_hold") {
         const heldAsDraft = isHeldAsDraftPR(existing);
         if (pr.isDraft && heldAsDraft) {
@@ -1439,7 +1538,7 @@ export async function pollGitHubNewItems(
             hold_previous_status: null,
             hold_comment_count: null,
           });
-          await enqueuePR(config, db, pr.number, { log });
+          await enqueuePR(config, db, pr.number, { fromPoll: true, log });
           if (config.notifications.macos_popup) {
             const wakeMsg = !pr.isDraft && heldAsDraft
               ? `PR #${pr.number} marked Ready for Review; resumed from On Hold`
@@ -1462,7 +1561,7 @@ export async function pollGitHubNewItems(
         continue;
       }
       if (!existing || (existing.head_sha && existing.head_sha !== pr.headRefOid)) {
-        await enqueuePR(config, db, pr.number, { log });
+        await enqueuePR(config, db, pr.number, { fromPoll: true, log });
       }
     }
   } catch (err) {

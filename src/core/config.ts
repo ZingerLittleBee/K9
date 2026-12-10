@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_PATH, ENV_PATH, K9_HOME, RUNS_DIR, RUNTIME_DIR, expandHome } from "./paths";
-import type { K9Config } from "./types";
+import type { K9Config, SelfPRMode } from "./types";
 
 const DEFAULT_CONFIG_TOML = `repo = "ZingerLittleBee/Heeler"
 repo_path = "~/Documents/Heeler"
@@ -15,6 +15,10 @@ report_language = "zh-CN"
 
 [notifications]
 macos_popup = true
+
+[pr_policy]
+self_authors = ["ZingerLittleBee"]
+self_pr_mode = "track_only"
 
 [dispatcher]
 active_provider = "claude"
@@ -90,6 +94,20 @@ export function loadConfig(): K9Config {
       : "";
   const deviceDerivedPath = rawDeviceDerived ? expandHome(rawDeviceDerived) : "";
 
+  const repoOwner = (parsed.repo || "").split("/")[0]?.trim() || "";
+  const rawSelfAuthors = Array.isArray(parsed.pr_policy?.self_authors)
+    ? parsed.pr_policy.self_authors
+        .map((author) => (typeof author === "string" ? author.trim() : ""))
+        .filter(Boolean)
+    : repoOwner
+      ? [repoOwner]
+      : [];
+  const rawSelfPRMode = parsed.pr_policy?.self_pr_mode;
+  const selfPRMode: SelfPRMode =
+    rawSelfPRMode === "ignore" || rawSelfPRMode === "auto" || rawSelfPRMode === "track_only"
+      ? rawSelfPRMode
+      : "track_only";
+
   return {
     ...parsed,
     repo_path: expandHome(parsed.repo_path),
@@ -105,6 +123,10 @@ export function loadConfig(): K9Config {
         : "zh-CN",
     notifications: {
       macos_popup: parsed.notifications?.macos_popup !== false,
+    },
+    pr_policy: {
+      self_authors: rawSelfAuthors,
+      self_pr_mode: selfPRMode,
     },
     dispatcher: {
       active_provider: parsed.dispatcher?.active_provider || "claude",

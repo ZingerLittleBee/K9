@@ -24,6 +24,13 @@ export interface BuildCacheConfig {
   enable_cas: boolean;
 }
 
+export type SelfPRMode = "track_only" | "ignore" | "auto";
+
+export interface PRPolicyConfig {
+  self_authors: string[];
+  self_pr_mode: SelfPRMode;
+}
+
 export interface K9Config {
   repo: string;
   repo_path: string;
@@ -37,6 +44,7 @@ export interface K9Config {
   notifications: {
     macos_popup: boolean;
   };
+  pr_policy: PRPolicyConfig;
   dispatcher: {
     active_provider: string;
     fallback_providers: string[];
@@ -61,6 +69,7 @@ export type TaskKind = "pr" | "issue_bug" | "issue_feature" | "issue_question";
 export type TaskStatus =
   | "queued"
   | "triaging"
+  | "tracking"
   | "running"
   | "awaiting_input"
   | "needs_decision"

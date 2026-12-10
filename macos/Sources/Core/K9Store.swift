@@ -1450,7 +1450,7 @@ public final class K9Store {
             )
         }
 
-        guard let task, task.isFinishedForDecisionCard else {
+        guard let task, task.isFinishedForDecisionCard, task.status != .tracking else {
             return nil
         }
         guard runResult != nil || !(task.summary ?? "").isEmpty else {

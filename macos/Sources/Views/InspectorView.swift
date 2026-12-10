@@ -60,7 +60,7 @@ struct InspectorView: View {
                     heroSection(
                         task: task,
                         conflictState: conflictState,
-                        summary: showDecisionCard ? nil : effectiveSummary
+                        summary: (showDecisionCard || task.status == .tracking) ? nil : effectiveSummary
                     )
 
                     if task.status == .onHold {
@@ -81,6 +81,10 @@ struct InspectorView: View {
 
                     if task.status == .needsDecision {
                         decisionCallout(task: task)
+                    }
+
+                    if task.isPR && task.status == .tracking {
+                        trackingPRCallout(task: task)
                     }
 
                     if needsDevice {
@@ -1450,6 +1454,53 @@ struct InspectorView: View {
         )
     }
 
+    private func trackingPRCallout(task: TaskRecord) -> some View {
+        HStack(alignment: .center, spacing: 11) {
+            K9SheetHeaderIcon(
+                symbolName: "eye.fill",
+                color: Color(nsColor: .systemBlue),
+                size: 32
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Display-Only Tracking (Self-Authored PR)")
+                    .font(.system(size: 12.5, weight: .bold))
+                Text("K9 syncs live CI and merge conflicts without automatically screening or running Rex. Click to hand off to K9 when you want simulator QA or fixes.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                Task { await store.approveAndRunTask(task.id) }
+            } label: {
+                K9ActionButtonLabel(
+                    title: String(localized: "Run K9 QA"),
+                    symbolName: "play.fill",
+                    iconSize: 10.5,
+                    fontSize: 11.5,
+                    weight: .semibold
+                )
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color.accentColor)
+            .controlSize(.regular)
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .systemBlue).opacity(0.09))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .systemBlue).opacity(0.28), lineWidth: 0.75)
+        )
+    }
+
     private func readyForPRBanner(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
         let branchLabel = nonEmpty(task.branchName) ?? "k9/issue-\(String(task.number))"
         let aheadCount = artifacts.diffSummary?.aheadCommits.count ?? 0
@@ -2212,6 +2263,40 @@ struct InspectorView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemOrange))
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            } else if task.isPR && task.status == .tracking {
+                Button {
+                    Task { await store.approveAndRunTask(task.id) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Run K9 QA"),
+                        symbolName: "play.fill",
+                        iconSize: 10.5
+                    )
+                }
+                .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button {
+                    onRequestMergePR(
+                        MergePRContext(
+                            task: task,
+                            decisionCard: nil,
+                            diffSummary: artifacts.diffSummary,
+                            pushFixes: false
+                        )
+                    )
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Merge PR"),
+                        symbolName: "arrow.triangle.merge",
+                        weight: .semibold
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemGreen))
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.isPR && (task.status == .readyToMerge || task.status == .tookOverAndFixed || task.status == .needsDevice) {

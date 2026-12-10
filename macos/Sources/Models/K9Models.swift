@@ -50,6 +50,7 @@ public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
 public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
     case queued = "queued"
     case triaging = "triaging"
+    case tracking = "tracking"
     case running = "running"
     case awaitingInput = "awaiting_input"
     case needsDecision = "needs_decision"
@@ -87,6 +88,7 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .queued: return String(localized: "queued")
         case .triaging: return String(localized: "triaging")
+        case .tracking: return String(localized: "tracking")
         case .running: return String(localized: "running")
         case .awaitingInput: return String(localized: "INPUT!")
         case .needsDecision: return String(localized: "decision")
@@ -111,6 +113,7 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .queued: return String(localized: "Queued")
         case .triaging: return String(localized: "Triaging")
+        case .tracking: return String(localized: "Tracking Only")
         case .running: return String(localized: "Running")
         case .awaitingInput: return String(localized: "Awaiting Input")
         case .needsDecision: return String(localized: "Needs Decision")
@@ -137,6 +140,7 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         case .awaitingInput: return "exclamationmark.triangle.fill"
         case .queued: return "clock.fill"
         case .triaging: return "sparkle.magnifyingglass"
+        case .tracking: return "eye.fill"
         case .readyToMerge: return "checkmark.circle.fill"
         case .reproduced: return "checkmark.seal.fill"
         case .fixReadyForPr: return "arrow.up.doc.fill"
@@ -167,7 +171,7 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
             return .amber
         case .closeRecommended, .securityBlocked, .stalled, .failed:
             return .red
-        case .onHold, .archived:
+        case .tracking, .onHold, .archived:
             return .gray
         }
     }
@@ -598,7 +602,7 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     }
 
     public var canApproveToRex: Bool {
-        status == .needsDecision || status == .onHold
+        status == .needsDecision || status == .onHold || status == .tracking
     }
 
     public var isAIHeld: Bool {

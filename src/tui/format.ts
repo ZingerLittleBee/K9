@@ -31,6 +31,7 @@ export function statusColor(status: string): string {
     case "stalled":
     case "failed":
       return "red";
+    case "tracking":
     case "on_hold":
     case "archived":
       return "gray";
@@ -68,6 +69,8 @@ export function statusGlyph(status: string): string {
     case "stalled":
     case "failed":
       return "✗";
+    case "tracking":
+      return "◎";
     case "on_hold":
     case "archived":
       return "○";

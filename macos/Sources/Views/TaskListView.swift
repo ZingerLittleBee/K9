@@ -390,7 +390,16 @@ struct TaskListView: View {
             }
         }
         .contextMenu {
-            if !task.isPR, let prNumber = task.linkedPrNumber {
+            if task.isPR && task.status == .tracking {
+                Button {
+                    Task { await store.approveAndRunTask(task.id) }
+                } label: {
+                    Label("Run K9 QA", systemImage: "play.fill")
+                }
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Divider()
+            } else if !task.isPR, let prNumber = task.linkedPrNumber {
                 Button {
                     store.openLinkedPR(for: task)
                 } label: {
