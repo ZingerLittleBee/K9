@@ -17,6 +17,7 @@ struct InspectorView: View {
     @State private var fixesExpandedByTaskId: [String: Bool] = [:]
     @State private var detailsExpandedByTaskId: [String: Bool] = [:]
     @State private var issueGuidanceByTaskId: [String: String] = [:]
+    @State private var screenshotStripModeByTaskId: [String: Bool] = [:]
 
     var body: some View {
         Group {
@@ -1872,6 +1873,9 @@ struct InspectorView: View {
         let beforeCount = screenshots.filter { $0.phase == .before }.count
         let afterCount = screenshots.filter { $0.phase == .after }.count
         let hasBeforeAndAfter = beforeCount > 0 && afterCount > 0
+        let useStripMode = screenshotStripModeByTaskId[task.id] ?? false
+        let showPairedLayout = hasBeforeAndAfter && !useStripMode
+        let pairs = hasBeforeAndAfter ? buildComparePairs(from: screenshots) : []
         let firstAfterIndex = screenshots.firstIndex { $0.phase == .after }
 
         return K9SectionCard(title: String(localized: "Simulator Screenshot Gallery"), symbolName: "iphone") {
@@ -1880,6 +1884,36 @@ struct InspectorView: View {
                     Text(String(localized: "Before \(String(beforeCount)) · After \(String(afterCount))"))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
+
+                    HStack(spacing: 2) {
+                        galleryModeToggleButton(
+                            title: String(localized: "Side by Side"),
+                            symbolName: "rectangle.split.2x1",
+                            isSelected: !useStripMode
+                        ) {
+                            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                screenshotStripModeByTaskId[task.id] = false
+                            }
+                        }
+                        galleryModeToggleButton(
+                            title: String(localized: "All"),
+                            symbolName: "square.grid.2x2",
+                            isSelected: useStripMode
+                        ) {
+                            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                screenshotStripModeByTaskId[task.id] = true
+                            }
+                        }
+                    }
+                    .padding(2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(K9Surface.subtleFill(colorScheme))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                    )
                 } else {
                     Text(
                         screenshots.count == 1
@@ -1907,8 +1941,8 @@ struct InspectorView: View {
                             title: hasBeforeAndAfter
                                 ? String(localized: "Compare Before / After")
                                 : String(localized: "Compare"),
-                            symbolName: "rectangle.split.2x1",
-                            iconSize: 10.5,
+                            symbolName: "arrow.up.left.and.arrow.down.right",
+                            iconSize: 10,
                             fontSize: 11,
                             weight: .semibold
                         )
@@ -1919,40 +1953,165 @@ struct InspectorView: View {
                 }
             }
         } content: {
-            ScrollView(.horizontal, showsIndicators: true) {
-                HStack(alignment: .top, spacing: 12) {
-                    ForEach(Array(screenshots.enumerated()), id: \.element.id) { index, shot in
-                        if hasBeforeAndAfter, let splitIdx = firstAfterIndex, index == splitIdx {
-                            Rectangle()
-                                .fill(Color(nsColor: .separatorColor).opacity(0.65))
-                                .frame(width: 1, height: 244)
-                                .padding(.vertical, 8)
-                        }
-
-                        ScreenshotThumbnailCard(
-                            index: index,
-                            shot: shot,
-                            reduceMotion: reduceMotion
-                        ) {
-                            onOpenLightbox(
-                                ScreenshotLightboxContext(
-                                    task: task,
-                                    screenshots: screenshots,
-                                    checks: checks,
-                                    simulatorName: simulatorName,
-                                    initialIndex: index,
-                                    initialCompareMode: false
-                                )
+            if showPairedLayout {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(Array(pairs.enumerated()), id: \.element.id) { pairIdx, pair in
+                            ScreenshotComparePairCard(
+                                pairNumber: pairIdx + 1,
+                                pair: pair,
+                                reduceMotion: reduceMotion,
+                                onTapShot: { idx in
+                                    onOpenLightbox(
+                                        ScreenshotLightboxContext(
+                                            task: task,
+                                            screenshots: screenshots,
+                                            checks: checks,
+                                            simulatorName: simulatorName,
+                                            initialIndex: idx,
+                                            initialCompareMode: false,
+                                            initialCompareLeftIndex: pair.before?.index,
+                                            initialCompareRightIndex: pair.after?.index
+                                        )
+                                    )
+                                },
+                                onExpandCompare: {
+                                    onOpenLightbox(
+                                        ScreenshotLightboxContext(
+                                            task: task,
+                                            screenshots: screenshots,
+                                            checks: checks,
+                                            simulatorName: simulatorName,
+                                            initialIndex: pair.before?.index ?? pair.after?.index ?? 0,
+                                            initialCompareMode: pair.before != nil && pair.after != nil,
+                                            initialCompareLeftIndex: pair.before?.index,
+                                            initialCompareRightIndex: pair.after?.index
+                                        )
+                                    )
+                                }
                             )
                         }
                     }
+                    .padding(.horizontal, 13)
+                    .padding(.top, 12)
+                    .padding(.bottom, 16)
                 }
-                .padding(.horizontal, 13)
-                .padding(.top, 12)
-                .padding(.bottom, 16)
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(Array(screenshots.enumerated()), id: \.element.id) { index, shot in
+                            if hasBeforeAndAfter, let splitIdx = firstAfterIndex, index == splitIdx {
+                                Rectangle()
+                                    .fill(Color(nsColor: .separatorColor).opacity(0.65))
+                                    .frame(width: 1, height: 266)
+                                    .padding(.vertical, 8)
+                            }
+
+                            ScreenshotThumbnailCard(
+                                index: index,
+                                shot: shot,
+                                reduceMotion: reduceMotion
+                            ) {
+                                onOpenLightbox(
+                                    ScreenshotLightboxContext(
+                                        task: task,
+                                        screenshots: screenshots,
+                                        checks: checks,
+                                        simulatorName: simulatorName,
+                                        initialIndex: index,
+                                        initialCompareMode: false
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 13)
+                    .padding(.top, 12)
+                    .padding(.bottom, 16)
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func galleryModeToggleButton(
+        title: String,
+        symbolName: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 4) {
+                Image(systemName: symbolName)
+                    .font(.system(size: 10, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+            }
+            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(isSelected ? K9Surface.sidebarSelectedFill(colorScheme) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func buildComparePairs(from screenshots: [TaskScreenshot]) -> [ScreenshotComparePair] {
+        var beforeEntries: [(index: Int, shot: TaskScreenshot)] = []
+        var afterEntries: [(index: Int, shot: TaskScreenshot)] = []
+        var neutralEntries: [(index: Int, shot: TaskScreenshot)] = []
+
+        for (index, shot) in screenshots.enumerated() {
+            switch shot.phase {
+            case .before:
+                beforeEntries.append((index, shot))
+            case .after:
+                afterEntries.append((index, shot))
+            case nil:
+                neutralEntries.append((index, shot))
+            }
+        }
+
+        func numericKey(for filename: String) -> Int? {
+            let base = (filename as NSString).deletingPathExtension
+            let digits = base.reversed().prefix(while: { $0.isNumber }).reversed()
+            guard !digits.isEmpty else { return nil }
+            return Int(String(digits))
+        }
+
+        var usedAfterIndices = Set<Int>()
+        var pairs: [ScreenshotComparePair] = []
+
+        for (bPos, bEntry) in beforeEntries.enumerated() {
+            var matchedAfter: (index: Int, shot: TaskScreenshot)?
+            if let key = numericKey(for: bEntry.shot.filename),
+               let found = afterEntries.first(where: { !usedAfterIndices.contains($0.index) && numericKey(for: $0.shot.filename) == key })
+            {
+                matchedAfter = found
+                usedAfterIndices.insert(found.index)
+            } else if bPos < afterEntries.count, !usedAfterIndices.contains(afterEntries[bPos].index) {
+                matchedAfter = afterEntries[bPos]
+                usedAfterIndices.insert(afterEntries[bPos].index)
+            } else if let firstUnused = afterEntries.first(where: { !usedAfterIndices.contains($0.index) }) {
+                matchedAfter = firstUnused
+                usedAfterIndices.insert(firstUnused.index)
+            }
+            pairs.append(ScreenshotComparePair(before: bEntry, after: matchedAfter))
+        }
+
+        for aEntry in afterEntries where !usedAfterIndices.contains(aEntry.index) {
+            pairs.append(ScreenshotComparePair(before: nil, after: aEntry))
+        }
+
+        for nEntry in neutralEntries {
+            pairs.append(ScreenshotComparePair(before: nil, after: nEntry))
+        }
+
+        return pairs
     }
 
     private func fixesAppliedCard(taskId: String, fixes: [String]) -> some View {
@@ -3039,49 +3198,232 @@ private struct DraftReviewCard: View {
     }
 }
 
+private struct ScreenshotComparePair: Identifiable {
+    let before: (index: Int, shot: TaskScreenshot)?
+    let after: (index: Int, shot: TaskScreenshot)?
+
+    var id: String {
+        "\(before?.shot.id ?? "none")::\(after?.shot.id ?? "none")"
+    }
+}
+
+private struct ScreenshotComparePairCard: View {
+    let pairNumber: Int
+    let pair: ScreenshotComparePair
+    let reduceMotion: Bool
+    let onTapShot: (Int) -> Void
+    let onExpandCompare: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var hoveredSide: String?
+    @State private var isCardHovered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(String(localized: "Pair \(String(pairNumber))"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.primary)
+
+                if let bName = pair.before?.shot.filename, let aName = pair.after?.shot.filename {
+                    Text("\(bName) → \(aName)")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer(minLength: 8)
+
+                if pair.before != nil && pair.after != nil {
+                    Button(action: onExpandCompare) {
+                        HStack(alignment: .center, spacing: 4) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(String(localized: "Expand Compare"))
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(isCardHovered ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                .fill(K9Surface.subtleFill(colorScheme))
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack(alignment: .top, spacing: 10) {
+                if let before = pair.before {
+                    compareColumn(
+                        sideId: "before",
+                        entry: before,
+                        phaseLabel: String(localized: "Before"),
+                        tint: Color(nsColor: .systemOrange)
+                    )
+                }
+
+                if pair.before != nil && pair.after != nil {
+                    VStack {
+                        Spacer()
+                            .frame(height: 148)
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(K9Surface.subtleFill(colorScheme)))
+                            .overlay(Circle().strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5))
+                    }
+                }
+
+                if let after = pair.after {
+                    compareColumn(
+                        sideId: "after",
+                        entry: after,
+                        phaseLabel: after.shot.phase?.shortLabel ?? String(localized: "After"),
+                        tint: Color(nsColor: .systemGreen)
+                    )
+                }
+            }
+        }
+        .padding(11)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(K9Surface.cardFill(colorScheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(
+                    isCardHovered ? K9Surface.strongBorder(colorScheme) : K9Surface.hairlineBorder(colorScheme),
+                    lineWidth: 0.75
+                )
+        )
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isCardHovered = hovering
+            }
+        }
+    }
+
+    private func compareColumn(
+        sideId: String,
+        entry: (index: Int, shot: TaskScreenshot),
+        phaseLabel: String,
+        tint: Color
+    ) -> some View {
+        let isSideHovered = hoveredSide == sideId
+        return Button {
+            onTapShot(entry.index)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .center, spacing: 5) {
+                    Circle()
+                        .fill(tint)
+                        .frame(width: 6, height: 6)
+                    Text(phaseLabel)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(tint)
+                    Spacer(minLength: 4)
+                    Text(entry.shot.filename)
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                K9AsyncThumbnailImage(url: entry.shot.url)
+                    .frame(width: 138, height: 296)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .padding(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(Color(red: 0.06, green: 0.06, blue: 0.075))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(
+                                isSideHovered ? tint.opacity(0.65) : tint.opacity(0.24),
+                                lineWidth: isSideHovered ? 1.25 : 0.75
+                            )
+                    )
+                    .shadow(color: Color.black.opacity(isSideHovered ? 0.28 : 0.14), radius: isSideHovered ? 10 : 4, y: isSideHovered ? 4 : 2)
+                    .offset(y: (!reduceMotion && isSideHovered) ? -2 : 0)
+
+                Text(entry.shot.caption ?? entry.shot.filename)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 146, alignment: .topLeading)
+                    .frame(minHeight: 28, alignment: .topLeading)
+            }
+            .frame(width: 146, alignment: .topLeading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(K9PressableStyle(pressedScale: 0.985))
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredSide = hovering ? sideId : (hoveredSide == sideId ? nil : hoveredSide)
+            }
+        }
+    }
+}
+
 private struct ScreenshotThumbnailCard: View {
     let index: Int
     let shot: TaskScreenshot
     let reduceMotion: Bool
     let onTap: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered: Bool = false
+
+    private var phaseTint: Color? {
+        guard let phase = shot.phase else { return nil }
+        return phase == .before ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)
+    }
 
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 6) {
-                ZStack(alignment: .topLeading) {
-                    K9AsyncThumbnailImage(url: shot.url)
-                        .frame(width: 112, height: 236)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .padding(4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                .fill(Color(red: 0.09, green: 0.095, blue: 0.11))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
-                        )
-
-                    if let phase = shot.phase {
+                if let phase = shot.phase, let tint = phaseTint {
+                    HStack(alignment: .center, spacing: 5) {
+                        Circle()
+                            .fill(tint)
+                            .frame(width: 6, height: 6)
                         Text(phase.shortLabel)
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2.5)
-                            .background(
-                                Capsule()
-                                    .fill(
-                                        phase == .before
-                                            ? Color(nsColor: .systemOrange).opacity(0.92)
-                                            : Color(nsColor: .systemGreen).opacity(0.92)
-                                    )
-                            )
-                            .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-                            .padding(8)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(tint)
+                        Spacer(minLength: 4)
+                        Text(shot.filename)
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                 }
+
+                K9AsyncThumbnailImage(url: shot.url)
+                    .frame(width: 124, height: 266)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(Color(red: 0.06, green: 0.06, blue: 0.075))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .strokeBorder(
+                                isHovered
+                                    ? (phaseTint?.opacity(0.6) ?? Color.accentColor.opacity(0.55))
+                                    : Color.white.opacity(0.14),
+                                lineWidth: isHovered ? 1.1 : 0.75
+                            )
+                    )
 
                 Text("\(String(index + 1)). \(shot.caption ?? shot.filename)")
                     .font(.system(size: 11, weight: .semibold))
@@ -3091,29 +3433,31 @@ private struct ScreenshotThumbnailCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: 28, alignment: .topLeading)
 
-                Text(shot.filename)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .fixedSize(horizontal: false, vertical: true)
+                if shot.phase == nil {
+                    Text(shot.filename)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .frame(width: 120, alignment: .topLeading)
-            .padding(.horizontal, 7)
-            .padding(.top, 7)
+            .frame(width: 132, alignment: .topLeading)
+            .padding(.horizontal, 8)
+            .padding(.top, 8)
             .padding(.bottom, 10)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color(nsColor: .windowBackgroundColor))
+                    .fill(K9Surface.cardFill(colorScheme))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .strokeBorder(
-                        isHovered ? Color.accentColor.opacity(0.48) : Color(nsColor: .separatorColor).opacity(0.65),
+                        isHovered ? Color.accentColor.opacity(0.48) : K9Surface.hairlineBorder(colorScheme),
                         lineWidth: isHovered ? 1 : 0.5
                     )
             )
-            .shadow(color: Color.black.opacity(isHovered ? 0.12 : 0.03), radius: isHovered ? 8 : 2, y: isHovered ? 4 : 1)
+            .shadow(color: Color.black.opacity(isHovered ? 0.14 : 0.04), radius: isHovered ? 8 : 2, y: isHovered ? 4 : 1)
             .offset(y: (!reduceMotion && isHovered) ? -2 : 0)
         }
         .buttonStyle(K9PressableStyle(pressedScale: 0.98))

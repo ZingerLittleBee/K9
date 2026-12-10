@@ -1099,6 +1099,16 @@
         }
       }
     },
+    "All": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部"
+          }
+        }
+      }
+    },
     "All CI checks are already passing; PR will merge immediately.": {
       "extractionState": "manual",
       "localizations": {
@@ -1633,6 +1643,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "修复前 · 复现"
+          }
+        }
+      }
+    },
+    "Boot Simulator": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动模拟器"
+          }
+        }
+      }
+    },
+    "Booting Simulator...": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在启动模拟器..."
+          }
+        }
+      }
+    },
+    "Booting...": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动中..."
           }
         }
       }
@@ -2258,6 +2298,26 @@
         }
       }
     },
+    "Close Simulator": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭模拟器"
+          }
+        }
+      }
+    },
+    "Close Simulator Panel": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭内嵌模拟器面板"
+          }
+        }
+      }
+    },
     "Close Terminal Tab": {
       "extractionState": "manual",
       "localizations": {
@@ -2524,6 +2584,16 @@
         }
       }
     },
+    "Connecting to Simulator...": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在连接模拟器..."
+          }
+        }
+      }
+    },
     "Connecting...": {
       "extractionState": "manual",
       "localizations": {
@@ -2571,6 +2641,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "运行控制"
+          }
+        }
+      }
+    },
+    "CoreSimulator.framework not found": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到 CoreSimulator.framework"
           }
         }
       }
@@ -3565,6 +3645,16 @@
         }
       }
     },
+    "Expand Compare": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放大对比"
+          }
+        }
+      }
+    },
     "Expand Sidebar": {
       "extractionState": "manual",
       "localizations": {
@@ -4346,6 +4436,36 @@
         }
       }
     },
+    "Hide Live Simulator": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏实时模拟器"
+          }
+        }
+      }
+    },
+    "Hide Sidebar": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏侧边栏"
+          }
+        }
+      }
+    },
+    "Hide Sidebar (⌘⌥S)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏侧边栏 (⌘⌥S)"
+          }
+        }
+      }
+    },
     "Hide Terminal List": {
       "extractionState": "manual",
       "localizations": {
@@ -4393,6 +4513,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "搁置"
+          }
+        }
+      }
+    },
+    "Home": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主屏"
           }
         }
       }
@@ -4748,6 +4878,16 @@
         }
       }
     },
+    "Jump to %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跳转到 %@"
+          }
+        }
+      }
+    },
     "K9 Rex Session": {
       "extractionState": "manual",
       "localizations": {
@@ -5003,6 +5143,16 @@
         }
       }
     },
+    "Live · %@×%@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时 · %@×%@"
+          }
+        }
+      }
+    },
     "Local Commits to Push": {
       "extractionState": "manual",
       "localizations": {
@@ -5050,6 +5200,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "本地终端"
+          }
+        }
+      }
+    },
+    "Lock": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "锁屏"
           }
         }
       }
@@ -6011,6 +6171,16 @@
         }
       }
     },
+    "Open %@ live inside K9": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 K9 内实时查看 %@"
+          }
+        }
+      }
+    },
     "Open %@ tab in Rex (k9 session)": {
       "extractionState": "manual",
       "localizations": {
@@ -6249,6 +6419,26 @@
         }
       }
     },
+    "Open in Simulator.app": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Simulator.app 中打开"
+          }
+        }
+      }
+    },
+    "Open live simulator inside K9": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 K9 内实时查看此模拟器"
+          }
+        }
+      }
+    },
     "Open on GitHub": {
       "extractionState": "manual",
       "localizations": {
@@ -6460,6 +6650,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "PR"
+          }
+        }
+      }
+    },
+    "Pair %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对比 %@"
           }
         }
       }
@@ -8710,6 +8910,46 @@
         }
       }
     },
+    "Show Live Simulator": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示实时模拟器"
+          }
+        }
+      }
+    },
+    "Show Live Simulator inside K9": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 K9 内查看实时模拟器"
+          }
+        }
+      }
+    },
+    "Show Sidebar": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示侧边栏"
+          }
+        }
+      }
+    },
+    "Show Sidebar (⌘⌥S)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示侧边栏 (⌘⌥S)"
+          }
+        }
+      }
+    },
     "Show Terminal List": {
       "extractionState": "manual",
       "localizations": {
@@ -8723,6 +8963,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示终端列表"
+          }
+        }
+      }
+    },
+    "Shutdown": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已关机"
+          }
+        }
+      }
+    },
+    "Side by Side": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "并排对比"
           }
         }
       }
@@ -8778,6 +9038,36 @@
         }
       }
     },
+    "Simulator is Shutdown": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模拟器未开机"
+          }
+        }
+      }
+    },
+    "Simulator not found on this Mac": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机未找到该模拟器"
+          }
+        }
+      }
+    },
+    "Simulator screenshot copied to clipboard": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制模拟器截图到剪贴板"
+          }
+        }
+      }
+    },
     "Simulator verification completed, but hardware-dependent behavior should be verified on a real iPhone via `make install` from the task worktree.": {
       "extractionState": "manual",
       "localizations": {
@@ -8791,6 +9081,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "模拟器验证已完成，但涉及真机硬件的行为建议通过该任务 Worktree 执行 `make install` 在真机 iPhone 上复核。"
+          }
+        }
+      }
+    },
+    "Simulator.app": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外部打开"
           }
         }
       }
@@ -9627,6 +9927,26 @@
         }
       }
     },
+    "Unable to Stream Simulator": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接模拟器画面"
+          }
+        }
+      }
+    },
+    "Unavailable": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不可用"
+          }
+        }
+      }
+    },
     "Unverified / Blind Spots": {
       "extractionState": "manual",
       "localizations": {
@@ -9753,6 +10073,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "建议先真机复核"
+          }
+        }
+      }
+    },
+    "View": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看"
           }
         }
       }
@@ -10664,296 +10994,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "初筛中"
-          }
-        }
-      }
-    },
-    "Home": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主屏"
-          }
-        }
-      }
-    },
-    "Lock": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "锁屏"
-          }
-        }
-      }
-    },
-    "Simulator.app": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "外部打开"
-          }
-        }
-      }
-    },
-    "Boot Simulator": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启动模拟器"
-          }
-        }
-      }
-    },
-    "Booting Simulator...": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在启动模拟器..."
-          }
-        }
-      }
-    },
-    "Connecting to Simulator...": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在连接模拟器..."
-          }
-        }
-      }
-    },
-    "Simulator is Shutdown": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模拟器未开机"
-          }
-        }
-      }
-    },
-    "Unable to Stream Simulator": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法连接模拟器画面"
-          }
-        }
-      }
-    },
-    "Open in Simulator.app": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 Simulator.app 中打开"
-          }
-        }
-      }
-    },
-    "Simulator screenshot copied to clipboard": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已复制模拟器截图到剪贴板"
-          }
-        }
-      }
-    },
-    "Close Simulator": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关闭模拟器"
-          }
-        }
-      }
-    },
-    "Close Simulator Panel": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关闭内嵌模拟器面板"
-          }
-        }
-      }
-    },
-    "Show Live Simulator": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示实时模拟器"
-          }
-        }
-      }
-    },
-    "Hide Live Simulator": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "隐藏实时模拟器"
-          }
-        }
-      }
-    },
-    "Show Live Simulator inside K9": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 K9 内查看实时模拟器"
-          }
-        }
-      }
-    },
-    "Open live simulator inside K9": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 K9 内实时查看此模拟器"
-          }
-        }
-      }
-    },
-    "Show Sidebar": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示侧边栏"
-          }
-        }
-      }
-    },
-    "Hide Sidebar": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "隐藏侧边栏"
-          }
-        }
-      }
-    },
-    "Show Sidebar (⌘⌥S)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示侧边栏 (⌘⌥S)"
-          }
-        }
-      }
-    },
-    "Hide Sidebar (⌘⌥S)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "隐藏侧边栏 (⌘⌥S)"
-          }
-        }
-      }
-    },
-    "View": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "查看"
-          }
-        }
-      }
-    },
-    "Shutdown": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已关机"
-          }
-        }
-      }
-    },
-    "Booting...": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启动中..."
-          }
-        }
-      }
-    },
-    "Unavailable": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "不可用"
-          }
-        }
-      }
-    },
-    "Live · %@×%@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "实时 · %@×%@"
-          }
-        }
-      }
-    },
-    "Jump to %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "跳转到 %@"
-          }
-        }
-      }
-    },
-    "Open %@ live inside K9": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 K9 内实时查看 %@"
-          }
-        }
-      }
-    },
-    "Simulator not found on this Mac": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本机未找到该模拟器"
-          }
-        }
-      }
-    },
-    "CoreSimulator.framework not found": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未找到 CoreSimulator.framework"
           }
         }
       }

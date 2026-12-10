@@ -1234,8 +1234,13 @@ struct ScreenshotLightboxSheet: View {
         _viewMode = State(initialValue: startCompare ? .compare : .single)
         _currentIndex = State(initialValue: clamped)
 
-        let defaultLeft = context.screenshots.firstIndex { $0.phase == .before } ?? 0
-        var defaultRight = context.screenshots.firstIndex { $0.phase == .after } ?? min(1, max(0, count - 1))
+        let fallbackLeft = context.screenshots.firstIndex { $0.phase == .before } ?? 0
+        let defaultLeft = context.initialCompareLeftIndex
+            .map { min(max(0, $0), max(0, count - 1)) }
+            ?? fallbackLeft
+        var defaultRight = context.initialCompareRightIndex
+            .map { min(max(0, $0), max(0, count - 1)) }
+            ?? (context.screenshots.firstIndex { $0.phase == .after } ?? min(1, max(0, count - 1)))
         if count >= 2 && defaultRight == defaultLeft {
             defaultRight = defaultLeft == 0 ? 1 : 0
         }

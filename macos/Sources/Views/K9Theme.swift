@@ -709,6 +709,8 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
     let simulatorName: String?
     let initialIndex: Int
     let initialCompareMode: Bool
+    let initialCompareLeftIndex: Int?
+    let initialCompareRightIndex: Int?
 
     init(
         task: TaskRecord,
@@ -716,7 +718,9 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
         checks: [RunCheckItem],
         simulatorName: String?,
         initialIndex: Int,
-        initialCompareMode: Bool = false
+        initialCompareMode: Bool = false,
+        initialCompareLeftIndex: Int? = nil,
+        initialCompareRightIndex: Int? = nil
     ) {
         self.task = task
         self.screenshots = screenshots
@@ -724,6 +728,8 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
         self.simulatorName = simulatorName
         self.initialIndex = initialIndex
         self.initialCompareMode = initialCompareMode
+        self.initialCompareLeftIndex = initialCompareLeftIndex
+        self.initialCompareRightIndex = initialCompareRightIndex
     }
 }
 
