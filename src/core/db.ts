@@ -13,6 +13,37 @@ import type {
   TaskStatus,
 } from "./types";
 
+const TASK_ORDER_SQL = `
+  ORDER BY
+    CASE status
+      WHEN 'awaiting_input' THEN 0
+      WHEN 'running' THEN 1
+      WHEN 'triaging' THEN 1
+      WHEN 'needs_decision' THEN 2
+      WHEN 'queued' THEN 2
+      WHEN 'ready_to_merge' THEN 3
+      WHEN 'took_over_and_fixed' THEN 3
+      WHEN 'fix_ready_for_pr' THEN 3
+      WHEN 'fixed_ready' THEN 3
+      WHEN 'needs_device' THEN 3
+      WHEN 'pr_created' THEN 3
+      WHEN 'reproduced' THEN 3
+      WHEN 'needs_review' THEN 3
+      WHEN 'needs_info' THEN 3
+      WHEN 'tracking' THEN 3
+      WHEN 'close_recommended' THEN 3
+      WHEN 'failed' THEN 4
+      WHEN 'stalled' THEN 4
+      WHEN 'security_blocked' THEN 4
+      WHEN 'blocked' THEN 4
+      WHEN 'on_hold' THEN 5
+      WHEN 'archived' THEN 6
+      ELSE 4
+    END ASC,
+    number DESC,
+    id ASC
+`;
+
 export class K9Database {
   private db: Database;
 
@@ -142,10 +173,10 @@ export class K9Database {
 
   listTasks(includeArchived = false): TaskRecord[] {
     if (includeArchived) {
-      return this.db.query("SELECT * FROM tasks ORDER BY updated_at DESC").all() as TaskRecord[];
+      return this.db.query(`SELECT * FROM tasks ${TASK_ORDER_SQL}`).all() as TaskRecord[];
     }
     return this.db
-      .query("SELECT * FROM tasks WHERE status != 'archived' ORDER BY updated_at DESC")
+      .query(`SELECT * FROM tasks WHERE status != 'archived' ${TASK_ORDER_SQL}`)
       .all() as TaskRecord[];
   }
 
@@ -325,10 +356,10 @@ export class K9Database {
   listDrafts(status?: DraftStatus): DraftRecord[] {
     if (status) {
       return this.db
-        .query("SELECT * FROM drafts WHERE status = ? ORDER BY created_at DESC")
+        .query("SELECT * FROM drafts WHERE status = ? ORDER BY id DESC")
         .all(status) as DraftRecord[];
     }
-    return this.db.query("SELECT * FROM drafts ORDER BY created_at DESC").all() as DraftRecord[];
+    return this.db.query("SELECT * FROM drafts ORDER BY id DESC").all() as DraftRecord[];
   }
 
   getDraft(id: number): DraftRecord | null {

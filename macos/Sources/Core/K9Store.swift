@@ -94,31 +94,75 @@ public final class K9Store {
     }
 
     public var filteredPRTasks: [TaskRecord] {
-        tasks.filter { task in
-            task.kind == .pr
-                && filterMode.matches(task)
-                && matchesSearch(taskHaystack(task))
-        }
+        tasks
+            .filter { task in
+                task.kind == .pr
+                    && filterMode.matches(task)
+                    && matchesSearch(taskHaystack(task))
+            }
+            .sorted(by: Self.stableTaskOrder)
     }
 
     public var filteredIssueTasks: [TaskRecord] {
-        tasks.filter { task in
-            task.kind != .pr
-                && filterMode.matches(task)
-                && matchesSearch(taskHaystack(task))
+        tasks
+            .filter { task in
+                task.kind != .pr
+                    && filterMode.matches(task)
+                    && matchesSearch(taskHaystack(task))
+            }
+            .sorted(by: Self.stableTaskOrder)
+    }
+
+    private static func statusSortBucket(_ status: TaskStatus) -> Int {
+        switch status {
+        case .awaitingInput:
+            return 0
+        case .running, .triaging:
+            return 1
+        case .needsDecision, .queued:
+            return 2
+        case .readyToMerge, .tookOverAndFixed, .fixReadyForPr, .prCreated, .reproduced, .needsDevice, .needsReview, .needsInfo, .tracking, .closeRecommended:
+            return 3
+        case .failed, .stalled, .securityBlocked:
+            return 4
+        case .onHold:
+            return 5
+        case .archived:
+            return 6
         }
+    }
+
+    private static func stableTaskOrder(_ lhs: TaskRecord, _ rhs: TaskRecord) -> Bool {
+        let leftBucket = statusSortBucket(lhs.status)
+        let rightBucket = statusSortBucket(rhs.status)
+        if leftBucket != rightBucket {
+            return leftBucket < rightBucket
+        }
+        if lhs.number != rhs.number {
+            return lhs.number > rhs.number
+        }
+        return lhs.id < rhs.id
     }
 
     public var inboxItems: [K9InboxItem] {
         var result: [K9InboxItem] = []
         let lookup = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
-        for task in tasks where task.status == .needsDecision {
+        let decisionTasks = tasks
+            .filter { $0.status == .needsDecision }
+            .sorted { lhs, rhs in
+                if lhs.number != rhs.number {
+                    return lhs.number > rhs.number
+                }
+                return lhs.id < rhs.id
+            }
+        for task in decisionTasks {
             let haystack = "\(task.id) #\(task.number) \(task.title) \(task.author) \(task.summary ?? "")"
             if matchesSearch(haystack) {
                 result.append(.decision(task))
             }
         }
-        for draft in drafts {
+        let sortedDrafts = drafts.sorted { $0.id > $1.id }
+        for draft in sortedDrafts {
             let relatedTask = lookup[draft.taskId]
             if relatedTask?.status == .onHold {
                 continue
