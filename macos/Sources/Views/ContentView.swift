@@ -7,13 +7,15 @@ struct ContentView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var lightboxContext: ScreenshotLightboxContext?
     @State private var pendingPublishDraft: DraftRecord?
     @State private var mergePRContext: MergePRContext?
     @State private var createPRContext: CreatePRContext?
     @State private var closeTaskContext: CloseTaskContext?
     @State private var shortcutMonitor: Any?
+    @State private var isSidebarToggleHovered = false
+    @State private var hoveredTopAction: String?
+    @State private var openTopPopoverId: String?
 
     private var isServerStopped: Bool {
         store.connectionState == .serverStopped
@@ -45,14 +47,18 @@ struct ContentView: View {
         }
     }
 
-    private var navigationSubtitleText: String {
+    private var shortRepoName: String {
+        guard let repo = store.snapshot?.repo, !repo.isEmpty else {
+            return "K9"
+        }
+        return repo.split(separator: "/").last.map(String.init) ?? repo
+    }
+
+    private var headerSubtitleText: String {
         if store.isPerformingAction {
             return store.activeActionLabel ?? String(localized: "Working...")
         }
-        var parts: [String] = []
-        if let repo = store.snapshot?.repo, !repo.isEmpty {
-            parts.append(repo)
-        }
+        var parts: [String] = [shortRepoName]
         if isServerStopped {
             parts.append(String(localized: "Server Stopped"))
         } else if store.snapshot?.paused == true {
@@ -74,114 +80,32 @@ struct ContentView: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            NavigationSplitView(columnVisibility: $columnVisibility) {
-                SidebarView(store: store)
-                    .navigationSplitViewColumnWidth(min: 204, ideal: 224, max: 276)
-            } detail: {
-                detailWorkspace
-                    .navigationTitle(store.selectedTab.title)
-                    .navigationSubtitle(navigationSubtitleText)
+            ZStack(alignment: .topLeading) {
+                HStack(spacing: 0) {
+                    if !store.isSidebarCollapsed {
+                        SidebarView(store: store)
+                            .frame(width: 228)
+                            .transition(.move(edge: .leading).combined(with: .opacity))
+
+                        Rectangle()
+                            .fill(K9Surface.columnSeam(colorScheme))
+                            .frame(width: 0.5)
+                    }
+
+                    rightPane
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.isSidebarCollapsed)
+
+                sidebarToggleControl
             }
-            .navigationSplitViewStyle(.balanced)
+            .ignoresSafeArea(.all, edges: .top)
 
             toastOverlay
         }
+        .background(K9Surface.canvasBackground(colorScheme).ignoresSafeArea())
+        .background(K9FramelessWindowConfigurator(colorScheme: colorScheme))
         .frame(minWidth: 960, minHeight: 620)
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                if let task = activeInspectorTask {
-                    Button {
-                        Task { await store.openTaskInLiveRex(task) }
-                    } label: {
-                        Label(String(localized: "Live Rex"), systemImage: "terminal")
-                    }
-                    .help(String(localized: "Open this task in the Live Rex terminal tab (⌘L)"))
-                }
-
-                Menu {
-                    K9HarnessPickerMenuContent(
-                        sectionTitle: String(localized: "Choose API Provider"),
-                        activeValue: store.snapshot?.activeProvider,
-                        options: store.snapshot?.availableProviders ?? [],
-                        chainLabel: store.snapshot?.providerChainLabel,
-                        effort: store.snapshot?.providerEffort,
-                        onSelect: { provider in
-                            Task { await store.setProvider(provider) }
-                        }
-                    )
-                } label: {
-                    HStack(alignment: .center, spacing: 5) {
-                        if let nsImg = K9HarnessMark.menuNSImage(for: store.snapshot?.activeProvider, pointSize: 13) {
-                            Image(nsImage: nsImg)
-                        } else {
-                            Image(systemName: "cpu")
-                        }
-                        Text(K9HarnessMark.displayTitle(for: store.snapshot?.activeProvider))
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                }
-                .disabled(!store.connectionState.isConnected || store.isPerformingAction || (store.snapshot?.availableProviders.isEmpty ?? true))
-                .help(String(localized: "API Provider: \(store.snapshot?.providerChainLabel ?? "-") (Click to choose)"))
-
-                Menu {
-                    K9HarnessPickerMenuContent(
-                        sectionTitle: String(localized: "Choose Rex Engine"),
-                        activeValue: store.snapshot?.activeEngine,
-                        options: store.snapshot?.availableEngines ?? [],
-                        chainLabel: store.snapshot?.engineChainLabel,
-                        effort: store.snapshot?.engineEffort,
-                        onSelect: { engine in
-                            Task { await store.setEngine(engine) }
-                        }
-                    )
-                } label: {
-                    HStack(alignment: .center, spacing: 5) {
-                        if let nsImg = K9HarnessMark.menuNSImage(for: store.snapshot?.activeEngine, pointSize: 13) {
-                            Image(nsImage: nsImg)
-                        } else {
-                            Image(systemName: "bolt.horizontal.circle")
-                        }
-                        Text(K9HarnessMark.displayTitle(for: store.snapshot?.activeEngine))
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                }
-                .disabled(!store.connectionState.isConnected || store.isPerformingAction || (store.snapshot?.availableEngines.isEmpty ?? true))
-                .help(String(localized: "Rex Engine: \(store.snapshot?.engineChainLabel ?? "-") (Click to choose)"))
-            }
-
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    isEnqueueSheetPresented = true
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .disabled(!store.connectionState.isConnected)
-                .accessibilityLabel(String(localized: "Enqueue PR or Issue"))
-                .help(String(localized: "Enqueue PR or Issue (⌘N)"))
-
-                Button {
-                    Task { await store.syncNow() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .disabled(!store.connectionState.isConnected || store.isPerformingAction)
-                .accessibilityLabel(String(localized: "Sync Now"))
-                .help(String(localized: "Sync Now with GitHub (⌘R)"))
-
-                Button {
-                    Task { await store.togglePausePolling() }
-                } label: {
-                    Image(systemName: store.snapshot?.paused == true ? "play.fill" : "pause.fill")
-                }
-                .disabled(!store.connectionState.isConnected || store.isPerformingAction)
-                .accessibilityLabel(
-                    store.snapshot?.paused == true
-                        ? String(localized: "Resume Polling")
-                        : String(localized: "Pause Polling")
-                )
-                .help(store.snapshot?.paused == true ? String(localized: "Resume Polling (⌘P)") : String(localized: "Pause Polling (⌘P)"))
-            }
-        }
         .sheet(isPresented: $isEnqueueSheetPresented) {
             EnqueueTaskSheet(store: store, initialTab: store.selectedTab)
         }
@@ -223,56 +147,320 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder
-    private var detailWorkspace: some View {
-        Group {
-            if store.selectedTab == .liveRex {
-                LiveRexView(store: store)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if store.selectedTab == .runtime {
-                RuntimeView(store: store)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                HSplitView {
-                    TaskListView(store: store)
-                        .frame(minWidth: 324, idealWidth: 344, maxWidth: 460)
-
-                    InspectorView(
-                        store: store,
-                        onOpenLightbox: { context in
-                            lightboxContext = context
-                        },
-                        onRequestPublishDraft: { draft in
-                            pendingPublishDraft = draft
-                        },
-                        onRequestMergePR: { context in
-                            mergePRContext = context
-                        },
-                        onRequestCreatePR: { context in
-                            createPRContext = context
-                        },
-                        onRequestCloseTask: { context in
-                            closeTaskContext = context
-                        }
-                    )
-                    .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
-                }
+    private var sidebarToggleControl: some View {
+        Button {
+            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                store.toggleSidebar()
             }
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if isServerStopped {
-                VStack(spacing: 0) {
-                    serverStoppedBanner
-                    Divider()
-                }
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .move(edge: .top).combined(with: .opacity)
+        } label: {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(isSidebarToggleHovered ? Color.primary : Color.secondary)
+                .frame(width: 26, height: 24, alignment: .center)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isSidebarToggleHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
                 )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isSidebarToggleHovered = hovering
             }
         }
+        .accessibilityLabel(
+            store.isSidebarCollapsed
+                ? String(localized: "Show Sidebar")
+                : String(localized: "Hide Sidebar")
+        )
+        .help(store.isSidebarCollapsed ? String(localized: "Show Sidebar (⌘⌥S)") : String(localized: "Hide Sidebar (⌘⌥S)"))
+        .padding(.leading, 78)
+        .padding(.top, 3.5)
+    }
+
+    private var rightPane: some View {
+        VStack(spacing: 0) {
+            topChromeBar
+
+            if isServerStopped {
+                serverStoppedBanner
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .move(edge: .top).combined(with: .opacity)
+                    )
+                Rectangle()
+                    .fill(K9Surface.columnSeam(colorScheme))
+                    .frame(height: 0.5)
+            }
+
+            Group {
+                if store.selectedTab == .liveRex {
+                    LiveRexView(store: store)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if store.selectedTab == .runtime {
+                    RuntimeView(store: store)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    HSplitView {
+                        TaskListView(store: store)
+                            .frame(minWidth: 320, idealWidth: 340, maxWidth: 460)
+
+                        InspectorView(
+                            store: store,
+                            onOpenLightbox: { context in
+                                lightboxContext = context
+                            },
+                            onRequestPublishDraft: { draft in
+                                pendingPublishDraft = draft
+                            },
+                            onRequestMergePR: { context in
+                                mergePRContext = context
+                            },
+                            onRequestCreatePR: { context in
+                                createPRContext = context
+                            },
+                            onRequestCloseTask: { context in
+                                closeTaskContext = context
+                            }
+                        )
+                        .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(K9Surface.canvasBackground(colorScheme))
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: isServerStopped)
+    }
+
+    private var topChromeBar: some View {
+        HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(store.selectedTab.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                if store.isPerformingAction {
+                    ProgressView()
+                        .controlSize(.mini)
+                }
+
+                Text(headerSubtitleText)
+                    .font(.system(size: 11.5, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+            .padding(.leading, store.isSidebarCollapsed ? 112 : 14)
+
+            Spacer(minLength: 12)
+
+            HStack(alignment: .center, spacing: 4) {
+                if let task = activeInspectorTask {
+                    Button {
+                        Task { await store.openTaskInLiveRex(task) }
+                    } label: {
+                        HStack(alignment: .center, spacing: 5) {
+                            Image(systemName: "terminal")
+                                .font(.system(size: 11, weight: .medium))
+                            Text("Live Rex")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .foregroundStyle(hoveredTopAction == "liveRex" ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .background(
+                            Capsule()
+                                .fill(hoveredTopAction == "liveRex" ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering in
+                        withAnimation(K9Motion.hoverEase) {
+                            hoveredTopAction = hovering ? "liveRex" : (hoveredTopAction == "liveRex" ? nil : hoveredTopAction)
+                        }
+                    }
+                    .help(String(localized: "Open this task in the Live Rex terminal tab (⌘L)"))
+                }
+
+                topHarnessMenu(
+                    id: "provider",
+                    activeValue: store.snapshot?.activeProvider,
+                    sectionTitle: String(localized: "Choose API Provider"),
+                    options: store.snapshot?.availableProviders ?? [],
+                    chainLabel: store.snapshot?.providerChainLabel,
+                    effort: store.snapshot?.providerEffort,
+                    fallbackSymbol: "cpu",
+                    tooltip: String(localized: "API Provider: \(store.snapshot?.providerChainLabel ?? "-") (Click to choose)"),
+                    onSelect: { provider in
+                        Task { await store.setProvider(provider) }
+                    }
+                )
+
+                topHarnessMenu(
+                    id: "engine",
+                    activeValue: store.snapshot?.activeEngine,
+                    sectionTitle: String(localized: "Choose Rex Engine"),
+                    options: store.snapshot?.availableEngines ?? [],
+                    chainLabel: store.snapshot?.engineChainLabel,
+                    effort: store.snapshot?.engineEffort,
+                    fallbackSymbol: "bolt.horizontal.circle",
+                    tooltip: String(localized: "Rex Engine: \(store.snapshot?.engineChainLabel ?? "-") (Click to choose)"),
+                    onSelect: { engine in
+                        Task { await store.setEngine(engine) }
+                    }
+                )
+
+                Rectangle()
+                    .fill(K9Surface.hairlineBorder(colorScheme))
+                    .frame(width: 1, height: 13)
+                    .padding(.horizontal, 3)
+
+                topIconButton(
+                    id: "enqueue",
+                    symbol: "plus",
+                    disabled: !store.connectionState.isConnected,
+                    label: String(localized: "Enqueue PR or Issue"),
+                    help: String(localized: "Enqueue PR or Issue (⌘N)")
+                ) {
+                    isEnqueueSheetPresented = true
+                }
+
+                topIconButton(
+                    id: "sync",
+                    symbol: "arrow.clockwise",
+                    disabled: !store.connectionState.isConnected || store.isPerformingAction,
+                    label: String(localized: "Sync Now"),
+                    help: String(localized: "Sync Now with GitHub (⌘R)")
+                ) {
+                    Task { await store.syncNow() }
+                }
+
+                topIconButton(
+                    id: "pause",
+                    symbol: store.snapshot?.paused == true ? "play.fill" : "pause.fill",
+                    disabled: !store.connectionState.isConnected || store.isPerformingAction,
+                    label: store.snapshot?.paused == true
+                        ? String(localized: "Resume Polling")
+                        : String(localized: "Pause Polling"),
+                    help: store.snapshot?.paused == true
+                        ? String(localized: "Resume Polling (⌘P)")
+                        : String(localized: "Pause Polling (⌘P)")
+                ) {
+                    Task { await store.togglePausePolling() }
+                }
+            }
+            .padding(.trailing, 12)
+        }
+        .frame(height: K9Surface.topChromeHeight)
+        .padding(.top, 0)
+        .background(K9WindowDragArea())
+    }
+
+    private func topHarnessMenu(
+        id: String,
+        activeValue: String?,
+        sectionTitle: String,
+        options: [String],
+        chainLabel: String?,
+        effort: String?,
+        fallbackSymbol: String,
+        tooltip: String,
+        onSelect: @escaping (String) -> Void
+    ) -> some View {
+        let isHovered = hoveredTopAction == id
+        let isOpen = openTopPopoverId == id
+        let isDisabled = !store.connectionState.isConnected || store.isPerformingAction || options.isEmpty
+        let isPresented = Binding<Bool>(
+            get: { openTopPopoverId == id },
+            set: { newValue in
+                if newValue {
+                    openTopPopoverId = id
+                } else if openTopPopoverId == id {
+                    openTopPopoverId = nil
+                }
+            }
+        )
+
+        return Button {
+            openTopPopoverId = isOpen ? nil : id
+        } label: {
+            HStack(alignment: .center, spacing: 5) {
+                K9HarnessIcon(name: activeValue, size: 13, fallbackSymbol: fallbackSymbol)
+                Text(K9HarnessMark.displayTitle(for: activeValue))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle((isHovered || isOpen) ? Color.primary : Color.secondary)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill((isHovered || isOpen) ? K9Surface.hoverFill(colorScheme) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.45 : 1)
+        .popover(isPresented: isPresented, arrowEdge: .bottom) {
+            K9HarnessPickerPopover(
+                title: sectionTitle,
+                activeValue: activeValue,
+                options: options,
+                chainLabel: chainLabel,
+                effort: effort,
+                onSelect: { selected in
+                    openTopPopoverId = nil
+                    onSelect(selected)
+                }
+            )
+        }
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredTopAction = hovering ? id : (hoveredTopAction == id ? nil : hoveredTopAction)
+            }
+        }
+        .help(tooltip)
+    }
+
+    private func topIconButton(
+        id: String,
+        symbol: String,
+        disabled: Bool,
+        label: String,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isHovered = hoveredTopAction == id && !disabled
+
+        return Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .frame(width: 26, height: 24, alignment: .center)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.4 : 1)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredTopAction = hovering ? id : (hoveredTopAction == id ? nil : hoveredTopAction)
+            }
+        }
+        .accessibilityLabel(label)
+        .help(help)
     }
 
     private func installShortcutMonitor() {

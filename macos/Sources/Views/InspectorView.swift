@@ -35,6 +35,7 @@ struct InspectorView: View {
                 emptyInspector
             }
         }
+        .background(K9Surface.canvasBackground(colorScheme))
     }
 
     private func taskInspector(task: TaskRecord, focusedDraft: DraftRecord?) -> some View {
@@ -163,7 +164,9 @@ struct InspectorView: View {
         .id(task.id)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
-                Divider()
+                Rectangle()
+                    .fill(K9Surface.columnSeam(colorScheme))
+                    .frame(height: 0.5)
                 bottomActionBar(task: task, artifacts: artifacts, hasWorktree: hasWorktree, conflictState: conflictState)
             }
         }
@@ -2763,7 +2766,7 @@ struct InspectorView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.bar)
+        .background(K9Surface.canvasBackground(colorScheme))
     }
 
     private var emptyInspector: some View {

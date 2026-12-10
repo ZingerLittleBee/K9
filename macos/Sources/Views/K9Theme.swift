@@ -28,46 +28,144 @@ enum K9IconSize {
 }
 
 enum K9Surface {
+    static let topChromeHeight: CGFloat = 36
+
+    static func sidebarBackground(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 27 / 255, green: 28 / 255, blue: 29 / 255)
+            : Color(red: 244 / 255, green: 244 / 255, blue: 246 / 255)
+    }
+
+    static func listBackground(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 24 / 255, green: 25 / 255, blue: 26 / 255)
+            : Color(red: 250 / 255, green: 250 / 255, blue: 251 / 255)
+    }
+
+    static func canvasBackground(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 23 / 255, green: 23 / 255, blue: 24 / 255)
+            : Color.white
+    }
+
+    static func columnSeam(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 42 / 255, green: 42 / 255, blue: 43 / 255)
+            : Color.black.opacity(0.08)
+    }
+
+    static func sidebarSelectedFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.09)
+            : Color.black.opacity(0.07)
+    }
+
+    static func sidebarHoverFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.05)
+            : Color.black.opacity(0.04)
+    }
+
     static func cardFill(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.04)
-            : Color(nsColor: .controlBackgroundColor)
+            ? Color.white.opacity(0.038)
+            : Color(red: 248 / 255, green: 248 / 255, blue: 250 / 255)
     }
 
     static func cardHeaderFill(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.03)
-            : Color.black.opacity(0.025)
+            ? Color.white.opacity(0.028)
+            : Color.black.opacity(0.022)
     }
 
     static func subtleFill(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.06)
-            : Color.black.opacity(0.045)
+            ? Color.white.opacity(0.055)
+            : Color.black.opacity(0.042)
     }
 
     static func hoverFill(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.07)
-            : Color.black.opacity(0.05)
+            ? Color.white.opacity(0.08)
+            : Color.black.opacity(0.055)
     }
 
     static func hairlineBorder(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.09)
-            : Color.black.opacity(0.10)
+            ? Color.white.opacity(0.075)
+            : Color.black.opacity(0.08)
     }
 
     static func strongBorder(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.16)
-            : Color.black.opacity(0.16)
+            ? Color.white.opacity(0.15)
+            : Color.black.opacity(0.14)
     }
 
     static func inputFill(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.055)
-            : Color(nsColor: .textBackgroundColor)
+            ? Color.white.opacity(0.045)
+            : Color.black.opacity(0.035)
+    }
+}
+
+struct K9FramelessWindowConfigurator: NSViewRepresentable {
+    var colorScheme: ColorScheme
+
+    func makeNSView(context: Context) -> NSView {
+        let view = TrackingView()
+        view.colorScheme = colorScheme
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        guard let view = nsView as? TrackingView else { return }
+        view.colorScheme = colorScheme
+        view.applyStyle()
+    }
+
+    private final class TrackingView: NSView {
+        var colorScheme: ColorScheme = .dark
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            applyStyle()
+        }
+
+        func applyStyle() {
+            guard let window else { return }
+            if !window.styleMask.contains(.fullSizeContentView) {
+                window.styleMask.insert(.fullSizeContentView)
+            }
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.titlebarSeparatorStyle = .none
+            window.toolbar = nil
+            window.isMovableByWindowBackground = false
+            window.backgroundColor = colorScheme == .dark
+                ? NSColor(srgbRed: 23 / 255, green: 23 / 255, blue: 24 / 255, alpha: 1)
+                : NSColor.white
+        }
+    }
+}
+
+struct K9WindowDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        DragView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class DragView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 {
+                window?.performZoom(nil)
+                return
+            }
+            window?.performDrag(with: event)
+        }
     }
 }
 

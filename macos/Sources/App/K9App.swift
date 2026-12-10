@@ -26,7 +26,7 @@ struct K9App: App {
                 }
         }
         .defaultSize(width: 1320, height: 840)
-        .windowToolbarStyle(.unified)
+        .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Enqueue PR or Issue...") {
@@ -35,7 +35,14 @@ struct K9App: App {
                 .keyboardShortcut("n", modifiers: [.command])
             }
 
-            CommandGroup(after: .sidebar) {
+            CommandGroup(replacing: .sidebar) {
+                Button("Toggle Sidebar") {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.90)) {
+                        store.toggleSidebar()
+                    }
+                }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+
                 Divider()
 
                 Button("Pull Requests") {

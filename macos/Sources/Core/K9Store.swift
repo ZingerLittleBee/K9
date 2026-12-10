@@ -50,6 +50,7 @@ public final class K9Store {
     }
     public var noticeMessage: String?
     public var errorMessage: String?
+    public var isSidebarCollapsed: Bool = false
     public var searchFocusRequestId: Int = 0
     public var isPerformingAction: Bool = false
     public var activeActionLabel: String?
@@ -273,6 +274,10 @@ public final class K9Store {
         case .draft(let draft, _):
             selectDraft(draft.id)
         }
+    }
+
+    public func toggleSidebar() {
+        isSidebarCollapsed.toggle()
     }
 
     public func jumpToTaskDetail(_ task: TaskRecord) {

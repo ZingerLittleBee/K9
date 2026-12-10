@@ -27,6 +27,7 @@ struct RuntimeView: View {
             .padding(.top, 12)
             .padding(.bottom, 20)
         }
+        .background(K9Surface.canvasBackground(colorScheme))
     }
 
     private var headerRow: some View {

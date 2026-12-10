@@ -20,10 +20,12 @@ struct TaskListView: View {
     var body: some View {
         VStack(spacing: 0) {
             listHeader
-            Divider()
-                .opacity(colorScheme == .dark ? 0.45 : 0.7)
+            Rectangle()
+                .fill(K9Surface.columnSeam(colorScheme))
+                .frame(height: 0.5)
             listBody
         }
+        .background(K9Surface.listBackground(colorScheme))
         .onChange(of: store.searchFocusRequestId) {
             isSearchFocused = true
         }
@@ -142,16 +144,20 @@ struct TaskListView: View {
                 }
             }
             .frame(minHeight: 16)
-            .foregroundStyle(isActive ? Color.white : (isHovered ? Color.primary : Color.secondary))
-            .padding(.horizontal, 7.5)
+            .foregroundStyle(isActive ? Color.primary : (isHovered ? Color.primary : Color.secondary))
+            .padding(.horizontal, 8)
             .padding(.vertical, 3.5)
             .background {
                 ZStack {
                     Capsule()
-                        .fill(isHovered && !isActive ? Color.primary.opacity(0.1) : Color.primary.opacity(0.06))
+                        .fill(isHovered && !isActive ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
                     if isActive {
                         Capsule()
-                            .fill(Color.accentColor)
+                            .fill(colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10))
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
+                            )
                             .matchedGeometryEffect(id: "activeFilterPill", in: filterPillNamespace)
                     }
                 }
@@ -239,7 +245,7 @@ struct TaskListView: View {
 
     private func taskRow(_ task: TaskRecord) -> some View {
         let isSelected = store.selectedTaskId == task.id && store.selectedDraftId == nil
-        let isEmphasized = isSelected && isWindowKey
+        let isEmphasized = false
         let isHovered = hoveredRowId == task.id
         let pendingDrafts = store.drafts(for: task.id)
         let statusLabel: String = {
@@ -429,8 +435,15 @@ struct TaskListView: View {
                 RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
                     .fill(
                         isSelected
-                            ? (isWindowKey ? Color.accentColor : K9Surface.hoverFill(colorScheme))
-                            : (isHovered ? K9Surface.subtleFill(colorScheme) : Color.clear)
+                            ? (isWindowKey ? K9Surface.sidebarSelectedFill(colorScheme) : K9Surface.subtleFill(colorScheme))
+                            : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                    .strokeBorder(
+                        isSelected && isWindowKey ? K9Surface.strongBorder(colorScheme) : Color.clear,
+                        lineWidth: 0.5
                     )
             )
             .contentShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
@@ -559,7 +572,7 @@ struct TaskListView: View {
                 return store.selectedDraftId == draft.id
             }
         }()
-        let isEmphasized = isSelected && isWindowKey
+        let isEmphasized = false
         let isHovered = hoveredRowId == item.id
 
         return Button {
@@ -618,8 +631,15 @@ struct TaskListView: View {
                 RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
                     .fill(
                         isSelected
-                            ? (isWindowKey ? Color.accentColor : K9Surface.hoverFill(colorScheme))
-                            : (isHovered ? K9Surface.subtleFill(colorScheme) : Color.clear)
+                            ? (isWindowKey ? K9Surface.sidebarSelectedFill(colorScheme) : K9Surface.subtleFill(colorScheme))
+                            : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                    .strokeBorder(
+                        isSelected && isWindowKey ? K9Surface.strongBorder(colorScheme) : Color.clear,
+                        lineWidth: 0.5
                     )
             )
             .contentShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))

@@ -61,13 +61,17 @@ struct LiveRexView: View {
             if !manager.isRailCollapsed {
                 terminalRail
                     .frame(width: 248)
+                    .background(K9Surface.listBackground(colorScheme))
                     .transition(.move(edge: .leading).combined(with: .opacity))
-                Divider()
+                Rectangle()
+                    .fill(K9Surface.columnSeam(colorScheme))
+                    .frame(width: 0.5)
             }
 
             terminalWorkspace
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background(K9Surface.canvasBackground(colorScheme))
         .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: manager.isRailCollapsed)
         .onAppear {
             manager.syncWithStore(store)
