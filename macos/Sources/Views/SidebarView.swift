@@ -43,7 +43,7 @@ struct SidebarView: View {
     }
 
     private var workspaceHeader: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .center, spacing: 6) {
             Text("K9")
                 .font(.system(size: 14.5, weight: .bold))
                 .tracking(-0.2)
@@ -63,6 +63,7 @@ struct SidebarView: View {
                     .background(Capsule().fill(Color(nsColor: .systemOrange).opacity(0.14)))
             }
         }
+        .frame(height: 22)
     }
 
     private var queuesSection: some View {
@@ -156,12 +157,12 @@ struct SidebarView: View {
         } label: {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: tab.symbolName)
-                    .font(.system(size: 13.5, weight: isSelected ? .medium : .regular))
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                     .frame(width: 18, alignment: .center)
 
                 Text(tab.title)
-                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.84))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -220,13 +221,13 @@ struct SidebarView: View {
         } label: {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: "iphone")
-                    .font(.system(size: 13, weight: isActive ? .semibold : .regular))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle((isActive || sim.isBusy) ? Color.accentColor : Color.secondary)
                     .frame(width: 18, alignment: .center)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(friendlyName)
-                        .font(.system(size: 12.5, weight: isActive ? .medium : .regular))
+                        .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(isActive ? Color.primary : Color.primary.opacity(0.88))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -390,15 +391,23 @@ struct SidebarView: View {
                     }
                 }
             } label: {
-                Text(store.connectionState.isConnected ? String(localized: "Stop") : String(localized: "Start"))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(isServerActionHovered ? Color.primary : Color.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(isServerActionHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
-                    )
+                ZStack {
+                    Text(String(localized: "Stop"))
+                        .font(.system(size: 11, weight: .medium))
+                        .hidden()
+                    Text(String(localized: "Start"))
+                        .font(.system(size: 11, weight: .medium))
+                        .hidden()
+                    Text(store.connectionState.isConnected ? String(localized: "Stop") : String(localized: "Start"))
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .foregroundStyle(isServerActionHovered ? Color.primary : Color.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isServerActionHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
+                )
             }
             .buttonStyle(.plain)
             .fixedSize()

@@ -48,24 +48,23 @@ struct TaskListView: View {
                     .textFieldStyle(.plain)
                     .font(K9Type.body)
                     .focused($isSearchFocused)
-                if !store.searchQuery.isEmpty {
-                    Button {
-                        store.searchQuery = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.tertiary)
-                            .frame(width: 22, height: 22, alignment: .center)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Clear search"))
-                    .transition(.opacity)
+                Button {
+                    store.searchQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 22, height: 22, alignment: .center)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Clear search"))
+                .opacity(store.searchQuery.isEmpty ? 0 : 1)
+                .allowsHitTesting(!store.searchQuery.isEmpty)
             }
             .padding(.leading, 8)
-            .padding(.trailing, store.searchQuery.isEmpty ? 8 : 3)
-            .frame(minHeight: 28)
+            .padding(.trailing, 3)
+            .frame(height: 28)
             .background(
                 RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
                     .fill(K9Surface.inputFill(colorScheme))
@@ -78,45 +77,48 @@ struct TaskListView: View {
                     )
             )
 
-            if store.selectedTab == .prs || store.selectedTab == .issues {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(K9FilterMode.allCases) { mode in
-                            filterPill(mode)
+            Group {
+                if store.selectedTab == .prs || store.selectedTab == .issues {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 4) {
+                            ForEach(K9FilterMode.allCases) { mode in
+                                filterPill(mode)
+                            }
                         }
+                        .padding(.vertical, 1)
+                        .padding(.trailing, 14)
                     }
-                    .padding(.vertical, 1)
-                    .padding(.trailing, 14)
-                }
-                .mask(
-                    HStack(spacing: 0) {
-                        Color.black
-                        LinearGradient(
-                            colors: [.black, .clear],
-                            startPoint: .leading,
-                            endPoint: .trailing
+                    .mask(
+                        HStack(spacing: 0) {
+                            Color.black
+                            LinearGradient(
+                                colors: [.black, .clear],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                            .frame(width: 16)
+                        }
+                    )
+                } else if store.selectedTab == .inbox {
+                    HStack(spacing: 6) {
+                        K9MetaTag(
+                            text: store.decisionCount == 1
+                                ? String(localized: "1 Decision")
+                                : String(localized: "\(String(store.decisionCount)) Decisions"),
+                            symbolName: "diamond.fill",
+                            tint: store.decisionCount > 0 ? Color(nsColor: .systemPurple) : nil
                         )
-                        .frame(width: 16)
+                        K9MetaTag(
+                            text: store.pendingDraftCount == 1
+                                ? String(localized: "1 Draft")
+                                : String(localized: "\(String(store.pendingDraftCount)) Drafts"),
+                            symbolName: "doc.text",
+                            tint: store.pendingDraftCount > 0 ? Color(nsColor: .systemOrange) : nil
+                        )
                     }
-                )
-            } else if store.selectedTab == .inbox {
-                HStack(spacing: 6) {
-                    K9MetaTag(
-                        text: store.decisionCount == 1
-                            ? String(localized: "1 Decision")
-                            : String(localized: "\(String(store.decisionCount)) Decisions"),
-                        symbolName: "diamond.fill",
-                        tint: store.decisionCount > 0 ? Color(nsColor: .systemPurple) : nil
-                    )
-                    K9MetaTag(
-                        text: store.pendingDraftCount == 1
-                            ? String(localized: "1 Draft")
-                            : String(localized: "\(String(store.pendingDraftCount)) Drafts"),
-                        symbolName: "doc.text",
-                        tint: store.pendingDraftCount > 0 ? Color(nsColor: .systemOrange) : nil
-                    )
                 }
             }
+            .frame(height: 26, alignment: .leading)
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
@@ -134,8 +136,13 @@ struct TaskListView: View {
             }
         } label: {
             HStack(alignment: .center, spacing: 3.5) {
-                Text(mode.title)
-                    .font(isActive ? K9Type.captionSemibold : K9Type.caption)
+                ZStack {
+                    Text(mode.title)
+                        .font(K9Type.captionSemibold)
+                        .hidden()
+                    Text(mode.title)
+                        .font(isActive ? K9Type.captionSemibold : K9Type.caption)
+                }
                 if count > 0 {
                     Text(String(count))
                         .font(K9Type.micro)

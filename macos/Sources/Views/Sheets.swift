@@ -548,7 +548,7 @@ struct MergePRSheet: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, minHeight: 46, maxHeight: 46, alignment: .topLeading)
                 }
                 Spacer(minLength: 0)
             }
@@ -620,14 +620,48 @@ struct MergePRSheet: View {
                 Button {
                     submit()
                 } label: {
-                    K9ActionButtonLabel(
-                        title: primaryButtonTitle,
-                        symbolName: primaryButtonSymbol,
-                        iconSize: 11.5,
-                        fontSize: 12,
-                        weight: .semibold,
-                        isLoading: isSubmitting
-                    )
+                    ZStack {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Push & Auto-Merge"),
+                            symbolName: "arrow.up.circle.fill",
+                            iconSize: 11.5,
+                            fontSize: 12,
+                            weight: .semibold
+                        )
+                        .hidden()
+                        K9ActionButtonLabel(
+                            title: String(localized: "Arm Auto-Merge"),
+                            symbolName: "clock.badge.checkmark",
+                            iconSize: 11.5,
+                            fontSize: 12,
+                            weight: .semibold
+                        )
+                        .hidden()
+                        K9ActionButtonLabel(
+                            title: String(localized: "Push & Merge Now"),
+                            symbolName: "arrow.up.circle.fill",
+                            iconSize: 11.5,
+                            fontSize: 12,
+                            weight: .semibold
+                        )
+                        .hidden()
+                        K9ActionButtonLabel(
+                            title: String(localized: "Merge Now"),
+                            symbolName: "arrow.triangle.merge",
+                            iconSize: 11.5,
+                            fontSize: 12,
+                            weight: .semibold
+                        )
+                        .hidden()
+                        K9ActionButtonLabel(
+                            title: primaryButtonTitle,
+                            symbolName: primaryButtonSymbol,
+                            iconSize: 11.5,
+                            fontSize: 12,
+                            weight: .semibold,
+                            isLoading: isSubmitting
+                        )
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemGreen))
@@ -1396,7 +1430,7 @@ struct ScreenshotLightboxSheet: View {
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-                .frame(minWidth: 48, alignment: .center)
+                .frame(minWidth: 56, alignment: .center)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(
@@ -1487,7 +1521,7 @@ struct ScreenshotLightboxSheet: View {
                     symbolName: "chevron.left",
                     helpText: String(localized: "Previous Screenshot (⌘[)"),
                     accessibilityLabelText: String(localized: "Previous Screenshot"),
-                    disabled: viewMode == .compare || currentIndex <= 0
+                    disabled: !canStepBackward
                 ) {
                     step(-1)
                 }
@@ -1499,7 +1533,7 @@ struct ScreenshotLightboxSheet: View {
                     symbolName: "chevron.right",
                     helpText: String(localized: "Next Screenshot (⌘])"),
                     accessibilityLabelText: String(localized: "Next Screenshot"),
-                    disabled: viewMode == .compare || currentIndex >= context.screenshots.count - 1
+                    disabled: !canStepForward
                 ) {
                     step(1)
                 }
@@ -1580,16 +1614,13 @@ struct ScreenshotLightboxSheet: View {
                         let isCurrent = viewMode == .single && idx == currentIndex
                         let isCompareLeft = viewMode == .compare && idx == compareLeftIndex
                         let isCompareRight = viewMode == .compare && idx == compareRightIndex
+                        let isViewing = isCurrent || isCompareLeft || isCompareRight
                         let isSelected = selectedFilenames.contains(shot.filename)
                         let isHovered = hoveredThumbIndex == idx
-                        let borderColor: Color = {
-                            if isCurrent { return Color.accentColor }
-                            if isCompareLeft { return Color(nsColor: .systemOrange) }
-                            if isCompareRight { return Color(nsColor: .systemGreen) }
-                            if isSelected { return Color.accentColor.opacity(0.65) }
-                            return isHovered ? Color.primary.opacity(0.32) : Color(nsColor: .separatorColor)
-                        }()
-                        let borderWidth: CGFloat = (isCurrent || isCompareLeft || isCompareRight) ? 2 : (isSelected ? 1.25 : 0.75)
+                        let borderColor: Color = isViewing
+                            ? Color.primary.opacity(0.85)
+                            : (isHovered ? Color.primary.opacity(0.32) : Color.primary.opacity(0.14))
+                        let borderWidth: CGFloat = isViewing ? 1.5 : 0.75
 
                         VStack(spacing: 4) {
                             ZStack(alignment: .topTrailing) {
@@ -1615,8 +1646,8 @@ struct ScreenshotLightboxSheet: View {
                                                     Capsule()
                                                         .fill(
                                                             phase == .before
-                                                                ? Color(nsColor: .systemOrange).opacity(0.92)
-                                                                : Color(nsColor: .systemGreen).opacity(0.92)
+                                                                ? Color(nsColor: .systemOrange).opacity(0.85)
+                                                                : Color(nsColor: .systemGreen).opacity(0.85)
                                                         )
                                                 )
                                                 .padding(4)
@@ -1639,13 +1670,14 @@ struct ScreenshotLightboxSheet: View {
                                                 .foregroundStyle(.white)
                                         } else {
                                             Circle()
-                                                .fill(Color.black.opacity(0.42))
+                                                .fill(Color.black.opacity(0.35))
                                                 .frame(width: 18, height: 18)
                                             Circle()
-                                                .strokeBorder(Color.white.opacity(0.88), lineWidth: 1.25)
+                                                .strokeBorder(Color.white.opacity(0.8), lineWidth: 1.1)
                                                 .frame(width: 18, height: 18)
                                         }
                                     }
+                                    .opacity(isSelected ? 1 : (isHovered ? 0.9 : 0.3))
                                     .frame(width: 22, height: 22, alignment: .center)
                                     .contentShape(Rectangle())
                                 }
@@ -1659,9 +1691,9 @@ struct ScreenshotLightboxSheet: View {
                             }
 
                             Text(String(idx + 1))
-                                .font(.system(size: 10, weight: isCurrent ? .bold : .medium, design: .monospaced))
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                 .monospacedDigit()
-                                .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
+                                .foregroundStyle(isViewing ? Color.primary : Color.secondary)
                         }
                         .onHover { hovering in
                             hoveredThumbIndex = hovering ? idx : (hoveredThumbIndex == idx ? nil : hoveredThumbIndex)
@@ -1794,7 +1826,7 @@ struct ScreenshotLightboxSheet: View {
                             .foregroundStyle(areBothCompareSelected ? Color.white : Color.primary)
                             .lineLimit(1)
                         }
-                        .frame(width: 164, height: 28, alignment: .center)
+                        .frame(width: 176, height: 28, alignment: .center)
                         .background(
                             Capsule()
                                 .fill(
@@ -1833,7 +1865,7 @@ struct ScreenshotLightboxSheet: View {
                             .foregroundStyle(isCurrentSelected ? Color.white : Color.primary)
                             .lineLimit(1)
                         }
-                        .frame(width: 132, height: 28, alignment: .center)
+                        .frame(width: 136, height: 28, alignment: .center)
                         .background(
                             Capsule()
                                 .fill(
@@ -2086,26 +2118,33 @@ struct ScreenshotLightboxSheet: View {
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .center, spacing: 6) {
+                    let canSelectAll = context.screenshots.count > 1 && selectedOrderedShots.count < context.screenshots.count
+                    let canSelectCurrentOnly: Bool = {
+                        guard let cur = currentShot else { return false }
+                        return selectedOrderedShots.count != 1 || selectedOrderedShots.first?.shot.filename != cur.filename
+                    }()
+
+                    HStack(alignment: .center, spacing: 8) {
                         Text(String(localized: "Attached Screenshots (\(String(selectedOrderedShots.count)))"))
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 4)
-                        if context.screenshots.count > 1 && selectedOrderedShots.count < context.screenshots.count {
+                        if context.screenshots.count > 1 {
                             Button(String(localized: "Select All")) {
                                 selectAllScreenshots()
                             }
                             .buttonStyle(.borderless)
                             .font(.system(size: 11, weight: .medium))
-                        }
-                        if let cur = currentShot,
-                           selectedOrderedShots.count != 1 || selectedOrderedShots.first?.shot.filename != cur.filename
-                        {
+                            .disabled(!canSelectAll)
+                            .opacity(canSelectAll ? 1 : 0.35)
+
                             Button(String(localized: "Current Only")) {
                                 selectCurrentOnly()
                             }
                             .buttonStyle(.borderless)
                             .font(.system(size: 11, weight: .medium))
+                            .disabled(!canSelectCurrentOnly)
+                            .opacity(canSelectCurrentOnly ? 1 : 0.35)
                         }
                     }
                     .frame(height: 20)
@@ -2120,15 +2159,14 @@ struct ScreenshotLightboxSheet: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(alignment: .center, spacing: 6) {
                                     ForEach(selectedOrderedShots, id: \.shot.id) { item in
-                                        let isViewing = item.index == currentIndex
                                         HStack(alignment: .center, spacing: 4) {
                                             Button {
-                                                jump(to: item.index)
+                                                handleRailTap(index: item.index, shot: item.shot)
                                             } label: {
                                                 Text(String(localized: "Shot \(String(item.index + 1))"))
-                                                    .font(.system(size: 11, weight: .semibold))
+                                                    .font(.system(size: 11, weight: .medium))
                                                     .monospacedDigit()
-                                                    .foregroundStyle(isViewing ? Color.white : Color.primary)
+                                                    .foregroundStyle(Color.primary)
                                                     .lineLimit(1)
                                             }
                                             .buttonStyle(.plain)
@@ -2138,7 +2176,7 @@ struct ScreenshotLightboxSheet: View {
                                             } label: {
                                                 Image(systemName: "xmark")
                                                     .font(.system(size: 8.5, weight: .bold))
-                                                    .foregroundStyle(isViewing ? Color.white.opacity(0.85) : Color.secondary)
+                                                    .foregroundStyle(Color.secondary)
                                                     .frame(width: 14, height: 14, alignment: .center)
                                             }
                                             .buttonStyle(.plain)
@@ -2149,18 +2187,12 @@ struct ScreenshotLightboxSheet: View {
                                         .padding(.vertical, 4)
                                         .background(
                                             Capsule()
-                                                .fill(
-                                                    isViewing
-                                                        ? Color.accentColor
-                                                        : Color.primary.opacity(0.08)
-                                                )
+                                                .fill(Color.primary.opacity(0.08))
                                         )
                                         .overlay(
                                             Capsule()
                                                 .strokeBorder(
-                                                    isViewing
-                                                        ? Color.accentColor
-                                                        : Color(nsColor: .separatorColor).opacity(0.6),
+                                                    Color(nsColor: .separatorColor).opacity(0.6),
                                                     lineWidth: 0.5
                                                 )
                                         )
@@ -2264,17 +2296,20 @@ struct ScreenshotLightboxSheet: View {
                     .keyboardShortcut(.return, modifiers: .command)
                 }
 
-                if liveTask.isRunningInRex {
-                    Text("Task is currently running in Rex. Wait for it to finish before sending a follow-up.")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Color(nsColor: .systemOrange))
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("Agent will inspect the selected screenshots, continue in the worktree, and update the report (⌘↩ to send).")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                Group {
+                    if liveTask.isRunningInRex {
+                        Text("Task is currently running in Rex. Wait for it to finish before sending a follow-up.")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Color(nsColor: .systemOrange))
+                            .lineLimit(2)
+                    } else {
+                        Text("Agent will inspect the selected screenshots, continue in the worktree, and update the report (⌘↩ to send).")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(2)
+                    }
                 }
+                .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28, alignment: .topLeading)
             }
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -2306,6 +2341,119 @@ struct ScreenshotLightboxSheet: View {
         }
     }
 
+    private func numericSuffixKey(for filename: String) -> Int? {
+        let base = (filename as NSString).deletingPathExtension
+        let digits = base.reversed().prefix(while: { $0.isNumber }).reversed()
+        guard !digits.isEmpty else { return nil }
+        return Int(String(digits))
+    }
+
+    private var orderedComparePairs: [(before: Int, after: Int)] {
+        var beforeEntries: [(index: Int, shot: TaskScreenshot)] = []
+        var afterEntries: [(index: Int, shot: TaskScreenshot)] = []
+        for (index, shot) in context.screenshots.enumerated() {
+            if shot.phase == .before {
+                beforeEntries.append((index, shot))
+            } else if shot.phase == .after {
+                afterEntries.append((index, shot))
+            }
+        }
+        guard !beforeEntries.isEmpty && !afterEntries.isEmpty else { return [] }
+
+        var usedAfterIndices = Set<Int>()
+        var pairs: [(before: Int, after: Int)] = []
+        for (bPos, bEntry) in beforeEntries.enumerated() {
+            var matchedAfter: Int?
+            if let key = numericSuffixKey(for: bEntry.shot.filename),
+               let found = afterEntries.first(where: { !usedAfterIndices.contains($0.index) && numericSuffixKey(for: $0.shot.filename) == key })
+            {
+                matchedAfter = found.index
+            } else if bPos < afterEntries.count, !usedAfterIndices.contains(afterEntries[bPos].index) {
+                matchedAfter = afterEntries[bPos].index
+            } else if let firstUnused = afterEntries.first(where: { !usedAfterIndices.contains($0.index) }) {
+                matchedAfter = firstUnused.index
+            } else {
+                matchedAfter = afterEntries.last?.index
+            }
+            if let afterIdx = matchedAfter {
+                usedAfterIndices.insert(afterIdx)
+                pairs.append((before: bEntry.index, after: afterIdx))
+            }
+        }
+        return pairs
+    }
+
+    private func pairedCounterpartIndex(for index: Int) -> Int? {
+        guard context.screenshots.indices.contains(index) else { return nil }
+        let shot = context.screenshots[index]
+        guard let phase = shot.phase else { return nil }
+        let pairs = orderedComparePairs
+        if phase == .before {
+            if let direct = pairs.first(where: { $0.before == index }) {
+                return direct.after
+            }
+            let afterEntries = context.screenshots.enumerated().filter { $0.element.phase == .after }
+            if let key = numericSuffixKey(for: shot.filename),
+               let found = afterEntries.first(where: { numericSuffixKey(for: $0.element.filename) == key })
+            {
+                return found.offset
+            }
+            let beforeList = context.screenshots.enumerated().filter { $0.element.phase == .before }
+            if let pos = beforeList.firstIndex(where: { $0.offset == index }), pos < afterEntries.count {
+                return afterEntries[pos].offset
+            }
+            return afterEntries.first?.offset
+        } else {
+            if let direct = pairs.first(where: { $0.after == index }) {
+                return direct.before
+            }
+            let beforeEntries = context.screenshots.enumerated().filter { $0.element.phase == .before }
+            if let key = numericSuffixKey(for: shot.filename),
+               let found = beforeEntries.first(where: { numericSuffixKey(for: $0.element.filename) == key })
+            {
+                return found.offset
+            }
+            let afterList = context.screenshots.enumerated().filter { $0.element.phase == .after }
+            if let pos = afterList.firstIndex(where: { $0.offset == index }), pos < beforeEntries.count {
+                return beforeEntries[pos].offset
+            }
+            return beforeEntries.first?.offset
+        }
+    }
+
+    private var currentComparePairPosition: Int? {
+        let pairs = orderedComparePairs
+        guard !pairs.isEmpty else { return nil }
+        if let exact = pairs.firstIndex(where: { $0.before == compareLeftIndex && $0.after == compareRightIndex }) {
+            return exact
+        }
+        if let byLeft = pairs.firstIndex(where: { $0.before == compareLeftIndex }) {
+            return byLeft
+        }
+        if let byRight = pairs.firstIndex(where: { $0.after == compareRightIndex }) {
+            return byRight
+        }
+        return nil
+    }
+
+    private var canStepBackward: Bool {
+        if viewMode == .compare {
+            let pairs = orderedComparePairs
+            guard pairs.count > 1, let pos = currentComparePairPosition else { return false }
+            return pos > 0
+        }
+        return currentIndex > 0
+    }
+
+    private var canStepForward: Bool {
+        if viewMode == .compare {
+            let pairs = orderedComparePairs
+            guard pairs.count > 1, let pos = currentComparePairPosition else { return false }
+            return pos < pairs.count - 1
+        }
+        return currentIndex < context.screenshots.count - 1
+    }
+
     private func handleRailTap(index: Int, shot: TaskScreenshot) {
         if viewMode == .single {
             jump(to: index)
@@ -2316,7 +2464,15 @@ struct ScreenshotLightboxSheet: View {
         if hasBefore && hasAfter {
             if shot.phase == .before {
                 compareLeftIndex = index
+                if let counterpart = pairedCounterpartIndex(for: index) {
+                    compareRightIndex = counterpart
+                }
             } else if shot.phase == .after {
+                compareRightIndex = index
+                if let counterpart = pairedCounterpartIndex(for: index) {
+                    compareLeftIndex = counterpart
+                }
+            } else if index != compareLeftIndex {
                 compareRightIndex = index
             }
         } else if index != compareLeftIndex {
@@ -2343,6 +2499,16 @@ struct ScreenshotLightboxSheet: View {
     }
 
     private func step(_ delta: Int) {
+        if viewMode == .compare {
+            let pairs = orderedComparePairs
+            guard pairs.count > 1, let pos = currentComparePairPosition else { return }
+            let target = pos + delta
+            guard pairs.indices.contains(target) else { return }
+            compareLeftIndex = pairs[target].before
+            compareRightIndex = pairs[target].after
+            zoomScale = 1.0
+            return
+        }
         jump(to: currentIndex + delta)
     }
 

@@ -641,6 +641,108 @@ struct K9ColumnResizeDivider: View {
     }
 }
 
+private final class K9InitialFocusBlockerNSView: NSView {
+    private var handledWindowNumber: Int?
+    private var keyObserver: NSObjectProtocol?
+    private var userInteracted = false
+    private var mouseMonitor: Any?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        cleanupObservers()
+        guard let window else { return }
+        if handledWindowNumber == window.windowNumber {
+            return
+        }
+        window.initialFirstResponder = nil
+        userInteracted = false
+
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self, weak window] event in
+            if event.window === window {
+                self?.userInteracted = true
+            }
+            return event
+        }
+
+        if window.isKeyWindow {
+            scheduleClearFocus(for: window)
+        } else {
+            keyObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeKeyNotification,
+                object: window,
+                queue: .main
+            ) { [weak self, weak window] _ in
+                guard let self, let window else { return }
+                self.scheduleClearFocus(for: window)
+            }
+        }
+    }
+
+    private func scheduleClearFocus(for window: NSWindow) {
+        guard handledWindowNumber != window.windowNumber else { return }
+        handledWindowNumber = window.windowNumber
+        if let keyObserver {
+            NotificationCenter.default.removeObserver(keyObserver)
+            self.keyObserver = nil
+        }
+
+        clearIfUninteracted(window)
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window else { return }
+            self.clearIfUninteracted(window)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self, weak window] in
+            guard let self, let window else { return }
+            self.clearIfUninteracted(window)
+            self.removeMouseMonitor()
+        }
+    }
+
+    private func clearIfUninteracted(_ window: NSWindow) {
+        guard !userInteracted else { return }
+        if let responder = window.firstResponder, responder !== window {
+            window.makeFirstResponder(nil)
+        }
+    }
+
+    private func removeMouseMonitor() {
+        if let mouseMonitor {
+            NSEvent.removeMonitor(mouseMonitor)
+            self.mouseMonitor = nil
+        }
+    }
+
+    private func cleanupObservers() {
+        if let keyObserver {
+            NotificationCenter.default.removeObserver(keyObserver)
+            self.keyObserver = nil
+        }
+        removeMouseMonitor()
+    }
+
+    deinit {
+        cleanupObservers()
+    }
+}
+
+private struct K9PreventInitialAutoFocusRepresentable: NSViewRepresentable {
+    func makeNSView(context: Context) -> K9InitialFocusBlockerNSView {
+        K9InitialFocusBlockerNSView(frame: .zero)
+    }
+
+    func updateNSView(_ nsView: K9InitialFocusBlockerNSView, context: Context) {}
+}
+
+extension View {
+    func k9PreventInitialAutoFocus() -> some View {
+        background(
+            K9PreventInitialAutoFocusRepresentable()
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+        )
+    }
+}
+
 struct K9Checkbox: View {
     @Binding var isOn: Bool
     var boxWidth: CGFloat = 16

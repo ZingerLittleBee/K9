@@ -557,7 +557,7 @@ struct K9LiveSimulatorPanel: View {
                             .frame(width: 6.5, height: 6.5)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(friendly)
-                                .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                                .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                             if let taskId = sim.taskId {
@@ -571,11 +571,11 @@ struct K9LiveSimulatorPanel: View {
                             }
                         }
                         Spacer(minLength: 10)
-                        if isSelected {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(Color.accentColor)
-                        }
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 14, height: 14, alignment: .center)
+                            .opacity(isSelected ? 1 : 0)
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)

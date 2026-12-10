@@ -332,7 +332,7 @@ struct K9HarnessPickerPopover: View {
 
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(display)
-                                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                                    .font(.system(size: 12.5, weight: .medium))
                                     .foregroundStyle(.primary)
                                 if display.lowercased() != option.lowercased() {
                                     Text(option)
@@ -343,11 +343,11 @@ struct K9HarnessPickerPopover: View {
 
                             Spacer(minLength: 8)
 
-                            if isSelected {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(Color.accentColor)
-                            }
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 14, height: 14, alignment: .center)
+                                .opacity(isSelected ? 1 : 0)
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)

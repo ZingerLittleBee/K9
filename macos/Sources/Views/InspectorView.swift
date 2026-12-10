@@ -1953,85 +1953,86 @@ struct InspectorView: View {
                 }
             }
         } content: {
-            if showPairedLayout {
-                ScrollView(.horizontal, showsIndicators: true) {
-                    HStack(alignment: .top, spacing: 14) {
-                        ForEach(Array(pairs.enumerated()), id: \.element.id) { pairIdx, pair in
-                            ScreenshotComparePairCard(
-                                pairNumber: pairIdx + 1,
-                                pair: pair,
-                                reduceMotion: reduceMotion,
-                                onTapShot: { idx in
-                                    onOpenLightbox(
-                                        ScreenshotLightboxContext(
-                                            task: task,
-                                            screenshots: screenshots,
-                                            checks: checks,
-                                            simulatorName: simulatorName,
-                                            initialIndex: idx,
-                                            initialCompareMode: false,
-                                            initialCompareLeftIndex: pair.before?.index,
-                                            initialCompareRightIndex: pair.after?.index
+            Group {
+                if showPairedLayout {
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        HStack(alignment: .top, spacing: 14) {
+                            ForEach(Array(pairs.enumerated()), id: \.element.id) { pairIdx, pair in
+                                ScreenshotComparePairCard(
+                                    pairNumber: pairIdx + 1,
+                                    pair: pair,
+                                    reduceMotion: reduceMotion,
+                                    onTapShot: { idx in
+                                        onOpenLightbox(
+                                            ScreenshotLightboxContext(
+                                                task: task,
+                                                screenshots: screenshots,
+                                                checks: checks,
+                                                simulatorName: simulatorName,
+                                                initialIndex: idx,
+                                                initialCompareMode: false,
+                                                initialCompareLeftIndex: pair.before?.index,
+                                                initialCompareRightIndex: pair.after?.index
+                                            )
                                         )
-                                    )
-                                },
-                                onExpandCompare: {
-                                    onOpenLightbox(
-                                        ScreenshotLightboxContext(
-                                            task: task,
-                                            screenshots: screenshots,
-                                            checks: checks,
-                                            simulatorName: simulatorName,
-                                            initialIndex: pair.before?.index ?? pair.after?.index ?? 0,
-                                            initialCompareMode: pair.before != nil && pair.after != nil,
-                                            initialCompareLeftIndex: pair.before?.index,
-                                            initialCompareRightIndex: pair.after?.index
+                                    },
+                                    onExpandCompare: {
+                                        onOpenLightbox(
+                                            ScreenshotLightboxContext(
+                                                task: task,
+                                                screenshots: screenshots,
+                                                checks: checks,
+                                                simulatorName: simulatorName,
+                                                initialIndex: pair.before?.index ?? pair.after?.index ?? 0,
+                                                initialCompareMode: pair.before != nil && pair.after != nil,
+                                                initialCompareLeftIndex: pair.before?.index,
+                                                initialCompareRightIndex: pair.after?.index
+                                            )
                                         )
-                                    )
-                                }
-                            )
-                        }
-                    }
-                    .padding(.horizontal, 13)
-                    .padding(.top, 12)
-                    .padding(.bottom, 16)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-            } else {
-                ScrollView(.horizontal, showsIndicators: true) {
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(Array(screenshots.enumerated()), id: \.element.id) { index, shot in
-                            if hasBeforeAndAfter, let splitIdx = firstAfterIndex, index == splitIdx {
-                                Rectangle()
-                                    .fill(Color(nsColor: .separatorColor).opacity(0.65))
-                                    .frame(width: 1, height: 266)
-                                    .padding(.vertical, 8)
-                            }
-
-                            ScreenshotThumbnailCard(
-                                index: index,
-                                shot: shot,
-                                reduceMotion: reduceMotion
-                            ) {
-                                onOpenLightbox(
-                                    ScreenshotLightboxContext(
-                                        task: task,
-                                        screenshots: screenshots,
-                                        checks: checks,
-                                        simulatorName: simulatorName,
-                                        initialIndex: index,
-                                        initialCompareMode: false
-                                    )
+                                    }
                                 )
                             }
                         }
+                        .padding(.horizontal, 13)
+                        .padding(.top, 12)
+                        .padding(.bottom, 16)
                     }
-                    .padding(.horizontal, 13)
-                    .padding(.top, 12)
-                    .padding(.bottom, 16)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        HStack(alignment: .top, spacing: 12) {
+                            ForEach(Array(screenshots.enumerated()), id: \.element.id) { index, shot in
+                                if hasBeforeAndAfter, let splitIdx = firstAfterIndex, index == splitIdx {
+                                    Rectangle()
+                                        .fill(Color(nsColor: .separatorColor).opacity(0.65))
+                                        .frame(width: 1, height: 326)
+                                        .padding(.top, 30)
+                                }
+
+                                ScreenshotThumbnailCard(
+                                    index: index,
+                                    shot: shot,
+                                    reduceMotion: reduceMotion
+                                ) {
+                                    onOpenLightbox(
+                                        ScreenshotLightboxContext(
+                                            task: task,
+                                            screenshots: screenshots,
+                                            checks: checks,
+                                            simulatorName: simulatorName,
+                                            initialIndex: index,
+                                            initialCompareMode: false
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 13)
+                        .padding(.top, 12)
+                        .padding(.bottom, 16)
+                    }
                 }
-                .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(height: 432, alignment: .top)
         }
     }
 
@@ -2045,12 +2046,17 @@ struct InspectorView: View {
             HStack(alignment: .center, spacing: 4) {
                 Image(systemName: symbolName)
                     .font(.system(size: 10, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                ZStack {
+                    Text(title)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .hidden()
+                    Text(title)
+                        .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                }
             }
             .foregroundStyle(isSelected ? Color.primary : Color.secondary)
             .padding(.horizontal, 7)
-            .padding(.vertical, 3)
+            .frame(height: 20)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(isSelected ? K9Surface.sidebarSelectedFill(colorScheme) : Color.clear)
@@ -3219,7 +3225,7 @@ private struct ScreenshotComparePairCard: View {
     @State private var isCardHovered = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
                 Text(String(localized: "Pair \(String(pairNumber))"))
                     .font(.system(size: 11, weight: .semibold))
@@ -3255,6 +3261,7 @@ private struct ScreenshotComparePairCard: View {
                     .buttonStyle(.plain)
                 }
             }
+            .frame(height: 22)
 
             HStack(alignment: .top, spacing: 10) {
                 if let before = pair.before {
@@ -3269,7 +3276,7 @@ private struct ScreenshotComparePairCard: View {
                 if pair.before != nil && pair.after != nil {
                     VStack {
                         Spacer()
-                            .frame(height: 148)
+                            .frame(height: 144)
                         Image(systemName: "arrow.right")
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(.secondary)
@@ -3289,7 +3296,8 @@ private struct ScreenshotComparePairCard: View {
                 }
             }
         }
-        .padding(11)
+        .padding(10)
+        .frame(height: 400, alignment: .top)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(K9Surface.cardFill(colorScheme))
@@ -3333,9 +3341,10 @@ private struct ScreenshotComparePairCard: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
+                .frame(height: 14)
 
                 K9AsyncThumbnailImage(url: entry.shot.url)
-                    .frame(width: 138, height: 296)
+                    .frame(width: 134, height: 288)
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .padding(4)
                     .background(
@@ -3357,11 +3366,9 @@ private struct ScreenshotComparePairCard: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: 146, alignment: .topLeading)
-                    .frame(minHeight: 28, alignment: .topLeading)
+                    .frame(width: 142, height: 28, alignment: .topLeading)
             }
-            .frame(width: 146, alignment: .topLeading)
+            .frame(width: 142, alignment: .topLeading)
             .contentShape(Rectangle())
         }
         .buttonStyle(K9PressableStyle(pressedScale: 0.985))
@@ -3405,18 +3412,19 @@ private struct ScreenshotThumbnailCard: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
+                    .frame(height: 14)
                 }
 
                 K9AsyncThumbnailImage(url: shot.url)
-                    .frame(width: 124, height: 266)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .frame(width: 148, height: 318)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .padding(4)
                     .background(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
                             .fill(Color(red: 0.06, green: 0.06, blue: 0.075))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
                             .strokeBorder(
                                 isHovered
                                     ? (phaseTint?.opacity(0.6) ?? Color.accentColor.opacity(0.55))
@@ -3430,8 +3438,8 @@ private struct ScreenshotThumbnailCard: View {
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .frame(height: 28, alignment: .topLeading)
 
                 if shot.phase == nil {
                     Text(shot.filename)
@@ -3439,13 +3447,12 @@ private struct ScreenshotThumbnailCard: View {
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(height: 14, alignment: .leading)
                 }
             }
-            .frame(width: 132, alignment: .topLeading)
-            .padding(.horizontal, 8)
-            .padding(.top, 8)
-            .padding(.bottom, 10)
+            .frame(width: 156, alignment: .topLeading)
+            .padding(10)
+            .frame(height: 400, alignment: .top)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(K9Surface.cardFill(colorScheme))

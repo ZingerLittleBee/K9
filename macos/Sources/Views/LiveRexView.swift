@@ -369,7 +369,7 @@ struct LiveRexView: View {
                         .truncationMode(.tail)
                 }
 
-                if isHovered && (descriptor.kind.isLocalShell || descriptor.isK9Session) {
+                if descriptor.kind.isLocalShell || descriptor.isK9Session {
                     Button {
                         Task { await manager.closeTab(descriptor, store: store) }
                     } label: {
@@ -380,6 +380,8 @@ struct LiveRexView: View {
                     }
                     .buttonStyle(.plain)
                     .help(String(localized: "Close Terminal Tab"))
+                    .opacity(isHovered ? 1 : 0)
+                    .allowsHitTesting(isHovered)
                 }
             }
             .padding(.horizontal, 9)
@@ -701,15 +703,33 @@ private struct LiveRexSessionControls: View {
                 Button {
                     session.resumeAndScrollToBottom()
                 } label: {
-                    K9ActionButtonLabel(
-                        title: session.hasPendingUpdate
-                            ? String(localized: "New Output · Jump to Bottom")
-                            : String(localized: "Resume Live Sync"),
-                        symbolName: "arrow.down.to.line",
-                        iconSize: 10,
-                        fontSize: 11,
-                        weight: .semibold
-                    )
+                    ZStack {
+                        K9ActionButtonLabel(
+                            title: String(localized: "New Output · Jump to Bottom"),
+                            symbolName: "arrow.down.to.line",
+                            iconSize: 10,
+                            fontSize: 11,
+                            weight: .semibold
+                        )
+                        .hidden()
+                        K9ActionButtonLabel(
+                            title: String(localized: "Resume Live Sync"),
+                            symbolName: "arrow.down.to.line",
+                            iconSize: 10,
+                            fontSize: 11,
+                            weight: .semibold
+                        )
+                        .hidden()
+                        K9ActionButtonLabel(
+                            title: session.hasPendingUpdate
+                                ? String(localized: "New Output · Jump to Bottom")
+                                : String(localized: "Resume Live Sync"),
+                            symbolName: "arrow.down.to.line",
+                            iconSize: 10,
+                            fontSize: 11,
+                            weight: .semibold
+                        )
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemOrange))
@@ -733,8 +753,9 @@ private struct LiveRexSessionControls: View {
                 } label: {
                     Text("\(String(Int(manager.fontSize)))pt")
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
-                        .frame(minWidth: 30, minHeight: 22)
+                        .frame(width: 34, height: 22, alignment: .center)
                 }
                 .buttonStyle(.borderless)
                 .help(String(localized: "Reset Terminal Font Size"))

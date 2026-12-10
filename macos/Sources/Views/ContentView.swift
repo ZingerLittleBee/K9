@@ -118,12 +118,15 @@ struct ContentView: View {
         }
         .background(K9Surface.canvasBackground(colorScheme).ignoresSafeArea())
         .background(K9FramelessWindowConfigurator(colorScheme: colorScheme))
+        .k9PreventInitialAutoFocus()
         .frame(minWidth: 960, minHeight: 620)
         .sheet(isPresented: $isEnqueueSheetPresented) {
             EnqueueTaskSheet(store: store, initialTab: store.selectedTab)
+                .k9PreventInitialAutoFocus()
         }
         .sheet(item: $lightboxContext) { context in
             ScreenshotLightboxSheet(store: store, context: context)
+                .k9PreventInitialAutoFocus()
         }
         .sheet(item: $pendingPublishDraft) { draft in
             DraftPublishConfirmationSheet(
@@ -133,15 +136,19 @@ struct ContentView: View {
                     Task { await store.approveDraft(draft, editedBody: editedBody) }
                 }
             )
+            .k9PreventInitialAutoFocus()
         }
         .sheet(item: $mergePRContext) { context in
             MergePRSheet(store: store, context: context)
+                .k9PreventInitialAutoFocus()
         }
         .sheet(item: $createPRContext) { context in
             CreatePRSheet(store: store, context: context)
+                .k9PreventInitialAutoFocus()
         }
         .sheet(item: $closeTaskContext) { context in
             CloseTaskSheet(store: store, context: context)
+                .k9PreventInitialAutoFocus()
         }
         .task(id: store.noticeMessage) {
             guard store.noticeMessage != nil else { return }
@@ -275,21 +282,21 @@ struct ContentView: View {
 
     private var topChromeBar: some View {
         HStack(alignment: .center, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 Text(store.selectedTab.title)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
-                if store.isPerformingAction {
-                    ProgressView()
-                        .controlSize(.mini)
-                }
-
                 Text(headerSubtitleText)
                     .font(.system(size: 11.5, weight: .regular))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
+
+                ProgressView()
+                    .controlSize(.mini)
+                    .frame(width: 14, height: 14, alignment: .center)
+                    .opacity(store.isPerformingAction ? 1 : 0)
             }
             .padding(.leading, store.isSidebarCollapsed ? 112 : 14)
 
@@ -464,9 +471,16 @@ struct ContentView: View {
         } label: {
             HStack(alignment: .center, spacing: 5) {
                 K9HarnessIcon(name: activeValue, size: 13, fallbackSymbol: fallbackSymbol)
-                Text(K9HarnessMark.displayTitle(for: activeValue))
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle((isHovered || isOpen) ? Color.primary : Color.secondary)
+                ZStack(alignment: .leading) {
+                    ForEach(options, id: \.self) { option in
+                        Text(K9HarnessMark.displayTitle(for: option))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .hidden()
+                    }
+                    Text(K9HarnessMark.displayTitle(for: activeValue))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle((isHovered || isOpen) ? Color.primary : Color.secondary)
+                }
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(.tertiary)

@@ -576,7 +576,7 @@ struct RuntimeView: View {
                 Text("No server logs available yet.")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(0.5))
-                    .frame(maxWidth: .infinity, minHeight: 180)
+                    .frame(maxWidth: .infinity, minHeight: 300, maxHeight: 300)
                     .background(Color(red: 0.095, green: 0.105, blue: 0.125))
             } else {
                 ScrollViewReader { proxy in
@@ -603,7 +603,7 @@ struct RuntimeView: View {
                         proxy.scrollTo("logs-bottom", anchor: .bottom)
                     }
                 }
-                .frame(minHeight: 240, maxHeight: 380)
+                .frame(height: 300)
                 .background(Color(red: 0.095, green: 0.105, blue: 0.125))
             }
         }
