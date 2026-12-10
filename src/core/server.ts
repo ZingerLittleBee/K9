@@ -7,6 +7,8 @@ import {
   approveTaskForExecution,
   archiveTaskAction,
   cancelAutoMergeAction,
+  cancelFixCILoopAction,
+  checkActiveCIFixLoops,
   checkArmedAutoMerges,
   closeTaskAction,
   createPRFromIssueAction,
@@ -188,17 +190,20 @@ export async function runServerDaemon(): Promise<void> {
 
   const executeAutoMergeWatch = async () => {
     if (checkingAutoMerge || shuttingDown) return;
-    if (db.listArmedAutoMergeTasks().length === 0) return;
+    if (db.listArmedAutoMergeTasks().length === 0 && db.listActiveCIFixLoopTasks().length === 0) {
+      return;
+    }
     checkingAutoMerge = true;
     try {
       const cfg = loadConfig();
-      const changed = await checkArmedAutoMerges(cfg, db, log);
-      if (changed) {
+      const ciFixChanged = await checkActiveCIFixLoops(cfg, db, log);
+      const autoMergeChanged = await checkArmedAutoMerges(cfg, db, log);
+      if (ciFixChanged || autoMergeChanged) {
         await refreshRexSessions();
         broadcastSnapshot();
       }
     } catch (err) {
-      log(`Auto-merge watch error: ${err instanceof Error ? err.message : String(err)}`);
+      log(`CI/Auto-merge watch error: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       checkingAutoMerge = false;
     }
@@ -580,11 +585,25 @@ export async function runServerDaemon(): Promise<void> {
                 typeof req.payload?.guidance === "string" ? req.payload.guidance : null;
               const preferredEngine =
                 typeof req.payload?.engine === "string" ? req.payload.engine : null;
+              const attempt =
+                typeof req.payload?.attempt === "number" ? req.payload.attempt : undefined;
+              const maxAttempts =
+                typeof req.payload?.max_attempts === "number" ? req.payload.max_attempts : undefined;
               const task = await fixPRCIAction(cfg, db, taskId, {
                 guidance,
                 preferredEngine,
+                attempt,
+                maxAttempts,
                 log,
               });
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "cancel_fix_ci": {
+              const taskId = String(req.payload?.task_id || "");
+              const task = await cancelFixCILoopAction(db, taskId, log);
               await refreshRexSessions();
               broadcastSnapshot();
               sendResp(true, { task }, undefined, buildSnapshot());

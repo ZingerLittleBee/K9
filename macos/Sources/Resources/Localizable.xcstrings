@@ -1021,6 +1021,23 @@
         }
       }
     },
+    "Agent is fixing failing checks in Rex. Once done, K9 will auto-push and monitor GitHub CI until all checks pass.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent is fixing failing checks in Rex. Once done, K9 will auto-push and monitor GitHub CI until all checks pass."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 正在 Rex 中修补失败检查，完成后将自动推送到 PR 分支并持续监控 GitHub CI，直至全部通过。"
+          }
+        }
+      }
+    },
     "Agent will inspect the selected screenshots, continue in the worktree, and update the report (⌘↩ to send).": {
       "extractionState": "manual",
       "localizations": {
@@ -1344,6 +1361,23 @@
         }
       }
     },
+    "Auto-Fixing CI · Round %@/%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Fixing CI · Round %@/%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动修复 CI 中 · 第 %@/%@ 轮"
+          }
+        }
+      }
+    },
     "Auto-Merge": {
       "extractionState": "manual",
       "localizations": {
@@ -1374,6 +1408,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "已开启 CI 自动合并 (%@)"
+          }
+        }
+      }
+    },
+    "Auto-loop: fetch failing logs → fix in Rex → auto-push → monitor CI until green.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-loop: fetch failing logs → fix in Rex → auto-push → monitor CI until green."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全自动闭环：拉取失败日志 → Rex 修复 → 自动推送 → 监控 CI，若仍失败自动重试直至全绿（最多 5 轮）。"
           }
         }
       }
@@ -3741,6 +3792,23 @@
         }
       }
     },
+    "Fixing in Rex": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fixing in Rex"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rex 修补中"
+          }
+        }
+      }
+    },
     "Focus %@ tab in Rex (k9 session)": {
       "extractionState": "manual",
       "localizations": {
@@ -5067,6 +5135,23 @@
         }
       }
     },
+    "Monitoring GitHub CI": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monitoring GitHub CI"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "监控 GitHub CI"
+          }
+        }
+      }
+    },
     "Monitoring GitHub CI every 20s. K9 will merge and clean up automatically once all checks pass.": {
       "extractionState": "manual",
       "localizations": {
@@ -5233,6 +5318,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "新建终端标签"
+          }
+        }
+      }
+    },
+    "Next Round Now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next Round Now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即下一轮"
           }
         }
       }
@@ -6610,6 +6712,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "先将本地 Agent 修复提交推送到 PR 分支"
+          }
+        }
+      }
+    },
+    "Pushed %@. %@ check(s) failed while %@ still running; K9 will auto-retry once all checks finish.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pushed %@. %@ check(s) failed while %@ still running; K9 will auto-retry once all checks finish."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已推送 %@。当前已有 %@ 项失败，另有 %@ 项检查仍在运行，全部结束后 K9 将自动拉取完整日志进入下一轮修复。"
+          }
+        }
+      }
+    },
+    "Pushed %@. Monitoring GitHub CI every 20s; if any check fails, K9 will automatically pull fresh logs and retry until green.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pushed %@. Monitoring GitHub CI every 20s; if any check fails, K9 will automatically pull fresh logs and retry until green."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已自动推送 %@，每 20 秒监控 GitHub CI；若仍有失败将自动拉取新日志继续修补，直至全部通过。"
           }
         }
       }
@@ -8450,6 +8586,23 @@
         }
       }
     },
+    "Started CI auto-fix loop for %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Started CI auto-fix loop for %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已启动 %@ 的 CI 自动修复循环"
+          }
+        }
+      }
+    },
     "Starting K9 server...": {
       "extractionState": "manual",
       "localizations": {
@@ -8497,6 +8650,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "停止"
+          }
+        }
+      }
+    },
+    "Stop Auto-Fix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Auto-Fix"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止修复"
           }
         }
       }
@@ -8569,6 +8739,23 @@
         }
       }
     },
+    "Stopped CI auto-fix loop for %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped CI auto-fix loop for %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停止 %@ 的 CI 自动修复循环"
+          }
+        }
+      }
+    },
     "Stopped Rex session for %@": {
       "extractionState": "manual",
       "localizations": {
@@ -8582,6 +8769,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "已停止 %@ 的 Rex 会话"
+          }
+        }
+      }
+    },
+    "Stopping CI auto-fix for %@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopping CI auto-fix for %@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在停止 %@ 的 CI 自动修复..."
           }
         }
       }

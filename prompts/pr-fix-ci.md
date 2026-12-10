@@ -45,7 +45,8 @@ Example milestones: `15` (analyzing failing CI logs), `45` (fixing root cause & 
    - NEVER delete or overwrite existing `before-*.png`, `repro-*.png`, `after-*.png`, or `step-*.png` screenshots in `{{RUN_DIR}}/`.
    - If you capture fresh screenshots after UI edits, name them `after-ci-1.png`, `after-ci-2.png`, ... and tag their checks with `"phase": "after"`.
 6. Commit your CI fix locally on `{{BRANCH_NAME}}` using Conventional Commits (imperative, lowercase subject under 72 characters; NO AI attribution trailers).
-   - NEVER push to GitHub, NEVER merge, and NEVER post comments directly.
+   - NEVER push to GitHub, NEVER merge, and NEVER post comments directly. As soon as you write `{{RESULT_PATH}}`, K9 will automatically push your local commit(s) to the PR branch, monitor GitHub CI, and re-dispatch with fresh logs if another check fails.
+   - Make sure you run the FULL failing test target locally (not just one filtered test) before committing so we avoid unnecessary extra CI rounds.
 
 ## Output Contract
 

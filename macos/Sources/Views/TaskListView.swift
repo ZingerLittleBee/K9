@@ -278,6 +278,20 @@ struct TaskListView: View {
                         )
                     }
 
+                    if task.isPR && task.isCIFixLoopActive {
+                        rowMiniPill(
+                            text: "CI \(max(1, task.ciFixAttempt))/\(max(1, task.ciFixMaxAttempts))",
+                            symbol: "wrench.and.screwdriver.fill",
+                            color: Color(nsColor: .systemOrange),
+                            inverted: isSelected
+                        )
+                        .help(
+                            String(
+                                localized: "Auto-Fixing CI · Round \(String(max(1, task.ciFixAttempt)))/\(String(max(1, task.ciFixMaxAttempts)))"
+                            )
+                        )
+                    }
+
                     if task.isPR && task.isAutoMergeArmed {
                         rowMiniPill(
                             text: String(localized: "automerge.pill", defaultValue: "Auto"),

@@ -398,6 +398,11 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let conflictFilesJson: String?
     public let autoMergeMethod: String?
     public let autoMergeSha: String?
+    public let ciFixLoopActiveRaw: Int
+    public let ciFixAttempt: Int
+    public let ciFixMaxAttempts: Int
+    public let ciFixWatchedSha: String?
+    public let ciFixPushedAt: String?
     public let holdBy: String?
     public let holdReason: String?
     public let holdPreviousStatus: String?
@@ -442,6 +447,11 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         case conflictFilesJson = "conflict_files_json"
         case autoMergeMethod = "auto_merge_method"
         case autoMergeSha = "auto_merge_sha"
+        case ciFixLoopActiveRaw = "ci_fix_loop_active"
+        case ciFixAttempt = "ci_fix_attempt"
+        case ciFixMaxAttempts = "ci_fix_max_attempts"
+        case ciFixWatchedSha = "ci_fix_watched_sha"
+        case ciFixPushedAt = "ci_fix_pushed_at"
         case holdBy = "hold_by"
         case holdReason = "hold_reason"
         case holdPreviousStatus = "hold_previous_status"
@@ -500,6 +510,17 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         conflictFilesJson = try container.decodeIfPresent(String.self, forKey: .conflictFilesJson)
         autoMergeMethod = try container.decodeIfPresent(String.self, forKey: .autoMergeMethod)
         autoMergeSha = try container.decodeIfPresent(String.self, forKey: .autoMergeSha)
+        if let intVal = try? container.decodeIfPresent(Int.self, forKey: .ciFixLoopActiveRaw) {
+            ciFixLoopActiveRaw = intVal
+        } else if let boolVal = try? container.decodeIfPresent(Bool.self, forKey: .ciFixLoopActiveRaw) {
+            ciFixLoopActiveRaw = boolVal ? 1 : 0
+        } else {
+            ciFixLoopActiveRaw = 0
+        }
+        ciFixAttempt = (try? container.decodeIfPresent(Int.self, forKey: .ciFixAttempt)) ?? 0
+        ciFixMaxAttempts = (try? container.decodeIfPresent(Int.self, forKey: .ciFixMaxAttempts)) ?? 5
+        ciFixWatchedSha = try container.decodeIfPresent(String.self, forKey: .ciFixWatchedSha)
+        ciFixPushedAt = try container.decodeIfPresent(String.self, forKey: .ciFixPushedAt)
         holdBy = try container.decodeIfPresent(String.self, forKey: .holdBy)
         holdReason = try container.decodeIfPresent(String.self, forKey: .holdReason)
         holdPreviousStatus = try container.decodeIfPresent(String.self, forKey: .holdPreviousStatus)
@@ -519,6 +540,19 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
 
     public var isPR: Bool {
         kind == .pr
+    }
+
+    public var isCIFixLoopActive: Bool {
+        ciFixLoopActiveRaw != 0
+    }
+
+    public var ciFixShortSha: String? {
+        guard let sha = ciFixWatchedSha, !sha.isEmpty else { return nil }
+        return String(sha.prefix(7))
+    }
+
+    public var isWaitingOnCIFixLoopChecks: Bool {
+        isCIFixLoopActive && ciFixWatchedSha != nil && !isRunningInRex && status != .queued
     }
 
     public var displayNumber: String {
@@ -1131,6 +1165,7 @@ public enum IpcAction: String, Codable, Sendable {
     case createPrFromIssue = "create_pr_from_issue"
     case followupTask = "followup_task"
     case fixCi = "fix_ci"
+    case cancelFixCi = "cancel_fix_ci"
     case mergePr = "merge_pr"
     case cancelAutoMerge = "cancel_auto_merge"
     case closeTask = "close_task"

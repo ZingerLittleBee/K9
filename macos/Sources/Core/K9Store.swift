@@ -713,7 +713,8 @@ public final class K9Store {
     public func fixCI(
         for task: TaskRecord,
         guidance: String? = nil,
-        engine: String? = nil
+        engine: String? = nil,
+        attempt: Int? = nil
     ) async -> Bool {
         var payload: [String: JSONValue] = ["task_id": .string(task.id)]
         if let guidance, !guidance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -721,6 +722,9 @@ public final class K9Store {
         }
         if let engine, !engine.isEmpty {
             payload["engine"] = .string(engine)
+        }
+        if let attempt {
+            payload["attempt"] = .int(attempt)
         }
 
         errorMessage = nil
@@ -743,10 +747,42 @@ public final class K9Store {
                 if let updated = response.snapshot {
                     applySnapshot(updated)
                 }
-                noticeMessage = String(localized: "Dispatched \(task.id) to Rex to fix failing CI")
+                noticeMessage = String(localized: "Started CI auto-fix loop for \(task.id)")
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Action \(IpcAction.fixCi.rawValue) failed")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func cancelFixCILoop(for task: TaskRecord) async -> Bool {
+        errorMessage = nil
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Stopping CI auto-fix for \(task.id)...")
+        defer {
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .cancelFixCi,
+                payload: ["task_id": .string(task.id)],
+                timeoutSeconds: 20.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                noticeMessage = String(localized: "Stopped CI auto-fix loop for \(task.id)")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.cancelFixCi.rawValue) failed")
                 return false
             }
         } catch {

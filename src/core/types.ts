@@ -131,6 +131,11 @@ export interface TaskRecord {
   conflict_files_json: string | null;
   auto_merge_method: "squash" | "merge" | "rebase" | null;
   auto_merge_sha: string | null;
+  ci_fix_loop_active: number;
+  ci_fix_attempt: number;
+  ci_fix_max_attempts: number;
+  ci_fix_watched_sha: string | null;
+  ci_fix_pushed_at: string | null;
   hold_by: "ai" | "manual" | null;
   hold_reason: string | null;
   hold_previous_status: string | null;
@@ -291,6 +296,7 @@ export interface IpcRequest {
     | "create_pr_from_issue"
     | "followup_task"
     | "fix_ci"
+    | "cancel_fix_ci"
     | "merge_pr"
     | "cancel_auto_merge"
     | "close_task"

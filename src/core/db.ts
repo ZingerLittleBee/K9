@@ -97,6 +97,11 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN linked_pr_number INTEGER",
       "ALTER TABLE tasks ADD COLUMN linked_pr_url TEXT",
       "ALTER TABLE tasks ADD COLUMN rex_window_id TEXT",
+      "ALTER TABLE tasks ADD COLUMN ci_fix_loop_active INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE tasks ADD COLUMN ci_fix_attempt INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE tasks ADD COLUMN ci_fix_max_attempts INTEGER NOT NULL DEFAULT 5",
+      "ALTER TABLE tasks ADD COLUMN ci_fix_watched_sha TEXT",
+      "ALTER TABLE tasks ADD COLUMN ci_fix_pushed_at TEXT",
     ];
     for (const sql of additions) {
       try {
@@ -264,6 +269,45 @@ export class K9Database {
         "UPDATE tasks SET auto_merge_method = ?, auto_merge_sha = ?, updated_at = ? WHERE id = ?"
       )
       .run(method, sha, now, id);
+    return this.getTask(id);
+  }
+
+  listActiveCIFixLoopTasks(): TaskRecord[] {
+    return this.db
+      .query(
+        "SELECT * FROM tasks WHERE status != 'archived' AND ci_fix_loop_active = 1 ORDER BY updated_at DESC"
+      )
+      .all() as TaskRecord[];
+  }
+
+  setTaskCIFixLoop(
+    id: string,
+    input: {
+      active: boolean;
+      attempt?: number;
+      maxAttempts?: number;
+      watchedSha?: string | null;
+      pushedAt?: string | null;
+    }
+  ): TaskRecord | null {
+    const existing = this.getTask(id);
+    if (!existing) {
+      return null;
+    }
+    const now = new Date().toISOString();
+    const activeInt = input.active ? 1 : 0;
+    const attempt = input.attempt !== undefined ? input.attempt : existing.ci_fix_attempt;
+    const maxAttempts =
+      input.maxAttempts !== undefined ? input.maxAttempts : existing.ci_fix_max_attempts || 5;
+    const watchedSha = input.watchedSha !== undefined ? input.watchedSha : existing.ci_fix_watched_sha;
+    const pushedAt = input.pushedAt !== undefined ? input.pushedAt : existing.ci_fix_pushed_at;
+    this.db
+      .query(
+        `UPDATE tasks
+         SET ci_fix_loop_active = ?, ci_fix_attempt = ?, ci_fix_max_attempts = ?, ci_fix_watched_sha = ?, ci_fix_pushed_at = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .run(activeInt, attempt, maxAttempts, watchedSha, pushedAt, now, id);
     return this.getTask(id);
   }
 

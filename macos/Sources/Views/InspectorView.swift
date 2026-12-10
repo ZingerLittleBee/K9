@@ -75,6 +75,10 @@ struct InspectorView: View {
                         autoMergeArmedBanner(task: task, artifacts: artifacts)
                     }
 
+                    if task.isPR && task.isCIFixLoopActive {
+                        ciFixLoopBanner(task: task)
+                    }
+
                     if task.isPR && conflictState == .conflicting && task.status != .closeRecommended && task.status != .securityBlocked {
                         mergeConflictBanner(task: task)
                     }
@@ -541,6 +545,105 @@ struct InspectorView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Color(nsColor: .systemCyan).opacity(0.32), lineWidth: 0.75)
+        )
+    }
+
+    private func ciFixLoopBanner(task: TaskRecord) -> some View {
+        let round = max(1, task.ciFixAttempt)
+        let maxRounds = max(1, task.ciFixMaxAttempts)
+        let isWaitingCI = task.isWaitingOnCIFixLoopChecks
+        let shortSha = task.ciFixShortSha ?? task.shortSha ?? ""
+        let failedCount = task.ciFailedCount
+        let pendingCount = task.ciPendingCount
+        let canRetryNow = isWaitingCI && failedCount > 0 && round < maxRounds
+
+        let subtitle: String = {
+            if isWaitingCI {
+                if failedCount > 0 && pendingCount > 0 {
+                    return String(
+                        localized: "Pushed \(shortSha). \(String(failedCount)) check(s) failed while \(String(pendingCount)) still running; K9 will auto-retry once all checks finish."
+                    )
+                }
+                return String(
+                    localized: "Pushed \(shortSha). Monitoring GitHub CI every 20s; if any check fails, K9 will automatically pull fresh logs and retry until green."
+                )
+            }
+            return String(
+                localized: "Agent is fixing failing checks in Rex. Once done, K9 will auto-push and monitor GitHub CI until all checks pass."
+            )
+        }()
+
+        return HStack(alignment: .center, spacing: 11) {
+            K9SheetHeaderIcon(
+                symbolName: isWaitingCI ? "arrow.triangle.2.circlepath.circle.fill" : "wrench.and.screwdriver.fill",
+                color: Color(nsColor: .systemOrange),
+                size: 32
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(String(localized: "Auto-Fixing CI · Round \(String(round))/\(String(maxRounds))"))
+                        .font(.system(size: 12.5, weight: .bold))
+                    K9StatusBadge(
+                        text: isWaitingCI
+                            ? String(localized: "Monitoring GitHub CI")
+                            : String(localized: "Fixing in Rex"),
+                        tone: .amber
+                    )
+                }
+                Text(subtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 6) {
+                if canRetryNow {
+                    Button {
+                        Task { await store.fixCI(for: task, attempt: round + 1) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Next Round Now"),
+                            symbolName: "forward.fill",
+                            iconSize: 10.5,
+                            fontSize: 11.5,
+                            weight: .semibold,
+                            isLoading: store.fixingCITaskId == task.id
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemOrange))
+                    .controlSize(.regular)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
+                }
+
+                Button {
+                    Task { await store.cancelFixCILoop(for: task) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Stop Auto-Fix"),
+                        symbolName: "xmark.circle",
+                        iconSize: 11,
+                        fontSize: 11.5
+                    )
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .systemOrange).opacity(0.11))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .systemOrange).opacity(0.32), lineWidth: 0.75)
         )
     }
 
@@ -1077,6 +1180,7 @@ struct InspectorView: View {
                 VStack(spacing: 0) {
                     if status == .failing
                         && !task.isRunningInRex
+                        && !task.isCIFixLoopActive
                         && task.status != .archived
                         && task.status != .closeRecommended
                     {
@@ -1088,7 +1192,7 @@ struct InspectorView: View {
                                 boxWidth: 16,
                                 lineHeight: 16
                             )
-                            Text("Let Agent fetch failing job logs, fix on this branch, and verify locally.")
+                            Text("Auto-loop: fetch failing logs → fix in Rex → auto-push → monitor CI until green.")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -2279,6 +2383,38 @@ struct InspectorView: View {
                 .tint(Color(nsColor: .systemGreen))
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected)
+            } else if task.isPR && task.isCIFixLoopActive {
+                Button {
+                    Task { await store.cancelFixCILoop(for: task) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Stop Auto-Fix"),
+                        symbolName: "xmark.circle"
+                    )
+                }
+                .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button {
+                    onRequestMergePR(
+                        MergePRContext(
+                            task: task,
+                            decisionCard: artifacts.decisionCard,
+                            diffSummary: artifacts.diffSummary,
+                            pushFixes: artifacts.diffSummary?.hasAheadCommits == true,
+                            defaultWaitForCI: true
+                        )
+                    )
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Merge PR"),
+                        symbolName: "arrow.triangle.merge"
+                    )
+                }
+                .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.isPR && task.isAutoMergeArmed {
                 Button {
                     Task { await store.cancelAutoMerge(task) }

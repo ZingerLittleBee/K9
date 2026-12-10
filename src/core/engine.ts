@@ -657,6 +657,9 @@ export async function skipTaskAction(
     rex_session_label: null,
     simulator_udid: null,
     live_activity: null,
+    ci_fix_loop_active: 0,
+    ci_fix_watched_sha: null,
+    ci_fix_pushed_at: null,
     summary: "Skipped and archived by maintainer",
   })!;
   log(`Skipped and archived ${taskId}`);
@@ -684,6 +687,9 @@ export async function killTaskSession(
     rex_session_label: null,
     simulator_udid: null,
     live_activity: null,
+    ci_fix_loop_active: 0,
+    ci_fix_watched_sha: null,
+    ci_fix_pushed_at: null,
     progress_step: "Stopped by maintainer",
     summary: "Stopped by maintainer from K9 board",
   })!;
@@ -724,6 +730,9 @@ export async function rerunTaskAction(
     hold_reason: null,
     hold_previous_status: null,
     hold_comment_count: null,
+    ci_fix_loop_active: 0,
+    ci_fix_watched_sha: null,
+    ci_fix_pushed_at: null,
     summary: `Re-queued with engine ${nextEngine}`,
   });
   log(`Re-running ${taskId} with engine ${nextEngine}`);
@@ -1232,7 +1241,66 @@ export async function reapCompletedAndStalledRuns(
           });
         }
 
-        if (config.notifications.macos_popup) {
+        if (task.kind === "pr" && task.ci_fix_loop_active === 1) {
+          const terminalFailure =
+            result.status === "failed" ||
+            result.status === "close_recommended" ||
+            result.status === "security_blocked";
+          if (terminalFailure) {
+            db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+            log(`Stopped CI auto-fix loop for ${task.id} (status=${result.status})`);
+            if (config.notifications.macos_popup) {
+              notifyMacOS(
+                `K9 · CI Auto-Fix Stopped (${task.id})`,
+                `Agent finished with ${result.status}; loop stopped`,
+                task.title
+              );
+            }
+          } else {
+            const refreshedTask = db.getTask(task.id) || task;
+            try {
+              const pushRes = await pushPRWorktreeFixes(config, db, refreshedTask, log);
+              if (pushRes.pushed && pushRes.pushedSha) {
+                const attempt = refreshedTask.ci_fix_attempt || 1;
+                const maxAttempts = refreshedTask.ci_fix_max_attempts || 5;
+                db.setTaskCIFixLoop(task.id, {
+                  active: true,
+                  attempt,
+                  maxAttempts,
+                  watchedSha: pushRes.pushedSha,
+                  pushedAt: new Date().toISOString(),
+                });
+                db.updateTask(task.id, {
+                  progress_step: `Pushed CI fix (${attempt}/${maxAttempts}); monitoring GitHub CI...`,
+                });
+                if (config.notifications.macos_popup) {
+                  notifyMacOS(
+                    `K9 · Pushed CI Fix ${attempt}/${maxAttempts} (${task.id})`,
+                    `Pushed ${pushRes.pushedSha.slice(0, 7)}; watching GitHub CI until green`,
+                    task.title
+                  );
+                }
+              } else {
+                db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+                log(`CI auto-fix loop stopped for ${task.id}: no new local commits produced`);
+                if (config.notifications.macos_popup) {
+                  notifyMacOS(
+                    `K9 · CI Auto-Fix Stopped (${task.id})`,
+                    "Agent produced no new local commits to push",
+                    task.title
+                  );
+                }
+              }
+            } catch (pushErr) {
+              const msg = pushErr instanceof Error ? pushErr.message : String(pushErr);
+              db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+              log(`CI auto-fix push failed for ${task.id}: ${msg}`);
+              if (config.notifications.macos_popup) {
+                notifyMacOS(`K9 · CI Fix Push Failed (${task.id})`, msg, task.title);
+              }
+            }
+          }
+        } else if (config.notifications.macos_popup) {
           notifyMacOS(`K9 · ${task.id} (${result.status})`, result.summary, task.title);
         }
         log(`Completed ${task.id} -> ${result.status}`);
@@ -1645,6 +1713,9 @@ export async function pollGitHubNewItems(
         }
         continue;
       }
+      if (existing?.ci_fix_loop_active === 1) {
+        continue;
+      }
       if (!existing || (existing.head_sha && existing.head_sha !== pr.headRefOid)) {
         await enqueuePR(config, db, pr.number, { fromPoll: true, log });
       }
@@ -1690,6 +1761,7 @@ export async function runTick(
 ): Promise<void> {
   await syncSimulatorPool(config, db);
   await reapCompletedAndStalledRuns(config, db, log);
+  await checkActiveCIFixLoops(config, db, log);
   await checkArmedAutoMerges(config, db, log);
   await runGC(config, db, log);
   await pollGitHubNewItems(config, db, log);
@@ -2260,7 +2332,13 @@ export async function fixPRCIAction(
   config: K9Config,
   db: K9Database,
   taskId: string,
-  options: { guidance?: string | null; preferredEngine?: string | null; log?: LogFn } = {}
+  options: {
+    guidance?: string | null;
+    preferredEngine?: string | null;
+    attempt?: number;
+    maxAttempts?: number;
+    log?: LogFn;
+  } = {}
 ): Promise<TaskRecord> {
   const log = options.log || (() => {});
   const task = db.getTask(taskId);
@@ -2273,6 +2351,9 @@ export async function fixPRCIAction(
   if (task.status === "running" || task.status === "awaiting_input") {
     throw new Error("Task is already running in Rex; wait for it to finish or open Rex directly");
   }
+
+  const maxAttempts = Math.max(1, Math.min(10, options.maxAttempts ?? task.ci_fix_max_attempts ?? 5));
+  const attempt = Math.max(1, options.attempt ?? 1);
 
   let liveChecks: import("./types").CICheckItem[] = [];
   try {
@@ -2351,13 +2432,21 @@ export async function fixPRCIAction(
     } catch {}
   }
 
+  const roundNote =
+    attempt > 1
+      ? `This is automated CI fix round ${attempt} of ${maxAttempts}. Previous push still failed GitHub CI; inspect the fresh logs above carefully and run the FULL failing test suite locally before committing.`
+      : `Automated CI fix round 1 of ${maxAttempts}. Run the FULL failing CI check locally before committing; K9 will automatically push your commit and monitor GitHub CI until all checks pass.`;
+  const mergedGuidance = [roundNote, (options.guidance || "").trim()].filter(Boolean).join("\n\n");
+
   writeFileSync(
     fixCIReqPath,
     `${JSON.stringify(
       {
         failed_ci_summary: failedCISummary,
         prior_findings: priorParts.join("\n\n").trim() || "(none)",
-        guidance: (options.guidance || "").trim(),
+        guidance: mergedGuidance,
+        attempt,
+        max_attempts: maxAttempts,
         requested_at: new Date().toISOString(),
       },
       null,
@@ -2369,6 +2458,13 @@ export async function fixPRCIAction(
   await stopOwnedRexSession(task);
   db.releaseSimulator(taskId);
   db.setTaskAutoMerge(taskId, null, null);
+  db.setTaskCIFixLoop(taskId, {
+    active: true,
+    attempt,
+    maxAttempts,
+    watchedSha: null,
+    pushedAt: null,
+  });
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
 
@@ -2381,7 +2477,7 @@ export async function fixPRCIAction(
     rex_session_label: null,
     simulator_udid: null,
     progress_percent: 0,
-    progress_step: "Queued to fix failing CI",
+    progress_step: `Queued for CI fix (round ${attempt}/${maxAttempts})`,
     live_activity: null,
     last_activity_at: null,
     finished_at: null,
@@ -2389,11 +2485,55 @@ export async function fixPRCIAction(
     hold_reason: null,
     hold_previous_status: null,
     hold_comment_count: null,
-    summary: "Queued to fix failing GitHub CI checks",
+    summary: `CI auto-fix round ${attempt}/${maxAttempts}`,
   });
 
-  log(`Queued CI fix for ${taskId} (${failedEntries.length} failing job(s), engine=${nextEngine})`);
+  log(
+    `Queued CI fix round ${attempt}/${maxAttempts} for ${taskId} (${failedEntries.length} failing job(s), engine=${nextEngine})`
+  );
   await dispatchQueuedTasks(config, db, log);
+  return db.getTask(taskId) || task;
+}
+
+export async function cancelFixCILoopAction(
+  db: K9Database,
+  taskId: string,
+  log: LogFn = () => {}
+): Promise<TaskRecord> {
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  clearPendingRequestFiles(taskId);
+  db.setTaskCIFixLoop(taskId, {
+    active: false,
+    watchedSha: null,
+    pushedAt: null,
+  });
+
+  if (task.status === "running" || task.status === "awaiting_input" || task.status === "queued") {
+    await stopOwnedRexSession(task);
+    db.releaseSimulator(taskId);
+    notifiedInputForTask.delete(taskId);
+    lastTailHash.delete(taskId);
+    const fallbackStatus: TaskStatus =
+      existsSync(getResultPath(taskId)) || task.fixes_json ? "took_over_and_fixed" : "needs_decision";
+    db.updateTask(taskId, {
+      status: fallbackStatus,
+      rex_session_id: null,
+      rex_window_id: null,
+      rex_session_label: null,
+      simulator_udid: null,
+      live_activity: null,
+      progress_step: "CI auto-fix loop cancelled",
+    });
+  } else {
+    db.updateTask(taskId, {
+      progress_step: "CI auto-fix loop cancelled",
+    });
+  }
+
+  log(`Cancelled CI auto-fix loop for ${taskId}`);
   return db.getTask(taskId) || task;
 }
 
@@ -2570,6 +2710,9 @@ async function cleanupAndArchiveTask(
     live_activity: null,
     auto_merge_method: null,
     auto_merge_sha: null,
+    ci_fix_loop_active: 0,
+    ci_fix_watched_sha: null,
+    ci_fix_pushed_at: null,
     hold_by: null,
     hold_reason: null,
     hold_previous_status: null,
@@ -2644,6 +2787,9 @@ export async function holdTaskAction(
     live_activity: null,
     auto_merge_method: null,
     auto_merge_sha: null,
+    ci_fix_loop_active: 0,
+    ci_fix_watched_sha: null,
+    ci_fix_pushed_at: null,
   })!;
   log(`Put ${taskId} on hold${trimmedReason ? ` (${trimmedReason})` : ""}`);
   return updated;
@@ -2677,6 +2823,240 @@ export function unholdTaskAction(
   })!;
   log(`Resumed ${taskId} from on hold -> ${restoredStatus}`);
   return updated;
+}
+
+async function pushPRWorktreeFixes(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  log: LogFn
+): Promise<{ pushed: boolean; aheadCount: number; pushedSha: string | null }> {
+  if (!task.worktree_path || !existsSync(task.worktree_path)) {
+    throw new Error(`Worktree not found for ${task.id}; cannot push local fixes`);
+  }
+  const target = await getPRPushTarget(config.repo, task.number);
+  const aheadRes = await runCommand(
+    ["git", "-C", task.worktree_path, "rev-list", "--count", "--first-parent", `${target.headRefOid}..HEAD`],
+    { timeoutMs: 15000 }
+  );
+  if (aheadRes.exitCode !== 0) {
+    throw new Error(
+      `PR #${task.number} head (${target.headRefOid.slice(0, 7)}) is not an ancestor of local HEAD; rerun before pushing fixes.`
+    );
+  }
+  const aheadCount = Number(aheadRes.stdout.trim() || "0");
+  if (aheadCount <= 0) {
+    return { pushed: false, aheadCount: 0, pushedSha: null };
+  }
+
+  let pushRemote = "origin";
+  if (target.isCrossRepository) {
+    if (!target.maintainerCanModify) {
+      throw new Error(
+        `Maintainer edits are disabled on fork PR #${task.number}; push fixes manually or ask the contributor to update the branch.`
+      );
+    }
+    const owner = target.headRepositoryOwner?.login;
+    const repoName = target.headRepository?.name;
+    if (!owner || !repoName) {
+      throw new Error(`Could not resolve fork repository for PR #${task.number}`);
+    }
+    const originUrlRes = await runCommand(["git", "-C", config.repo_path, "remote", "get-url", "origin"], {
+      timeoutMs: 10000,
+    });
+    const useSsh = originUrlRes.stdout.trim().startsWith("git@");
+    pushRemote = useSsh
+      ? `git@github.com:${owner}/${repoName}.git`
+      : `https://github.com/${owner}/${repoName}.git`;
+  }
+
+  log(`Pushing ${aheadCount} local fix commit(s) for ${task.id} to ${target.headRefName}...`);
+  const pushRes = await runCommand(
+    ["git", "-C", task.worktree_path, "push", pushRemote, `HEAD:refs/heads/${target.headRefName}`],
+    { timeoutMs: 45000 }
+  );
+  if (pushRes.exitCode !== 0) {
+    const detail = pushRes.stderr.trim() || pushRes.stdout.trim() || `exit ${pushRes.exitCode}`;
+    throw new Error(`Failed to push local fixes for PR #${task.number}: ${detail}`);
+  }
+  const revRes = await runCommand(["git", "-C", task.worktree_path, "rev-parse", "HEAD"], {
+    timeoutMs: 10000,
+  });
+  const pushedSha = revRes.exitCode === 0 ? revRes.stdout.trim() : null;
+  if (pushedSha) {
+    db.updateTask(task.id, { head_sha: pushedSha });
+  }
+  db.updateTaskCI(task.id, "pending", "[]");
+  db.updateTaskMergeState(task.id, {
+    mergeable: "MERGEABLE",
+    merge_state_status: "CLEAN",
+    local_merge_clean: 1,
+    conflict_files_json: "[]",
+  });
+  log(`Pushed ${aheadCount} local fix commit(s) for ${task.id}`);
+  return { pushed: true, aheadCount, pushedSha };
+}
+
+export async function checkActiveCIFixLoops(
+  config: K9Config,
+  db: K9Database,
+  log: LogFn = () => {}
+): Promise<boolean> {
+  const activeLoops = db.listActiveCIFixLoopTasks();
+  if (activeLoops.length === 0) {
+    return false;
+  }
+
+  let changed = false;
+  for (const task of activeLoops) {
+    if (task.kind !== "pr") {
+      db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+      changed = true;
+      continue;
+    }
+
+    if (task.status === "queued" || task.status === "running" || task.status === "awaiting_input") {
+      continue;
+    }
+
+    if (!task.ci_fix_watched_sha) {
+      db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+      changed = true;
+      continue;
+    }
+
+    let pr: GitHubPR;
+    try {
+      pr = await getPR(config.repo, task.number);
+    } catch (err) {
+      log(`CI fix loop check failed for ${task.id}: ${err instanceof Error ? err.message : String(err)}`);
+      continue;
+    }
+
+    if (pr.state === "MERGED" || pr.state === "CLOSED") {
+      db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+      await cleanupAndArchiveTask(
+        config,
+        db,
+        task,
+        formatAutoArchiveSummary(config, pr.state === "MERGED" ? "external_merged" : "external_closed"),
+        log
+      );
+      if (pr.state === "MERGED") {
+        await archiveLinkedIssuesForMergedPR(config, db, task.number, log);
+      }
+      changed = true;
+      continue;
+    }
+
+    const pushedAgeMs = task.ci_fix_pushed_at
+      ? Math.max(0, Date.now() - Date.parse(task.ci_fix_pushed_at))
+      : 999_999;
+
+    if (pr.headRefOid && pr.headRefOid !== task.ci_fix_watched_sha) {
+      if (pushedAgeMs < 90_000) {
+        continue;
+      }
+      db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+      log(`Stopped CI fix loop for ${task.id}: external head change to ${pr.headRefOid.slice(0, 7)}`);
+      changed = true;
+      continue;
+    }
+
+    const ci = summarizePRChecks(pr.statusCheckRollup);
+    if (ci.ciStatus === "none" && pushedAgeMs < 45_000) {
+      continue;
+    }
+
+    const ciChecksJson = JSON.stringify(ci.checks);
+    if (task.ci_status !== ci.ciStatus || task.ci_checks_json !== ciChecksJson) {
+      db.updateTaskCI(task.id, ci.ciStatus, ciChecksJson);
+      changed = true;
+    }
+
+    if (ci.ciStatus === "passing") {
+      db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+      db.updateTask(task.id, {
+        progress_step: `GitHub CI passed after ${task.ci_fix_attempt} fix round(s)`,
+      });
+      log(`CI auto-fix loop succeeded for ${task.id} after ${task.ci_fix_attempt} round(s)`);
+      if (config.notifications.macos_popup) {
+        notifyMacOS(
+          `K9 · PR #${task.number} CI Passed!`,
+          `All GitHub CI checks passed after ${task.ci_fix_attempt} fix round(s)`,
+          task.title
+        );
+      }
+      changed = true;
+      continue;
+    }
+
+    if (ci.ciStatus === "failing") {
+      const pendingCount = ci.checks.filter(
+        (c) => !c.conclusion || ["PENDING", "IN_PROGRESS", "QUEUED", "EXPECTED", "WAITING", "REQUESTED"].includes(c.conclusion.toUpperCase())
+      ).length;
+      const failedCount = ci.checks.filter(
+        (c) =>
+          c.conclusion &&
+          ["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR", "STALE"].includes(
+            c.conclusion.toUpperCase()
+          )
+      ).length;
+
+      if (pendingCount > 0) {
+        const waitingStep = `${failedCount} CI check(s) failed; waiting for ${pendingCount} remaining check(s)...`;
+        if (task.progress_step !== waitingStep) {
+          db.updateTask(task.id, { progress_step: waitingStep });
+          changed = true;
+        }
+        continue;
+      }
+
+      const maxAttempts = task.ci_fix_max_attempts || 5;
+      if (task.ci_fix_attempt < maxAttempts) {
+        const nextAttempt = task.ci_fix_attempt + 1;
+        log(
+          `CI still failing for ${task.id} (${failedCount} job(s)); auto-starting fix round ${nextAttempt}/${maxAttempts}...`
+        );
+        if (config.notifications.macos_popup) {
+          notifyMacOS(
+            `K9 · CI Fix Round ${nextAttempt}/${maxAttempts} (${task.id})`,
+            `${failedCount} check(s) still failing; automatically retrying in Rex`,
+            task.title
+          );
+        }
+        try {
+          await fixPRCIAction(config, db, task.id, {
+            attempt: nextAttempt,
+            maxAttempts,
+            log,
+          });
+          changed = true;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+          log(`Failed to dispatch CI fix round ${nextAttempt} for ${task.id}: ${msg}`);
+          changed = true;
+        }
+      } else {
+        db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+        db.updateTask(task.id, {
+          progress_step: `CI still failing after ${maxAttempts} auto-fix rounds`,
+        });
+        log(`CI auto-fix loop reached max rounds (${maxAttempts}) for ${task.id}`);
+        if (config.notifications.macos_popup) {
+          notifyMacOS(
+            `K9 · CI Auto-Fix Stopped (${task.id})`,
+            `Still failing after ${maxAttempts} rounds; manual review needed`,
+            task.title
+          );
+        }
+        changed = true;
+      }
+    }
+  }
+
+  return changed;
 }
 
 export async function mergePRAction(
@@ -2754,68 +3134,11 @@ export async function mergePRAction(
   let pushedSha: string | null = null;
 
   if (options.pushFixes) {
-    if (!task.worktree_path || !existsSync(task.worktree_path)) {
-      throw new Error(`Worktree not found for ${taskId}; cannot push local fixes`);
-    }
-    const target = await getPRPushTarget(config.repo, task.number);
-    const aheadRes = await runCommand(
-      ["git", "-C", task.worktree_path, "rev-list", "--count", "--first-parent", `${target.headRefOid}..HEAD`],
-      { timeoutMs: 15000 }
-    );
-    if (aheadRes.exitCode !== 0) {
-      throw new Error(
-        `PR #${task.number} head (${target.headRefOid.slice(0, 7)}) is not an ancestor of local HEAD; rerun before pushing fixes.`
-      );
-    }
-    const aheadCount = Number(aheadRes.stdout.trim() || "0");
-    if (aheadCount > 0) {
-      let pushRemote = "origin";
-      if (target.isCrossRepository) {
-        if (!target.maintainerCanModify) {
-          throw new Error(
-            `Maintainer edits are disabled on fork PR #${task.number}; push fixes manually or ask the contributor to update the branch.`
-          );
-        }
-        const owner = target.headRepositoryOwner?.login;
-        const repoName = target.headRepository?.name;
-        if (!owner || !repoName) {
-          throw new Error(`Could not resolve fork repository for PR #${task.number}`);
-        }
-        const originUrlRes = await runCommand(["git", "-C", config.repo_path, "remote", "get-url", "origin"], {
-          timeoutMs: 10000,
-        });
-        const useSsh = originUrlRes.stdout.trim().startsWith("git@");
-        pushRemote = useSsh
-          ? `git@github.com:${owner}/${repoName}.git`
-          : `https://github.com/${owner}/${repoName}.git`;
-      }
-
-      log(`Pushing ${aheadCount} local fix commit(s) for ${taskId} to ${target.headRefName}...`);
-      const pushRes = await runCommand(
-        ["git", "-C", task.worktree_path, "push", pushRemote, `HEAD:refs/heads/${target.headRefName}`],
-        { timeoutMs: 45000 }
-      );
-      if (pushRes.exitCode !== 0) {
-        const detail = pushRes.stderr.trim() || pushRes.stdout.trim() || `exit ${pushRes.exitCode}`;
-        throw new Error(`Failed to push local fixes for PR #${task.number}: ${detail}`);
-      }
-      const revRes = await runCommand(["git", "-C", task.worktree_path, "rev-parse", "HEAD"], {
-        timeoutMs: 10000,
-      });
-      pushedSha = revRes.exitCode === 0 ? revRes.stdout.trim() : null;
+    const pushRes = await pushPRWorktreeFixes(config, db, task, log);
+    if (pushRes.pushed) {
+      pushedSha = pushRes.pushedSha;
       pushedNewCommits = true;
       currentCiStatus = "pending";
-      if (pushedSha) {
-        db.updateTask(taskId, { head_sha: pushedSha });
-      }
-      db.updateTaskCI(taskId, "pending", "[]");
-      db.updateTaskMergeState(taskId, {
-        mergeable: "MERGEABLE",
-        merge_state_status: "CLEAN",
-        local_merge_clean: 1,
-        conflict_files_json: "[]",
-      });
-      log(`Pushed ${aheadCount} local fix commit(s) for ${taskId}`);
     }
   }
 
