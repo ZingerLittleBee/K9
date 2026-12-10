@@ -2263,23 +2263,81 @@ public final class K9Store {
                     return ext == "png" || ext == "jpg" || ext == "jpeg"
                 }
 
-            screenshots = imageURLs.map { url in
-                let name = url.lastPathComponent
-                return TaskScreenshot(
-                    filename: name,
-                    url: url,
-                    caption: captionByFilename[name],
-                    phase: inferPhase(for: name)
-                )
+            var urlByFilename: [String: URL] = [:]
+            for url in imageURLs {
+                urlByFilename[url.lastPathComponent] = url
             }
-            .sorted { lhs, rhs in
-                let lhsRank = lhs.phase == .before ? 0 : (lhs.phase == .after ? 1 : 2)
-                let rhsRank = rhs.phase == .before ? 0 : (rhs.phase == .after ? 1 : 2)
-                if lhsRank != rhsRank {
-                    return lhsRank < rhsRank
+
+            var currentResultAfterOrder: [String] = []
+            var seenCurrentAfter = Set<String>()
+            if let currentChecks = parsedResult?.checks {
+                for check in currentChecks {
+                    guard let shot = check.screenshot, !shot.isEmpty else { continue }
+                    let safeName = URL(fileURLWithPath: shot).lastPathComponent
+                    guard urlByFilename[safeName] != nil else { continue }
+                    let phase = inferPhase(for: safeName)
+                    if phase != .before && !seenCurrentAfter.contains(safeName) {
+                        seenCurrentAfter.insert(safeName)
+                        currentResultAfterOrder.append(safeName)
+                    }
                 }
-                return lhs.filename.localizedStandardCompare(rhs.filename) == .orderedAscending
             }
+
+            let beforeShots = imageURLs
+                .filter { inferPhase(for: $0.lastPathComponent) == .before }
+                .map { url -> TaskScreenshot in
+                    let name = url.lastPathComponent
+                    return TaskScreenshot(
+                        filename: name,
+                        url: url,
+                        caption: captionByFilename[name],
+                        phase: .before
+                    )
+                }
+                .sorted { lhs, rhs in
+                    lhs.filename.localizedStandardCompare(rhs.filename) == .orderedAscending
+                }
+
+            let afterShots: [TaskScreenshot]
+            if !currentResultAfterOrder.isEmpty {
+                afterShots = currentResultAfterOrder.compactMap { name -> TaskScreenshot? in
+                    guard let url = urlByFilename[name] else { return nil }
+                    return TaskScreenshot(
+                        filename: name,
+                        url: url,
+                        caption: captionByFilename[name],
+                        phase: inferPhase(for: name) ?? .after
+                    )
+                }
+            } else {
+                afterShots = imageURLs
+                    .filter { inferPhase(for: $0.lastPathComponent) != .before }
+                    .map { url -> TaskScreenshot in
+                        let name = url.lastPathComponent
+                        return TaskScreenshot(
+                            filename: name,
+                            url: url,
+                            caption: captionByFilename[name],
+                            phase: inferPhase(for: name)
+                        )
+                    }
+                    .sorted { lhs, rhs in
+                        let lhsRank = lhs.phase == .after ? 0 : 1
+                        let rhsRank = rhs.phase == .after ? 0 : 1
+                        if lhsRank != rhsRank {
+                            return lhsRank < rhsRank
+                        }
+                        return lhs.filename.localizedStandardCompare(rhs.filename) == .orderedAscending
+                    }
+            }
+
+            screenshots = beforeShots + afterShots
+        }
+
+        let includedFilenames = Set(screenshots.map(\.filename))
+        let filteredMergedChecks = mergedChecks.filter { check in
+            guard let shot = check.screenshot, !shot.isEmpty else { return true }
+            return includedFilenames.contains(URL(fileURLWithPath: shot).lastPathComponent)
         }
 
         let resolvedReportURL: URL? = fm.fileExists(atPath: reportFileURL.path) ? reportFileURL : nil
@@ -2296,7 +2354,7 @@ public final class K9Store {
             runDirectoryURL: runDir,
             runResult: parsedResult,
             screenshots: screenshots,
-            screenshotChecks: mergedChecks,
+            screenshotChecks: filteredMergedChecks,
             reportURL: resolvedReportURL,
             diffSummary: diffSummary,
             decisionCard: decisionCard
@@ -2643,7 +2701,11 @@ public final class K9Store {
     }
 
     private func artifactSignature(for task: TaskRecord) -> String {
-        "\(task.updatedAt)|\(task.screenshotCount)|\(task.status.rawValue)"
+        let resultURL = client.runsDirectoryURL
+            .appendingPathComponent(task.id, isDirectory: true)
+            .appendingPathComponent("result.json")
+        let resultMtime = (try? resultURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0
+        return "\(task.updatedAt)|\(task.screenshotCount)|\(task.status.rawValue)|\(resultMtime)"
     }
 
     private func taskHaystack(_ task: TaskRecord) -> String {

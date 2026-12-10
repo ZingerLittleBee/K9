@@ -514,20 +514,35 @@ struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
     }
 }
 
-private final class K9ImageCache: @unchecked Sendable {
+final class K9ImageCache: @unchecked Sendable {
     static let shared = K9ImageCache()
-    private let cache: NSCache<NSURL, NSImage> = {
-        let c = NSCache<NSURL, NSImage>()
+    private let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
         c.countLimit = 128
         return c
     }()
 
+    static func cacheKey(for url: URL) -> String {
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let mtime = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
+        let size = values?.fileSize ?? 0
+        return "\(url.path)|\(mtime)|\(size)"
+    }
+
+    func image(forKey key: String) -> NSImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func store(_ image: NSImage, forKey key: String) {
+        cache.setObject(image, forKey: key as NSString)
+    }
+
     func image(for url: URL) -> NSImage? {
-        cache.object(forKey: url as NSURL)
+        image(forKey: Self.cacheKey(for: url))
     }
 
     func store(_ image: NSImage, for url: URL) {
-        cache.setObject(image, forKey: url as NSURL)
+        store(image, forKey: Self.cacheKey(for: url))
     }
 }
 
@@ -535,17 +550,29 @@ struct K9AsyncThumbnailImage: View {
     let url: URL
     var contentMode: ContentMode = .fill
     @State private var loadedImage: NSImage?
+    @State private var loadedCacheKey: String?
 
     init(url: URL, contentMode: ContentMode = .fill) {
         self.url = url
         self.contentMode = contentMode
-        self._loadedImage = State(initialValue: K9ImageCache.shared.image(for: url))
+        let key = K9ImageCache.cacheKey(for: url)
+        let cached = K9ImageCache.shared.image(forKey: key)
+        self._loadedImage = State(initialValue: cached)
+        self._loadedCacheKey = State(initialValue: cached == nil ? nil : key)
     }
 
     var body: some View {
+        let currentKey = K9ImageCache.cacheKey(for: url)
+        let displayImage: NSImage? = {
+            if loadedCacheKey == currentKey, let loadedImage {
+                return loadedImage
+            }
+            return K9ImageCache.shared.image(forKey: currentKey) ?? loadedImage
+        }()
+
         Group {
-            if let loadedImage {
-                Image(nsImage: loadedImage)
+            if let displayImage {
+                Image(nsImage: displayImage)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
             } else {
@@ -556,20 +583,23 @@ struct K9AsyncThumbnailImage: View {
                 }
             }
         }
-        .task(id: url) {
-            if let cached = K9ImageCache.shared.image(for: url) {
+        .task(id: currentKey) {
+            if let cached = K9ImageCache.shared.image(forKey: currentKey) {
                 loadedImage = cached
+                loadedCacheKey = currentKey
                 return
             }
             let targetURL = url
+            let targetKey = currentKey
             let image = await Task.detached(priority: .userInitiated) {
                 NSImage(contentsOf: targetURL)
             }.value
             if let image {
-                K9ImageCache.shared.store(image, for: targetURL)
+                K9ImageCache.shared.store(image, forKey: targetKey)
             }
             await MainActor.run {
                 loadedImage = image
+                loadedCacheKey = image == nil ? nil : targetKey
             }
         }
     }

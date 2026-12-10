@@ -1322,7 +1322,7 @@ struct ScreenshotLightboxSheet: View {
     @State private var compareLeftIndex: Int
     @State private var compareRightIndex: Int
     @State private var zoomScale: CGFloat = 1.0
-    @State private var imageCache: [URL: NSImage]
+    @State private var imageCache: [String: NSImage]
     @State private var hoveredThumbIndex: Int?
     @State private var selectedFilenames: Set<String>
     @State private var hasManualSelection: Bool = false
@@ -1363,12 +1363,16 @@ struct ScreenshotLightboxSheet: View {
         }
         _selectedFilenames = State(initialValue: initialSelected)
 
-        var initialCache: [URL: NSImage] = [:]
+        var initialCache: [String: NSImage] = [:]
         let eagerIndices = Set([clamped, defaultLeft, defaultRight].filter { $0 >= 0 && $0 < count })
         for idx in eagerIndices {
             let url = context.screenshots[idx].url
-            if let img = NSImage(contentsOf: url) {
-                initialCache[url] = img
+            let key = K9ImageCache.cacheKey(for: url)
+            if let cached = K9ImageCache.shared.image(forKey: key) {
+                initialCache[key] = cached
+            } else if let img = NSImage(contentsOf: url) {
+                K9ImageCache.shared.store(img, forKey: key)
+                initialCache[key] = img
             }
         }
         _imageCache = State(initialValue: initialCache)
@@ -1391,12 +1395,14 @@ struct ScreenshotLightboxSheet: View {
 
     private var currentImage: NSImage? {
         guard let url = currentShot?.url else { return nil }
-        return imageCache[url]
+        let key = K9ImageCache.cacheKey(for: url)
+        return imageCache[key] ?? K9ImageCache.shared.image(forKey: key)
     }
 
     private func image(for shot: TaskScreenshot?) -> NSImage? {
         guard let url = shot?.url else { return nil }
-        return imageCache[url]
+        let key = K9ImageCache.cacheKey(for: url)
+        return imageCache[key] ?? K9ImageCache.shared.image(forKey: key)
     }
 
     private func matchingCheck(for shot: TaskScreenshot?) -> RunCheckItem? {
@@ -1460,20 +1466,23 @@ struct ScreenshotLightboxSheet: View {
             }
         }
         .frame(minWidth: 980, idealWidth: 1080, minHeight: 700, idealHeight: 740)
-        .task {
-            let urls = context.screenshots.map(\.url)
+        .task(id: context.screenshots.map { K9ImageCache.cacheKey(for: $0.url) }.joined(separator: ";")) {
+            let entries = context.screenshots.map { (url: $0.url, key: K9ImageCache.cacheKey(for: $0.url)) }
             let preloaded = await Task.detached(priority: .userInitiated) {
-                var loaded: [URL: NSImage] = [:]
-                for url in urls {
-                    if let img = NSImage(contentsOf: url) {
-                        loaded[url] = img
+                var loaded: [String: NSImage] = [:]
+                for entry in entries {
+                    if let cached = K9ImageCache.shared.image(forKey: entry.key) {
+                        loaded[entry.key] = cached
+                    } else if let img = NSImage(contentsOf: entry.url) {
+                        K9ImageCache.shared.store(img, forKey: entry.key)
+                        loaded[entry.key] = img
                     }
                 }
                 return loaded
             }.value
             await MainActor.run {
-                for (url, img) in preloaded {
-                    imageCache[url] = img
+                for (key, img) in preloaded {
+                    imageCache[key] = img
                 }
             }
         }
