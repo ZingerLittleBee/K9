@@ -635,6 +635,8 @@ struct SidebarView: View {
             return store.issueActiveCount
         case .inbox:
             return store.inboxCount
+        case .liveRex:
+            return store.liveRexTabCount
         case .runtime:
             return store.runningCount
         }
@@ -655,6 +657,29 @@ struct SidebarView: View {
                 background: Color(nsColor: .systemOrange).opacity(0.16),
                 compactForeground: .white,
                 compactBackground: Color(nsColor: .systemOrange)
+            )
+        case .liveRex:
+            if store.awaitingInputCount > 0 {
+                return BadgeColors(
+                    foreground: Color(nsColor: .systemOrange),
+                    background: Color(nsColor: .systemOrange).opacity(0.18),
+                    compactForeground: .white,
+                    compactBackground: Color(nsColor: .systemOrange)
+                )
+            }
+            if store.runningCount > 0 {
+                return BadgeColors(
+                    foreground: Color(nsColor: .systemGreen),
+                    background: Color(nsColor: .systemGreen).opacity(0.16),
+                    compactForeground: .white,
+                    compactBackground: Color(nsColor: .systemGreen)
+                )
+            }
+            return BadgeColors(
+                foreground: .secondary,
+                background: Color.primary.opacity(0.08),
+                compactForeground: .primary,
+                compactBackground: Color(nsColor: .controlBackgroundColor)
             )
         case .runtime:
             if store.awaitingInputCount > 0 {

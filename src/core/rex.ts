@@ -34,6 +34,7 @@ export interface RexFocusResult {
   focused: boolean;
   sessionId?: string;
   windowId?: string | null;
+  blockId?: string | null;
   label?: string;
   clientId?: string;
   openedFresh?: boolean;
@@ -392,27 +393,24 @@ export async function listRexSessions(): Promise<RexSessionSummary[]> {
 
 export async function listRexSessionsWithWindows(): Promise<RexSessionInfo[]> {
   const sessions = await listRexSessions();
-  const enriched: RexSessionInfo[] = [];
-  for (const s of sessions) {
-    if (s.label === K9_REX_SESSION_LABEL) {
+  const enriched = await Promise.all(
+    sessions.map(async (s): Promise<RexSessionInfo> => {
       const inspected = await inspectRexSession(s.session_id);
       const windows: RexWindowInfo[] = inspected
-        ? inspected.windows.map((w) => ({ window_id: w.window_id, label: w.label }))
+        ? inspected.windows.map((w) => ({
+            window_id: w.window_id,
+            label: w.label,
+            focused_block_id: w.focused_block_id || null,
+          }))
         : [];
-      enriched.push({
+      return {
         session_id: s.session_id,
         label: s.label,
         active_window_id: inspected?.active_window_id || s.active_window_id,
         windows,
-      });
-    } else {
-      enriched.push({
-        session_id: s.session_id,
-        label: s.label,
-        active_window_id: s.active_window_id,
-      });
-    }
-  }
+      };
+    })
+  );
   return enriched;
 }
 
@@ -544,10 +542,13 @@ export async function focusRexTaskTab(input: {
   windowId: string | null;
   tabLabel: string;
   worktreePath: string | null;
+  openExternal?: boolean;
 }): Promise<RexFocusResult> {
   let matchedSessionId: string | null = null;
   let matchedWindowId: string | null = null;
+  let matchedBlockId: string | null = null;
   let openedFresh = false;
+  const openExternal = input.openExternal !== false;
 
   if (input.sessionId) {
     const inspected = await inspectRexSession(input.sessionId);
@@ -556,6 +557,7 @@ export async function focusRexTaskTab(input: {
       if (win) {
         matchedSessionId = inspected.session_id;
         matchedWindowId = win.window_id;
+        matchedBlockId = win.focused_block_id || null;
       }
     }
   }
@@ -570,6 +572,7 @@ export async function focusRexTaskTab(input: {
         if (win) {
           matchedSessionId = inspected.session_id;
           matchedWindowId = win.window_id;
+          matchedBlockId = win.focused_block_id || null;
         }
       }
     }
@@ -616,6 +619,7 @@ export async function focusRexTaskTab(input: {
             }
           }
         }
+        matchedBlockId = blockId;
         await renameBlockBestEffort(k9Session.session_id, matchedWindowId, blockId, input.tabLabel);
         openedFresh = true;
       }
@@ -653,6 +657,7 @@ export async function focusRexTaskTab(input: {
         } else {
           matchedSessionId = newSessionId;
         }
+        matchedBlockId = blockId;
         if (matchedSessionId && matchedWindowId) {
           await renameRexTaskTab(matchedSessionId, matchedWindowId, input.tabLabel);
           await renameBlockBestEffort(matchedSessionId, matchedWindowId, blockId, input.tabLabel);
@@ -669,6 +674,17 @@ export async function focusRexTaskTab(input: {
     };
   }
 
+  if (!openExternal) {
+    return {
+      focused: true,
+      sessionId: matchedSessionId,
+      windowId: matchedWindowId,
+      blockId: matchedBlockId,
+      label: input.tabLabel,
+      openedFresh,
+    };
+  }
+
   let clientId = await findLocalRexAppClientId();
   if (!clientId) {
     await runCommand(["open", "-a", "Rex"], { timeoutMs: 5000 });
@@ -680,6 +696,7 @@ export async function focusRexTaskTab(input: {
       focused: false,
       sessionId: matchedSessionId,
       windowId: matchedWindowId,
+      blockId: matchedBlockId,
       error: "No connected local Rex.app client found",
     };
   }
@@ -707,6 +724,7 @@ export async function focusRexTaskTab(input: {
       focused: false,
       sessionId: matchedSessionId,
       windowId: matchedWindowId,
+      blockId: matchedBlockId,
       clientId,
       error: `Failed to select Rex tab: ${detail}`,
     };
@@ -717,6 +735,7 @@ export async function focusRexTaskTab(input: {
     focused: true,
     sessionId: matchedSessionId,
     windowId: matchedWindowId,
+    blockId: matchedBlockId,
     label: input.tabLabel,
     clientId,
     openedFresh,

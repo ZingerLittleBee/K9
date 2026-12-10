@@ -289,11 +289,7 @@ struct RuntimeView: View {
                                 Spacer()
                                 if tabs.isEmpty, let linkedTask {
                                     Button {
-                                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                            store.selectTab(linkedTask.isPR ? .prs : .issues)
-                                            store.selectTask(linkedTask.id)
-                                            store.setLiveRexMode(true)
-                                        }
+                                        Task { await store.openTaskInLiveRex(linkedTask) }
                                     } label: {
                                         K9ActionButtonLabel(
                                             title: String(localized: "Inspect"),
@@ -317,24 +313,17 @@ struct RuntimeView: View {
                                             }
                                             let isWarningTab = tab.label.hasPrefix("⚠")
                                             let chipTint: Color = isWarningTab ? Color(nsColor: .systemOrange) : Color.accentColor
-                                            if let tabTask {
-                                                Button {
-                                                    withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                                        store.selectTab(tabTask.isPR ? .prs : .issues)
-                                                        store.selectTask(tabTask.id)
-                                                        store.setLiveRexMode(true)
-                                                    }
-                                                } label: {
-                                                    K9MetaTag(
-                                                        text: tab.label,
-                                                        symbolName: "macwindow",
-                                                        monospaced: true,
-                                                        tint: chipTint
-                                                    )
-                                                }
-                                                .buttonStyle(K9PressableStyle())
-                                                .help(String(localized: "Inspect \(tab.label)"))
-                                            } else {
+                                            Button {
+                                                store.terminalManager.selectRexWindow(
+                                                    sessionId: session.sessionId,
+                                                    sessionLabel: session.label,
+                                                    windowId: tab.windowId,
+                                                    blockId: tab.focusedBlockId ?? "",
+                                                    label: tab.label.isEmpty ? session.label : tab.label,
+                                                    matchedTaskId: tabTask?.id
+                                                )
+                                                store.selectTab(.liveRex)
+                                            } label: {
                                                 K9MetaTag(
                                                     text: tab.label,
                                                     symbolName: "macwindow",
@@ -342,6 +331,8 @@ struct RuntimeView: View {
                                                     tint: chipTint
                                                 )
                                             }
+                                            .buttonStyle(K9PressableStyle())
+                                            .help(String(localized: "Inspect \(tab.label)"))
                                         }
                                     }
                                 }

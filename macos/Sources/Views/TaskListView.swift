@@ -631,7 +631,7 @@ struct TaskListView: View {
             return store.filteredPRTasks
         case .issues:
             return store.filteredIssueTasks
-        case .inbox, .runtime:
+        case .inbox, .liveRex, .runtime:
             return []
         }
     }

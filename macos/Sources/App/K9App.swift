@@ -66,18 +66,27 @@ struct K9App: App {
                 }
                 .keyboardShortcut("3", modifiers: [.command])
 
+                Button("Live Rex") {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        store.selectTab(.liveRex)
+                    }
+                }
+                .keyboardShortcut("4", modifiers: [.command])
+
                 Button("Runtime & Logs") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                         store.selectTab(.runtime)
                     }
                 }
-                .keyboardShortcut("4", modifiers: [.command])
+                .keyboardShortcut("5", modifiers: [.command])
 
                 Divider()
 
-                Button("Toggle Live Rex Output") {
-                    withAnimation(.spring(response: 0.26, dampingFraction: 0.90)) {
-                        store.toggleLiveRexMode()
+                Button("Open Live Rex Terminal") {
+                    if let task = store.selectedTask, store.selectedTab != .liveRex {
+                        Task { await store.openTaskInLiveRex(task) }
+                    } else {
+                        store.selectTab(.liveRex)
                     }
                 }
                 .keyboardShortcut("l", modifiers: [.command])

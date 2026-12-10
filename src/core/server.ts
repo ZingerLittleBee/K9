@@ -336,16 +336,24 @@ export async function runServerDaemon(): Promise<void> {
             }
             case "focus_rex": {
               const taskId = String(req.payload?.task_id || "");
-              const task = db.getTask(taskId);
-              const tabLabel = task ? formatRexTabLabel(task.kind, task.number) : taskId;
+              const openExternal = req.payload?.open_external !== false;
+              const explicitSessionId =
+                typeof req.payload?.session_id === "string" ? req.payload.session_id : null;
+              const explicitWindowId =
+                typeof req.payload?.window_id === "string" ? req.payload.window_id : null;
+              const task = taskId ? db.getTask(taskId) : null;
+              const tabLabel = task
+                ? formatRexTabLabel(task.kind, task.number)
+                : String(req.payload?.label || taskId || "Shell");
               const result = await focusRexTaskTab({
-                sessionId: task?.rex_session_id || null,
-                windowId: task?.rex_window_id || null,
+                sessionId: explicitSessionId || task?.rex_session_id || null,
+                windowId: explicitWindowId || task?.rex_window_id || null,
                 tabLabel,
                 worktreePath: task?.worktree_path || null,
+                openExternal,
               });
               if (!result.focused) {
-                sendResp(false, result, result.error || `Could not focus Rex tab for ${taskId}`);
+                sendResp(false, result, result.error || `Could not focus Rex tab for ${taskId || tabLabel}`);
                 break;
               }
               if (result.openedFresh && task && result.sessionId) {
@@ -360,8 +368,10 @@ export async function runServerDaemon(): Promise<void> {
                 sendResp(true, result, undefined, buildSnapshot());
                 break;
               }
+              await refreshRexSessions();
+              broadcastSnapshot();
               log(`Focused Rex tab "${result.label || tabLabel}" (${result.windowId || result.sessionId})`);
-              sendResp(true, result);
+              sendResp(true, result, undefined, buildSnapshot());
               break;
             }
             case "report_progress": {

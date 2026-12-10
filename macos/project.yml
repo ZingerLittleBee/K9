@@ -18,6 +18,10 @@ settings:
     CODE_SIGNING_REQUIRED: NO
     CODE_SIGNING_ALLOWED: YES
     DEVELOPMENT_TEAM: ""
+packages:
+  GhosttyKit:
+    url: https://github.com/Lakr233/libghostty-spm.git
+    revision: a2565ccf047c03c74a59dd7c16a8fac7c477852f
 targets:
   K9:
     type: application
@@ -25,6 +29,11 @@ targets:
     deploymentTarget: "15.0"
     sources:
       - path: Sources
+    dependencies:
+      - package: GhosttyKit
+        product: GhosttyTerminal
+      - package: GhosttyKit
+        product: GhosttyKit
     settings:
       base:
         PRODUCT_NAME: K9

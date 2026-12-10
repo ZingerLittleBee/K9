@@ -48,15 +48,6 @@ public final class K9Store {
             }
         }
     }
-    public var liveRexMode: Bool = false {
-        didSet {
-            if oldValue != liveRexMode {
-                restartLiveRexPolling()
-            }
-        }
-    }
-    public var liveRexOutput: String = ""
-    public var liveRexLoading: Bool = false
     public var noticeMessage: String?
     public var errorMessage: String?
     public var isSidebarCollapsed: Bool = false
@@ -73,9 +64,9 @@ public final class K9Store {
     public var artifactsByTaskId: [String: TaskArtifacts] = [:]
 
     public let client: K9SocketClient
+    public let terminalManager = K9TerminalManager()
 
     @ObservationIgnored private var hasStarted = false
-    @ObservationIgnored private var liveRexPollingTask: Task<Void, Never>?
     @ObservationIgnored private var lastLoadedSignatureByTaskId: [String: String] = [:]
     @ObservationIgnored private var diffSummaryByTaskId: [String: WorktreeDiffSummary] = [:]
     @ObservationIgnored private var diffLoadingSignatures: Set<String> = []
@@ -249,9 +240,15 @@ public final class K9Store {
         }
     }
 
+    public var liveRexTabCount: Int {
+        let k9Windows = rexSessions
+            .filter { $0.label == "k9" }
+            .reduce(0) { $0 + $1.windowList.count }
+        return k9Windows + terminalManager.localTabs.count
+    }
+
     public func stop() {
-        liveRexPollingTask?.cancel()
-        liveRexPollingTask = nil
+        terminalManager.shutdownAll()
         client.stopSubscription()
         hasStarted = false
     }
@@ -282,12 +279,119 @@ public final class K9Store {
         isSidebarCollapsed.toggle()
     }
 
-    public func setLiveRexMode(_ enabled: Bool) {
-        liveRexMode = enabled
+    public func jumpToTaskDetail(_ task: TaskRecord) {
+        selectedDraftId = nil
+        selectedTab = task.isPR ? .prs : .issues
+        if !filterMode.matches(task) {
+            if task.status == .archived {
+                filterMode = .archived
+            } else if task.status == .onHold {
+                filterMode = .onHold
+            } else {
+                filterMode = .active
+            }
+        }
+        selectedTaskId = task.id
     }
 
-    public func toggleLiveRexMode() {
-        liveRexMode.toggle()
+    public func refreshSnapshot() async {
+        guard connectionState.isConnected else { return }
+        do {
+            let response = try await client.send(action: .status, timeoutSeconds: 10.0)
+            if response.ok == true, let snap = response.snapshot {
+                applySnapshot(snap)
+            }
+        } catch {}
+    }
+
+    public func openTaskInLiveRex(_ task: TaskRecord) async {
+        selectedTab = .liveRex
+        terminalManager.syncWithStore(self)
+
+        let existingDescriptors = terminalManager.descriptors(from: self)
+        if let matched = existingDescriptors.first(where: { $0.matchedTaskId == task.id }) {
+            terminalManager.selectDescriptor(matched)
+            return
+        }
+
+        if let wt = task.worktreePath, FileManager.default.fileExists(atPath: wt), connectionState.isConnected {
+            do {
+                let response = try await client.send(
+                    action: .focusRex,
+                    payload: [
+                        "task_id": .string(task.id),
+                        "open_external": .bool(false),
+                    ],
+                    timeoutSeconds: 20.0
+                )
+                if response.ok == true {
+                    if let updated = response.snapshot {
+                        applySnapshot(updated)
+                    }
+                    terminalManager.syncWithStore(self)
+                    if let sid = response.data?["sessionId"]?.stringValue,
+                       let wid = response.data?["windowId"]?.stringValue
+                    {
+                        let bid = response.data?["blockId"]?.stringValue ?? ""
+                        let lbl = response.data?["label"]?.stringValue ?? task.rexDisplayTabLabel
+                        terminalManager.selectRexWindow(
+                            sessionId: sid,
+                            sessionLabel: "k9",
+                            windowId: wid,
+                            blockId: bid,
+                            label: lbl,
+                            matchedTaskId: task.id
+                        )
+                        return
+                    }
+                    if let matched = terminalManager.descriptors(from: self).first(where: { $0.matchedTaskId == task.id }) {
+                        terminalManager.selectDescriptor(matched)
+                        return
+                    }
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            terminalManager.openLocalShell(
+                title: task.rexDisplayTabLabel,
+                workingDirectory: wt,
+                matchedTaskId: task.id
+            )
+            return
+        }
+
+        noticeMessage = String(localized: "Switched to Live Rex tab")
+    }
+
+    public func openRexWindowInExternalApp(
+        sessionId: String,
+        windowId: String,
+        label: String
+    ) async {
+        errorMessage = nil
+        do {
+            let response = try await client.send(
+                action: .focusRex,
+                payload: [
+                    "session_id": .string(sessionId),
+                    "window_id": .string(windowId),
+                    "label": .string(label),
+                    "open_external": .bool(true),
+                ],
+                timeoutSeconds: 15.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                activateRexApp()
+                noticeMessage = String(localized: "Switched Rex to \(label)")
+            } else {
+                errorMessage = response.error ?? String(localized: "Rex session \"\(label)\" is no longer active")
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     public func clearError() {
@@ -1057,40 +1161,6 @@ public final class K9Store {
         }
     }
 
-    public func fetchLiveRexCapture(for taskId: String? = nil) async {
-        guard let targetTaskId = taskId ?? selectedTask?.id else {
-            liveRexOutput = ""
-            liveRexLoading = false
-            return
-        }
-        guard connectionState.isConnected else {
-            liveRexLoading = false
-            return
-        }
-
-        liveRexLoading = true
-        defer { liveRexLoading = false }
-
-        do {
-            let response = try await client.send(
-                action: .captureRex,
-                payload: ["task_id": .string(targetTaskId)],
-                timeoutSeconds: 10.0
-            )
-            guard selectedTask?.id == targetTaskId else { return }
-            if response.ok == true {
-                let raw = response.data?["output"]?.stringValue ?? ""
-                liveRexOutput = K9Formatter.stripAnsi(raw)
-            } else if let err = response.error {
-                liveRexOutput = String(localized: "Failed to capture Rex output: \(err)")
-            }
-        } catch {
-            if selectedTask?.id == targetTaskId {
-                liveRexOutput = ""
-            }
-        }
-    }
-
     public func openHTMLReport(for task: TaskRecord) {
         if let reportPath = task.reportPath, FileManager.default.fileExists(atPath: reportPath) {
             NSWorkspace.shared.open(URL(fileURLWithPath: reportPath))
@@ -1191,9 +1261,6 @@ public final class K9Store {
             connectionState = .connected
             errorMessage = nil
             noticeMessage = String(localized: "Connected to K9 server")
-            if liveRexMode {
-                restartLiveRexPolling()
-            }
         case .snapshot(let incoming):
             connectionState = .connected
             applySnapshot(incoming)
@@ -1206,22 +1273,13 @@ public final class K9Store {
         case .serverShutdown(let reason):
             connectionState = .serverStopped
             noticeMessage = reason
-            liveRexPollingTask?.cancel()
-            liveRexPollingTask = nil
-            liveRexLoading = false
         case .serverStopped:
             connectionState = .serverStopped
-            liveRexPollingTask?.cancel()
-            liveRexPollingTask = nil
-            liveRexLoading = false
         case .disconnected(let reason):
             if connectionState != .serverStopped {
                 connectionState = .disconnected
                 noticeMessage = reason
             }
-            liveRexPollingTask?.cancel()
-            liveRexPollingTask = nil
-            liveRexLoading = false
         }
     }
 
@@ -1279,7 +1337,7 @@ public final class K9Store {
                 selectedDraftId = nil
                 selectedTaskId = nil
             }
-        case .runtime:
+        case .liveRex, .runtime:
             break
         }
     }
@@ -1287,33 +1345,6 @@ public final class K9Store {
     private func handleSelectedTaskChanged() {
         if let taskId = selectedTaskId {
             reloadArtifacts(for: taskId)
-        }
-        if liveRexMode {
-            liveRexOutput = ""
-            restartLiveRexPolling()
-        }
-    }
-
-    private func restartLiveRexPolling() {
-        liveRexPollingTask?.cancel()
-        liveRexPollingTask = nil
-
-        guard liveRexMode, let taskId = selectedTask?.id else {
-            liveRexLoading = false
-            return
-        }
-
-        liveRexPollingTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-                guard self.liveRexMode, self.selectedTask?.id == taskId else { return }
-                await self.fetchLiveRexCapture(for: taskId)
-                do {
-                    try await Task.sleep(for: .seconds(3))
-                } catch {
-                    return
-                }
-            }
         }
     }
 

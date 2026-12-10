@@ -223,6 +223,7 @@ export interface RunResult {
 export interface RexWindowInfo {
   window_id: string;
   label: string;
+  focused_block_id?: string | null;
 }
 
 export interface RexSessionInfo {

@@ -126,22 +126,6 @@ struct InspectorView: View {
                         draftCard(draft: draft, task: task, highlighted: focusedDraft?.id == draft.id)
                     }
 
-                    VStack(spacing: 0) {
-                        if store.liveRexMode {
-                            liveRexConsoleCard(task: task)
-                                .transition(
-                                    reduceMotion
-                                        ? .opacity
-                                        : .asymmetric(
-                                            insertion: .move(edge: .top).combined(with: .opacity),
-                                            removal: .opacity
-                                        )
-                                )
-                        }
-                    }
-                    .clipped()
-                    .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: store.liveRexMode)
-
                     if !artifacts.screenshots.isEmpty {
                         screenshotGalleryCard(
                             task: task,
@@ -241,27 +225,21 @@ struct InspectorView: View {
                 }
 
                 Button {
-                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                        store.toggleLiveRexMode()
-                    }
+                    Task { await store.openTaskInLiveRex(task) }
                 } label: {
                     HStack(alignment: .center, spacing: 5) {
-                        Image(systemName: "terminal")
+                        Image(systemName: "terminal.fill")
                             .font(.system(size: 10.5, weight: .semibold))
                             .frame(width: 13, height: 14, alignment: .center)
                         Text("Live Rex")
                             .font(.system(size: 11, weight: .semibold))
                     }
-                    .foregroundStyle(store.liveRexMode ? Color.white : Color.primary)
+                    .foregroundStyle(Color.primary)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(
-                                store.liveRexMode
-                                    ? Color.accentColor
-                                    : (isLiveRexButtonHovered ? Color.primary.opacity(0.11) : Color.primary.opacity(0.07))
-                            )
+                            .fill(isLiveRexButtonHovered ? Color.primary.opacity(0.11) : Color.primary.opacity(0.07))
                     )
                 }
                 .buttonStyle(K9PressableStyle())
@@ -270,7 +248,7 @@ struct InspectorView: View {
                         isLiveRexButtonHovered = hovering
                     }
                 }
-                .help(String(localized: "Toggle Live Rex Output Pane (⌘L)"))
+                .help(String(localized: "Open this task in the Live Rex terminal tab (⌘L)"))
             }
         }
         .padding(.horizontal, 18)
@@ -1297,10 +1275,7 @@ struct InspectorView: View {
                         K9MetaTag(text: "rex session: \(label)", symbolName: "terminal", monospaced: true)
                     }
                     Button {
-                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                            store.setLiveRexMode(true)
-                        }
-                        Task { await store.fetchLiveRexCapture(for: task.id) }
+                        Task { await store.openTaskInLiveRex(task) }
                     } label: {
                         K9ActionButtonLabel(
                             title: String(localized: "Inspect Live Output"),
@@ -1772,100 +1747,6 @@ struct InspectorView: View {
             onRequestPublishDraft: onRequestPublishDraft
         )
         .id(draft.id)
-    }
-
-    private func liveRexConsoleCard(task: TaskRecord) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
-                HStack(alignment: .center, spacing: 6) {
-                    Image(systemName: "terminal.fill")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 14, height: 14, alignment: .center)
-                    Text("Live Rex Output")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                if task.rexSessionId != nil {
-                    Text("k9 / \(task.rexDisplayTabLabel)")
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.65))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.white.opacity(0.1)))
-                }
-                Spacer()
-                if store.liveRexLoading {
-                    ProgressView()
-                        .controlSize(.small)
-                        .colorScheme(.dark)
-                }
-                Button {
-                    Task { await store.fetchLiveRexCapture(for: task.id) }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.85))
-                }
-                .buttonStyle(K9PressableStyle())
-                .help(String(localized: "Refresh Rex capture now"))
-
-                Button {
-                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                        store.setLiveRexMode(false)
-                    }
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.7))
-                }
-                .buttonStyle(K9PressableStyle())
-                .help(String(localized: "Hide Live Rex Output"))
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color(red: 0.145, green: 0.155, blue: 0.18))
-
-            Divider()
-                .overlay(Color.white.opacity(0.1))
-
-            ScrollViewReader { proxy in
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(
-                            store.liveRexOutput.isEmpty
-                                ? (task.rexSessionId == nil
-                                    ? String(localized: "No active Rex tab or saved output for this task.")
-                                    : String(localized: "Waiting for Rex pane output..."))
-                                : store.liveRexOutput
-                        )
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(Color(red: 0.85, green: 0.87, blue: 0.91))
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-
-                        Color.clear
-                            .frame(height: 1)
-                            .id("rex-output-bottom")
-                    }
-                }
-                .onAppear {
-                    proxy.scrollTo("rex-output-bottom", anchor: .bottom)
-                }
-                .onChange(of: store.liveRexOutput) {
-                    proxy.scrollTo("rex-output-bottom", anchor: .bottom)
-                }
-            }
-            .frame(minHeight: 160, maxHeight: 280)
-            .background(Color(red: 0.095, green: 0.105, blue: 0.125))
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
-        )
     }
 
     private func screenshotGalleryCard(

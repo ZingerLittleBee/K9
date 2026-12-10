@@ -710,12 +710,14 @@ public struct SimulatorLease: Codable, Identifiable, Hashable, Sendable {
 public struct RexWindowInfo: Codable, Identifiable, Hashable, Sendable {
     public let windowId: String
     public let label: String
+    public let focusedBlockId: String?
 
     public var id: String { windowId }
 
     enum CodingKeys: String, CodingKey {
         case windowId = "window_id"
         case label
+        case focusedBlockId = "focused_block_id"
     }
 }
 
@@ -1249,6 +1251,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     case prs
     case issues
     case inbox
+    case liveRex
     case runtime
 
     public var id: String { rawValue }
@@ -1258,6 +1261,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .prs: return String(localized: "Pull Requests")
         case .issues: return String(localized: "Issues")
         case .inbox: return String(localized: "Decisions & Inbox")
+        case .liveRex: return String(localized: "Live Rex")
         case .runtime: return String(localized: "Runtime & Logs")
         }
     }
@@ -1267,6 +1271,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .prs: return String(localized: "PRs")
         case .issues: return String(localized: "Issues")
         case .inbox: return String(localized: "Inbox")
+        case .liveRex: return String(localized: "Live Rex")
         case .runtime: return String(localized: "Runtime")
         }
     }
@@ -1276,7 +1281,8 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .prs: return "arrow.triangle.pull"
         case .issues: return "exclamationmark.circle"
         case .inbox: return "tray.full"
-        case .runtime: return "terminal"
+        case .liveRex: return "terminal.fill"
+        case .runtime: return "waveform.path.ecg"
         }
     }
 }

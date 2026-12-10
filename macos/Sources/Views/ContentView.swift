@@ -40,7 +40,10 @@ struct ContentView: View {
 
                     Divider()
 
-                    if store.selectedTab == .runtime {
+                    if store.selectedTab == .liveRex {
+                        LiveRexView(store: store)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if store.selectedTab == .runtime {
                         RuntimeView(store: store)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {

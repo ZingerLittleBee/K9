@@ -2058,6 +2058,40 @@
         }
       }
     },
+    "Close Rex Window": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Rex Window"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭 Rex 窗口"
+          }
+        }
+      }
+    },
+    "Close Terminal Tab": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Terminal Tab"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭终端标签"
+          }
+        }
+      }
+    },
     "Close on GitHub": {
       "extractionState": "manual",
       "localizations": {
@@ -2398,6 +2432,23 @@
         }
       }
     },
+    "Create a Rex tab or launch a local Ghostty shell to start working.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create a Rex tab or launch a local Ghostty shell to start working."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建一个 Rex 标签页或启动本地 Ghostty 终端即可开始操作。"
+          }
+        }
+      }
+    },
     "Create as Draft PR": {
       "extractionState": "manual",
       "localizations": {
@@ -2615,6 +2666,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "待决策与收件箱"
+          }
+        }
+      }
+    },
+    "Decrease Terminal Font Size": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decrease Terminal Font Size"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缩小终端字号"
           }
         }
       }
@@ -3367,6 +3435,23 @@
         }
       }
     },
+    "Failed to create Rex terminal tab": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to create Rex terminal tab"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建 Rex 终端标签失败"
+          }
+        }
+      }
+    },
     "Failed to enqueue #%@.": {
       "extractionState": "manual",
       "localizations": {
@@ -3673,6 +3758,23 @@
         }
       }
     },
+    "Focus this tab in external Rex.app": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focus this tab in external Rex.app"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在外部 Rex.app 中聚焦此标签"
+          }
+        }
+      }
+    },
     "Follow Up with Agent": {
       "extractionState": "manual",
       "localizations": {
@@ -3707,6 +3809,23 @@
         }
       }
     },
+    "Force Refresh Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Force Refresh Terminal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "强制刷新终端画面"
+          }
+        }
+      }
+    },
     "GC completed": {
       "extractionState": "manual",
       "localizations": {
@@ -3720,6 +3839,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "垃圾清理已完成"
+          }
+        }
+      }
+    },
+    "Ghostty PTY": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ghostty PTY"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地 Ghostty"
           }
         }
       }
@@ -3928,6 +4064,23 @@
         }
       }
     },
+    "Hide Terminal List": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Terminal List"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏终端列表"
+          }
+        }
+      }
+    },
     "High Risk": {
       "extractionState": "manual",
       "localizations": {
@@ -4094,6 +4247,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "包含 %@ 个本地 Agent 接管修复提交，合并前可直接推送"
+          }
+        }
+      }
+    },
+    "Increase Terminal Font Size": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Increase Terminal Font Size"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放大终端字号"
           }
         }
       }
@@ -4281,6 +4451,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Issues"
+          }
+        }
+      }
+    },
+    "K9 Rex Session": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 Rex Session"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 任务终端"
           }
         }
       }
@@ -4489,6 +4676,23 @@
         }
       }
     },
+    "Live Rex Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live Rex Terminal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时 Rex 终端"
+          }
+        }
+      }
+    },
     "Live daemon telemetry, leased simulators, active Rex sessions, and server event stream.": {
       "extractionState": "manual",
       "localizations": {
@@ -4519,6 +4723,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "待推送的本地提交"
+          }
+        }
+      }
+    },
+    "Local Ghostty Shells": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Ghostty Shells"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地 Ghostty 终端"
+          }
+        }
+      }
+    },
+    "Local PTY": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local PTY"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地终端"
           }
         }
       }
@@ -4931,6 +5169,74 @@
         }
       }
     },
+    "New Local Ghostty Shell": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Local Ghostty Shell"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建本地 Ghostty 终端"
+          }
+        }
+      }
+    },
+    "New Output · Jump to Bottom": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Output · Jump to Bottom"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有新输出 · 回到底部"
+          }
+        }
+      }
+    },
+    "New Rex Tab (k9)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Rex Tab (k9)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建 Rex 标签 (k9)"
+          }
+        }
+      }
+    },
+    "New Terminal Tab": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Terminal Tab"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建终端标签"
+          }
+        }
+      }
+    },
     "Next Screenshot (⌘])": {
       "extractionState": "manual",
       "localizations": {
@@ -5046,6 +5352,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "无合并冲突"
+          }
+        }
+      }
+    },
+    "No Open Terminals": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Open Terminals"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无打开的终端"
           }
         }
       }
@@ -5390,6 +5713,40 @@
         }
       }
     },
+    "Open Live Rex Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Live Rex Terminal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开实时 Rex 终端"
+          }
+        }
+      }
+    },
+    "Open Local Ghostty Shell": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Local Ghostty Shell"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开本地 Ghostty 终端"
+          }
+        }
+      }
+    },
     "Open PR #%@": {
       "extractionState": "manual",
       "localizations": {
@@ -5403,6 +5760,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开 PR #%@"
+          }
+        }
+      }
+    },
+    "Open Task Worktree": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Task Worktree"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开任务工作区"
           }
         }
       }
@@ -5458,6 +5832,23 @@
         }
       }
     },
+    "Open in Rex (k9)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Rex (k9)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Rex (k9) 中打开"
+          }
+        }
+      }
+    },
     "Open in Rex after sending": {
       "extractionState": "manual",
       "localizations": {
@@ -5492,6 +5883,23 @@
         }
       }
     },
+    "Open in Rex.app": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Rex.app"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Rex.app 中打开"
+          }
+        }
+      }
+    },
     "Open on GitHub": {
       "extractionState": "manual",
       "localizations": {
@@ -5522,6 +5930,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开 server.log"
+          }
+        }
+      }
+    },
+    "Open this task in the Live Rex terminal tab (⌘L)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open this task in the Live Rex terminal tab (⌘L)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在独立的实时 Rex 终端标签页中打开此任务 (⌘L)"
           }
         }
       }
@@ -5573,6 +5998,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "补充要求（可选，如：更简短、换个语气）..."
+          }
+        }
+      }
+    },
+    "Other Rex Sessions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other Rex Sessions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他 Rex 会话"
           }
         }
       }
@@ -5709,6 +6151,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "暂停"
+          }
+        }
+      }
+    },
+    "Pause Live Sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause Live Sync"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停实时同步"
           }
         }
       }
@@ -6359,6 +6818,23 @@
         }
       }
     },
+    "Real libghostty Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Real libghostty Terminal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原生 libghostty 终端"
+          }
+        }
+      }
+    },
     "Rebase": {
       "extractionState": "manual",
       "localizations": {
@@ -6423,6 +6899,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "刷新"
+          }
+        }
+      }
+    },
+    "Refresh Rex Sessions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh Rex Sessions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新 Rex 会话"
           }
         }
       }
@@ -6750,6 +7243,23 @@
         }
       }
     },
+    "Reset Terminal Font Size": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset Terminal Font Size"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重置终端字号"
+          }
+        }
+      }
+    },
     "Reset Zoom (⌘0)": {
       "extractionState": "manual",
       "localizations": {
@@ -6916,6 +7426,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "恢复"
+          }
+        }
+      }
+    },
+    "Resume Live Sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume Live Sync"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复实时同步"
           }
         }
       }
@@ -7481,6 +8008,23 @@
         }
       }
     },
+    "Select any active Rex agent window on the left, or open a fresh Rex tab / local Ghostty shell.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select any active Rex agent window on the left, or open a fresh Rex tab / local Ghostty shell."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在左侧选择任意活跃的 Rex 会话窗口，或直接新建 Rex 标签 / 本地 Ghostty 终端。"
+          }
+        }
+      }
+    },
     "Select screenshot %@": {
       "extractionState": "manual",
       "localizations": {
@@ -7664,6 +8208,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "图 %@"
+          }
+        }
+      }
+    },
+    "Show Terminal List": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Terminal List"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示终端列表"
           }
         }
       }
@@ -8127,6 +8688,23 @@
         }
       }
     },
+    "Switched to Live Rex tab": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switched to Live Rex tab"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已切换到实时 Rex 标签页"
+          }
+        }
+      }
+    },
     "Switching API provider...": {
       "extractionState": "manual",
       "localizations": {
@@ -8569,6 +9147,40 @@
         }
       }
     },
+    "View Task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View Task"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看任务"
+          }
+        }
+      }
+    },
+    "View Task Details": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View Task Details"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看任务详情"
+          }
+        }
+      }
+    },
     "Waiting for Rex pane output...": {
       "extractionState": "manual",
       "localizations": {
@@ -8582,6 +9194,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在等待 Rex 终端输出..."
+          }
+        }
+      }
+    },
+    "Waiting for Rex terminal block...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for Rex terminal block..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待 Rex 终端就绪..."
           }
         }
       }
