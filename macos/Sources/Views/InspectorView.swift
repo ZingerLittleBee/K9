@@ -60,8 +60,12 @@ struct InspectorView: View {
                     heroSection(
                         task: task,
                         conflictState: conflictState,
-                        summary: (showDecisionCard || task.status == .tracking) ? nil : effectiveSummary
+                        summary: (showDecisionCard || task.status == .tracking || task.status == .archived) ? nil : effectiveSummary
                     )
+
+                    if task.status == .archived {
+                        archivedBanner(task: task)
+                    }
 
                     if task.status == .onHold {
                         onHoldBanner(task: task)
@@ -351,6 +355,55 @@ struct InspectorView: View {
                     )
             }
         }
+    }
+
+    private func archivedBanner(task: TaskRecord) -> some View {
+        let reasonText = nonEmpty(task.summary)
+            ?? String(localized: "Archived out of active queues. Local worktree and Rex tab have been cleaned up.")
+
+        return HStack(alignment: .center, spacing: 11) {
+            K9SheetHeaderIcon(
+                symbolName: "archivebox.fill",
+                color: Color(nsColor: .secondaryLabelColor),
+                size: 32
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Archived")
+                    .font(.system(size: 12.5, weight: .bold))
+                Text(reasonText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                Task { await store.unarchiveTask(task) }
+            } label: {
+                K9ActionButtonLabel(
+                    title: String(localized: "Restore"),
+                    symbolName: "arrow.uturn.backward.circle",
+                    iconSize: 11.5,
+                    fontSize: 11.5,
+                    weight: .semibold
+                )
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.75)
+        )
     }
 
     private func onHoldBanner(task: TaskRecord) -> some View {
@@ -2099,9 +2152,40 @@ struct InspectorView: View {
                 .help(String(localized: "Put on hold (auto-wakes on new reply or commit)"))
             }
 
+            if task.status != .archived {
+                Button {
+                    Task { await store.archiveTask(task) }
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Archive"), symbolName: "archivebox")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                .help(String(localized: "Archive locally and clean up worktree & Rex tab (leaves GitHub item open)"))
+            }
+
             Spacer(minLength: 6)
 
-            if task.status == .onHold {
+            if task.status == .archived {
+                Button {
+                    Task { await store.unarchiveTask(task) }
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Restore"), symbolName: "arrow.uturn.backward.circle")
+                }
+                .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button {
+                    Task { await store.rerunTask(task.id) }
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            } else if task.status == .onHold {
                 Button {
                     Task { await store.unholdTask(task) }
                 } label: {

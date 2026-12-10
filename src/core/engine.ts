@@ -1469,6 +1469,9 @@ export async function pollGitHubNewItems(
       if (existing) {
         await syncPRMergeState(config, db, taskId, pr);
       }
+      if (existing?.status === "archived") {
+        continue;
+      }
       const isSelfPR = isSelfAuthoredPR(config, pr.author?.login);
       const selfMode = config.pr_policy.self_pr_mode;
       if (isSelfPR && selfMode === "ignore") {
@@ -1487,7 +1490,7 @@ export async function pollGitHubNewItems(
         continue;
       }
       if (isSelfPR && selfMode === "track_only") {
-        if (!existing || existing.status === "archived") {
+        if (!existing) {
           const trackingSummary = selfPRTrackingSummary(config, Boolean(pr.isDraft));
           db.upsertTask({
             id: taskId,
@@ -1618,6 +1621,68 @@ export async function runTick(
   await pollGitHubNewItems(config, db, log);
   await dispatchQueuedTasks(config, db, log);
   db.setMeta("last_tick_at", new Date().toISOString());
+}
+
+export async function archiveTaskAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  reason?: string,
+  log: LogFn = () => {}
+): Promise<TaskRecord> {
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (task.status === "archived") {
+    return task;
+  }
+  clearPendingRequestFiles(taskId);
+  db.setTaskAutoMerge(taskId, null, null);
+  const lang = (config.report_language || "zh-CN").toLowerCase();
+  const defaultSummary = lang.startsWith("zh")
+    ? "已手动归档（未关闭 GitHub 条目）"
+    : "Manually archived (GitHub item left open)";
+  const finalSummary = reason?.trim() || defaultSummary;
+  const updated = await cleanupAndArchiveTask(config, db, task, finalSummary, log);
+  log(`Archived ${taskId}`);
+  return updated;
+}
+
+export function unarchiveTaskAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  log: LogFn = () => {}
+): TaskRecord {
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (task.status !== "archived") {
+    return task;
+  }
+  const restoreTracking =
+    task.kind === "pr" &&
+    isSelfAuthoredPR(config, task.author) &&
+    config.pr_policy.self_pr_mode === "track_only";
+  const nextStatus: TaskStatus = restoreTracking ? "tracking" : "needs_decision";
+  const lang = (config.report_language || "zh-CN").toLowerCase();
+  const nextSummary = restoreTracking
+    ? selfPRTrackingSummary(config, false)
+    : lang.startsWith("zh")
+      ? "已取消归档，等待处理"
+      : "Restored from archive";
+  const updated = db.updateTask(taskId, {
+    status: nextStatus,
+    hold_by: null,
+    hold_reason: null,
+    hold_previous_status: null,
+    hold_comment_count: null,
+    summary: nextSummary,
+  })!;
+  log(`Unarchived ${taskId} -> ${nextStatus}`);
+  return updated;
 }
 
 export async function approveDraftAction(

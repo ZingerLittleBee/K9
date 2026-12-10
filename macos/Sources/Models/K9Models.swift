@@ -1117,6 +1117,8 @@ public enum IpcAction: String, Codable, Sendable {
     case skipTask = "skip_task"
     case holdTask = "hold_task"
     case unholdTask = "unhold_task"
+    case archiveTask = "archive_task"
+    case unarchiveTask = "unarchive_task"
     case cycleProvider = "cycle_provider"
     case cycleEngine = "cycle_engine"
     case approveDraft = "approve_draft"

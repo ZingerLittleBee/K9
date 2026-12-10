@@ -5,6 +5,7 @@ import { K9Database } from "./db";
 import {
   approveDraftAction,
   approveTaskForExecution,
+  archiveTaskAction,
   cancelAutoMergeAction,
   checkArmedAutoMerges,
   closeTaskAction,
@@ -28,6 +29,7 @@ import {
   runTick,
   skipTaskAction,
   syncSimulatorPool,
+  unarchiveTaskAction,
   unholdTaskAction,
 } from "./engine";
 import { isServerAlive } from "./ipc";
@@ -395,6 +397,25 @@ export async function runServerDaemon(): Promise<void> {
             case "unhold_task": {
               const taskId = String(req.payload?.task_id || "");
               const task = unholdTaskAction(db, taskId, log);
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "archive_task": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const reason =
+                typeof req.payload?.reason === "string" ? req.payload.reason : undefined;
+              const task = await archiveTaskAction(cfg, db, taskId, reason, log);
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "unarchive_task": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const task = unarchiveTaskAction(cfg, db, taskId, log);
               broadcastSnapshot();
               sendResp(true, { task }, undefined, buildSnapshot());
               break;

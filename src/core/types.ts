@@ -278,6 +278,8 @@ export interface IpcRequest {
     | "skip_task"
     | "hold_task"
     | "unhold_task"
+    | "archive_task"
+    | "unarchive_task"
     | "cycle_provider"
     | "cycle_engine"
     | "approve_draft"

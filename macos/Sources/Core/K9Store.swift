@@ -431,6 +431,30 @@ public final class K9Store {
         )
     }
 
+    @discardableResult
+    public func archiveTask(_ task: TaskRecord, reason: String? = nil) async -> Bool {
+        var payload: [String: JSONValue] = ["task_id": .string(task.id)]
+        if let reason, !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["reason"] = .string(reason.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return await performIPCAction(
+            label: String(localized: "Archiving \(task.id)..."),
+            action: .archiveTask,
+            payload: payload,
+            successNotice: String(localized: "Archived \(task.id)")
+        )
+    }
+
+    @discardableResult
+    public func unarchiveTask(_ task: TaskRecord) async -> Bool {
+        return await performIPCAction(
+            label: String(localized: "Restoring \(task.id)..."),
+            action: .unarchiveTask,
+            payload: ["task_id": .string(task.id)],
+            successNotice: String(localized: "Restored \(task.id) from archive")
+        )
+    }
+
     public func approveDraft(_ draftId: Int, editedBody: String? = nil) async {
         let draftIdText = String(draftId)
         var payload: [String: JSONValue] = ["id": .int(draftId)]

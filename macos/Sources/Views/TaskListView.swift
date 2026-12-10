@@ -428,18 +428,34 @@ struct TaskListView: View {
                 Divider()
             }
 
-            if task.status == .onHold {
+            if task.status == .archived {
                 Button {
-                    Task { await store.unholdTask(task) }
+                    Task { await store.unarchiveTask(task) }
                 } label: {
-                    Label("Resume Processing", systemImage: "play.circle")
+                    Label("Restore from Archive", systemImage: "arrow.uturn.backward.circle")
                 }
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-            } else if task.status != .archived {
+            } else {
+                if task.status == .onHold {
+                    Button {
+                        Task { await store.unholdTask(task) }
+                    } label: {
+                        Label("Resume Processing", systemImage: "play.circle")
+                    }
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                } else {
+                    Button {
+                        Task { await store.holdTask(task) }
+                    } label: {
+                        Label("Put on Hold", systemImage: "pause.circle")
+                    }
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                }
+
                 Button {
-                    Task { await store.holdTask(task) }
+                    Task { await store.archiveTask(task) }
                 } label: {
-                    Label("Put on Hold", systemImage: "pause.circle")
+                    Label("Archive", systemImage: "archivebox")
                 }
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             }
