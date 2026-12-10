@@ -211,29 +211,23 @@ struct SidebarView: View {
         let shortId = String(sim.udid.prefix(8))
         let dotColor: Color = sim.isBusy ? Color(nsColor: .systemBlue) : Color(nsColor: .systemGreen)
         let isHovered = hoveredSimulatorId == sim.id
+        let isActive = store.activeSimulatorUdid?.caseInsensitiveCompare(sim.udid) == .orderedSame
 
         return Button {
-            if let taskId = sim.taskId, let task = store.task(for: taskId) {
-                withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                    store.selectTab(task.isPR ? .prs : .issues)
-                    store.selectTask(taskId)
-                }
-            } else {
-                withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                    store.selectTab(.runtime)
-                }
+            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                store.toggleSimulator(sim.udid)
             }
         } label: {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: "iphone")
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(sim.isBusy ? Color.accentColor : Color.secondary)
+                    .font(.system(size: 13, weight: isActive ? .semibold : .regular))
+                    .foregroundStyle((isActive || sim.isBusy) ? Color.accentColor : Color.secondary)
                     .frame(width: 18, alignment: .center)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(friendlyName)
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(Color.primary.opacity(0.88))
+                        .font(.system(size: 12.5, weight: isActive ? .medium : .regular))
+                        .foregroundStyle(isActive ? Color.primary : Color.primary.opacity(0.88))
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Text(
@@ -257,7 +251,11 @@ struct SidebarView: View {
             .padding(.vertical, 5)
             .background(
                 RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .fill(isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
+                    .fill(
+                        isActive
+                            ? K9Surface.sidebarSelectedFill(colorScheme)
+                            : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
+                    )
             )
             .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
         }
@@ -269,8 +267,8 @@ struct SidebarView: View {
         }
         .help(
             sim.isBusy
-                ? String(localized: "\(sim.name) (\(sim.udid)): Busy on \(sim.taskId ?? "task")")
-                : String(localized: "\(sim.name) (\(sim.udid)): Ready")
+                ? String(localized: "\(sim.name) (\(sim.udid)): Busy on \(sim.taskId ?? "task") · Click to view live")
+                : String(localized: "\(sim.name) (\(sim.udid)): Ready · Click to view live")
         )
     }
 

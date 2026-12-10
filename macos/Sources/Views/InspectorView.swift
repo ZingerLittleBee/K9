@@ -206,14 +206,29 @@ struct InspectorView: View {
                 if let engine = nonEmpty(task.engine) {
                     K9HarnessMetaTag(name: engine)
                 }
-                if let simName = simulator?.name {
-                    K9MetaTag(
-                        text: simName.replacingOccurrences(of: "Heeler ", with: ""),
-                        symbolName: "iphone"
-                    )
-                    .help("\(simName) (\(simulator?.udid ?? ""))")
+                if let sim = simulator {
+                    Button {
+                        withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                            store.toggleSimulator(sim.udid)
+                        }
+                    } label: {
+                        K9MetaTag(
+                            text: sim.name.replacingOccurrences(of: "Heeler ", with: ""),
+                            symbolName: "iphone"
+                        )
+                    }
+                    .buttonStyle(K9PressableStyle())
+                    .help(String(localized: "Open \(sim.name) live inside K9"))
                 } else if let udid = nonEmpty(task.simulatorUdid) {
-                    K9MetaTag(text: String(udid.prefix(8)), symbolName: "iphone", monospaced: true)
+                    Button {
+                        withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                            store.toggleSimulator(udid)
+                        }
+                    } label: {
+                        K9MetaTag(text: String(udid.prefix(8)), symbolName: "iphone", monospaced: true)
+                    }
+                    .buttonStyle(K9PressableStyle())
+                    .help(String(localized: "Open live simulator inside K9"))
                 }
                 Spacer(minLength: 4)
                 Text(String(localized: "Updated \(task.relativeUpdatedAge)"))

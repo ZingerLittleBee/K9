@@ -51,6 +51,7 @@ public final class K9Store {
     public var noticeMessage: String?
     public var errorMessage: String?
     public var isSidebarCollapsed: Bool = false
+    public var activeSimulatorUdid: String? = nil
     public var searchFocusRequestId: Int = 0
     public var isPerformingAction: Bool = false
     public var activeActionLabel: String?
@@ -278,6 +279,22 @@ public final class K9Store {
 
     public func toggleSidebar() {
         isSidebarCollapsed.toggle()
+    }
+
+    public func openSimulator(_ udid: String) {
+        activeSimulatorUdid = udid
+    }
+
+    public func toggleSimulator(_ udid: String) {
+        if let current = activeSimulatorUdid, current.caseInsensitiveCompare(udid) == .orderedSame {
+            activeSimulatorUdid = nil
+        } else {
+            activeSimulatorUdid = udid
+        }
+    }
+
+    public func closeSimulator() {
+        activeSimulatorUdid = nil
     }
 
     public func jumpToTaskDetail(_ task: TaskRecord) {

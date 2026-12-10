@@ -363,6 +363,22 @@ struct RuntimeView: View {
                                     .truncationMode(.middle)
                             }
                             Spacer()
+                            Button {
+                                withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                                    store.openSimulator(sim.udid)
+                                }
+                            } label: {
+                                K9ActionButtonLabel(
+                                    title: String(localized: "View"),
+                                    symbolName: "iphone",
+                                    iconSize: 10.5,
+                                    fontSize: 11
+                                )
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help(String(localized: "Open live simulator inside K9"))
+
                             if let taskId = sim.taskId {
                                 Button {
                                     if let task = store.task(for: taskId) {

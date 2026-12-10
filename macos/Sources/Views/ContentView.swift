@@ -94,8 +94,19 @@ struct ContentView: View {
 
                     rightPane
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if let activeSimUdid = store.activeSimulatorUdid {
+                        Rectangle()
+                            .fill(K9Surface.columnSeam(colorScheme))
+                            .frame(width: 0.5)
+
+                        K9LiveSimulatorPanel(store: store, udid: activeSimUdid)
+                            .frame(width: 336)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
                 }
                 .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.isSidebarCollapsed)
+                .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.activeSimulatorUdid)
 
                 sidebarToggleControl
             }
@@ -313,6 +324,42 @@ struct ContentView: View {
                         Task { await store.setEngine(engine) }
                     }
                 )
+
+                if !store.simulators.isEmpty {
+                    let preferredUdid = activeInspectorTask?.simulatorUdid ?? store.simulators.first?.udid
+                    let isSimOpen = store.activeSimulatorUdid != nil
+                    Button {
+                        withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                            if isSimOpen {
+                                store.closeSimulator()
+                            } else if let preferredUdid {
+                                store.openSimulator(preferredUdid)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "iphone")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(isSimOpen ? Color.accentColor : (hoveredTopAction == "simToggle" ? Color.primary : Color.secondary))
+                            .frame(width: 26, height: 24, alignment: .center)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(
+                                        isSimOpen
+                                            ? Color.accentColor.opacity(0.14)
+                                            : (hoveredTopAction == "simToggle" ? K9Surface.hoverFill(colorScheme) : Color.clear)
+                                    )
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering in
+                        withAnimation(K9Motion.hoverEase) {
+                            hoveredTopAction = hovering ? "simToggle" : (hoveredTopAction == "simToggle" ? nil : hoveredTopAction)
+                        }
+                    }
+                    .accessibilityLabel(isSimOpen ? String(localized: "Hide Live Simulator") : String(localized: "Show Live Simulator"))
+                    .help(isSimOpen ? String(localized: "Hide Live Simulator") : String(localized: "Show Live Simulator inside K9"))
+                }
 
                 Rectangle()
                     .fill(K9Surface.hairlineBorder(colorScheme))
@@ -590,7 +637,7 @@ struct ContentView: View {
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .padding(.trailing, 18)
+        .padding(.trailing, store.activeSimulatorUdid != nil ? 354 : 18)
         .padding(.bottom, 58)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: store.errorMessage)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: store.noticeMessage)
