@@ -71,7 +71,7 @@ struct InspectorView: View {
                         autoMergeArmedBanner(task: task, artifacts: artifacts)
                     }
 
-                    if task.isPR && conflictState == .conflicting {
+                    if task.isPR && conflictState == .conflicting && task.status != .closeRecommended && task.status != .securityBlocked {
                         mergeConflictBanner(task: task)
                     }
 
@@ -605,6 +605,9 @@ struct InspectorView: View {
             }
         }()
         let effectiveVerdict: (text: String, tone: K9StatusTone, symbol: String) = {
+            if card.verdict == .close || task.status == .closeRecommended || task.status == .securityBlocked {
+                return (card.verdict.displayLabel, card.verdict.tone, card.verdict.symbolName)
+            }
             if task.isPR && conflictState == .conflicting {
                 return (
                     String(localized: "Resolve Conflicts First"),
@@ -2300,6 +2303,29 @@ struct InspectorView: View {
                 .tint(Color(nsColor: .systemGreen))
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            } else if task.status == .closeRecommended {
+                Button {
+                    Task { await store.rerunTask(task.id) }
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button(role: .destructive) {
+                    onRequestCloseTask(makeCloseTaskContext(task: task, artifacts: artifacts))
+                } label: {
+                    K9ActionButtonLabel(
+                        title: task.isPR ? String(localized: "Close PR") : String(localized: "Close Issue"),
+                        symbolName: "xmark.octagon.fill",
+                        weight: .semibold
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemRed))
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.isPR && conflictState == .conflicting {
                 Button {
                     Task { await store.rerunTask(task.id) }
@@ -2380,29 +2406,6 @@ struct InspectorView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(nsColor: .systemGreen))
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-            } else if task.status == .closeRecommended {
-                Button {
-                    Task { await store.rerunTask(task.id) }
-                } label: {
-                    K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
-                }
-                .buttonStyle(.bordered)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-
-                Button(role: .destructive) {
-                    onRequestCloseTask(makeCloseTaskContext(task: task, artifacts: artifacts))
-                } label: {
-                    K9ActionButtonLabel(
-                        title: task.isPR ? String(localized: "Close PR") : String(localized: "Close Issue"),
-                        symbolName: "xmark.octagon.fill",
-                        weight: .semibold
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemRed))
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if !task.isPR && (task.status == .needsInfo || task.status == .failed) {

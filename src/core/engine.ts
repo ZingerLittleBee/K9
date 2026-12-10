@@ -1391,46 +1391,54 @@ export async function runGC(
   const cleaned: string[] = [];
   const tasks = db.listTasks(false);
   const resolvedRepoPath = resolve(config.repo_path);
+  const batchSize = 6;
 
-  for (const task of tasks) {
-    const type = task.kind === "pr" ? "pr" : "issue";
-    let state: string;
-    try {
-      state = await getItemState(config.repo, type, task.number);
-    } catch {
-      continue;
+  for (let i = 0; i < tasks.length; i += batchSize) {
+    const batch = tasks.slice(i, i + batchSize);
+    const states = await Promise.all(
+      batch.map(async (task) => {
+        const type = task.kind === "pr" ? "pr" : "issue";
+        try {
+          const state = await getItemState(config.repo, type, task.number);
+          return { task, state };
+        } catch {
+          return { task, state: null as string | null };
+        }
+      })
+    );
+
+    for (const { task, state } of states) {
+      if (state !== "MERGED" && state !== "CLOSED") {
+        continue;
+      }
+
+      await stopOwnedRexSession(task);
+      db.releaseSimulator(task.id);
+      db.dismissPendingDraftsForTask(task.id);
+      notifiedInputForTask.delete(task.id);
+      lastTailHash.delete(task.id);
+
+      if (
+        task.worktree_path &&
+        resolve(task.worktree_path) !== resolvedRepoPath &&
+        isPathInsideWorktreeRoot(config.worktree_root, task.worktree_path)
+      ) {
+        await removeWorktree(config.repo_path, task.worktree_path, task.branch_name);
+      }
+
+      db.updateTask(task.id, {
+        status: "archived",
+        rex_session_id: null,
+        rex_window_id: null,
+        rex_session_label: null,
+        simulator_udid: null,
+        live_activity: null,
+        summary: `Cleaned up (${state})`,
+      });
+
+      cleaned.push(`${task.id} (${state})`);
+      log(`GC archived ${task.id} (${state})`);
     }
-
-    if (state !== "MERGED" && state !== "CLOSED") {
-      continue;
-    }
-
-    await stopOwnedRexSession(task);
-    db.releaseSimulator(task.id);
-    db.dismissPendingDraftsForTask(task.id);
-    notifiedInputForTask.delete(task.id);
-    lastTailHash.delete(task.id);
-
-    if (
-      task.worktree_path &&
-      resolve(task.worktree_path) !== resolvedRepoPath &&
-      isPathInsideWorktreeRoot(config.worktree_root, task.worktree_path)
-    ) {
-      await removeWorktree(config.repo_path, task.worktree_path, task.branch_name);
-    }
-
-    db.updateTask(task.id, {
-      status: "archived",
-      rex_session_id: null,
-      rex_window_id: null,
-      rex_session_label: null,
-      simulator_udid: null,
-      live_activity: null,
-      summary: `Cleaned up (${state})`,
-    });
-
-    cleaned.push(`${task.id} (${state})`);
-    log(`GC archived ${task.id} (${state})`);
   }
 
   return cleaned;
@@ -1616,7 +1624,8 @@ export async function approveDraftAction(
   config: K9Config,
   db: K9Database,
   draftId: number,
-  editedBody?: string
+  editedBody?: string,
+  log: LogFn = () => {}
 ): Promise<DraftRecord> {
   const draft = db.getDraft(draftId);
   if (!draft) {
@@ -1629,9 +1638,14 @@ export async function approveDraftAction(
     typeof editedBody === "string" && editedBody.trim() ? editedBody.trim() : draft.body;
   if (draft.kind === "close") {
     await closeItem(config.repo, draft.target_type, draft.target_number, finalBody);
-  } else {
-    await postComment(config.repo, draft.target_type, draft.target_number, finalBody);
+    const resolved = db.resolveDraft(draftId, "approved", finalBody)!;
+    const task = db.getTask(draft.task_id);
+    if (task && task.status !== "archived") {
+      await cleanupAndArchiveTask(config, db, task, "Closed via K9", log);
+    }
+    return resolved;
   }
+  await postComment(config.repo, draft.target_type, draft.target_number, finalBody);
   return db.resolveDraft(draftId, "approved", finalBody)!;
 }
 

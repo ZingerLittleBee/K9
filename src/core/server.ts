@@ -430,8 +430,11 @@ export async function runServerDaemon(): Promise<void> {
               const draftId = Number(req.payload?.id);
               const editedBody =
                 typeof req.payload?.body === "string" ? req.payload.body : undefined;
-              const draft = await approveDraftAction(cfg, db, draftId, editedBody);
+              const draft = await approveDraftAction(cfg, db, draftId, editedBody, log);
               log(`Approved draft #${draftId} for ${draft.task_id}`);
+              if (draft.kind === "close") {
+                await refreshRexSessions();
+              }
               broadcastSnapshot();
               sendResp(true, { draft }, undefined, buildSnapshot());
               break;
