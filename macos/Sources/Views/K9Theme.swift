@@ -514,10 +514,33 @@ struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
     }
 }
 
+private final class K9ImageCache: @unchecked Sendable {
+    static let shared = K9ImageCache()
+    private let cache: NSCache<NSURL, NSImage> = {
+        let c = NSCache<NSURL, NSImage>()
+        c.countLimit = 128
+        return c
+    }()
+
+    func image(for url: URL) -> NSImage? {
+        cache.object(forKey: url as NSURL)
+    }
+
+    func store(_ image: NSImage, for url: URL) {
+        cache.setObject(image, forKey: url as NSURL)
+    }
+}
+
 struct K9AsyncThumbnailImage: View {
     let url: URL
     var contentMode: ContentMode = .fill
     @State private var loadedImage: NSImage?
+
+    init(url: URL, contentMode: ContentMode = .fill) {
+        self.url = url
+        self.contentMode = contentMode
+        self._loadedImage = State(initialValue: K9ImageCache.shared.image(for: url))
+    }
 
     var body: some View {
         Group {
@@ -525,7 +548,6 @@ struct K9AsyncThumbnailImage: View {
                 Image(nsImage: loadedImage)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
-                    .transition(.opacity.animation(.easeOut(duration: 0.16)))
             } else {
                 ZStack {
                     Color.primary.opacity(0.06)
@@ -535,13 +557,86 @@ struct K9AsyncThumbnailImage: View {
             }
         }
         .task(id: url) {
+            if let cached = K9ImageCache.shared.image(for: url) {
+                loadedImage = cached
+                return
+            }
             let targetURL = url
             let image = await Task.detached(priority: .userInitiated) {
                 NSImage(contentsOf: targetURL)
             }.value
+            if let image {
+                K9ImageCache.shared.store(image, for: targetURL)
+            }
             await MainActor.run {
                 loadedImage = image
             }
+        }
+    }
+}
+
+struct K9ColumnResizeDivider: View {
+    let seamColor: Color
+    let onDragBegan: () -> Void
+    let onDragChanged: (CGFloat) -> Void
+    let onDragEnded: () -> Void
+    let onReset: () -> Void
+
+    @State private var isHovered = false
+    @State private var isDragging = false
+    @State private var cursorPushed = false
+
+    private func syncCursor() {
+        let shouldShow = isHovered || isDragging
+        if shouldShow && !cursorPushed {
+            NSCursor.resizeLeftRight.push()
+            cursorPushed = true
+        } else if !shouldShow && cursorPushed {
+            NSCursor.pop()
+            cursorPushed = false
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(isDragging ? Color.accentColor.opacity(0.75) : (isHovered ? Color.primary.opacity(0.24) : seamColor))
+                .frame(width: isDragging || isHovered ? 1.5 : 0.5)
+        }
+        .frame(width: 7)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .padding(.horizontal, -3)
+        .zIndex(10)
+        .onHover { hovering in
+            isHovered = hovering
+            syncCursor()
+        }
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    if !isDragging {
+                        isDragging = true
+                        syncCursor()
+                        onDragBegan()
+                    }
+                    onDragChanged(value.translation.width)
+                }
+                .onEnded { _ in
+                    if isDragging {
+                        isDragging = false
+                        syncCursor()
+                        onDragEnded()
+                    }
+                }
+        )
+        .onTapGesture(count: 2) {
+            onReset()
+        }
+        .onDisappear {
+            isHovered = false
+            isDragging = false
+            syncCursor()
         }
     }
 }

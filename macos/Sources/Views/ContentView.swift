@@ -16,6 +16,8 @@ struct ContentView: View {
     @State private var isSidebarToggleHovered = false
     @State private var hoveredTopAction: String?
     @State private var openTopPopoverId: String?
+    @AppStorage("k9.taskListWidth") private var taskListWidth: Double = 340
+    @State private var taskListDragStartWidth: CGFloat?
 
     private var isServerStopped: Bool {
         store.connectionState == .serverStopped
@@ -214,29 +216,54 @@ struct ContentView: View {
                     RuntimeView(store: store)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    HSplitView {
-                        TaskListView(store: store)
-                            .frame(minWidth: 320, idealWidth: 340, maxWidth: 460)
+                    GeometryReader { splitGeo in
+                        let maxAllowedList = max(260, min(460, splitGeo.size.width - 420))
+                        let resolvedListWidth = min(max(CGFloat(taskListWidth), 260), maxAllowedList)
+                        HStack(spacing: 0) {
+                            TaskListView(store: store)
+                                .frame(width: resolvedListWidth)
+                                .frame(maxHeight: .infinity)
 
-                        InspectorView(
-                            store: store,
-                            onOpenLightbox: { context in
-                                lightboxContext = context
-                            },
-                            onRequestPublishDraft: { draft in
-                                pendingPublishDraft = draft
-                            },
-                            onRequestMergePR: { context in
-                                mergePRContext = context
-                            },
-                            onRequestCreatePR: { context in
-                                createPRContext = context
-                            },
-                            onRequestCloseTask: { context in
-                                closeTaskContext = context
-                            }
-                        )
-                        .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+                            K9ColumnResizeDivider(
+                                seamColor: K9Surface.columnSeam(colorScheme),
+                                onDragBegan: {
+                                    taskListDragStartWidth = resolvedListWidth
+                                },
+                                onDragChanged: { delta in
+                                    let base = taskListDragStartWidth ?? resolvedListWidth
+                                    let next = min(max(base + delta, 260), maxAllowedList)
+                                    taskListWidth = Double(next)
+                                },
+                                onDragEnded: {
+                                    taskListDragStartWidth = nil
+                                },
+                                onReset: {
+                                    withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                        taskListWidth = 340
+                                    }
+                                }
+                            )
+
+                            InspectorView(
+                                store: store,
+                                onOpenLightbox: { context in
+                                    lightboxContext = context
+                                },
+                                onRequestPublishDraft: { draft in
+                                    pendingPublishDraft = draft
+                                },
+                                onRequestMergePR: { context in
+                                    mergePRContext = context
+                                },
+                                onRequestCreatePR: { context in
+                                    createPRContext = context
+                                },
+                                onRequestCloseTask: { context in
+                                    closeTaskContext = context
+                                }
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
                     }
                 }
             }

@@ -259,6 +259,7 @@ struct TaskListView: View {
         }()
 
         return Button {
+            isSearchFocused = false
             store.selectTask(task.id)
         } label: {
             VStack(alignment: .leading, spacing: 5) {
@@ -576,6 +577,7 @@ struct TaskListView: View {
         let isHovered = hoveredRowId == item.id
 
         return Button {
+            isSearchFocused = false
             store.selectInboxItem(item)
         } label: {
             VStack(alignment: .leading, spacing: 5) {
