@@ -195,8 +195,8 @@ struct ContentView: View {
                 : String(localized: "Hide Sidebar")
         )
         .help(store.isSidebarCollapsed ? String(localized: "Show Sidebar (⌘⌥S)") : String(localized: "Hide Sidebar (⌘⌥S)"))
+        .frame(height: K9Surface.topChromeHeight, alignment: .center)
         .padding(.leading, 78)
-        .padding(.top, 3.5)
     }
 
     private var rightPane: some View {
