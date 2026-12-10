@@ -27,12 +27,12 @@ struct SidebarView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             VisualEffectView(material: .sidebar, blendingMode: .behindWindow)
-                .ignoresSafeArea()
+                .ignoresSafeArea(.all, edges: collapsed ? [] : .top)
 
             VStack(alignment: .leading, spacing: 0) {
                 brandHeader
                     .padding(.horizontal, horizontalInset)
-                    .padding(.top, 10)
+                    .padding(.top, 4)
                     .padding(.bottom, 10)
 
                 ScrollView(.vertical, showsIndicators: false) {
@@ -64,8 +64,8 @@ struct SidebarView: View {
                     .padding(.vertical, 10)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()
         }
-        .clipped()
     }
 
     private var brandHeader: some View {

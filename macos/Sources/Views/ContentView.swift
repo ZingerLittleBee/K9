@@ -20,26 +20,44 @@ struct ContentView: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            VStack(spacing: 0) {
+            HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    if isServerStopped {
-                        serverStoppedBanner
-                            .transition(
-                                reduceMotion
-                                    ? .opacity
-                                    : .move(edge: .top).combined(with: .opacity)
-                            )
-                        Divider()
+                    if store.isSidebarCollapsed {
+                        Rectangle()
+                            .fill(K9Surface.hairlineBorder(colorScheme))
+                            .frame(height: 0.5)
                     }
-                }
-                .clipped()
-                .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: isServerStopped)
-
-                HStack(spacing: 0) {
                     SidebarView(store: store)
-                        .frame(width: store.isSidebarCollapsed ? 58 : 228, alignment: .leading)
+                }
+                .frame(width: store.isSidebarCollapsed ? 58 : 228, alignment: .leading)
+                .background(
+                    Color(nsColor: .windowBackgroundColor)
+                        .ignoresSafeArea(.all, edges: store.isSidebarCollapsed ? .top : [])
+                )
 
-                    Divider()
+                Rectangle()
+                    .fill(K9Surface.hairlineBorder(colorScheme))
+                    .frame(width: 0.5)
+                    .ignoresSafeArea(.all, edges: store.isSidebarCollapsed ? [] : .top)
+
+                VStack(spacing: 0) {
+                    Rectangle()
+                        .fill(K9Surface.hairlineBorder(colorScheme))
+                        .frame(height: 0.5)
+
+                    VStack(spacing: 0) {
+                        if isServerStopped {
+                            serverStoppedBanner
+                                .transition(
+                                    reduceMotion
+                                        ? .opacity
+                                        : .move(edge: .top).combined(with: .opacity)
+                                )
+                            Divider()
+                        }
+                    }
+                    .clipped()
+                    .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: isServerStopped)
 
                     if store.selectedTab == .liveRex {
                         LiveRexView(store: store)
@@ -77,14 +95,20 @@ struct ContentView: View {
                         }
                     }
                 }
-                .animation(
-                    K9Motion.sidebarSpring(reduceMotion: reduceMotion),
-                    value: store.isSidebarCollapsed
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    Color(nsColor: .windowBackgroundColor)
+                        .ignoresSafeArea(.all, edges: .top)
                 )
             }
+            .animation(
+                K9Motion.sidebarSpring(reduceMotion: reduceMotion),
+                value: store.isSidebarCollapsed
+            )
 
             toastOverlay
         }
+        .background(K9WindowStyleAccessor())
         .frame(minWidth: 960, minHeight: 620)
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
