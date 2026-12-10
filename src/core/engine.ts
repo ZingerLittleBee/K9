@@ -1383,6 +1383,55 @@ export async function reapCompletedAndStalledRuns(
   return changed;
 }
 
+function formatAutoArchiveSummary(
+  config: K9Config,
+  reason: "merged_k9" | "auto_merged_k9" | "closed_k9" | "external_merged" | "external_closed" | "linked_pr_merged",
+  detail?: string
+): string {
+  const isZh = (config.report_language || "zh-CN").toLowerCase().startsWith("zh");
+  switch (reason) {
+    case "merged_k9":
+      return isZh
+        ? `已通过 K9 合并${detail ? `（${detail}）` : ""}，已自动归档并清理`
+        : `Merged via K9${detail ? ` (${detail})` : ""}`;
+    case "auto_merged_k9":
+      return isZh
+        ? `CI 通过后已自动合并${detail ? `（${detail}）` : ""}，已归档并清理`
+        : `Auto-merged via K9${detail ? ` (${detail})` : ""} after CI passed`;
+    case "closed_k9":
+      return isZh ? "已通过 K9 关闭，已自动归档并清理" : "Closed via K9";
+    case "external_merged":
+      return isZh ? "PR 已合并，已自动归档并清理" : "Cleaned up (MERGED)";
+    case "external_closed":
+      return isZh ? "已关闭，已自动归档并清理" : "Cleaned up (CLOSED)";
+    case "linked_pr_merged":
+      return isZh
+        ? `关联 PR #${detail || ""} 已合并，已自动归档`
+        : `Linked PR #${detail || ""} merged; archived automatically`;
+  }
+}
+
+async function archiveLinkedIssuesForMergedPR(
+  config: K9Config,
+  db: K9Database,
+  prNumber: number,
+  log: LogFn
+): Promise<void> {
+  const activeTasks = db.listTasks(false);
+  for (const candidate of activeTasks) {
+    if (candidate.kind !== "pr" && candidate.linked_pr_number === prNumber) {
+      await cleanupAndArchiveTask(
+        config,
+        db,
+        candidate,
+        formatAutoArchiveSummary(config, "linked_pr_merged", String(prNumber)),
+        log
+      );
+      log(`Auto-archived linked ${candidate.id} after PR #${prNumber} merged`);
+    }
+  }
+}
+
 export async function runGC(
   config: K9Config,
   db: K9Database,
@@ -1390,7 +1439,6 @@ export async function runGC(
 ): Promise<string[]> {
   const cleaned: string[] = [];
   const tasks = db.listTasks(false);
-  const resolvedRepoPath = resolve(config.repo_path);
   const batchSize = 6;
 
   for (let i = 0; i < tasks.length; i += batchSize) {
@@ -1412,29 +1460,17 @@ export async function runGC(
         continue;
       }
 
-      await stopOwnedRexSession(task);
-      db.releaseSimulator(task.id);
-      db.dismissPendingDraftsForTask(task.id);
-      notifiedInputForTask.delete(task.id);
-      lastTailHash.delete(task.id);
-
-      if (
-        task.worktree_path &&
-        resolve(task.worktree_path) !== resolvedRepoPath &&
-        isPathInsideWorktreeRoot(config.worktree_root, task.worktree_path)
-      ) {
-        await removeWorktree(config.repo_path, task.worktree_path, task.branch_name);
+      db.setTaskAutoMerge(task.id, null, null);
+      await cleanupAndArchiveTask(
+        config,
+        db,
+        task,
+        formatAutoArchiveSummary(config, state === "MERGED" ? "external_merged" : "external_closed"),
+        log
+      );
+      if (task.kind === "pr" && state === "MERGED") {
+        await archiveLinkedIssuesForMergedPR(config, db, task.number, log);
       }
-
-      db.updateTask(task.id, {
-        status: "archived",
-        rex_session_id: null,
-        rex_window_id: null,
-        rex_session_label: null,
-        simulator_udid: null,
-        live_activity: null,
-        summary: `Cleaned up (${state})`,
-      });
 
       cleaned.push(`${task.id} (${state})`);
       log(`GC archived ${task.id} (${state})`);
@@ -1706,7 +1742,13 @@ export async function approveDraftAction(
     const resolved = db.resolveDraft(draftId, "approved", finalBody)!;
     const task = db.getTask(draft.task_id);
     if (task && task.status !== "archived") {
-      await cleanupAndArchiveTask(config, db, task, "Closed via K9", log);
+      await cleanupAndArchiveTask(
+        config,
+        db,
+        task,
+        formatAutoArchiveSummary(config, "closed_k9"),
+        log
+      );
     }
     return resolved;
   }
@@ -2619,7 +2661,14 @@ export async function mergePRAction(
   log(`Merging PR #${task.number} via ${method}...`);
   await mergePR(config.repo, task.number, method);
   db.setTaskAutoMerge(taskId, null, null);
-  const updated = await cleanupAndArchiveTask(config, db, task, `Merged via K9 (${method})`, log);
+  const updated = await cleanupAndArchiveTask(
+    config,
+    db,
+    task,
+    formatAutoArchiveSummary(config, "merged_k9", method),
+    log
+  );
+  await archiveLinkedIssuesForMergedPR(config, db, task.number, log);
   if (config.notifications.macos_popup) {
     notifyMacOS(`K9 · Merged PR #${task.number}`, `Merged (${method}) and cleaned up worktree`, task.title);
   }
@@ -2666,7 +2715,17 @@ export async function checkArmedAutoMerges(
 
     if (pr.state === "MERGED" || pr.state === "CLOSED") {
       db.setTaskAutoMerge(task.id, null, null);
-      log(`Cleared auto-merge for ${task.id} (${pr.state})`);
+      await cleanupAndArchiveTask(
+        config,
+        db,
+        task,
+        formatAutoArchiveSummary(config, pr.state === "MERGED" ? "external_merged" : "external_closed"),
+        log
+      );
+      if (pr.state === "MERGED") {
+        await archiveLinkedIssuesForMergedPR(config, db, task.number, log);
+      }
+      log(`Auto-archived ${task.id} (${pr.state})`);
       changed = true;
       continue;
     }
@@ -2731,7 +2790,14 @@ export async function checkArmedAutoMerges(
         log(`CI passed for ${task.id}; auto-merging PR #${task.number} via ${method}...`);
         await mergePR(config.repo, task.number, method);
         db.setTaskAutoMerge(task.id, null, null);
-        await cleanupAndArchiveTask(config, db, task, `Auto-merged via K9 (${method}) after CI passed`, log);
+        await cleanupAndArchiveTask(
+          config,
+          db,
+          task,
+          formatAutoArchiveSummary(config, "auto_merged_k9", method),
+          log
+        );
+        await archiveLinkedIssuesForMergedPR(config, db, task.number, log);
         if (config.notifications.macos_popup) {
           notifyMacOS(`K9 · Auto-Merged PR #${task.number}`, "CI passed; merged and cleaned up", task.title);
         }
@@ -2761,7 +2827,13 @@ export async function closeTaskAction(
   const targetType = task.kind === "pr" ? "pr" : "issue";
   log(`Closing ${targetType} #${task.number} on GitHub...`);
   await closeItem(config.repo, targetType, task.number, options.comment);
-  const updated = await cleanupAndArchiveTask(config, db, task, "Closed via K9", log);
+  const updated = await cleanupAndArchiveTask(
+    config,
+    db,
+    task,
+    formatAutoArchiveSummary(config, "closed_k9"),
+    log
+  );
   if (config.notifications.macos_popup) {
     notifyMacOS(`K9 · Closed ${task.id}`, "Closed on GitHub and cleaned up worktree", task.title);
   }
