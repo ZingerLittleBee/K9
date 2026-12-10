@@ -13839,6 +13839,38 @@
           }
         }
       }
+    },
+    "Auto-Verify After QA": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Verify After QA"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QA 后自动独立验证"
+          }
+        }
+      }
+    },
+    "Automatically dispatch an independent verifier harness right after PR or local QA finishes.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically dispatch an independent verifier harness right after PR or local QA finishes."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 PR 或本地分支 QA 完成后，自动派发异构引擎执行独立验证。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

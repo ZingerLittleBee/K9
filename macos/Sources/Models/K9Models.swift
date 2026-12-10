@@ -104,6 +104,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
     public var autoFixCiAndConflicts: Bool
     public var autoTriageReviewThreads: Bool
     public var autoAdvanceReproducedIssue: Bool
+    public var autoVerifyAfterQA: Bool
     public var requireIndependentVerifier: Bool
     public var verifierHarness: String
     public var autoRestackChildren: Bool
@@ -113,19 +114,21 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         case autoFixCiAndConflicts = "auto_fix_ci_and_conflicts"
         case autoTriageReviewThreads = "auto_triage_review_threads"
         case autoAdvanceReproducedIssue = "auto_advance_reproduced_issue"
+        case autoVerifyAfterQA = "auto_verify_after_qa"
         case requireIndependentVerifier = "require_independent_verifier"
         case verifierHarness = "verifier_harness"
         case autoRestackChildren = "auto_restack_children"
     }
 
     public static let `default` = AutonomyConfig(
-        defaultLevel: .manual,
-        autoFixCiAndConflicts: false,
-        autoTriageReviewThreads: false,
+        defaultLevel: .babysit,
+        autoFixCiAndConflicts: true,
+        autoTriageReviewThreads: true,
         autoAdvanceReproducedIssue: false,
+        autoVerifyAfterQA: false,
         requireIndependentVerifier: false,
-        verifierHarness: "",
-        autoRestackChildren: false
+        verifierHarness: "claude",
+        autoRestackChildren: true
     )
 
     public init(
@@ -133,6 +136,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         autoFixCiAndConflicts: Bool,
         autoTriageReviewThreads: Bool,
         autoAdvanceReproducedIssue: Bool,
+        autoVerifyAfterQA: Bool,
         requireIndependentVerifier: Bool,
         verifierHarness: String,
         autoRestackChildren: Bool
@@ -141,6 +145,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         self.autoFixCiAndConflicts = autoFixCiAndConflicts
         self.autoTriageReviewThreads = autoTriageReviewThreads
         self.autoAdvanceReproducedIssue = autoAdvanceReproducedIssue
+        self.autoVerifyAfterQA = autoVerifyAfterQA
         self.requireIndependentVerifier = requireIndependentVerifier
         self.verifierHarness = verifierHarness
         self.autoRestackChildren = autoRestackChildren
@@ -148,13 +153,14 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        defaultLevel = (try? container.decodeIfPresent(AutonomyLevel.self, forKey: .defaultLevel)) ?? .manual
-        autoFixCiAndConflicts = (try? container.decodeIfPresent(Bool.self, forKey: .autoFixCiAndConflicts)) ?? false
-        autoTriageReviewThreads = (try? container.decodeIfPresent(Bool.self, forKey: .autoTriageReviewThreads)) ?? false
+        defaultLevel = (try? container.decodeIfPresent(AutonomyLevel.self, forKey: .defaultLevel)) ?? .babysit
+        autoFixCiAndConflicts = (try? container.decodeIfPresent(Bool.self, forKey: .autoFixCiAndConflicts)) ?? true
+        autoTriageReviewThreads = (try? container.decodeIfPresent(Bool.self, forKey: .autoTriageReviewThreads)) ?? true
         autoAdvanceReproducedIssue = (try? container.decodeIfPresent(Bool.self, forKey: .autoAdvanceReproducedIssue)) ?? false
+        autoVerifyAfterQA = (try? container.decodeIfPresent(Bool.self, forKey: .autoVerifyAfterQA)) ?? false
         requireIndependentVerifier = (try? container.decodeIfPresent(Bool.self, forKey: .requireIndependentVerifier)) ?? false
-        verifierHarness = (try? container.decodeIfPresent(String.self, forKey: .verifierHarness)) ?? ""
-        autoRestackChildren = (try? container.decodeIfPresent(Bool.self, forKey: .autoRestackChildren)) ?? false
+        verifierHarness = (try? container.decodeIfPresent(String.self, forKey: .verifierHarness)) ?? "claude"
+        autoRestackChildren = (try? container.decodeIfPresent(Bool.self, forKey: .autoRestackChildren)) ?? true
     }
 }
 

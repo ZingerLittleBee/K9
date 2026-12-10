@@ -89,6 +89,18 @@ struct AutonomyPolicyCardView: View {
                 )
                 Divider().padding(.leading, 14)
 
+                policyToggleRow(
+                    title: String(localized: "Auto-Verify After QA"),
+                    subtitle: String(localized: "Automatically dispatch an independent verifier harness right after PR or local QA finishes."),
+                    isOn: Binding(
+                        get: { config.autoVerifyAfterQA },
+                        set: { value in
+                            Task { await store.updateAutonomyConfig(["auto_verify_after_qa": .bool(value)]) }
+                        }
+                    )
+                )
+                Divider().padding(.leading, 14)
+
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(String(localized: "Require Independent Verifier"))
