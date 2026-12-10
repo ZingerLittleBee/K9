@@ -1,6 +1,6 @@
-import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
-import { ensureK9Home, loadConfig, updateConfigKey } from "./config";
+import { ensureK9Home, loadConfig, updateConfigKey, updateRootConfigKey } from "./config";
 import { K9Database } from "./db";
 import {
   approveDraftAction,
@@ -36,7 +36,7 @@ import {
   unholdTaskAction,
 } from "./engine";
 import { isServerAlive } from "./ipc";
-import { LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
+import { expandHome, LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
 import { getRexFinalLogPath } from "./prompts";
 import {
   buildAgentResumeCommand,
@@ -130,6 +130,7 @@ export async function runServerDaemon(): Promise<void> {
       engine_effort: cfg.executor.effort,
       available_engines: Object.keys(cfg.executor.engines),
       repo: cfg.repo,
+      worktree_root: cfg.worktree_root,
       tasks: allTasks,
       archived_count: archivedCount,
       drafts: db.listDrafts("pending"),
@@ -469,6 +470,19 @@ export async function runServerDaemon(): Promise<void> {
               }
               broadcastSnapshot();
               sendResp(true, undefined, undefined, buildSnapshot());
+              break;
+            }
+            case "set_worktree_root": {
+              const rawPath = String(req.payload?.path || "").trim();
+              if (!rawPath) {
+                throw new Error("worktree_root path is required");
+              }
+              const expanded = expandHome(rawPath);
+              mkdirSync(expanded, { recursive: true });
+              updateRootConfigKey("worktree_root", rawPath);
+              log(`Updated worktree_root -> ${rawPath}`);
+              broadcastSnapshot();
+              sendResp(true, { worktree_root: rawPath }, undefined, buildSnapshot());
               break;
             }
             case "approve_draft": {

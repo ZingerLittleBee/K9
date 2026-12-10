@@ -87,6 +87,10 @@ struct InspectorView: View {
                         awaitingInputCallout(task: task)
                     }
 
+                    if task.status == .failed || task.status == .stalled {
+                        interruptionErrorBanner(task: task)
+                    }
+
                     if task.status == .needsDecision {
                         decisionCallout(task: task)
                     }
@@ -1301,6 +1305,13 @@ struct InspectorView: View {
 
         return K9SectionCard(title: String(localized: "Execution Progress"), symbolName: "gauge.with.dots.needle.67percent") {
             HStack(spacing: 8) {
+                if task.retryCount > 0 {
+                    K9StatusBadge(
+                        text: String(localized: "Auto-retry \(String(task.retryCount))/\(String(task.maxRetries))"),
+                        tone: .amber,
+                        symbolName: "arrow.clockwise"
+                    )
+                }
                 if shotCount > 0 {
                     K9MetaTag(
                         text: shotCount == 1
@@ -1342,6 +1353,13 @@ struct InspectorView: View {
                                 .lineLimit(2)
                                 .textSelection(.enabled)
                         }
+                        if task.retryCount > 0, let err = nonEmpty(task.lastError) {
+                            Text(err)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(Color(nsColor: .systemOrange))
+                                .lineLimit(2)
+                                .textSelection(.enabled)
+                        }
                     }
                     Spacer()
                     Text(String(localized: "Activity \(task.relativeActivityAge)"))
@@ -1351,6 +1369,77 @@ struct InspectorView: View {
             }
             .padding(13)
         }
+    }
+
+    private func interruptionErrorBanner(task: TaskRecord) -> some View {
+        let errorText = nonEmpty(task.lastError) ?? nonEmpty(task.summary) ?? String(localized: "Agent session exited unexpectedly.")
+        let titleText: String = task.retryCount > 0
+            ? String(localized: "Interrupted After \(String(task.retryCount))/\(String(task.maxRetries)) Auto-Retries")
+            : (task.status == .failed ? String(localized: "Execution Failed") : String(localized: "Execution Stalled"))
+        return HStack(alignment: .top, spacing: 11) {
+            K9LineAlignedIcon(
+                symbolName: "exclamationmark.octagon.fill",
+                color: Color(nsColor: .systemRed),
+                iconSize: 15,
+                boxWidth: 18,
+                lineHeight: 18
+            )
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(titleText)
+                    .font(.system(size: 12.5, weight: .bold))
+                Text(errorText)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 8) {
+                    Button {
+                        Task { await store.rerunTask(task.id) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Rerun"),
+                            symbolName: "arrow.clockwise",
+                            iconSize: 11,
+                            fontSize: 11.5,
+                            weight: .semibold
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemRed))
+                    .controlSize(.small)
+                    .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+
+                    if task.rexSessionId != nil {
+                        Button {
+                            Task { await store.openTaskInLiveRex(task) }
+                        } label: {
+                            K9ActionButtonLabel(
+                                title: String(localized: "Inspect Live Output"),
+                                symbolName: "terminal",
+                                iconSize: 11,
+                                fontSize: 11.5,
+                                weight: .medium
+                            )
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .systemRed).opacity(0.09))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .systemRed).opacity(0.28), lineWidth: 0.75)
+        )
     }
 
     private func awaitingInputCallout(task: TaskRecord) -> some View {

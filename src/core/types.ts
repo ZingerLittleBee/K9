@@ -136,6 +136,10 @@ export interface TaskRecord {
   ci_fix_max_attempts: number;
   ci_fix_watched_sha: string | null;
   ci_fix_pushed_at: string | null;
+  retry_count: number;
+  max_retries: number;
+  last_retry_at: string | null;
+  last_error: string | null;
   hold_by: "ai" | "manual" | null;
   hold_reason: string | null;
   hold_previous_status: string | null;
@@ -254,6 +258,7 @@ export interface ServerSnapshot {
   engine_effort: EffortLevel;
   available_engines: string[];
   repo: string;
+  worktree_root: string;
   tasks: TaskRecord[];
   archived_count: number;
   drafts: DraftRecord[];
@@ -288,6 +293,7 @@ export interface IpcRequest {
     | "unarchive_task"
     | "cycle_provider"
     | "cycle_engine"
+    | "set_worktree_root"
     | "approve_draft"
     | "dismiss_draft"
     | "regenerate_draft"

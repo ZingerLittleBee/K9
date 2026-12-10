@@ -211,6 +211,33 @@ export function updateConfigKey(section: "dispatcher" | "executor", key: string,
   }
 }
 
+export function updateRootConfigKey(key: string, value: string): void {
+  ensureK9Home();
+  const raw = readFileSync(CONFIG_PATH, "utf8");
+  const lines = raw.split("\n");
+  const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  let updated = false;
+  let firstSectionIdx = lines.length;
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (trimmed.startsWith("[")) {
+      firstSectionIdx = i;
+      break;
+    }
+    if (new RegExp(`^${key}\\s*=`).test(trimmed)) {
+      lines[i] = `${key} = "${escaped}"`;
+      updated = true;
+      break;
+    }
+  }
+
+  if (!updated) {
+    lines.splice(firstSectionIdx, 0, `${key} = "${escaped}"`);
+  }
+  writeFileSync(CONFIG_PATH, lines.join("\n"), "utf8");
+}
+
 export function loadSecrets(): Record<string, string> {
   ensureK9Home();
   const secrets: Record<string, string> = {};

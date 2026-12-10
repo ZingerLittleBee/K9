@@ -12,6 +12,7 @@ struct RuntimeView: View {
             VStack(alignment: .leading, spacing: 16) {
                 headerRow
                 telemetryGrid
+                worktreeDirectoryCard
                 HStack(alignment: .top, spacing: 14) {
                     simulatorsCard
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -169,6 +170,82 @@ struct RuntimeView: View {
         }
         .padding(13)
         .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.5))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
+        )
+    }
+
+    private var worktreeDirectoryCard: some View {
+        let rawPath = store.snapshot?.worktreeRoot ?? "~/.heeler/worktrees/Heeler"
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let displayPath = rawPath.hasPrefix(home + "/")
+            ? "~" + String(rawPath.dropFirst(home.count))
+            : rawPath
+        return HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "folder.badge.gearshape")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 24, height: 24, alignment: .center)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .center, spacing: 8) {
+                        Text("Worktree Directory")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(displayPath)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                    }
+                    Text("Default directory for new PR and Issue Git worktrees. Changes apply to newly created worktrees.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 8) {
+                Button {
+                    store.revealWorktreeRootInFinder()
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Reveal"),
+                        symbolName: "folder",
+                        iconSize: 11,
+                        fontSize: 11.5,
+                        weight: .medium
+                    )
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    store.chooseWorktreeRoot()
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Change Directory..."),
+                        symbolName: "folder.badge.plus",
+                        iconSize: 11,
+                        fontSize: 11.5,
+                        weight: .semibold
+                    )
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Color(nsColor: .controlBackgroundColor).opacity(0.5))

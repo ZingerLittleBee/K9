@@ -1038,6 +1038,17 @@
         }
       }
     },
+    "Agent session exited unexpectedly.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 会话意外中断。"
+          }
+        }
+      }
+    },
     "Agent will inspect the selected screenshots, continue in the worktree, and update the report (⌘↩ to send).": {
       "extractionState": "manual",
       "localizations": {
@@ -1459,6 +1470,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "已开启自动合并 (%@)"
+          }
+        }
+      }
+    },
+    "Auto-retry %@/%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动重试 %@/%@"
           }
         }
       }
@@ -1922,6 +1944,17 @@
         }
       }
     },
+    "Change Directory...": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更改目录..."
+          }
+        }
+      }
+    },
     "Changed Files (%@)": {
       "extractionState": "manual",
       "localizations": {
@@ -1986,6 +2019,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "检测中"
+          }
+        }
+      }
+    },
+    "Choose Worktree Directory": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择 Worktree 目录"
           }
         }
       }
@@ -2755,6 +2799,17 @@
         }
       }
     },
+    "Default directory for new PR and Issue Git worktrees. Changes apply to newly created worktrees.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建 PR 与 Issue worktree 的默认路径，更改后对后续任务生效。"
+          }
+        }
+      }
+    },
     "Describe an issue in the selected screenshots, ask a question, or request a UI fix and new simulator capture...": {
       "extractionState": "manual",
       "localizations": {
@@ -3350,6 +3405,17 @@
         }
       }
     },
+    "Execution Failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "执行失败"
+          }
+        }
+      }
+    },
     "Execution Progress": {
       "extractionState": "manual",
       "localizations": {
@@ -3363,6 +3429,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "执行进度"
+          }
+        }
+      }
+    },
+    "Execution Stalled": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "执行已停滞"
           }
         }
       }
@@ -4434,6 +4511,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在将 %@ 安装到 iPhone..."
+          }
+        }
+      }
+    },
+    "Interrupted After %@/%@ Auto-Retries": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动重试 %@/%@ 次后仍中断"
           }
         }
       }
@@ -7685,6 +7773,17 @@
         }
       }
     },
+    "Reveal": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在访达中显示"
+          }
+        }
+      }
+    },
     "Reveal PNG": {
       "extractionState": "manual",
       "localizations": {
@@ -8093,6 +8192,17 @@
         }
       }
     },
+    "Select": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择"
+          }
+        }
+      }
+    },
     "Select All": {
       "extractionState": "manual",
       "localizations": {
@@ -8174,6 +8284,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择第 %@ 张截图"
+          }
+        }
+      }
+    },
+    "Select the folder where K9 creates Git worktrees for PRs and Issues.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择 K9 为 PR 和 Issue 创建 Git worktree 的默认目录。"
           }
         }
       }
@@ -9266,6 +9387,17 @@
         }
       }
     },
+    "Updating worktree directory...": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在更新 Worktree 目录..."
+          }
+        }
+      }
+    },
     "Use Left/Right arrow keys to navigate, +/-/0 or click image to zoom, or press Esc to close.": {
       "extractionState": "manual",
       "localizations": {
@@ -9517,6 +9649,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "目录"
+          }
+        }
+      }
+    },
+    "Worktree Directory": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Worktree 目录"
+          }
+        }
+      }
+    },
+    "Worktree directory updated": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Worktree 目录已更新"
           }
         }
       }

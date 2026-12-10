@@ -947,6 +947,54 @@ public final class K9Store {
         )
     }
 
+    @discardableResult
+    public func setWorktreeRoot(_ path: String) async -> Bool {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        return await performIPCAction(
+            label: String(localized: "Updating worktree directory..."),
+            action: .setWorktreeRoot,
+            payload: ["path": .string(trimmed)],
+            successNotice: String(localized: "Worktree directory updated")
+        )
+    }
+
+    public func chooseWorktreeRoot() {
+        let panel = NSOpenPanel()
+        panel.title = String(localized: "Choose Worktree Directory")
+        panel.message = String(localized: "Select the folder where K9 creates Git worktrees for PRs and Issues.")
+        panel.prompt = String(localized: "Select")
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if let current = snapshot?.worktreeRoot, !current.isEmpty {
+            let expanded = (current as NSString).expandingTildeInPath
+            if FileManager.default.fileExists(atPath: expanded) {
+                panel.directoryURL = URL(fileURLWithPath: expanded, isDirectory: true)
+            }
+        }
+        guard panel.runModal() == .OK, let selectedURL = panel.url else {
+            return
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let rawPath = selectedURL.path
+        let normalized = rawPath.hasPrefix(home + "/")
+            ? "~" + String(rawPath.dropFirst(home.count))
+            : rawPath
+        Task { await setWorktreeRoot(normalized) }
+    }
+
+    public func revealWorktreeRootInFinder() {
+        let raw = snapshot?.worktreeRoot ?? "~/.heeler/worktrees/Heeler"
+        let expanded = (raw as NSString).expandingTildeInPath
+        let url = URL(fileURLWithPath: expanded, isDirectory: true)
+        if !FileManager.default.fileExists(atPath: expanded) {
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
     public func pausePolling() async {
         await performIPCAction(
             label: String(localized: "Pausing polling..."),

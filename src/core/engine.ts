@@ -51,9 +51,11 @@ import {
   closeRexTaskTab,
   focusRexTaskTab,
   formatRexTabLabel,
+  getEngineOrder,
   isRexTaskTabAlive,
   launchRexAgent,
   renameRexTaskTab,
+  sendRexTaskMessage,
 } from "./rex";
 import { discoverSimulators } from "./sim-pool";
 import type {
@@ -615,6 +617,7 @@ export async function approveTaskForExecution(
   }
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
+  transientErrorSeenAt.delete(taskId);
   db.updateTask(taskId, {
     status: "queued",
     engine: options.preferredEngine || task.engine || null,
@@ -628,6 +631,9 @@ export async function approveTaskForExecution(
     hold_reason: null,
     hold_previous_status: null,
     hold_comment_count: null,
+    retry_count: 0,
+    last_retry_at: null,
+    last_error: null,
     summary: "Approved by maintainer, queued for Rex execution",
   });
   log(`Approved ${taskId} for Rex execution`);
@@ -680,6 +686,7 @@ export async function killTaskSession(
   clearPendingRequestFiles(taskId);
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
+  transientErrorSeenAt.delete(taskId);
   const updated = db.updateTask(taskId, {
     status: "stalled",
     rex_session_id: null,
@@ -712,6 +719,7 @@ export async function rerunTaskAction(
   db.releaseSimulator(taskId);
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
+  transientErrorSeenAt.delete(taskId);
   const nextEngine = options.preferredEngine || config.executor.active_engine;
   db.updateTask(taskId, {
     status: "queued",
@@ -733,6 +741,9 @@ export async function rerunTaskAction(
     ci_fix_loop_active: 0,
     ci_fix_watched_sha: null,
     ci_fix_pushed_at: null,
+    retry_count: 0,
+    last_retry_at: null,
+    last_error: null,
     summary: `Re-queued with engine ${nextEngine}`,
   });
   log(`Re-running ${taskId} with engine ${nextEngine}`);
@@ -856,15 +867,25 @@ export async function dispatchQueuedTasks(
       } else if (task.kind === "pr") {
         const pr = await getPR(config.repo, task.number);
         body = pr.body || "(no description)";
-        const wt = await preparePRWorktree(config, task.number);
-        worktreePath = wt.worktreePath;
-        branchName = wt.branchName;
+        if ((task.retry_count || 0) > 0 && task.worktree_path && existsSync(task.worktree_path)) {
+          worktreePath = task.worktree_path;
+          branchName = task.branch_name || `k9/pr-${task.number}`;
+        } else {
+          const wt = await preparePRWorktree(config, task.number);
+          worktreePath = wt.worktreePath;
+          branchName = wt.branchName;
+        }
       } else if (isImplementMode) {
         const issue = await getIssue(config.repo, task.number);
         body = issue.body || "(no description)";
-        const wt = await prepareIssueWorktree(config, task.number, { resetIfClean: true });
-        worktreePath = wt.worktreePath;
-        branchName = wt.branchName;
+        if ((task.retry_count || 0) > 0 && task.worktree_path && existsSync(task.worktree_path)) {
+          worktreePath = task.worktree_path;
+          branchName = task.branch_name || `k9/issue-${task.number}`;
+        } else {
+          const wt = await prepareIssueWorktree(config, task.number, { resetIfClean: true });
+          worktreePath = wt.worktreePath;
+          branchName = wt.branchName;
+        }
         try {
           const reqData = JSON.parse(readFileSync(implementReqPath, "utf8")) as {
             guidance?: string;
@@ -880,12 +901,23 @@ export async function dispatchQueuedTasks(
       } else if (task.kind === "issue_bug") {
         const issue = await getIssue(config.repo, task.number);
         body = issue.body || "(no description)";
-        const wt = await prepareIssueWorktree(config, task.number);
-        worktreePath = wt.worktreePath;
-        branchName = wt.branchName;
+        if ((task.retry_count || 0) > 0 && task.worktree_path && existsSync(task.worktree_path)) {
+          worktreePath = task.worktree_path;
+          branchName = task.branch_name || `k9/issue-${task.number}`;
+        } else {
+          const wt = await prepareIssueWorktree(config, task.number);
+          worktreePath = wt.worktreePath;
+          branchName = wt.branchName;
+        }
       } else {
         const issue = await getIssue(config.repo, task.number);
         body = issue.body || "(no description)";
+      }
+
+      if ((task.retry_count || 0) > 0) {
+        const retryNote = `Automatic recovery attempt ${task.retry_count}/${task.max_retries || 3} after an interrupted previous run (${task.last_error || "session interrupted"}). Inspect existing edits in the worktree (git status / git diff) and existing screenshots in ${getRunDir(task.id)} so you continue from prior progress rather than starting over.`;
+        maintainerGuidance =
+          maintainerGuidance === "(none)" ? retryNote : `${retryNote}\n\n${maintainerGuidance}`;
       }
 
       const runDir = getRunDir(task.id);
@@ -1025,6 +1057,103 @@ const INFERRED_PHASE_RULES: Array<{ re: RegExp; percent: number; step: string }>
 
 const lastTailHash = new Map<string, string>();
 const notifiedInputForTask = new Set<string>();
+const transientErrorSeenAt = new Map<string, { seenAt: number; message: string }>();
+
+const TRANSIENT_ERROR_PATTERNS: RegExp[] = [
+  /Our servers are experiencing high traffic/i,
+  /UNAVAILABLE\s*\(code\s*503\)/i,
+  /No capacity available for model/i,
+  /\bHTTP\s*(503|529|429)\b/i,
+  /\bstatus\s*(503|529|429)\b/i,
+  /\boverloaded_error\b/i,
+  /\brate_limit_error\b/i,
+  /\bRESOURCE_EXHAUSTED\b/i,
+  /API Error:\s*(5\d\d|429)\b/i,
+  /service is currently unavailable/i,
+  /upstream connect error/i,
+  /stream disconnected before completion/i,
+  /ECONNRESET|ETIMEDOUT|socket hang up|fetch failed/i,
+];
+
+const TRANSIENT_RETRY_COOLDOWN_MS = 25_000;
+
+function isTerminalChromeLine(line: string): boolean {
+  if (!line || line.length < 2) return true;
+  if (/^[─━═┌┐└┘│╭╮╰╯\s]+$/.test(line)) return true;
+  if (/^Error ID:/i.test(line)) return true;
+  if (/^[>❯]\s*$/.test(line)) return true;
+  if (/^(↑\/↓|Enter to|Esc to|Press Enter|ctrl\+)/i.test(line)) return true;
+  if (/^●\s*\[\d{2}:\d{2}:\d{2}\]/.test(line)) return true;
+  if (/\bctx\b[^|\n]*\d+%/i.test(line) && (/[|│]/.test(line) || /initializing|idle/i.test(line))) return true;
+  return false;
+}
+
+export function detectTransientAgentError(cleanTail: string): string | null {
+  const rawLines = cleanTail.split("\n").map((l) => l.trim());
+  let bodyEnd = rawLines.length;
+  for (let i = rawLines.length - 1; i >= Math.max(0, rawLines.length - 12); i--) {
+    if (/^[>❯]\s*$/.test(rawLines[i])) {
+      bodyEnd = i;
+      break;
+    }
+  }
+  const lines = rawLines.slice(0, bodyEnd).filter((l) => !isTerminalChromeLine(l));
+  if (lines.length === 0) {
+    return null;
+  }
+  const recent = lines.slice(-6);
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const line = recent[i];
+    if (TRANSIENT_ERROR_PATTERNS.some((re) => re.test(line))) {
+      const trailing = recent.slice(i + 1);
+      const hasRecoveryOutput = trailing.some((t) => !/^(⚠|Error|Retry|Please try)/i.test(t));
+      if (!hasRecoveryOutput) {
+        return line.replace(/^⚠\s*/, "").slice(0, 240);
+      }
+    }
+  }
+  return null;
+}
+
+function pickFallbackEngine(config: K9Config, currentEngine: string | null): string {
+  const order = getEngineOrder(config, currentEngine);
+  const alt = order.find((name) => name !== currentEngine);
+  return alt || currentEngine || config.executor.active_engine;
+}
+
+async function requeueTaskForAutoRetry(
+  db: K9Database,
+  task: TaskRecord,
+  nextRetry: number,
+  maxRetries: number,
+  reason: string,
+  nextEngine: string,
+  log: LogFn
+): Promise<void> {
+  await stopOwnedRexSession(task);
+  db.releaseSimulator(task.id);
+  notifiedInputForTask.delete(task.id);
+  lastTailHash.delete(task.id);
+  transientErrorSeenAt.delete(task.id);
+  const nowIso = new Date().toISOString();
+  db.updateTask(task.id, {
+    status: "queued",
+    engine: nextEngine,
+    rex_session_id: null,
+    rex_window_id: null,
+    rex_session_label: null,
+    simulator_udid: null,
+    live_activity: null,
+    retry_count: nextRetry,
+    max_retries: maxRetries,
+    last_retry_at: nowIso,
+    last_error: reason.slice(0, 240),
+    last_activity_at: nowIso,
+    progress_step: `Auto-retrying (${nextRetry}/${maxRetries}) with ${nextEngine}`,
+    summary: `Auto-retrying (${nextRetry}/${maxRetries}) with ${nextEngine}: ${reason.slice(0, 120)}`,
+  });
+  log(`Auto-retrying ${task.id} (${nextRetry}/${maxRetries}) with ${nextEngine}: ${reason}`);
+}
 
 async function stopOwnedRexSession(
   task: Pick<TaskRecord, "rex_session_id" | "rex_window_id" | "rex_session_label">
@@ -1062,7 +1191,7 @@ function hasActiveExecutionSignal(
   if (shotCount > 0) {
     return true;
   }
-  if (/\bctx\s+[1-9]\d*%/i.test(cleanTail)) {
+  if (/\bctx\b[^|\n]*\b[1-9]\d*%/i.test(cleanTail)) {
     return true;
   }
   return false;
@@ -1086,13 +1215,14 @@ function extractLiveLine(cleanTail: string): string | null {
       if (/^[─━═┌┐└┘│╭╮╰╯\s]+$/.test(l)) return false;
       if (/^(↑\/↓|Enter to|Esc to|Press Enter)/i.test(l)) return false;
       if (/Do you trust|Yes,\s*I trust|No,\s*exit|trust the files in this folder/i.test(l)) return false;
-      if (/\bctx\s+\d+%/i.test(l) && (/[|│]/.test(l) || /initializing/i.test(l))) return false;
+      if (/\bctx\b[^|\n]*\d+%/i.test(l) && (/[|│]/.test(l) || /initializing|idle/i.test(l))) return false;
+      if (/^●\s*\[\d{2}:\d{2}:\d{2}\]/.test(l)) return false;
       return true;
     });
   if (lines.length > 0) {
     return lines[lines.length - 1].slice(0, 140);
   }
-  const ctxMatch = cleanTail.match(/\bctx\s+([1-9]\d*%)/i);
+  const ctxMatch = cleanTail.match(/\bctx\b[^|\n]*\b([1-9]\d*%)/i);
   if (ctxMatch) {
     return `Active in Rex (ctx ${ctxMatch[1]})`;
   }
@@ -1200,6 +1330,7 @@ export async function reapCompletedAndStalledRuns(
         db.releaseSimulator(task.id);
         notifiedInputForTask.delete(task.id);
         lastTailHash.delete(task.id);
+        transientErrorSeenAt.delete(task.id);
         db.updateTask(task.id, {
           status: result.status,
           engine: result.engine || task.engine,
@@ -1217,6 +1348,9 @@ export async function reapCompletedAndStalledRuns(
           screenshot_count: shotCount,
           last_activity_at: nowIso,
           finished_at: nowIso,
+          retry_count: 0,
+          last_retry_at: null,
+          last_error: null,
         });
 
         if (task.kind !== "pr") {
@@ -1318,10 +1452,24 @@ export async function reapCompletedAndStalledRuns(
     );
 
     if (tabState.ok && !tabState.alive) {
+      const currentRetries = task.retry_count || 0;
+      const maxRetries = task.max_retries || 3;
+      const reason = "Rex tab closed before writing result.json";
+      if (currentRetries < maxRetries) {
+        const nextRetry = currentRetries + 1;
+        const nextEngine =
+          nextRetry >= 2
+            ? pickFallbackEngine(config, task.engine)
+            : task.engine || config.executor.active_engine;
+        await requeueTaskForAutoRetry(db, task, nextRetry, maxRetries, reason, nextEngine, log);
+        changed = true;
+        continue;
+      }
       db.releaseSimulator(task.id);
       clearPendingRequestFiles(task.id);
       notifiedInputForTask.delete(task.id);
       lastTailHash.delete(task.id);
+      transientErrorSeenAt.delete(task.id);
       db.updateTask(task.id, {
         status: "stalled",
         rex_session_id: null,
@@ -1329,13 +1477,21 @@ export async function reapCompletedAndStalledRuns(
         rex_session_label: null,
         simulator_udid: null,
         live_activity: null,
-        progress_step: "Rex tab closed without result.json",
-        summary: "Rex tab closed before writing result.json",
+        ci_fix_loop_active: 0,
+        ci_fix_watched_sha: null,
+        ci_fix_pushed_at: null,
+        last_error: reason,
+        progress_step: `Stalled after ${maxRetries} retries`,
+        summary: `Interrupted after ${maxRetries} auto-retries: ${reason}`,
       });
       if (config.notifications.macos_popup) {
-        notifyMacOS(`K9 · ${task.id} Stalled`, "Rex tab closed without result.json", task.title);
+        notifyMacOS(
+          `K9 · ${task.id} Failed`,
+          `Auto-retry exhausted (${maxRetries}/${maxRetries}): ${reason}`,
+          task.title
+        );
       }
-      log(`Marked ${task.id} stalled (Rex tab missing)`);
+      log(`Marked ${task.id} stalled after ${maxRetries} retries (Rex tab missing)`);
       changed = true;
       continue;
     }
@@ -1463,24 +1619,129 @@ export async function reapCompletedAndStalledRuns(
       changed = true;
     }
 
+    if (effectiveStatus === "running" && cleanTail) {
+      const transientErr = detectTransientAgentError(cleanTail);
+      if (!transientErr) {
+        transientErrorSeenAt.delete(task.id);
+      } else {
+        const seen = transientErrorSeenAt.get(task.id);
+        if (!seen) {
+          transientErrorSeenAt.set(task.id, { seenAt: nowMs, message: transientErr });
+        } else {
+          const lastRetryMs = task.last_retry_at ? new Date(task.last_retry_at).getTime() : 0;
+          const sinceSeen = nowMs - seen.seenAt;
+          const sinceLastRetry = Number.isFinite(lastRetryMs) && lastRetryMs > 0 ? nowMs - lastRetryMs : Infinity;
+          if (sinceSeen >= TRANSIENT_RETRY_COOLDOWN_MS && sinceLastRetry >= TRANSIENT_RETRY_COOLDOWN_MS) {
+            const currentRetries = task.retry_count || 0;
+            const maxRetries = task.max_retries || 3;
+            if (currentRetries < maxRetries) {
+              const nextRetry = currentRetries + 1;
+              let resumedInPlace = false;
+              if (nextRetry < maxRetries) {
+                resumedInPlace = await sendRexTaskMessage(
+                  task.rex_session_id,
+                  effectiveWindowId,
+                  task.rex_session_label,
+                  "The previous turn was interrupted by a transient server error. Continue where you left off without repeating finished steps, and write result.json when done."
+                );
+              }
+              if (resumedInPlace) {
+                transientErrorSeenAt.delete(task.id);
+                db.updateTask(task.id, {
+                  retry_count: nextRetry,
+                  max_retries: maxRetries,
+                  last_retry_at: nowIso,
+                  last_error: transientErr,
+                  last_activity_at: nowIso,
+                  progress_step: `Auto-retrying (${nextRetry}/${maxRetries}) in Rex`,
+                  summary: `Auto-retrying (${nextRetry}/${maxRetries}) after transient error`,
+                });
+                log(
+                  `Sent in-place auto-retry (${nextRetry}/${maxRetries}) to ${task.id} after error: ${transientErr}`
+                );
+              } else {
+                const nextEngine = pickFallbackEngine(config, task.engine);
+                await requeueTaskForAutoRetry(
+                  db,
+                  task,
+                  nextRetry,
+                  maxRetries,
+                  transientErr,
+                  nextEngine,
+                  log
+                );
+              }
+              changed = true;
+              continue;
+            }
+            transientErrorSeenAt.delete(task.id);
+            db.releaseSimulator(task.id);
+            notifiedInputForTask.delete(task.id);
+            lastTailHash.delete(task.id);
+            db.updateTask(task.id, {
+              status: "failed",
+              simulator_udid: null,
+              live_activity: null,
+              ci_fix_loop_active: 0,
+              ci_fix_watched_sha: null,
+              ci_fix_pushed_at: null,
+              last_error: transientErr,
+              progress_step: `Failed after ${maxRetries} auto-retries`,
+              summary: `Interrupted after ${maxRetries} auto-retries: ${transientErr.slice(0, 140)}`,
+            });
+            if (config.notifications.macos_popup) {
+              notifyMacOS(
+                `K9 · ${task.id} Failed`,
+                `Auto-retry exhausted (${maxRetries}/${maxRetries}): ${transientErr.slice(0, 120)}`,
+                task.title
+              );
+            }
+            log(`Marked ${task.id} failed after ${maxRetries} auto-retries: ${transientErr}`);
+            changed = true;
+            continue;
+          }
+        }
+      }
+    }
+
     const referenceTime = patch.last_activity_at || task.last_activity_at || task.started_at;
     if (referenceTime && effectiveStatus === "running") {
       const idleMs = nowMs - new Date(referenceTime).getTime();
       if (idleMs > stallLimitMs) {
+        const currentRetries = task.retry_count || 0;
+        const maxRetries = task.max_retries || 3;
+        const reason = `No activity for ${config.stall_timeout_minutes}m`;
+        if (currentRetries < maxRetries) {
+          const nextRetry = currentRetries + 1;
+          const nextEngine =
+            nextRetry >= 2
+              ? pickFallbackEngine(config, task.engine)
+              : task.engine || config.executor.active_engine;
+          await requeueTaskForAutoRetry(db, task, nextRetry, maxRetries, reason, nextEngine, log);
+          changed = true;
+          continue;
+        }
+        db.releaseSimulator(task.id);
+        transientErrorSeenAt.delete(task.id);
         db.updateTask(task.id, {
           status: "stalled",
+          simulator_udid: null,
           live_activity: null,
+          ci_fix_loop_active: 0,
+          ci_fix_watched_sha: null,
+          ci_fix_pushed_at: null,
+          last_error: reason,
           progress_step: `No activity for ${config.stall_timeout_minutes}m`,
-          summary: `Timed out after ${config.stall_timeout_minutes}m idle (check Rex session)`,
+          summary: `Timed out after ${maxRetries} auto-retries (check Rex session)`,
         });
         if (config.notifications.macos_popup) {
           notifyMacOS(
             `K9 · ${task.id} Timed Out`,
-            `No activity for ${config.stall_timeout_minutes}m; inspect in Rex`,
+            `No activity for ${config.stall_timeout_minutes}m after ${maxRetries} retries`,
             task.title
           );
         }
-        log(`Marked ${task.id} stalled after ${config.stall_timeout_minutes}m idle`);
+        log(`Marked ${task.id} stalled after ${config.stall_timeout_minutes}m idle and ${maxRetries} retries`);
         changed = true;
       }
     }
@@ -2106,6 +2367,7 @@ export async function implementIssueAction(
   db.releaseSimulator(taskId);
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
+  transientErrorSeenAt.delete(taskId);
 
   const nextEngine = options.preferredEngine || task.engine || config.executor.active_engine;
   db.updateTask(taskId, {
@@ -2125,6 +2387,9 @@ export async function implementIssueAction(
     hold_reason: null,
     hold_previous_status: null,
     hold_comment_count: null,
+    retry_count: 0,
+    last_retry_at: null,
+    last_error: null,
     summary: "Queued for fix & PR preparation",
   });
 
@@ -2467,6 +2732,7 @@ export async function fixPRCIAction(
   });
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
+  transientErrorSeenAt.delete(taskId);
 
   const nextEngine = options.preferredEngine || task.engine || config.executor.active_engine;
   db.updateTask(taskId, {
@@ -2485,6 +2751,9 @@ export async function fixPRCIAction(
     hold_reason: null,
     hold_previous_status: null,
     hold_comment_count: null,
+    retry_count: 0,
+    last_retry_at: null,
+    last_error: null,
     summary: `CI auto-fix round ${attempt}/${maxAttempts}`,
   });
 
@@ -2650,6 +2919,7 @@ export async function followupTaskAction(
   db.releaseSimulator(taskId);
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
+  transientErrorSeenAt.delete(taskId);
 
   const nextEngine = options.preferredEngine || task.engine || config.executor.active_engine;
   db.updateTask(taskId, {
@@ -2668,6 +2938,9 @@ export async function followupTaskAction(
     hold_reason: null,
     hold_previous_status: null,
     hold_comment_count: null,
+    retry_count: 0,
+    last_retry_at: null,
+    last_error: null,
     summary: "Queued for screenshot follow-up",
   });
 

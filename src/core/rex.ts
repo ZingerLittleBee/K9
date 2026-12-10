@@ -515,6 +515,39 @@ export async function captureRexTaskTail(
   return "";
 }
 
+export async function sendRexTaskMessage(
+  sessionId: string | null,
+  windowId: string | null,
+  fallbackLabel: string | null,
+  message: string
+): Promise<boolean> {
+  if (!sessionId) {
+    return false;
+  }
+  const inspected = await inspectRexSession(sessionId);
+  if (!inspected) {
+    return false;
+  }
+  const targetWin = matchWindowInSession(inspected, windowId, fallbackLabel);
+  const blockId = targetWin?.focused_block_id;
+  if (!blockId) {
+    return false;
+  }
+  const sendRes = await runCommand(
+    ["rex", "block", "send", "-s", inspected.session_id, "-b", blockId, message],
+    { timeoutMs: 10000 }
+  );
+  if (sendRes.exitCode !== 0) {
+    return false;
+  }
+  await Bun.sleep(120);
+  const enterRes = await runCommand(
+    ["rex", "send-key", "-s", inspected.session_id, "-b", blockId, "enter"],
+    { timeoutMs: 10000 }
+  );
+  return enterRes.exitCode === 0;
+}
+
 async function findLocalRexAppClientId(): Promise<string | null> {
   const res = await runCommand(["rex", "client", "ls", "--json"], { timeoutMs: 10000 });
   if (res.exitCode !== 0) {

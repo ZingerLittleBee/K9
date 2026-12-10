@@ -409,6 +409,10 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let holdCommentCount: Int?
     public let linkedPrNumber: Int?
     public let linkedPrUrl: String?
+    public let retryCount: Int
+    public let maxRetries: Int
+    public let lastRetryAt: String?
+    public let lastError: String?
     public let lastActivityAt: String?
     public let createdAt: String
     public let updatedAt: String
@@ -458,6 +462,10 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         case holdCommentCount = "hold_comment_count"
         case linkedPrNumber = "linked_pr_number"
         case linkedPrUrl = "linked_pr_url"
+        case retryCount = "retry_count"
+        case maxRetries = "max_retries"
+        case lastRetryAt = "last_retry_at"
+        case lastError = "last_error"
         case lastActivityAt = "last_activity_at"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
@@ -527,6 +535,10 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         holdCommentCount = try? container.decodeIfPresent(Int.self, forKey: .holdCommentCount)
         linkedPrNumber = try? container.decodeIfPresent(Int.self, forKey: .linkedPrNumber)
         linkedPrUrl = try container.decodeIfPresent(String.self, forKey: .linkedPrUrl)
+        retryCount = (try? container.decodeIfPresent(Int.self, forKey: .retryCount)) ?? 0
+        maxRetries = (try? container.decodeIfPresent(Int.self, forKey: .maxRetries)) ?? 3
+        lastRetryAt = try container.decodeIfPresent(String.self, forKey: .lastRetryAt)
+        lastError = try container.decodeIfPresent(String.self, forKey: .lastError)
         lastActivityAt = try container.decodeIfPresent(String.self, forKey: .lastActivityAt)
         createdAt = try container.decode(String.self, forKey: .createdAt)
         updatedAt = try container.decode(String.self, forKey: .updatedAt)
@@ -1090,6 +1102,7 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
     public let engineEffort: String
     public let availableEngines: [String]
     public let repo: String
+    public let worktreeRoot: String?
     public let tasks: [TaskRecord]
     public let archivedCount: Int
     public let drafts: [DraftRecord]
@@ -1114,6 +1127,7 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
         case engineEffort = "engine_effort"
         case availableEngines = "available_engines"
         case repo
+        case worktreeRoot = "worktree_root"
         case tasks
         case archivedCount = "archived_count"
         case drafts
@@ -1157,6 +1171,7 @@ public enum IpcAction: String, Codable, Sendable {
     case unarchiveTask = "unarchive_task"
     case cycleProvider = "cycle_provider"
     case cycleEngine = "cycle_engine"
+    case setWorktreeRoot = "set_worktree_root"
     case approveDraft = "approve_draft"
     case dismissDraft = "dismiss_draft"
     case regenerateDraft = "regenerate_draft"

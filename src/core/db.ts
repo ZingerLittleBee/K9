@@ -102,6 +102,10 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN ci_fix_max_attempts INTEGER NOT NULL DEFAULT 5",
       "ALTER TABLE tasks ADD COLUMN ci_fix_watched_sha TEXT",
       "ALTER TABLE tasks ADD COLUMN ci_fix_pushed_at TEXT",
+      "ALTER TABLE tasks ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE tasks ADD COLUMN max_retries INTEGER NOT NULL DEFAULT 3",
+      "ALTER TABLE tasks ADD COLUMN last_retry_at TEXT",
+      "ALTER TABLE tasks ADD COLUMN last_error TEXT",
     ];
     for (const sql of additions) {
       try {
