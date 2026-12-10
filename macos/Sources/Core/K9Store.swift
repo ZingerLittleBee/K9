@@ -62,6 +62,23 @@ public final class K9Store {
     public private(set) var creatingPRTaskId: String?
     public private(set) var sendingFollowupTaskId: String?
     public private(set) var fixingCITaskId: String?
+    public private(set) var babysittingTaskId: String?
+    public private(set) var triagingThreadsTaskId: String?
+    public private(set) var replyingThreadId: String?
+    public private(set) var verifyingTaskId: String?
+    public private(set) var interrogatingTaskId: String?
+    public private(set) var scanningSlopTaskId: String?
+    public private(set) var restackingId: String?
+    public private(set) var shippingStackId: String?
+    public private(set) var loadingDecisionLogTaskId: String?
+    public private(set) var isUpdatingAutonomy: Bool = false
+    public private(set) var isAuditingDisk: Bool = false
+    public private(set) var isCleaningDisk: Bool = false
+    public private(set) var isRunningReflect: Bool = false
+    public var decisionLogByTaskId: [String: [DecisionLogEntry]] = [:]
+    public var diskAuditReport: DiskAuditReport?
+    public var lastDiskCleanupResult: DiskCleanupResult?
+    public var reflectReport: ReflectReport?
     public var liveLogs: [String] = []
     public var artifactsByTaskId: [String: TaskArtifacts] = [:]
 
@@ -93,6 +110,10 @@ public final class K9Store {
         snapshot?.rexSessions ?? []
     }
 
+    public var autonomyConfig: AutonomyConfig {
+        snapshot?.autonomy ?? .default
+    }
+
     public var filteredPRTasks: [TaskRecord] {
         tasks
             .filter { task in
@@ -106,7 +127,17 @@ public final class K9Store {
     public var filteredIssueTasks: [TaskRecord] {
         tasks
             .filter { task in
-                task.kind != .pr
+                task.isIssue
+                    && filterMode.matches(task)
+                    && matchesSearch(taskHaystack(task))
+            }
+            .sorted(by: Self.stableTaskOrder)
+    }
+
+    public var filteredLocalTasks: [TaskRecord] {
+        tasks
+            .filter { task in
+                task.isLocal
                     && filterMode.matches(task)
                     && matchesSearch(taskHaystack(task))
             }
@@ -180,7 +211,11 @@ public final class K9Store {
     }
 
     public var issueActiveCount: Int {
-        tasks.filter { $0.kind != .pr && $0.status != .archived && $0.status != .onHold }.count
+        tasks.filter { $0.isIssue && $0.status != .archived && $0.status != .onHold }.count
+    }
+
+    public var localActiveCount: Int {
+        tasks.filter { $0.isLocal && $0.status != .archived && $0.status != .onHold }.count
     }
 
     public var prOnHoldCount: Int {
@@ -188,7 +223,11 @@ public final class K9Store {
     }
 
     public var issueOnHoldCount: Int {
-        tasks.filter { $0.kind != .pr && $0.status == .onHold }.count
+        tasks.filter { $0.isIssue && $0.status == .onHold }.count
+    }
+
+    public var localOnHoldCount: Int {
+        tasks.filter { $0.isLocal && $0.status == .onHold }.count
     }
 
     public var decisionCount: Int {
@@ -343,7 +382,13 @@ public final class K9Store {
 
     public func jumpToTaskDetail(_ task: TaskRecord) {
         selectedDraftId = nil
-        selectedTab = task.isPR ? .prs : .issues
+        if task.isLocal {
+            selectedTab = .local
+        } else if task.isPR {
+            selectedTab = .prs
+        } else {
+            selectedTab = .issues
+        }
         if !filterMode.matches(task) {
             if task.status == .archived {
                 filterMode = .archived
@@ -528,6 +573,55 @@ public final class K9Store {
             selectTask("issue-\(number)")
         }
         return ok
+    }
+
+    @discardableResult
+    public func enqueueLocalBranch(branch: String, guidance: String? = nil, engine: String? = nil) async -> Bool {
+        let trimmedBranch = branch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBranch.isEmpty else { return false }
+        var payload: [String: JSONValue] = ["branch": .string(trimmedBranch)]
+        if let guidance {
+            let trimmedGuidance = guidance.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedGuidance.isEmpty {
+                payload["guidance"] = .string(trimmedGuidance)
+            }
+        }
+        if let engine, !engine.isEmpty {
+            payload["engine"] = .string(engine)
+        }
+
+        errorMessage = nil
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Enqueuing local branch \(trimmedBranch)...")
+        defer {
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .enqueueLocalBranch,
+                payload: payload,
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                selectedTab = .local
+                if let taskId = response.data?["task"]?["id"]?.stringValue {
+                    selectTask(taskId)
+                }
+                noticeMessage = String(localized: "Enqueued local branch \(trimmedBranch)")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Failed to enqueue local branch \(trimmedBranch)")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
     }
 
     public func approveAndRunTask(_ taskId: String, engine: String? = nil) async {
@@ -1233,6 +1327,555 @@ public final class K9Store {
         }
     }
 
+    @discardableResult
+    public func babysitPR(_ task: TaskRecord) async -> Bool {
+        errorMessage = nil
+        babysittingTaskId = task.id
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Babysitting \(task.displayBadgeTag)...")
+        defer {
+            babysittingTaskId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .babysitPr,
+                payload: ["task_id": .string(task.id)],
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                let actionTaken = response.data?["actionTaken"]?.stringValue
+                if let actionTaken, !actionTaken.isEmpty {
+                    noticeMessage = String(localized: "Babysit: \(actionTaken)")
+                } else {
+                    noticeMessage = String(localized: "Updated babysit status for \(task.displayBadgeTag)")
+                }
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Babysit failed for \(task.displayBadgeTag)")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func replyReviewThread(
+        task: TaskRecord,
+        thread: ReviewThreadItem,
+        body: String,
+        resolve: Bool
+    ) async -> Bool {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        var payload: [String: JSONValue] = [
+            "task_id": .string(task.id),
+            "thread_id": .string(thread.id),
+            "body": .string(trimmed),
+            "resolve": .bool(resolve)
+        ]
+        if let commentId = thread.commentId, !commentId.isEmpty {
+            payload["comment_id"] = .string(commentId)
+        }
+
+        errorMessage = nil
+        replyingThreadId = thread.id
+        isPerformingAction = true
+        activeActionLabel = resolve
+            ? String(localized: "Replying & resolving review thread...")
+            : String(localized: "Replying to review thread...")
+        defer {
+            replyingThreadId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .replyReviewThread,
+                payload: payload,
+                timeoutSeconds: 30.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                noticeMessage = resolve
+                    ? String(localized: "Replied and resolved review thread")
+                    : String(localized: "Replied to review thread")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Failed to reply to review thread")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func triageReviewThreads(_ task: TaskRecord, guidance: String? = nil, engine: String? = nil) async -> Bool {
+        var payload: [String: JSONValue] = ["task_id": .string(task.id)]
+        if let guidance {
+            let trimmed = guidance.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                payload["guidance"] = .string(trimmed)
+            }
+        }
+        if let engine, !engine.isEmpty {
+            payload["engine"] = .string(engine)
+        }
+
+        errorMessage = nil
+        triagingThreadsTaskId = task.id
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Triaging review threads for \(task.displayBadgeTag)...")
+        defer {
+            triagingThreadsTaskId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .triageReviewThreads,
+                payload: payload,
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                noticeMessage = String(localized: "Dispatched review thread triage for \(task.displayBadgeTag)")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Failed to triage review threads")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func updateAutonomyConfig(_ patch: [String: JSONValue]) async -> Bool {
+        errorMessage = nil
+        isUpdatingAutonomy = true
+        defer {
+            isUpdatingAutonomy = false
+        }
+
+        do {
+            let response = try await client.send(
+                action: .setAutonomyConfig,
+                payload: patch,
+                timeoutSeconds: 15.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                noticeMessage = String(localized: "Updated autonomy policy")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Failed to update autonomy policy")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func setTaskAutonomy(_ task: TaskRecord, level: AutonomyLevel?) async -> Bool {
+        let levelValue: JSONValue = level.map { .string($0.rawValue) } ?? .null
+        let levelLabel = level?.displayLabel ?? String(localized: "Global Default")
+        return await performIPCAction(
+            label: String(localized: "Updating autonomy for \(task.displayBadgeTag)..."),
+            action: .setTaskAutonomy,
+            payload: [
+                "task_id": .string(task.id),
+                "level": levelValue
+            ],
+            successNotice: String(localized: "Set \(task.displayBadgeTag) autonomy to \(levelLabel)")
+        )
+    }
+
+    @discardableResult
+    public func runIndependentVerify(_ task: TaskRecord, engine: String? = nil) async -> Bool {
+        var payload: [String: JSONValue] = ["task_id": .string(task.id)]
+        if let engine, !engine.isEmpty {
+            payload["engine"] = .string(engine)
+        }
+
+        errorMessage = nil
+        verifyingTaskId = task.id
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Dispatching independent verification for \(task.displayBadgeTag)...")
+        defer {
+            verifyingTaskId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .runIndependentVerify,
+                payload: payload,
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                noticeMessage = String(localized: "Started independent verification for \(task.displayBadgeTag)")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Failed to start independent verification")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func runInterrogate(_ task: TaskRecord, engine: String? = nil) async -> Bool {
+        var payload: [String: JSONValue] = ["task_id": .string(task.id)]
+        if let engine, !engine.isEmpty {
+            payload["engine"] = .string(engine)
+        }
+
+        errorMessage = nil
+        interrogatingTaskId = task.id
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Dispatching adversarial interrogate for \(task.displayBadgeTag)...")
+        defer {
+            interrogatingTaskId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .runInterrogate,
+                payload: payload,
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                noticeMessage = String(localized: "Started adversarial interrogate for \(task.displayBadgeTag)")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Failed to start adversarial interrogate")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func scanCommentSlop(_ task: TaskRecord) async -> Bool {
+        errorMessage = nil
+        scanningSlopTaskId = task.id
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Scanning diff comments for \(task.displayBadgeTag)...")
+        defer {
+            scanningSlopTaskId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .scanCommentSlop,
+                payload: ["task_id": .string(task.id)],
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                if let report = response.data?["report"]?.decoded(as: CommentSlopReport.self) {
+                    if report.passed {
+                        noticeMessage = String(localized: "Comment scan clean (\(String(report.scannedFiles)) files)")
+                    } else {
+                        noticeMessage = String(localized: "Found \(String(report.totalFindings)) comment findings (\(String(report.mustKillCount)) must-kill)")
+                    }
+                } else {
+                    noticeMessage = String(localized: "Completed comment scan for \(task.displayBadgeTag)")
+                }
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Failed to scan diff comments")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    public func fetchDecisionLog(for taskId: String) async {
+        guard connectionState.isConnected else { return }
+        loadingDecisionLogTaskId = taskId
+        defer {
+            if loadingDecisionLogTaskId == taskId {
+                loadingDecisionLogTaskId = nil
+            }
+        }
+
+        do {
+            let response = try await client.send(
+                action: .getDecisionLog,
+                payload: ["task_id": .string(taskId)],
+                timeoutSeconds: 15.0
+            )
+            if response.ok == true,
+               let entries = response.data?["entries"]?.decoded(as: [DecisionLogEntry].self)
+            {
+                decisionLogByTaskId[taskId] = entries
+            }
+        } catch {}
+    }
+
+    @discardableResult
+    public func restackStack(for task: TaskRecord) async -> Bool {
+        let key = task.stackId ?? task.id
+        var payload: [String: JSONValue] = ["task_id": .string(task.id)]
+        if let stackId = task.stackId, !stackId.isEmpty {
+            payload["stack_id"] = .string(stackId)
+        }
+
+        errorMessage = nil
+        restackingId = key
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Cascading restack for \(task.displayBadgeTag)...")
+        defer {
+            restackingId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .restackStack,
+                payload: payload,
+                timeoutSeconds: 90.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                let results = response.data?["results"]?.arrayValue ?? []
+                let okCount = results.filter { $0["ok"]?.boolValue == true }.count
+                let retainedCount = results.filter { $0["verdictRetained"]?.boolValue == true }.count
+                if retainedCount > 0 {
+                    noticeMessage = String(localized: "Restacked \(String(okCount))/\(String(results.count)) PRs (\(String(retainedCount)) verdicts retained)")
+                } else {
+                    noticeMessage = String(localized: "Restacked \(String(okCount))/\(String(results.count)) PRs")
+                }
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Failed to restack PR stack")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func shipStack(for task: TaskRecord, method: PRMergeMethod = .merge) async -> Bool {
+        let key = task.stackId ?? task.id
+        var payload: [String: JSONValue] = [
+            "task_id": .string(task.id),
+            "method": .string(method.rawValue)
+        ]
+        if let stackId = task.stackId, !stackId.isEmpty {
+            payload["stack_id"] = .string(stackId)
+        }
+
+        errorMessage = nil
+        shippingStackId = key
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Shipping stack bottom-up...")
+        defer {
+            shippingStackId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .shipStack,
+                payload: payload,
+                timeoutSeconds: 120.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                let shippedCount = response.data?["shipped"]?.arrayValue?.count ?? 0
+                let reason = response.data?["reason"]?.stringValue ?? ""
+                if !reason.isEmpty {
+                    noticeMessage = String(localized: "Shipped \(String(shippedCount)) PRs: \(reason)")
+                } else {
+                    noticeMessage = String(localized: "Shipped \(String(shippedCount)) PRs in stack")
+                }
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Failed to ship PR stack")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func auditDisk() async -> Bool {
+        guard connectionState.isConnected else { return false }
+        errorMessage = nil
+        isAuditingDisk = true
+        defer {
+            isAuditingDisk = false
+        }
+
+        do {
+            let response = try await client.send(
+                action: .auditDisk,
+                payload: [:],
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true,
+               let report = response.data?["report"]?.decoded(as: DiskAuditReport.self)
+            {
+                diskAuditReport = report
+                noticeMessage = String(localized: "Disk audit completed (\(K9Formatter.formatBytes(report.reclaimableBytes)) reclaimable)")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Failed to audit disk usage")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func cleanDisk(
+        cleanWorktrees: Bool = true,
+        cleanUnavailableSimulators: Bool = true,
+        cleanOrphanDerivedData: Bool = true
+    ) async -> Bool {
+        guard connectionState.isConnected else { return false }
+        errorMessage = nil
+        isCleaningDisk = true
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Cleaning safe worktrees & caches...")
+        defer {
+            isCleaningDisk = false
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .cleanDisk,
+                payload: [
+                    "clean_worktrees": .bool(cleanWorktrees),
+                    "clean_unavailable_simulators": .bool(cleanUnavailableSimulators),
+                    "clean_orphan_derived_data": .bool(cleanOrphanDerivedData)
+                ],
+                timeoutSeconds: 90.0
+            )
+            if response.ok == true {
+                if let report = response.data?["report"]?.decoded(as: DiskAuditReport.self) {
+                    diskAuditReport = report
+                }
+                if let cleanup = response.data?["cleanup"]?.decoded(as: DiskCleanupResult.self) {
+                    lastDiskCleanupResult = cleanup
+                    noticeMessage = String(localized: "Reclaimed \(K9Formatter.formatBytes(cleanup.reclaimedBytes)) safely")
+                } else {
+                    noticeMessage = String(localized: "Safe disk cleanup completed")
+                }
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Failed to clean disk")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    public func loadReflectLessons() async {
+        guard connectionState.isConnected else { return }
+        do {
+            let response = try await client.send(
+                action: .getReflectLessons,
+                payload: [:],
+                timeoutSeconds: 20.0
+            )
+            if response.ok == true,
+               let report = response.data?["report"]?.decoded(as: ReflectReport.self)
+            {
+                reflectReport = report
+            }
+        } catch {}
+    }
+
+    @discardableResult
+    public func runReflect() async -> Bool {
+        guard connectionState.isConnected else { return false }
+        errorMessage = nil
+        isRunningReflect = true
+        defer {
+            isRunningReflect = false
+        }
+
+        do {
+            let response = try await client.send(
+                action: .runReflect,
+                payload: [:],
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true,
+               let report = response.data?["report"]?.decoded(as: ReflectReport.self)
+            {
+                reflectReport = report
+                noticeMessage = String(localized: "Distilled \(String(report.summary.totalLessons)) lessons from \(String(report.tasksAnalyzed)) tasks")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Failed to run lessons reflection")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
     public func openInRex(for task: TaskRecord) {
         guard task.canOpenInRex else {
             errorMessage = String(localized: "No active Rex tab or local worktree for \(task.rexDisplayTabLabel)")
@@ -1481,6 +2124,13 @@ public final class K9Store {
         case .issues:
             selectedDraftId = nil
             let list = filteredIssueTasks
+            if let current = selectedTaskId, list.contains(where: { $0.id == current }) {
+                return
+            }
+            selectedTaskId = list.first?.id
+        case .local:
+            selectedDraftId = nil
+            let list = filteredLocalTasks
             if let current = selectedTaskId, list.contains(where: { $0.id == current }) {
                 return
             }

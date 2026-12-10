@@ -69,6 +69,10 @@ struct InspectorView: View {
                         onHoldBanner(task: task)
                     }
 
+                    if task.isIssue, let fixRef = nonEmpty(task.existingFixRef) {
+                        ExistingFixBannerView(fixRef: fixRef)
+                    }
+
                     if task.isPR && task.isAutoMergeArmed {
                         autoMergeArmedBanner(task: task, artifacts: artifacts)
                     }
@@ -109,6 +113,14 @@ struct InspectorView: View {
                         readyForPRBanner(task: task, artifacts: artifacts)
                     }
 
+                    if let briefing = task.decisionBriefing {
+                        DecisionBriefingCardView(
+                            briefing: briefing,
+                            defaultExpanded: !showDecisionCard,
+                            reduceMotion: reduceMotion
+                        )
+                    }
+
                     if let card = artifacts.decisionCard, showDecisionCard {
                         decisionCardView(
                             task: task,
@@ -120,12 +132,24 @@ struct InspectorView: View {
                         progressCard(task: task, artifacts: artifacts)
                     }
 
-                    if !task.isPR && (task.status == .reproduced || task.status == .needsReview) {
+                    if task.isPR && task.isStacked && task.status != .archived {
+                        StackedPRCardView(store: store, task: task)
+                    }
+
+                    if task.isIssue && (task.status == .reproduced || task.status == .needsReview) {
                         issueResolutionCard(task: task)
                     }
 
                     if task.isPR {
                         ciChecksCard(task: task, conflictState: conflictState)
+                    }
+
+                    if task.isPR && task.status != .archived {
+                        ReviewThreadsBabysitCardView(store: store, task: task)
+                    }
+
+                    if (task.isPR || task.isLocal) && task.status != .archived {
+                        QualityGatesCardView(store: store, task: task)
                     }
 
                     ForEach(taskDrafts) { draft in
@@ -157,6 +181,8 @@ struct InspectorView: View {
                     if let markdown = nonEmpty(runResult?.detailsMarkdown) {
                         detailsMarkdownCard(taskId: task.id, markdown: markdown)
                     }
+
+                    DecisionTrailCardView(store: store, taskId: task.id, reduceMotion: reduceMotion)
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
@@ -198,9 +224,11 @@ struct InspectorView: View {
     private func heroSection(task: TaskRecord, simulator: SimulatorLease?, conflictState: MergeConflictState, summary: String?) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 6) {
-                Text("\(task.isPR ? "PR" : "Issue") #\(String(task.number))")
+                Text(task.displayBadgeTag)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 if let branch = nonEmpty(task.branchName) {
                     K9MetaTag(text: branch, symbolName: "arrow.branch", monospaced: true)
                 }
@@ -264,6 +292,23 @@ struct InspectorView: View {
                         symbolName: conflictState.symbolName
                     )
                 }
+                if let tier = task.blockerTierEnum, tier.isBlocked {
+                    let redundantConflict = tier == .mergeConflicts && (conflictState == .conflicting || conflictState == .resolvedLocally)
+                    if !redundantConflict {
+                        K9StatusBadge(
+                            text: tier.shortLabel,
+                            tone: tier.tone,
+                            symbolName: tier.symbolName
+                        )
+                    }
+                }
+                if let verdict = task.verifierVerdictEnum {
+                    K9StatusBadge(
+                        text: verdict.displayLabel,
+                        tone: verdict.tone,
+                        symbolName: verdict.symbolName
+                    )
+                }
                 K9MetaTag(text: "@\(task.author)", symbolName: "person")
                 if let sha = task.shortSha {
                     K9MetaTag(text: sha, symbolName: "number", monospaced: true)
@@ -289,6 +334,9 @@ struct InspectorView: View {
                     .help(String(localized: "Reveal worktree in Finder: \(worktree)"))
                 }
                 Spacer(minLength: 4)
+                if task.status != .archived {
+                    InspectorAutonomyMenu(store: store, task: task)
+                }
             }
 
             if let summary {
@@ -2307,15 +2355,17 @@ struct InspectorView: View {
             .disabled(!hasReport)
             .help(String(localized: "Open HTML Report"))
 
-            Button {
-                store.openGitHubURL(for: task)
-            } label: {
-                K9ActionButtonLabel(title: String(localized: "GitHub"), symbolName: "safari")
+            if !task.isLocal && !task.url.isEmpty {
+                Button {
+                    store.openGitHubURL(for: task)
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "GitHub"), symbolName: "safari")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .fixedSize(horizontal: true, vertical: false)
+                .help(String(localized: "Open on GitHub"))
             }
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
-            .fixedSize(horizontal: true, vertical: false)
-            .help(String(localized: "Open on GitHub"))
 
             Button {
                 store.revealWorktreeInFinder(for: task)

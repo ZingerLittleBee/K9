@@ -24,7 +24,7 @@ struct ContentView: View {
     }
 
     private var activeInspectorTask: TaskRecord? {
-        guard store.selectedTab == .prs || store.selectedTab == .issues || store.selectedTab == .inbox else {
+        guard store.selectedTab == .prs || store.selectedTab == .issues || store.selectedTab == .local || store.selectedTab == .inbox else {
             return nil
         }
         guard let selection = store.inspectorSelection else { return nil }
@@ -42,6 +42,8 @@ struct ContentView: View {
             return store.filteredPRTasks.count
         case .issues:
             return store.filteredIssueTasks.count
+        case .local:
+            return store.filteredLocalTasks.count
         case .inbox:
             return store.inboxItems.count
         case .liveRex, .runtime:
@@ -561,7 +563,7 @@ struct ContentView: View {
                     return event
                 }
                 let tab = MainActor.assumeIsolated { store.selectedTab }
-                if tab == .prs || tab == .issues || tab == .inbox {
+                if tab == .prs || tab == .issues || tab == .local || tab == .inbox {
                     MainActor.assumeIsolated {
                         store.searchFocusRequestId += 1
                     }

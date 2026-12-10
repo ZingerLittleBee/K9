@@ -7,6 +7,8 @@ struct EnqueueTaskSheet: View {
 
     @State private var targetKind: EnqueueKind = .pr
     @State private var numberText: String = ""
+    @State private var branchText: String = ""
+    @State private var guidanceText: String = ""
     @State private var selectedEngine: String = ""
     @State private var validationError: String?
     @State private var isSubmitting: Bool = false
@@ -14,18 +16,29 @@ struct EnqueueTaskSheet: View {
     enum EnqueueKind: String, CaseIterable, Identifiable {
         case pr
         case issue
+        case local
         var id: String { rawValue }
         var title: String {
             switch self {
             case .pr: return String(localized: "Pull Request")
             case .issue: return String(localized: "Issue")
+            case .local: return String(localized: "Local Branch")
             }
         }
     }
 
     init(store: K9Store, initialTab: K9Tab) {
         self.store = store
-        _targetKind = State(initialValue: initialTab == .issues ? .issue : .pr)
+        let initial: EnqueueKind
+        switch initialTab {
+        case .issues:
+            initial = .issue
+        case .local:
+            initial = .local
+        default:
+            initial = .pr
+        }
+        _targetKind = State(initialValue: initial)
     }
 
     var body: some View {
@@ -33,12 +46,16 @@ struct EnqueueTaskSheet: View {
             HStack(alignment: .top, spacing: 12) {
                 K9BrandGlyph(size: 30)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Enqueue PR or Issue")
+                    Text(targetKind == .local ? String(localized: "Enqueue Local Branch") : String(localized: "Enqueue PR or Issue"))
                         .font(K9Type.heroTitle)
-                    Text("Fetch from GitHub and run through K9's verification pipeline.")
-                        .font(K9Type.subhead)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        targetKind == .local
+                            ? String(localized: "Run K9's pre-PR Simulator QA and quality gates on a local Git branch.")
+                            : String(localized: "Fetch from GitHub and run through K9's verification pipeline.")
+                    )
+                    .font(K9Type.subhead)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 K9SheetCloseButton { dismiss() }
@@ -50,19 +67,49 @@ struct EnqueueTaskSheet: View {
                 }
             }
             .pickerStyle(.segmented)
+            .onChange(of: targetKind) {
+                if validationError != nil {
+                    validationError = nil
+                }
+            }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(targetKind == .pr ? String(localized: "Pull Request Number") : String(localized: "Issue Number"))
-                    .font(K9Type.subhead)
-                TextField("e.g. 1162", text: $numberText)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 13, design: .monospaced))
-                    .onChange(of: numberText) {
-                        if validationError != nil {
-                            validationError = nil
+            if targetKind == .local {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Local Git Branch")
+                        .font(K9Type.subhead)
+                    TextField("e.g. feat/stacked-pr-qa", text: $branchText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 13, design: .monospaced))
+                        .onChange(of: branchText) {
+                            if validationError != nil {
+                                validationError = nil
+                            }
                         }
-                    }
-                    .onSubmit { submit() }
+                        .onSubmit { submit() }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("QA Focus / Guidance (Optional)")
+                        .font(K9Type.subhead)
+                    TextField("e.g. Verify onboarding and dark mode layout", text: $guidanceText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(K9Type.body)
+                        .onSubmit { submit() }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(targetKind == .pr ? String(localized: "Pull Request Number") : String(localized: "Issue Number"))
+                        .font(K9Type.subhead)
+                    TextField("e.g. 1162", text: $numberText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 13, design: .monospaced))
+                        .onChange(of: numberText) {
+                            if validationError != nil {
+                                validationError = nil
+                            }
+                        }
+                        .onSubmit { submit() }
+                }
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -121,7 +168,7 @@ struct EnqueueTaskSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 420)
+        .frame(width: 440)
     }
 
     private var parsedNumber: Int? {
@@ -132,13 +179,38 @@ struct EnqueueTaskSheet: View {
     }
 
     private func submit() {
+        let engineOverride = selectedEngine.isEmpty ? nil : selectedEngine
+        if targetKind == .local {
+            let trimmedBranch = branchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedBranch.isEmpty else {
+                validationError = String(localized: "Enter a local Git branch name.")
+                return
+            }
+            validationError = nil
+            isSubmitting = true
+            let guidance = guidanceText.trimmingCharacters(in: .whitespacesAndNewlines)
+            Task {
+                let ok = await store.enqueueLocalBranch(
+                    branch: trimmedBranch,
+                    guidance: guidance.isEmpty ? nil : guidance,
+                    engine: engineOverride
+                )
+                isSubmitting = false
+                if ok {
+                    dismiss()
+                } else {
+                    validationError = store.errorMessage ?? String(localized: "Failed to enqueue branch \(trimmedBranch).")
+                }
+            }
+            return
+        }
+
         guard let number = parsedNumber else {
             validationError = String(localized: "Enter a valid positive PR or Issue number.")
             return
         }
         validationError = nil
         isSubmitting = true
-        let engineOverride = selectedEngine.isEmpty ? nil : selectedEngine
         Task {
             let ok: Bool
             if targetKind == .pr {

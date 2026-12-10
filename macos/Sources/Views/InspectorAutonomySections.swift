@@ -1,0 +1,978 @@
+import SwiftUI
+
+struct InspectorAutonomyMenu: View {
+    @Bindable var store: K9Store
+    let task: TaskRecord
+
+    private var effectiveLevel: AutonomyLevel {
+        task.autonomyLevelEnum ?? store.autonomyConfig.defaultLevel
+    }
+
+    private var buttonTitle: String {
+        if let explicit = task.autonomyLevelEnum {
+            return explicit.displayLabel
+        }
+        return String(localized: "Global (\(store.autonomyConfig.defaultLevel.displayLabel))")
+    }
+
+    var body: some View {
+        Menu {
+            Section(String(localized: "Task Autonomy Level")) {
+                Button {
+                    Task { await store.setTaskAutonomy(task, level: nil) }
+                } label: {
+                    if task.autonomyLevelEnum == nil {
+                        Label(
+                            String(localized: "Follow Global (\(store.autonomyConfig.defaultLevel.displayLabel))"),
+                            systemImage: "checkmark"
+                        )
+                    } else {
+                        Text(String(localized: "Follow Global (\(store.autonomyConfig.defaultLevel.displayLabel))"))
+                    }
+                }
+
+                Divider()
+
+                ForEach(AutonomyLevel.allCases) { level in
+                    Button {
+                        Task { await store.setTaskAutonomy(task, level: level) }
+                    } label: {
+                        if task.autonomyLevelEnum == level {
+                            Label(level.displayLabel, systemImage: "checkmark")
+                        } else {
+                            Text(level.displayLabel)
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 4) {
+                Image(systemName: effectiveLevel.symbolName)
+                    .font(.system(size: 10, weight: .semibold))
+                Text(buttonTitle)
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(effectiveLevel.tone.foregroundColor)
+        }
+        .menuStyle(.borderedButton)
+        .controlSize(.small)
+        .fixedSize()
+        .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+        .help(String(localized: "Override autonomy policy for this task"))
+    }
+}
+
+struct ExistingFixBannerView: View {
+    let fixRef: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 11) {
+            K9SheetHeaderIcon(
+                symbolName: "checkmark.circle.fill",
+                color: Color(nsColor: .systemGreen),
+                size: 30
+            )
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(String(localized: "Existing Fix Detected on Main"))
+                        .font(.system(size: 12.5, weight: .bold))
+                    K9MetaTag(text: fixRef, symbolName: "number", monospaced: true, tint: Color(nsColor: .systemGreen))
+                }
+                Text(String(localized: "K9 found an existing fix reference that may already resolve this issue. Verify against this commit or PR before writing a duplicate fix."))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .systemGreen).opacity(colorScheme == .dark ? 0.12 : 0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .systemGreen).opacity(0.30), lineWidth: 0.75)
+        )
+    }
+}
+
+struct DecisionBriefingCardView: View {
+    let briefing: DecisionBriefing
+    let defaultExpanded: Bool
+    let reduceMotion: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isExpanded: Bool
+
+    init(briefing: DecisionBriefing, defaultExpanded: Bool = true, reduceMotion: Bool = false) {
+        self.briefing = briefing
+        self.defaultExpanded = defaultExpanded
+        self.reduceMotion = reduceMotion
+        _isExpanded = State(initialValue: defaultExpanded)
+    }
+
+    var body: some View {
+        K9CollapsibleSectionCard(
+            title: String(localized: "Decision Briefing"),
+            symbolName: "doc.plaintext",
+            isExpanded: isExpanded,
+            reduceMotion: reduceMotion,
+            onToggle: {
+                isExpanded.toggle()
+            }
+        ) {
+            HStack(alignment: .center, spacing: 6) {
+                if let risk = briefing.riskLevel, !risk.isEmpty {
+                    K9StatusBadge(
+                        text: localizedRiskLabel(risk),
+                        tone: briefing.riskTone
+                    )
+                }
+                if !briefing.recommendedAction.isEmpty {
+                    K9MetaTag(
+                        text: briefing.recommendedAction,
+                        symbolName: "arrow.right.circle",
+                        tint: Color.accentColor
+                    )
+                }
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    briefingCell(
+                        title: String(localized: "Why"),
+                        symbolName: "questionmark.circle",
+                        text: briefing.why
+                    )
+                    briefingCell(
+                        title: String(localized: "What Changed"),
+                        symbolName: "slider.horizontal.3",
+                        text: briefing.whatChanged
+                    )
+                }
+
+                HStack(alignment: .top, spacing: 10) {
+                    briefingCell(
+                        title: String(localized: "Blast Radius"),
+                        symbolName: "dot.radiowaves.left.and.right",
+                        text: briefing.blastRadius
+                    )
+                    briefingCell(
+                        title: String(localized: "Tradeoffs"),
+                        symbolName: "scalemass",
+                        text: briefing.tradeoffs
+                    )
+                }
+
+                if !briefing.verification.isEmpty {
+                    briefingCell(
+                        title: String(localized: "Verification Verdict"),
+                        symbolName: "checkmark.shield",
+                        text: briefing.verification
+                    )
+                }
+
+                if !briefing.attention.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(alignment: .center, spacing: 5) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color(nsColor: .systemOrange))
+                            Text(String(localized: "Needs Attention"))
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                        }
+                        ForEach(Array(briefing.attention.enumerated()), id: \.offset) { _, item in
+                            HStack(alignment: .top, spacing: 6) {
+                                Text("•")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundStyle(Color(nsColor: .systemOrange))
+                                Text(item)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(nsColor: .systemOrange).opacity(colorScheme == .dark ? 0.11 : 0.08))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color(nsColor: .systemOrange).opacity(0.26), lineWidth: 0.5)
+                    )
+                }
+            }
+            .padding(12)
+        }
+    }
+
+    private func briefingCell(title: String, symbolName: String, text: String) -> some View {
+        let displayText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 5) {
+                Image(systemName: symbolName)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            Text(displayText.isEmpty ? String(localized: "Not reported") : displayText)
+                .font(.system(size: 12))
+                .lineSpacing(2)
+                .foregroundStyle(displayText.isEmpty ? .tertiary : .primary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(K9Surface.subtleFill(colorScheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+        )
+    }
+
+    private func localizedRiskLabel(_ risk: String) -> String {
+        switch risk.lowercased() {
+        case "high": return String(localized: "High Risk")
+        case "medium": return String(localized: "Medium Risk")
+        case "low": return String(localized: "Low Risk")
+        default: return risk.capitalized
+        }
+    }
+}
+
+struct StackedPRCardView: View {
+    @Bindable var store: K9Store
+    let task: TaskRecord
+
+    private var stackKey: String {
+        task.stackId ?? task.id
+    }
+
+    private var isRestacking: Bool {
+        store.restackingId == stackKey
+    }
+
+    private var isShipping: Bool {
+        store.shippingStackId == stackKey
+    }
+
+    private var parentTask: TaskRecord? {
+        guard let parentId = task.parentTaskId, !parentId.isEmpty else { return nil }
+        return store.task(for: parentId)
+    }
+
+    var body: some View {
+        K9SectionCard(title: String(localized: "Stacked PR"), symbolName: "square.stack.3d.up") {
+            HStack(alignment: .center, spacing: 6) {
+                if let pos = task.stackPositionLabel {
+                    K9StatusBadge(text: pos, tone: .purple, symbolName: "square.stack.3d.up")
+                }
+                if let base = task.baseBranch, !base.isEmpty {
+                    K9MetaTag(text: base, symbolName: "arrow.branch", monospaced: true)
+                }
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(String(localized: "Base branch: \(task.baseBranch ?? "main")"))
+                            .font(.system(size: 12, weight: .semibold))
+                        if let parentTask {
+                            HStack(spacing: 5) {
+                                Text(String(localized: "Depends on"))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                Button {
+                                    store.jumpToTaskDetail(parentTask)
+                                } label: {
+                                    Text(parentTask.displayBadgeTag)
+                                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        } else {
+                            Text(String(localized: "Cascade restack keeps child PRs rebased and preserves patch-id verdicts when diffs stay equivalent."))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    Spacer(minLength: 8)
+
+                    HStack(spacing: 8) {
+                        Button {
+                            Task { await store.restackStack(for: task) }
+                        } label: {
+                            K9ActionButtonLabel(
+                                title: String(localized: "Cascade Restack"),
+                                symbolName: "arrow.triangle.2.circlepath",
+                                iconSize: 11,
+                                fontSize: 11.5,
+                                weight: .semibold,
+                                isLoading: isRestacking
+                            )
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(isRestacking || isShipping || store.isPerformingAction || !store.connectionState.isConnected)
+
+                        Menu {
+                            ForEach(PRMergeMethod.allCases) { method in
+                                Button {
+                                    Task { await store.shipStack(for: task, method: method) }
+                                } label: {
+                                    Text(String(localized: "Ship Bottom-Up (\(method.title))"))
+                                }
+                            }
+                        } label: {
+                            K9ActionButtonLabel(
+                                title: String(localized: "Ship Stack"),
+                                symbolName: "shippingbox.fill",
+                                iconSize: 11,
+                                fontSize: 11.5,
+                                weight: .semibold,
+                                isLoading: isShipping
+                            )
+                        }
+                        .menuStyle(.borderedButton)
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(isRestacking || isShipping || store.isPerformingAction || !store.connectionState.isConnected)
+                    }
+                }
+            }
+            .padding(12)
+        }
+    }
+}
+
+struct ReviewThreadsBabysitCardView: View {
+    @Bindable var store: K9Store
+    let task: TaskRecord
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var replyDraftByThreadId: [String: String] = [:]
+
+    private var unresolvedThreads: [ReviewThreadItem] {
+        task.reviewThreads.filter { !$0.isResolved }
+    }
+
+    private var isBabysitting: Bool {
+        store.babysittingTaskId == task.id
+    }
+
+    private var isTriaging: Bool {
+        store.triagingThreadsTaskId == task.id
+    }
+
+    var body: some View {
+        K9SectionCard(title: String(localized: "Review Threads & Babysit"), symbolName: "text.bubble") {
+            HStack(alignment: .center, spacing: 6) {
+                if let tier = task.blockerTierEnum {
+                    K9StatusBadge(
+                        text: tier.shortLabel,
+                        tone: tier.tone,
+                        symbolName: tier.symbolName
+                    )
+                }
+
+                if unresolvedThreads.count > 0 {
+                    K9MetaTag(
+                        text: String(localized: "\(String(unresolvedThreads.count)) unresolved"),
+                        tint: Color(nsColor: .systemOrange)
+                    )
+                }
+
+                Button {
+                    Task { await store.triageReviewThreads(task) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "AI Triage"),
+                        symbolName: "sparkles",
+                        iconSize: 10.5,
+                        fontSize: 11,
+                        weight: .semibold,
+                        isLoading: isTriaging
+                    )
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(isTriaging || isBabysitting || store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button {
+                    Task { await store.babysitPR(task) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Babysit"),
+                        symbolName: "eyes",
+                        iconSize: 10.5,
+                        fontSize: 11,
+                        weight: .semibold,
+                        isLoading: isBabysitting
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(isTriaging || isBabysitting || store.isPerformingAction || !store.connectionState.isConnected)
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                if let tier = task.blockerTierEnum {
+                    HStack(alignment: .center, spacing: 6) {
+                        Image(systemName: tier.symbolName)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(tier.tone.foregroundColor)
+                        Text(tier.displayLabel)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        if let reviewDecision = task.reviewDecision, !reviewDecision.isEmpty {
+                            K9MetaTag(text: reviewDecision, monospaced: true)
+                        }
+                        if task.rebaseAttempts > 0 {
+                            K9MetaTag(
+                                text: String(localized: "Rebases: \(String(task.rebaseAttempts))"),
+                                monospaced: true
+                            )
+                        }
+                        Spacer(minLength: 4)
+                    }
+                }
+
+                if unresolvedThreads.isEmpty {
+                    Text(String(localized: "No unresolved review threads on this PR."))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(unresolvedThreads) { thread in
+                            threadRow(thread)
+                        }
+                    }
+                }
+            }
+            .padding(12)
+        }
+    }
+
+    private func threadRow(_ thread: ReviewThreadItem) -> some View {
+        let isReplying = store.replyingThreadId == thread.id
+        let replyBinding = Binding<String>(
+            get: { replyDraftByThreadId[thread.id] ?? "" },
+            set: { replyDraftByThreadId[thread.id] = $0 }
+        )
+        let trimmedReply = (replyDraftByThreadId[thread.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .center, spacing: 6) {
+                Text("@\(thread.author)")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                if thread.isBugbot {
+                    K9StatusBadge(text: "Bugbot", tone: .amber, symbolName: "ant.fill")
+                } else if thread.isBot {
+                    K9StatusBadge(text: "Bot", tone: .blue, symbolName: "cpu")
+                }
+                if let loc = thread.locationLabel {
+                    K9MetaTag(text: loc, symbolName: "doc.text", monospaced: true)
+                }
+                if thread.isOutdated {
+                    K9MetaTag(text: String(localized: "Outdated"))
+                }
+                Spacer(minLength: 4)
+                if let urlStr = thread.url, let url = URL(string: urlStr) {
+                    Link(destination: url) {
+                        Image(systemName: "arrow.up.right.square")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    .help(String(localized: "Open thread on GitHub"))
+                }
+            }
+
+            Text(thread.body)
+                .font(.system(size: 12))
+                .lineSpacing(2)
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(alignment: .center, spacing: 6) {
+                TextField(String(localized: "Reply to thread..."), text: replyBinding)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5))
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(K9Surface.inputFill(colorScheme))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                    )
+                    .disabled(isReplying || !store.connectionState.isConnected)
+
+                Button {
+                    sendReply(thread: thread, resolve: false)
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Reply"),
+                        symbolName: "arrowshape.turn.up.left",
+                        iconSize: 10,
+                        fontSize: 11,
+                        weight: .medium,
+                        isLoading: isReplying
+                    )
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(trimmedReply.isEmpty || isReplying || store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button {
+                    sendReply(thread: thread, resolve: true)
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Reply & Resolve"),
+                        symbolName: "checkmark.circle",
+                        iconSize: 10,
+                        fontSize: 11,
+                        weight: .semibold,
+                        isLoading: isReplying
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(trimmedReply.isEmpty || isReplying || store.isPerformingAction || !store.connectionState.isConnected)
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(K9Surface.subtleFill(colorScheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+        )
+    }
+
+    private func sendReply(thread: ReviewThreadItem, resolve: Bool) {
+        let text = (replyDraftByThreadId[thread.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        Task {
+            let ok = await store.replyReviewThread(task: task, thread: thread, body: text, resolve: resolve)
+            if ok {
+                replyDraftByThreadId[thread.id] = ""
+            }
+        }
+    }
+}
+
+struct QualityGatesCardView: View {
+    @Bindable var store: K9Store
+    let task: TaskRecord
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isInterrogateExpanded = false
+    @State private var isSlopExpanded = false
+
+    private var isVerifying: Bool {
+        store.verifyingTaskId == task.id
+    }
+
+    private var isInterrogating: Bool {
+        store.interrogatingTaskId == task.id
+    }
+
+    private var isScanningSlop: Bool {
+        store.scanningSlopTaskId == task.id
+    }
+
+    var body: some View {
+        K9SectionCard(title: String(localized: "Quality Gates"), symbolName: "checkmark.shield") {
+            HStack(alignment: .center, spacing: 6) {
+                if let verdict = task.verifierVerdictEnum {
+                    K9StatusBadge(
+                        text: verdict.displayLabel,
+                        tone: verdict.tone,
+                        symbolName: verdict.symbolName
+                    )
+                }
+                if task.isVerdictRetainedViaPatchId {
+                    K9MetaTag(
+                        text: String(localized: "Patch-ID Retained"),
+                        symbolName: "link.badge.plus",
+                        tint: Color(nsColor: .systemGreen)
+                    )
+                }
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 8) {
+                    Button {
+                        Task { await store.runIndependentVerify(task) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Independent Verify"),
+                            symbolName: "checkmark.shield",
+                            iconSize: 11,
+                            fontSize: 11.5,
+                            weight: .semibold,
+                            isLoading: isVerifying
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(isVerifying || store.isPerformingAction || !store.connectionState.isConnected)
+
+                    Button {
+                        Task { await store.runInterrogate(task) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Interrogate"),
+                            symbolName: "magnifyingglass.circle",
+                            iconSize: 11,
+                            fontSize: 11.5,
+                            weight: .medium,
+                            isLoading: isInterrogating
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(isInterrogating || store.isPerformingAction || !store.connectionState.isConnected)
+
+                    Button {
+                        Task { await store.scanCommentSlop(task) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Scan Comments"),
+                            symbolName: "text.magnifyingglass",
+                            iconSize: 11,
+                            fontSize: 11.5,
+                            weight: .medium,
+                            isLoading: isScanningSlop
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(isScanningSlop || store.isPerformingAction || !store.connectionState.isConnected)
+
+                    Spacer(minLength: 4)
+                }
+
+                if task.verifierVerdictEnum != nil || !(task.verifierSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(alignment: .center, spacing: 6) {
+                            Text(String(localized: "Independent Verifier"))
+                                .font(.system(size: 11.5, weight: .semibold))
+                            if let engine = task.verifierEngine, !engine.isEmpty {
+                                K9HarnessMetaTag(name: engine)
+                            }
+                            if let patchId = task.verifiedPatchId, !patchId.isEmpty {
+                                K9MetaTag(
+                                    text: "patch \(String(patchId.prefix(8)))",
+                                    monospaced: true
+                                )
+                            }
+                        }
+                        if let summary = task.verifierSummary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(summary)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(K9Surface.subtleFill(colorScheme))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                    )
+                }
+
+                if let report = task.interrogateReport {
+                    DisclosureGroup(isExpanded: $isInterrogateExpanded) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            if !report.summary.isEmpty {
+                                Text(report.summary)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            ForEach(report.findings) { finding in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(alignment: .center, spacing: 6) {
+                                        if let sev = finding.severity, !sev.isEmpty {
+                                            K9StatusBadge(text: sev.uppercased(), tone: finding.severityTone)
+                                        }
+                                        Text(finding.title)
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                        Spacer(minLength: 4)
+                                        if let file = finding.file, !file.isEmpty {
+                                            let loc = finding.line.map { "\(URL(fileURLWithPath: file).lastPathComponent):\(String($0))" } ?? URL(fileURLWithPath: file).lastPathComponent
+                                            K9MetaTag(text: loc, monospaced: true)
+                                        }
+                                    }
+                                    if !finding.command.isEmpty {
+                                        Text(finding.command)
+                                            .font(.system(size: 10.5, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                            .textSelection(.enabled)
+                                    }
+                                    if let rec = finding.recommendation, !rec.isEmpty {
+                                        Text(rec)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(K9Surface.cardFill(colorScheme))
+                                )
+                            }
+                        }
+                        .padding(.top, 6)
+                    } label: {
+                        HStack(alignment: .center, spacing: 6) {
+                            Text(String(localized: "Adversarial Interrogate"))
+                                .font(.system(size: 11.5, weight: .semibold))
+                            K9MetaTag(
+                                text: String(localized: "\(String(report.findings.count)) findings"),
+                                tint: report.findings.isEmpty ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange)
+                            )
+                            if let engine = report.engine, !engine.isEmpty {
+                                K9HarnessMetaTag(name: engine)
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(K9Surface.subtleFill(colorScheme))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                    )
+                }
+
+                if let slop = task.commentSlopReport {
+                    DisclosureGroup(isExpanded: $isSlopExpanded) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if slop.findings.isEmpty {
+                                Text(String(localized: "No disallowed comments or suppressions found across \(String(slop.scannedFiles)) files."))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                ForEach(slop.findings) { item in
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(alignment: .center, spacing: 6) {
+                                            K9StatusBadge(
+                                                text: item.isMustKill ? String(localized: "Must Kill") : String(localized: "Warn"),
+                                                tone: item.isMustKill ? .red : .amber
+                                            )
+                                            K9MetaTag(text: item.rule, monospaced: true)
+                                            Text("\(URL(fileURLWithPath: item.file).lastPathComponent):\(String(item.line))")
+                                                .font(.system(size: 10.5, design: .monospaced))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Text(item.snippet)
+                                            .font(.system(size: 10.5, design: .monospaced))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(2)
+                                            .textSelection(.enabled)
+                                    }
+                                    .padding(7)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(K9Surface.cardFill(colorScheme))
+                                    )
+                                }
+                            }
+                        }
+                        .padding(.top, 6)
+                    } label: {
+                        HStack(alignment: .center, spacing: 6) {
+                            Text(String(localized: "Comment Hygiene"))
+                                .font(.system(size: 11.5, weight: .semibold))
+                            K9StatusBadge(
+                                text: slop.passed
+                                    ? String(localized: "Clean")
+                                    : String(localized: "\(String(slop.totalFindings)) findings"),
+                                tone: slop.passed ? .green : (slop.mustKillCount > 0 ? .red : .amber)
+                            )
+                            Text(String(localized: "\(String(slop.scannedFiles)) files"))
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(K9Surface.subtleFill(colorScheme))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                    )
+                }
+
+                if task.verifierVerdictEnum == nil && task.interrogateReport == nil && task.commentSlopReport == nil {
+                    Text(String(localized: "Run an independent verifier harness, adversarial interrogate check, or diff comment hygiene scan."))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(12)
+        }
+    }
+}
+
+struct DecisionTrailCardView: View {
+    @Bindable var store: K9Store
+    let taskId: String
+    let reduceMotion: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isExpanded = false
+
+    private var entries: [DecisionLogEntry] {
+        store.decisionLogByTaskId[taskId] ?? []
+    }
+
+    private var isLoading: Bool {
+        store.loadingDecisionLogTaskId == taskId
+    }
+
+    var body: some View {
+        K9CollapsibleSectionCard(
+            title: String(localized: "Decision Trail"),
+            symbolName: "list.bullet.rectangle.portrait",
+            isExpanded: isExpanded,
+            reduceMotion: reduceMotion,
+            onToggle: {
+                isExpanded.toggle()
+                if isExpanded {
+                    Task { await store.fetchDecisionLog(for: taskId) }
+                }
+            }
+        ) {
+            HStack(alignment: .center, spacing: 6) {
+                if !entries.isEmpty {
+                    Text(String(entries.count))
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                if isExpanded {
+                    Button {
+                        Task { await store.fetchDecisionLog(for: taskId) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Refresh"),
+                            symbolName: "arrow.clockwise",
+                            iconSize: 10,
+                            fontSize: 10.5,
+                            weight: .medium,
+                            isLoading: isLoading
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(isLoading || !store.connectionState.isConnected)
+                }
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 6) {
+                if isLoading && entries.isEmpty {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(String(localized: "Loading decisions.tsv..."))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(12)
+                } else if entries.isEmpty {
+                    Text(String(localized: "No decision trail entries recorded for this task yet."))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .padding(12)
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(entries.reversed()) { entry in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(alignment: .center, spacing: 6) {
+                                    Text(K9Formatter.formatShortTime(entry.ts))
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(.tertiary)
+                                    K9MetaTag(text: entry.phase, monospaced: true)
+                                    Text(entry.decision)
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    if !entry.result.isEmpty {
+                                        K9MetaTag(text: entry.result)
+                                    }
+                                }
+                                if !entry.why.isEmpty {
+                                    Text(entry.why)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                if !entry.evidence.isEmpty {
+                                    Text(entry.evidence)
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(.tertiary)
+                                        .lineLimit(2)
+                                        .textSelection(.enabled)
+                                }
+                            }
+                            .padding(9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(K9Surface.subtleFill(colorScheme))
+                            )
+                        }
+                    }
+                    .padding(12)
+                }
+            }
+        }
+    }
+}

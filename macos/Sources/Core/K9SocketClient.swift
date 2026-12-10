@@ -75,6 +75,7 @@ public final class K9SocketClient: @unchecked Sendable {
     private static let longActions: Set<IpcAction> = [
         .enqueuePr,
         .enqueueIssue,
+        .enqueueLocalBranch,
         .dispatchTask,
         .rerunTask,
         .gc,
@@ -84,7 +85,17 @@ public final class K9SocketClient: @unchecked Sendable {
         .createPrFromIssue,
         .followupTask,
         .mergePr,
-        .closeTask
+        .closeTask,
+        .babysitPr,
+        .triageReviewThreads,
+        .runIndependentVerify,
+        .runInterrogate,
+        .restackStack,
+        .shipStack,
+        .auditDisk,
+        .cleanDisk,
+        .scanCommentSlop,
+        .runReflect
     ]
 
     public init(k9Home: String? = nil) {

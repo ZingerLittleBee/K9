@@ -14,9 +14,18 @@ public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
     case issueBug = "issue_bug"
     case issueFeature = "issue_feature"
     case issueQuestion = "issue_question"
+    case local = "local"
 
     public var isPR: Bool {
         self == .pr
+    }
+
+    public var isLocal: Bool {
+        self == .local
+    }
+
+    public var isIssue: Bool {
+        self == .issueBug || self == .issueFeature || self == .issueQuestion
     }
 
     public var shortLabel: String {
@@ -25,6 +34,7 @@ public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
         case .issueBug: return "BUG"
         case .issueFeature: return "FEAT"
         case .issueQuestion: return "Q&A"
+        case .local: return "LOCAL"
         }
     }
 
@@ -34,6 +44,7 @@ public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
         case .issueBug: return String(localized: "Bug Issue")
         case .issueFeature: return String(localized: "Feature Issue")
         case .issueQuestion: return String(localized: "Question Issue")
+        case .local: return String(localized: "Local Branch")
         }
     }
 
@@ -43,8 +54,576 @@ public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
         case .issueBug: return "ladybug"
         case .issueFeature: return "sparkles"
         case .issueQuestion: return "questionmark.circle"
+        case .local: return "arrow.triangle.branch"
         }
     }
+}
+
+public enum AutonomyLevel: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case manual = "manual"
+    case babysit = "babysit"
+    case autopilot = "autopilot"
+
+    public var id: String { rawValue }
+
+    public var displayLabel: String {
+        switch self {
+        case .manual: return String(localized: "Manual")
+        case .babysit: return String(localized: "Babysit")
+        case .autopilot: return String(localized: "Autopilot")
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .manual: return String(localized: "Wait for explicit approval before actions")
+        case .babysit: return String(localized: "Auto-triage blockers and keep PRs green")
+        case .autopilot: return String(localized: "Advance reproduced issues and restack automatically")
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .manual: return "hand.raised"
+        case .babysit: return "eyes"
+        case .autopilot: return "bolt.badge.automatic"
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .manual: return .gray
+        case .babysit: return .blue
+        case .autopilot: return .purple
+        }
+    }
+}
+
+public struct AutonomyConfig: Codable, Hashable, Sendable {
+    public var defaultLevel: AutonomyLevel
+    public var autoFixCiAndConflicts: Bool
+    public var autoTriageReviewThreads: Bool
+    public var autoAdvanceReproducedIssue: Bool
+    public var requireIndependentVerifier: Bool
+    public var verifierHarness: String
+    public var autoRestackChildren: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case defaultLevel = "default_level"
+        case autoFixCiAndConflicts = "auto_fix_ci_and_conflicts"
+        case autoTriageReviewThreads = "auto_triage_review_threads"
+        case autoAdvanceReproducedIssue = "auto_advance_reproduced_issue"
+        case requireIndependentVerifier = "require_independent_verifier"
+        case verifierHarness = "verifier_harness"
+        case autoRestackChildren = "auto_restack_children"
+    }
+
+    public static let `default` = AutonomyConfig(
+        defaultLevel: .manual,
+        autoFixCiAndConflicts: false,
+        autoTriageReviewThreads: false,
+        autoAdvanceReproducedIssue: false,
+        requireIndependentVerifier: false,
+        verifierHarness: "",
+        autoRestackChildren: false
+    )
+
+    public init(
+        defaultLevel: AutonomyLevel,
+        autoFixCiAndConflicts: Bool,
+        autoTriageReviewThreads: Bool,
+        autoAdvanceReproducedIssue: Bool,
+        requireIndependentVerifier: Bool,
+        verifierHarness: String,
+        autoRestackChildren: Bool
+    ) {
+        self.defaultLevel = defaultLevel
+        self.autoFixCiAndConflicts = autoFixCiAndConflicts
+        self.autoTriageReviewThreads = autoTriageReviewThreads
+        self.autoAdvanceReproducedIssue = autoAdvanceReproducedIssue
+        self.requireIndependentVerifier = requireIndependentVerifier
+        self.verifierHarness = verifierHarness
+        self.autoRestackChildren = autoRestackChildren
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        defaultLevel = (try? container.decodeIfPresent(AutonomyLevel.self, forKey: .defaultLevel)) ?? .manual
+        autoFixCiAndConflicts = (try? container.decodeIfPresent(Bool.self, forKey: .autoFixCiAndConflicts)) ?? false
+        autoTriageReviewThreads = (try? container.decodeIfPresent(Bool.self, forKey: .autoTriageReviewThreads)) ?? false
+        autoAdvanceReproducedIssue = (try? container.decodeIfPresent(Bool.self, forKey: .autoAdvanceReproducedIssue)) ?? false
+        requireIndependentVerifier = (try? container.decodeIfPresent(Bool.self, forKey: .requireIndependentVerifier)) ?? false
+        verifierHarness = (try? container.decodeIfPresent(String.self, forKey: .verifierHarness)) ?? ""
+        autoRestackChildren = (try? container.decodeIfPresent(Bool.self, forKey: .autoRestackChildren)) ?? false
+    }
+}
+
+public enum BlockerTier: String, Codable, Hashable, Sendable {
+    case mergeConflicts = "merge-conflicts"
+    case reviewThreads = "review-threads"
+    case failingChecks = "failing-checks"
+    case mergeGate = "merge-gate"
+    case ready = "ready"
+
+    public var isBlocked: Bool {
+        self != .ready
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .mergeConflicts: return String(localized: "Conflicts")
+        case .reviewThreads: return String(localized: "Threads")
+        case .failingChecks: return String(localized: "CI Failing")
+        case .mergeGate: return String(localized: "Gate")
+        case .ready: return String(localized: "Ready")
+        }
+    }
+
+    public var displayLabel: String {
+        switch self {
+        case .mergeConflicts: return String(localized: "Merge Conflicts")
+        case .reviewThreads: return String(localized: "Unresolved Review Threads")
+        case .failingChecks: return String(localized: "Failing CI Checks")
+        case .mergeGate: return String(localized: "Waiting on Merge Gate")
+        case .ready: return String(localized: "Ready to Land")
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .mergeConflicts: return "exclamationmark.triangle.fill"
+        case .reviewThreads: return "text.bubble.fill"
+        case .failingChecks: return "xmark.octagon.fill"
+        case .mergeGate: return "lock.circle"
+        case .ready: return "checkmark.seal.fill"
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .mergeConflicts: return .red
+        case .reviewThreads: return .amber
+        case .failingChecks: return .red
+        case .mergeGate: return .purple
+        case .ready: return .green
+        }
+    }
+}
+
+public enum VerifierVerdict: String, Codable, Hashable, Sendable {
+    case pass = "PASS"
+    case passNotes = "PASS+NOTES"
+    case fail = "FAIL"
+
+    public var displayLabel: String {
+        switch self {
+        case .pass: return String(localized: "PASS")
+        case .passNotes: return String(localized: "PASS+NOTES")
+        case .fail: return String(localized: "FAIL")
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .pass: return .green
+        case .passNotes: return .amber
+        case .fail: return .red
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .pass: return "checkmark.shield.fill"
+        case .passNotes: return "exclamationmark.shield.fill"
+        case .fail: return "xmark.shield.fill"
+        }
+    }
+}
+
+public struct ReviewThreadItem: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let commentId: String?
+    public let path: String?
+    public let line: Int?
+    public let author: String
+    public let isBot: Bool
+    public let isBugbot: Bool
+    public let body: String
+    public let url: String?
+    public let updatedAt: String?
+    public let isOutdated: Bool
+    public let commentsCount: Int
+    public let isResolved: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case commentId
+        case path
+        case line
+        case author
+        case isBot
+        case isBugbot
+        case body
+        case url
+        case updatedAt
+        case isOutdated
+        case commentsCount
+        case isResolved
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        if let strVal = try? container.decodeIfPresent(String.self, forKey: .commentId) {
+            commentId = strVal
+        } else if let intVal = try? container.decodeIfPresent(Int.self, forKey: .commentId) {
+            commentId = String(intVal)
+        } else {
+            commentId = nil
+        }
+        path = try? container.decodeIfPresent(String.self, forKey: .path)
+        line = try? container.decodeIfPresent(Int.self, forKey: .line)
+        author = (try? container.decodeIfPresent(String.self, forKey: .author)) ?? "unknown"
+        isBot = (try? container.decodeIfPresent(Bool.self, forKey: .isBot)) ?? false
+        isBugbot = (try? container.decodeIfPresent(Bool.self, forKey: .isBugbot)) ?? false
+        body = (try? container.decodeIfPresent(String.self, forKey: .body)) ?? ""
+        url = try? container.decodeIfPresent(String.self, forKey: .url)
+        updatedAt = try? container.decodeIfPresent(String.self, forKey: .updatedAt)
+        isOutdated = (try? container.decodeIfPresent(Bool.self, forKey: .isOutdated)) ?? false
+        commentsCount = (try? container.decodeIfPresent(Int.self, forKey: .commentsCount)) ?? 1
+        isResolved = (try? container.decodeIfPresent(Bool.self, forKey: .isResolved)) ?? false
+    }
+
+    public var locationLabel: String? {
+        guard let path, !path.isEmpty else { return nil }
+        let fileName = URL(fileURLWithPath: path).lastPathComponent
+        if let line {
+            return "\(fileName):\(String(line))"
+        }
+        return fileName
+    }
+}
+
+public struct InterrogateFinding: Codable, Identifiable, Hashable, Sendable {
+    public let severity: String?
+    public let title: String
+    public let command: String
+    public let output: String?
+    public let file: String?
+    public let line: Int?
+    public let recommendation: String?
+
+    public var id: String {
+        "\(title)-\(command)-\(file ?? "")-\(line ?? 0)"
+    }
+
+    public var severityTone: K9StatusTone {
+        switch (severity ?? "").lowercased() {
+        case "high", "critical", "error": return .red
+        case "medium", "warn", "warning": return .amber
+        default: return .blue
+        }
+    }
+}
+
+public struct InterrogateReport: Codable, Hashable, Sendable {
+    public let engine: String?
+    public let summary: String
+    public let findings: [InterrogateFinding]
+    public let generatedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case engine
+        case summary
+        case findings
+        case generatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        engine = try? container.decodeIfPresent(String.self, forKey: .engine)
+        summary = (try? container.decodeIfPresent(String.self, forKey: .summary)) ?? ""
+        findings = (try? container.decodeIfPresent([InterrogateFinding].self, forKey: .findings)) ?? []
+        generatedAt = try? container.decodeIfPresent(String.self, forKey: .generatedAt)
+    }
+}
+
+public struct DecisionBriefing: Codable, Hashable, Sendable {
+    public let why: String
+    public let whatChanged: String
+    public let blastRadius: String
+    public let tradeoffs: String
+    public let verification: String
+    public let attention: [String]
+    public let recommendedAction: String
+    public let generatedAt: String?
+    public let riskLevel: String?
+
+    enum CodingKeys: String, CodingKey {
+        case why
+        case whatChanged
+        case blastRadius
+        case tradeoffs
+        case verification
+        case attention
+        case recommendedAction
+        case generatedAt
+        case riskLevel
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        why = (try? container.decodeIfPresent(String.self, forKey: .why)) ?? ""
+        whatChanged = (try? container.decodeIfPresent(String.self, forKey: .whatChanged)) ?? ""
+        blastRadius = (try? container.decodeIfPresent(String.self, forKey: .blastRadius)) ?? ""
+        tradeoffs = (try? container.decodeIfPresent(String.self, forKey: .tradeoffs)) ?? ""
+        verification = (try? container.decodeIfPresent(String.self, forKey: .verification)) ?? ""
+        attention = (try? container.decodeIfPresent([String].self, forKey: .attention)) ?? []
+        recommendedAction = (try? container.decodeIfPresent(String.self, forKey: .recommendedAction)) ?? ""
+        generatedAt = try? container.decodeIfPresent(String.self, forKey: .generatedAt)
+        riskLevel = try? container.decodeIfPresent(String.self, forKey: .riskLevel)
+    }
+
+    public var riskTone: K9StatusTone {
+        switch (riskLevel ?? "").lowercased() {
+        case "high": return .red
+        case "medium": return .amber
+        case "low": return .green
+        default: return .blue
+        }
+    }
+}
+
+public struct CommentSlopFinding: Codable, Identifiable, Hashable, Sendable {
+    public let file: String
+    public let line: Int
+    public let kind: String
+    public let severity: String
+    public let rule: String
+    public let snippet: String
+
+    public var id: String {
+        "\(file):\(line):\(rule)"
+    }
+
+    public var isMustKill: Bool {
+        severity == "must_kill"
+    }
+}
+
+public struct CommentSlopReport: Codable, Hashable, Sendable {
+    public let baseRef: String
+    public let scannedFiles: Int
+    public let mustKillCount: Int
+    public let totalFindings: Int
+    public let passed: Bool
+    public let findings: [CommentSlopFinding]
+    public let scannedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case baseRef
+        case scannedFiles
+        case mustKillCount
+        case totalFindings
+        case passed
+        case findings
+        case scannedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        baseRef = (try? container.decodeIfPresent(String.self, forKey: .baseRef)) ?? "main"
+        scannedFiles = (try? container.decodeIfPresent(Int.self, forKey: .scannedFiles)) ?? 0
+        mustKillCount = (try? container.decodeIfPresent(Int.self, forKey: .mustKillCount)) ?? 0
+        totalFindings = (try? container.decodeIfPresent(Int.self, forKey: .totalFindings)) ?? 0
+        passed = (try? container.decodeIfPresent(Bool.self, forKey: .passed)) ?? true
+        findings = (try? container.decodeIfPresent([CommentSlopFinding].self, forKey: .findings)) ?? []
+        scannedAt = try? container.decodeIfPresent(String.self, forKey: .scannedAt)
+    }
+}
+
+public struct DecisionLogEntry: Codable, Identifiable, Hashable, Sendable {
+    public let ts: String
+    public let phase: String
+    public let decision: String
+    public let why: String
+    public let evidence: String
+    public let result: String
+
+    public var id: String {
+        "\(ts)-\(phase)-\(decision)-\(result)"
+    }
+}
+
+public enum WorktreeSafetyBucket: String, Codable, CaseIterable, Hashable, Sendable {
+    case activeTask = "active-task"
+    case holdWip = "hold-wip"
+    case holdOpenPr = "hold-open-pr"
+    case safe = "safe"
+    case review = "review"
+
+    public var displayLabel: String {
+        switch self {
+        case .activeTask: return String(localized: "Active Tasks")
+        case .holdWip: return String(localized: "Hold WIP")
+        case .holdOpenPr: return String(localized: "Open PRs")
+        case .safe: return String(localized: "Safe to Clean")
+        case .review: return String(localized: "Needs Review")
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .activeTask: return .blue
+        case .holdWip: return .amber
+        case .holdOpenPr: return .purple
+        case .safe: return .green
+        case .review: return .gray
+        }
+    }
+}
+
+public struct WorktreeAuditItem: Codable, Identifiable, Hashable, Sendable {
+    public let path: String
+    public let branch: String?
+    public let headSha: String?
+    public let isMainWorktree: Bool
+    public let isDetached: Bool
+    public let isPrunable: Bool
+    public let exists: Bool
+    public let sizeBytes: Int64
+    public let wipCount: Int
+    public let scratchCount: Int
+    public let isMergedToMain: Bool
+    public let hasOpenPr: Bool
+    public let isActiveTask: Bool
+    public let bucket: WorktreeSafetyBucket
+    public let reason: String
+
+    public var id: String { path }
+}
+
+public struct SimulatorAuditItem: Codable, Identifiable, Hashable, Sendable {
+    public let udid: String
+    public let name: String
+    public let runtime: String
+    public let state: String
+    public let isAvailable: Bool
+    public let isUnavailable: Bool
+    public let isOrphanedTesting: Bool
+    public let dataPath: String?
+    public let sizeBytes: Int64
+    public let bucket: WorktreeSafetyBucket
+    public let reason: String
+
+    public var id: String { udid }
+}
+
+public struct DerivedDataAuditItem: Codable, Identifiable, Hashable, Sendable {
+    public let name: String
+    public let path: String
+    public let sizeBytes: Int64
+    public let workspacePath: String?
+    public let matchedUdid: String?
+    public let bucket: WorktreeSafetyBucket
+    public let reason: String
+
+    public var id: String { path }
+}
+
+public struct DiskAuditReport: Codable, Hashable, Sendable {
+    public let generatedAt: String
+    public let repoPath: String
+    public let worktreeRoot: String
+    public let derivedDataRoot: String
+    public let coreSimulatorTotalBytes: Int64
+    public let totalBytes: Int64
+    public let reclaimableBytes: Int64
+    public let worktrees: [WorktreeAuditItem]
+    public let simulators: [SimulatorAuditItem]
+    public let derivedData: [DerivedDataAuditItem]
+
+    public var worktreesTotalBytes: Int64 {
+        worktrees.reduce(0) { $0 + $1.sizeBytes }
+    }
+
+    public var derivedDataTotalBytes: Int64 {
+        derivedData.reduce(0) { $0 + $1.sizeBytes }
+    }
+
+    public func worktreeCount(for bucket: WorktreeSafetyBucket) -> Int {
+        worktrees.filter { $0.bucket == bucket }.count
+    }
+
+    public func safeCleanItemsCount() -> Int {
+        worktrees.filter { $0.bucket == .safe }.count
+            + simulators.filter { $0.bucket == .safe }.count
+            + derivedData.filter { $0.bucket == .safe }.count
+    }
+}
+
+public struct DiskCleanupResult: Codable, Hashable, Sendable {
+    public let reclaimedBytes: Int64
+    public let removedWorktrees: [String]
+    public let removedSimulatorUdids: [String]
+    public let removedDerivedData: [String]
+    public let removedPaths: [String]
+    public let errors: [String]
+}
+
+public struct LessonCandidate: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let patternKey: String
+    public let title: String
+    public let summary: String
+    public let recommendedFix: String
+    public let occurrences: Int
+    public let taskIds: [String]
+    public let confidence: String
+    public let enforcementTier: String
+    public let evidence: [String]
+
+    public var confidenceTone: K9StatusTone {
+        switch confidence.lowercased() {
+        case "strong": return .red
+        case "recurring": return .amber
+        default: return .blue
+        }
+    }
+
+    public var confidenceLabel: String {
+        switch confidence.lowercased() {
+        case "strong": return String(localized: "Strong")
+        case "recurring": return String(localized: "Recurring")
+        default: return String(localized: "Candidate")
+        }
+    }
+
+    public var tierLabel: String {
+        switch enforcementTier.lowercased() {
+        case "architecture": return String(localized: "Architecture")
+        case "ci_or_invariant": return String(localized: "CI / Invariant")
+        case "test": return String(localized: "Test")
+        default: return String(localized: "Prompt Prose")
+        }
+    }
+}
+
+public struct ReflectReportSummary: Codable, Hashable, Sendable {
+    public let totalLessons: Int
+    public let strongCount: Int
+    public let recurringCount: Int
+    public let candidateCount: Int
+    public let byEnforcementTier: [String: Int]
+}
+
+public struct ReflectReport: Codable, Hashable, Sendable {
+    public let generatedAt: String
+    public let tasksAnalyzed: Int
+    public let decisionRowsAnalyzed: Int
+    public let lessonsPath: String
+    public let summary: ReflectReportSummary
+    public let lessons: [LessonCandidate]
 }
 
 public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
@@ -409,6 +988,27 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let holdCommentCount: Int?
     public let linkedPrNumber: Int?
     public let linkedPrUrl: String?
+    public let baseBranch: String?
+    public let headRefName: String?
+    public let parentTaskId: String?
+    public let stackId: String?
+    public let stackOrder: Int?
+    public let stackTotal: Int?
+    public let reviewDecision: String?
+    public let unresolvedThreadsCount: Int
+    public let reviewThreadsJson: String?
+    public let blockerTier: String?
+    public let rebaseAttempts: Int
+    public let autonomyLevel: String?
+    public let existingFixRef: String?
+    public let verifiedPatchId: String?
+    public let verifiedHeadSha: String?
+    public let verifierVerdict: String?
+    public let verifierEngine: String?
+    public let verifierSummary: String?
+    public let interrogateReportJson: String?
+    public let decisionBriefJson: String?
+    public let commentSlopJson: String?
     public let retryCount: Int
     public let maxRetries: Int
     public let lastRetryAt: String?
@@ -462,6 +1062,27 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         case holdCommentCount = "hold_comment_count"
         case linkedPrNumber = "linked_pr_number"
         case linkedPrUrl = "linked_pr_url"
+        case baseBranch = "base_branch"
+        case headRefName = "head_ref_name"
+        case parentTaskId = "parent_task_id"
+        case stackId = "stack_id"
+        case stackOrder = "stack_order"
+        case stackTotal = "stack_total"
+        case reviewDecision = "review_decision"
+        case unresolvedThreadsCount = "unresolved_threads_count"
+        case reviewThreadsJson = "review_threads_json"
+        case blockerTier = "blocker_tier"
+        case rebaseAttempts = "rebase_attempts"
+        case autonomyLevel = "autonomy_level"
+        case existingFixRef = "existing_fix_ref"
+        case verifiedPatchId = "verified_patch_id"
+        case verifiedHeadSha = "verified_head_sha"
+        case verifierVerdict = "verifier_verdict"
+        case verifierEngine = "verifier_engine"
+        case verifierSummary = "verifier_summary"
+        case interrogateReportJson = "interrogate_report_json"
+        case decisionBriefJson = "decision_brief_json"
+        case commentSlopJson = "comment_slop_json"
         case retryCount = "retry_count"
         case maxRetries = "max_retries"
         case lastRetryAt = "last_retry_at"
@@ -535,6 +1156,27 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         holdCommentCount = try? container.decodeIfPresent(Int.self, forKey: .holdCommentCount)
         linkedPrNumber = try? container.decodeIfPresent(Int.self, forKey: .linkedPrNumber)
         linkedPrUrl = try container.decodeIfPresent(String.self, forKey: .linkedPrUrl)
+        baseBranch = try container.decodeIfPresent(String.self, forKey: .baseBranch)
+        headRefName = try container.decodeIfPresent(String.self, forKey: .headRefName)
+        parentTaskId = try container.decodeIfPresent(String.self, forKey: .parentTaskId)
+        stackId = try container.decodeIfPresent(String.self, forKey: .stackId)
+        stackOrder = try? container.decodeIfPresent(Int.self, forKey: .stackOrder)
+        stackTotal = try? container.decodeIfPresent(Int.self, forKey: .stackTotal)
+        reviewDecision = try container.decodeIfPresent(String.self, forKey: .reviewDecision)
+        unresolvedThreadsCount = (try? container.decodeIfPresent(Int.self, forKey: .unresolvedThreadsCount)) ?? 0
+        reviewThreadsJson = try container.decodeIfPresent(String.self, forKey: .reviewThreadsJson)
+        blockerTier = try container.decodeIfPresent(String.self, forKey: .blockerTier)
+        rebaseAttempts = (try? container.decodeIfPresent(Int.self, forKey: .rebaseAttempts)) ?? 0
+        autonomyLevel = try container.decodeIfPresent(String.self, forKey: .autonomyLevel)
+        existingFixRef = try container.decodeIfPresent(String.self, forKey: .existingFixRef)
+        verifiedPatchId = try container.decodeIfPresent(String.self, forKey: .verifiedPatchId)
+        verifiedHeadSha = try container.decodeIfPresent(String.self, forKey: .verifiedHeadSha)
+        verifierVerdict = try container.decodeIfPresent(String.self, forKey: .verifierVerdict)
+        verifierEngine = try container.decodeIfPresent(String.self, forKey: .verifierEngine)
+        verifierSummary = try container.decodeIfPresent(String.self, forKey: .verifierSummary)
+        interrogateReportJson = try container.decodeIfPresent(String.self, forKey: .interrogateReportJson)
+        decisionBriefJson = try container.decodeIfPresent(String.self, forKey: .decisionBriefJson)
+        commentSlopJson = try container.decodeIfPresent(String.self, forKey: .commentSlopJson)
         retryCount = (try? container.decodeIfPresent(Int.self, forKey: .retryCount)) ?? 0
         maxRetries = (try? container.decodeIfPresent(Int.self, forKey: .maxRetries)) ?? 3
         lastRetryAt = try container.decodeIfPresent(String.self, forKey: .lastRetryAt)
@@ -554,6 +1196,14 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         kind == .pr
     }
 
+    public var isLocal: Bool {
+        kind == .local
+    }
+
+    public var isIssue: Bool {
+        kind.isIssue
+    }
+
     public var isCIFixLoopActive: Bool {
         ciFixLoopActiveRaw != 0
     }
@@ -567,8 +1217,82 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         isCIFixLoopActive && ciFixWatchedSha != nil && !isRunningInRex && status != .queued
     }
 
+    public var reviewThreads: [ReviewThreadItem] {
+        guard let reviewThreadsJson, let data = reviewThreadsJson.data(using: .utf8) else { return [] }
+        return (try? JSONDecoder().decode([ReviewThreadItem].self, from: data)) ?? []
+    }
+
+    public var blockerTierEnum: BlockerTier? {
+        blockerTier.flatMap(BlockerTier.init(rawValue:))
+    }
+
+    public var autonomyLevelEnum: AutonomyLevel? {
+        autonomyLevel.flatMap(AutonomyLevel.init(rawValue:))
+    }
+
+    public var verifierVerdictEnum: VerifierVerdict? {
+        verifierVerdict.flatMap(VerifierVerdict.init(rawValue:))
+    }
+
+    public var interrogateReport: InterrogateReport? {
+        guard let interrogateReportJson, let data = interrogateReportJson.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(InterrogateReport.self, from: data)
+    }
+
+    public var decisionBriefing: DecisionBriefing? {
+        guard let decisionBriefJson, let data = decisionBriefJson.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(DecisionBriefing.self, from: data)
+    }
+
+    public var commentSlopReport: CommentSlopReport? {
+        guard let commentSlopJson, let data = commentSlopJson.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(CommentSlopReport.self, from: data)
+    }
+
+    public var isStacked: Bool {
+        if let total = stackTotal, total > 1 {
+            return true
+        }
+        if let base = baseBranch, !base.isEmpty, base != "main", base != "master" {
+            return true
+        }
+        return false
+    }
+
+    public var stackPositionLabel: String? {
+        guard let order = stackOrder, let total = stackTotal, total > 1 else { return nil }
+        return "\(String(order))/\(String(total))"
+    }
+
+    public var isVerdictRetainedViaPatchId: Bool {
+        guard verifierVerdictEnum != nil,
+              let patchId = verifiedPatchId, !patchId.isEmpty,
+              let verifiedSha = verifiedHeadSha, !verifiedSha.isEmpty,
+              let currentSha = headSha, !currentSha.isEmpty
+        else {
+            return false
+        }
+        return verifiedSha != currentSha
+    }
+
     public var displayNumber: String {
-        "#\(number)"
+        if isLocal {
+            if let branch = branchName, !branch.isEmpty {
+                return branch
+            }
+            return id
+        }
+        return "#\(String(number))"
+    }
+
+    public var displayBadgeTag: String {
+        if isLocal {
+            if let branch = branchName, !branch.isEmpty {
+                return "LOCAL · \(branch)"
+            }
+            return "LOCAL · \(id)"
+        }
+        return isPR ? "PR #\(String(number))" : "Issue #\(String(number))"
     }
 
     public var shortSha: String? {
@@ -667,7 +1391,7 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         if let rexSessionLabel, !rexSessionLabel.isEmpty {
             return rexSessionLabel
         }
-        return isPR ? "PR #\(String(number))" : "Issue #\(String(number))"
+        return displayBadgeTag
     }
 
     public var isFinishedForDecisionCard: Bool {
@@ -1103,6 +1827,7 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
     public let availableEngines: [String]
     public let repo: String
     public let worktreeRoot: String?
+    public let autonomy: AutonomyConfig
     public let tasks: [TaskRecord]
     public let archivedCount: Int
     public let drafts: [DraftRecord]
@@ -1128,6 +1853,7 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
         case availableEngines = "available_engines"
         case repo
         case worktreeRoot = "worktree_root"
+        case autonomy
         case tasks
         case archivedCount = "archived_count"
         case drafts
@@ -1135,6 +1861,34 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
         case rexSessions = "rex_sessions"
         case recentLogs = "recent_logs"
         case lastError = "last_error"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        pid = try container.decode(Int.self, forKey: .pid)
+        startedAt = try container.decode(String.self, forKey: .startedAt)
+        lastTickAt = try container.decodeIfPresent(String.self, forKey: .lastTickAt)
+        paused = try container.decode(Bool.self, forKey: .paused)
+        pollIntervalSeconds = try container.decode(Int.self, forKey: .pollIntervalSeconds)
+        maxConcurrency = try container.decode(Int.self, forKey: .maxConcurrency)
+        activeProvider = try container.decode(String.self, forKey: .activeProvider)
+        fallbackProviders = try container.decode([String].self, forKey: .fallbackProviders)
+        providerEffort = try container.decode(String.self, forKey: .providerEffort)
+        availableProviders = try container.decode([String].self, forKey: .availableProviders)
+        activeEngine = try container.decode(String.self, forKey: .activeEngine)
+        fallbackEngines = try container.decode([String].self, forKey: .fallbackEngines)
+        engineEffort = try container.decode(String.self, forKey: .engineEffort)
+        availableEngines = try container.decode([String].self, forKey: .availableEngines)
+        repo = try container.decode(String.self, forKey: .repo)
+        worktreeRoot = try container.decodeIfPresent(String.self, forKey: .worktreeRoot)
+        autonomy = (try? container.decodeIfPresent(AutonomyConfig.self, forKey: .autonomy)) ?? .default
+        tasks = try container.decode([TaskRecord].self, forKey: .tasks)
+        archivedCount = (try? container.decodeIfPresent(Int.self, forKey: .archivedCount)) ?? 0
+        drafts = try container.decode([DraftRecord].self, forKey: .drafts)
+        simulators = try container.decode([SimulatorLease].self, forKey: .simulators)
+        rexSessions = try container.decode([RexSessionInfo].self, forKey: .rexSessions)
+        recentLogs = try container.decode([String].self, forKey: .recentLogs)
+        lastError = try container.decodeIfPresent(String.self, forKey: .lastError)
     }
 
     public var providerChainLabel: String {
@@ -1187,6 +1941,22 @@ public enum IpcAction: String, Codable, Sendable {
     case cancelAutoMerge = "cancel_auto_merge"
     case closeTask = "close_task"
     case installOnDevice = "install_on_device"
+    case babysitPr = "babysit_pr"
+    case replyReviewThread = "reply_review_thread"
+    case triageReviewThreads = "triage_review_threads"
+    case setAutonomyConfig = "set_autonomy_config"
+    case setTaskAutonomy = "set_task_autonomy"
+    case runIndependentVerify = "run_independent_verify"
+    case runInterrogate = "run_interrogate"
+    case getDecisionLog = "get_decision_log"
+    case restackStack = "restack_stack"
+    case shipStack = "ship_stack"
+    case auditDisk = "audit_disk"
+    case cleanDisk = "clean_disk"
+    case enqueueLocalBranch = "enqueue_local_branch"
+    case scanCommentSlop = "scan_comment_slop"
+    case getReflectLessons = "get_reflect_lessons"
+    case runReflect = "run_reflect"
     case shutdown = "shutdown"
 }
 
@@ -1268,6 +2038,11 @@ public enum JSONValue: Codable, Hashable, Sendable {
     public subscript(key: String) -> JSONValue? {
         objectValue?[key]
     }
+
+    public func decoded<T: Decodable>(as type: T.Type) -> T? {
+        guard let data = try? JSONEncoder().encode(self) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
 }
 
 public struct IpcRequest: Encodable, Sendable {
@@ -1302,6 +2077,7 @@ public struct IpcEvent: Decodable, Sendable {
 public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     case prs
     case issues
+    case local
     case inbox
     case liveRex
     case runtime
@@ -1312,6 +2088,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         switch self {
         case .prs: return String(localized: "Pull Requests")
         case .issues: return String(localized: "Issues")
+        case .local: return String(localized: "Local Branches")
         case .inbox: return String(localized: "Decisions & Inbox")
         case .liveRex: return String(localized: "Live Rex")
         case .runtime: return String(localized: "Runtime & Logs")
@@ -1322,6 +2099,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         switch self {
         case .prs: return String(localized: "PRs")
         case .issues: return String(localized: "Issues")
+        case .local: return String(localized: "Local")
         case .inbox: return String(localized: "Inbox")
         case .liveRex: return String(localized: "Live Rex")
         case .runtime: return String(localized: "Runtime")
@@ -1332,6 +2110,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         switch self {
         case .prs: return "arrow.triangle.pull"
         case .issues: return "exclamationmark.circle"
+        case .local: return "arrow.triangle.branch"
         case .inbox: return "tray.full"
         case .liveRex: return "terminal.fill"
         case .runtime: return "waveform.path.ecg"
@@ -1480,6 +2259,13 @@ public enum K9Formatter {
     public static func formatShortTime(_ iso: String?) -> String {
         guard let date = parseISO(iso) else { return "-" }
         return shortTimeFormatter.string(from: date)
+    }
+
+    public static func formatBytes(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.allowedUnits = [.useMB, .useGB]
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: max(0, bytes))
     }
 
     public static func stripAnsi(_ text: String) -> String {

@@ -481,6 +481,8 @@ struct SidebarView: View {
             return store.prActiveCount
         case .issues:
             return store.issueActiveCount
+        case .local:
+            return store.localActiveCount
         case .inbox:
             return store.inboxCount
         case .liveRex:
@@ -504,7 +506,7 @@ struct SidebarView: View {
             return nil
         case .runtime:
             return store.awaitingInputCount > 0 ? Color(nsColor: .systemOrange) : nil
-        case .prs, .issues:
+        case .prs, .issues, .local:
             return nil
         }
     }

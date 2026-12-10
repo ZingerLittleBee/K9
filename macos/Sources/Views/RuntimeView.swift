@@ -14,6 +14,7 @@ struct RuntimeView: View {
                 headerRow
                 telemetryGrid
                 worktreeDirectoryCard
+                AutonomyPolicyCardView(store: store)
                 HStack(alignment: .top, spacing: 14) {
                     simulatorsCard
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -21,6 +22,8 @@ struct RuntimeView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
                 .fixedSize(horizontal: false, vertical: true)
+                DiskAuditCardView(store: store)
+                ReflectLessonsCardView(store: store)
                 logsConsoleCard
             }
             .padding(.horizontal, 20)
@@ -383,8 +386,7 @@ struct RuntimeView: View {
                                 Button {
                                     if let task = store.task(for: taskId) {
                                         withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                            store.selectTab(task.isPR ? .prs : .issues)
-                                            store.selectTask(task.id)
+                                            store.jumpToTaskDetail(task)
                                         }
                                     }
                                 } label: {

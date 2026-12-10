@@ -78,7 +78,7 @@ struct TaskListView: View {
             )
 
             Group {
-                if store.selectedTab == .prs || store.selectedTab == .issues {
+                if store.selectedTab == .prs || store.selectedTab == .issues || store.selectedTab == .local {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 4) {
                             ForEach(K9FilterMode.allCases) { mode in
@@ -276,9 +276,11 @@ struct TaskListView: View {
                             .font(.system(size: K9IconSize.compact, weight: .semibold))
                             .foregroundStyle(isEmphasized ? Color.white : task.status.tone.foregroundColor)
                             .frame(width: 14, height: 14, alignment: .center)
-                        Text("\(task.kind.shortLabel) #\(String(task.number))")
+                        Text(task.isLocal ? task.displayBadgeTag : "\(task.kind.shortLabel) #\(String(task.number))")
                             .font(K9Type.code)
                             .foregroundStyle(isEmphasized ? Color.white.opacity(0.92) : Color.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
 
                     Spacer(minLength: 6)
@@ -328,6 +330,51 @@ struct TaskListView: View {
                             color: Color(nsColor: .systemBlue),
                             inverted: isEmphasized
                         )
+                    }
+
+                    if task.isIssue, let fixRef = task.existingFixRef?.trimmingCharacters(in: .whitespacesAndNewlines), !fixRef.isEmpty {
+                        rowMiniPill(
+                            text: String(localized: "Existing Fix"),
+                            symbol: "checkmark.circle",
+                            color: Color(nsColor: .systemGreen),
+                            inverted: isEmphasized
+                        )
+                        .help(String(localized: "Existing fix detected: \(fixRef)"))
+                    }
+
+                    if let stackLabel = task.stackPositionLabel {
+                        rowMiniPill(
+                            text: stackLabel,
+                            symbol: "square.stack.3d.up",
+                            color: Color(nsColor: .systemIndigo),
+                            inverted: isEmphasized
+                        )
+                        .help(String(localized: "Stacked PR \(stackLabel) on \(task.baseBranch ?? "main")"))
+                    }
+
+                    if let tier = task.blockerTierEnum, tier.isBlocked {
+                        let conflictState = task.isPR ? task.mergeConflictState() : .unknown
+                        let redundantConflict = tier == .mergeConflicts && (conflictState == .conflicting || conflictState == .resolvedLocally)
+                        let redundantCI = tier == .failingChecks && task.isPR && task.ciStatus == .failing
+                        if !redundantConflict && !redundantCI {
+                            rowMiniPill(
+                                text: tier.shortLabel,
+                                symbol: tier.symbolName,
+                                color: tier.tone.foregroundColor,
+                                inverted: isEmphasized
+                            )
+                            .help(tier.displayLabel)
+                        }
+                    }
+
+                    if let verdict = task.verifierVerdictEnum {
+                        rowMiniPill(
+                            text: verdict.displayLabel,
+                            symbol: verdict.symbolName,
+                            color: verdict.tone.foregroundColor,
+                            inverted: isEmphasized
+                        )
+                        .help(String(localized: "Independent verifier verdict: \(verdict.displayLabel)"))
                     }
 
                     if task.isPR && task.isCIFixLoopActive {
@@ -716,15 +763,25 @@ struct TaskListView: View {
             return store.filteredPRTasks
         case .issues:
             return store.filteredIssueTasks
+        case .local:
+            return store.filteredLocalTasks
         case .inbox, .liveRex, .runtime:
             return []
         }
     }
 
     private func filterCount(_ mode: K9FilterMode) -> Int {
-        let base = store.selectedTab == .prs
-            ? store.tasks.filter { $0.kind == .pr }
-            : store.tasks.filter { $0.kind != .pr }
+        let base: [TaskRecord]
+        switch store.selectedTab {
+        case .prs:
+            base = store.tasks.filter { $0.kind == .pr }
+        case .issues:
+            base = store.tasks.filter { $0.isIssue }
+        case .local:
+            base = store.tasks.filter { $0.isLocal }
+        case .inbox, .liveRex, .runtime:
+            base = []
+        }
         return base.filter { mode.matches($0) }.count
     }
 
