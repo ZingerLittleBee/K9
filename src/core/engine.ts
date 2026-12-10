@@ -1083,14 +1083,42 @@ const TRANSIENT_ERROR_PATTERNS: RegExp[] = [
 
 const TRANSIENT_RETRY_COOLDOWN_MS = 25_000;
 
+const CLI_CHROME_PATTERNS: RegExp[] = [
+  /^[─━═┌┐└┘│╭╮╰╯├┤┬┴┼\s]+$/,
+  /^[>❯›$%#]\s*$/,
+  /^(↑\/↓|Enter to|Esc to|Press Enter|Press Ctrl\+C|ctrl\+|shift\+tab|tab to queue)/i,
+  /\bshift\+tab\s+to\s+cycle\b/i,
+  /^\?\s+for shortcuts\b/i,
+  /^[·•│\s]*(esc|escape|ctrl\+[a-z]|shift\+tab|alt\+[a-z]|tab)\s+to\b/i,
+  /^\((esc|escape|ctrl\+[a-z]|shift\+tab|alt\+[a-z])\s+to\s+[^)]+\)$/i,
+  /^[\s·•|]*esc\s+to\s+interrupt\b/i,
+  /^[>❯›⏵⏸▸►\s]*(Auto|Plan|Review|Request[- ]review|YOLO|Safe|Default)\s+mode\b/i,
+  /^[>❯›⏵⏸▸►\s]*(bypass permissions on|accept edits on|auto-accept edits on|auto-accepting edits|plan mode on)\b/i,
+  /\bno sandbox\s*\(see \/docs\)/i,
+  /^using:\s+\d+\s+(GEMINI\.md|CLAUDE\.md|AGENTS\.md|MCP\b)/i,
+  /^[└⎿╰│]?\s*Tip:/i,
+  /^[>❯›]\s*(Type your message|Send a message|Message\b|Ask anything|Ask Codex|Ask Claude|Ask Gemini|Ask a follow-up|Enter a prompt|What would you like|Try\s+["“]|Use\s+\/)/i,
+  /\b\d+%\s*(context\s+)?left\b/i,
+  /\btokens?\b.*[|│·].*(\$|cost|ctx|context)/i,
+  /^●\s*\[\d{2}:\d{2}:\d{2}\]/,
+];
+
 function isTerminalChromeLine(line: string): boolean {
-  if (!line || line.length < 2) return true;
-  if (/^[─━═┌┐└┘│╭╮╰╯\s]+$/.test(line)) return true;
-  if (/^Error ID:/i.test(line)) return true;
-  if (/^[>❯]\s*$/.test(line)) return true;
-  if (/^(↑\/↓|Enter to|Esc to|Press Enter|ctrl\+)/i.test(line)) return true;
-  if (/^●\s*\[\d{2}:\d{2}:\d{2}\]/.test(line)) return true;
-  if (/\bctx\b[^|\n]*\d+%/i.test(line) && (/[|│]/.test(line) || /initializing|idle/i.test(line))) return true;
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.length < 2) return true;
+  if (/^Error ID:/i.test(trimmed)) return true;
+  if (CLI_CHROME_PATTERNS.some((re) => re.test(trimmed))) return true;
+  if (/\bctx\b[^|\n]*\d+%/i.test(trimmed) && (/[|│]/.test(trimmed) || /initializing|idle|working|[█▓▒░]/i.test(trimmed))) {
+    return true;
+  }
+  return false;
+}
+
+function isLiveActivityChromeLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.length < 3) return true;
+  if (isTerminalChromeLine(trimmed)) return true;
+  if (/Do you trust|Yes,\s*I trust|No,\s*exit|trust the files in this folder/i.test(trimmed)) return true;
   return false;
 }
 
@@ -1215,16 +1243,8 @@ function detectWaitingInput(cleanTail: string): string | null {
 function extractLiveLine(cleanTail: string): string | null {
   const lines = cleanTail
     .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => {
-      if (!l || l.length < 3) return false;
-      if (/^[─━═┌┐└┘│╭╮╰╯\s]+$/.test(l)) return false;
-      if (/^(↑\/↓|Enter to|Esc to|Press Enter)/i.test(l)) return false;
-      if (/Do you trust|Yes,\s*I trust|No,\s*exit|trust the files in this folder/i.test(l)) return false;
-      if (/\bctx\b[^|\n]*\d+%/i.test(l) && (/[|│]/.test(l) || /initializing|idle/i.test(l))) return false;
-      if (/^●\s*\[\d{2}:\d{2}:\d{2}\]/.test(l)) return false;
-      return true;
-    });
+    .map((l) => l.trim().replace(/\s*\(ctrl\+[a-z]\s+to\s+expand\)\s*$/i, "").trim())
+    .filter((l) => !isLiveActivityChromeLine(l));
   if (lines.length > 0) {
     return lines[lines.length - 1].slice(0, 140);
   }
@@ -1555,8 +1575,12 @@ export async function reapCompletedAndStalledRuns(
         }
 
         const liveLine = extractLiveLine(cleanTail);
-        if (liveLine && liveLine !== task.live_activity) {
-          patch.live_activity = liveLine;
+        if (liveLine) {
+          if (liveLine !== task.live_activity) {
+            patch.live_activity = liveLine;
+          }
+        } else if (task.live_activity && isLiveActivityChromeLine(task.live_activity)) {
+          patch.live_activity = null;
         }
       }
     }
