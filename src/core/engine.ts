@@ -3302,12 +3302,69 @@ export async function checkActiveCIFixLoops(
       await syncPRMergeState(config, db, task.id, pr);
     } catch {}
 
+    const latestAfterSync = db.getTask(task.id) || task;
+    const stillConflicting =
+      latestAfterSync.mergeable === "CONFLICTING" ||
+      latestAfterSync.merge_state_status === "DIRTY" ||
+      latestAfterSync.local_merge_clean === 0;
+    const currentAttempt = task.ci_fix_attempt || 1;
+    const maxAttempts = task.ci_fix_max_attempts || 5;
+
+    if (ci.ciStatus === "none") {
+      if (stillConflicting) {
+        if (currentAttempt < maxAttempts) {
+          const nextAttempt = currentAttempt + 1;
+          log(
+            `PR #${task.number} has merge conflicts preventing GitHub CI from running; starting conflict & CI fix round ${nextAttempt}/${maxAttempts}...`
+          );
+          try {
+            await fixPRCIAction(config, db, task.id, {
+              attempt: nextAttempt,
+              maxAttempts,
+              log,
+            });
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+            log(`Failed to dispatch conflict-resolution round ${nextAttempt} for ${task.id}: ${msg}`);
+          }
+        } else {
+          db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+          db.updateTask(task.id, {
+            progress_step: `Merge conflicts still block GitHub CI after ${maxAttempts} round(s)`,
+          });
+          if (config.notifications.macos_popup) {
+            notifyMacOS(
+              `K9 · PR #${task.number} Conflicts Remain`,
+              `Merge conflicts still block GitHub CI after ${maxAttempts} auto-fix round(s)`,
+              task.title
+            );
+          }
+          log(`Stopped CI auto-fix loop for ${task.id}: merge conflicts remain after ${maxAttempts} round(s)`);
+        }
+        changed = true;
+        continue;
+      }
+
+      if (pushedAgeMs >= 5 * 60_000) {
+        db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+        db.updateTask(task.id, {
+          progress_step: "No GitHub CI checks reported within 5m after push",
+        });
+        if (config.notifications.macos_popup) {
+          notifyMacOS(
+            `K9 · PR #${task.number} No CI Triggered`,
+            "No GitHub CI checks started within 5m after push; check PR workflow approvals",
+            task.title
+          );
+        }
+        log(`Stopped CI auto-fix loop for ${task.id}: no GitHub CI checks started within 5m`);
+        changed = true;
+        continue;
+      }
+    }
+
     if (ci.ciStatus === "passing") {
-      const latestAfterSync = db.getTask(task.id) || task;
-      const stillConflicting =
-        latestAfterSync.mergeable === "CONFLICTING" || latestAfterSync.local_merge_clean === 0;
-      const currentAttempt = task.ci_fix_attempt || 1;
-      const maxAttempts = task.ci_fix_max_attempts || 5;
       if (stillConflicting && currentAttempt < maxAttempts) {
         const nextAttempt = currentAttempt + 1;
         log(

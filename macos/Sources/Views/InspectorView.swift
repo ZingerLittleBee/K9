@@ -559,7 +559,8 @@ struct InspectorView: View {
         let shortSha = task.ciFixShortSha ?? task.shortSha ?? ""
         let failedCount = task.ciFailedCount
         let pendingCount = task.ciPendingCount
-        let canRetryNow = isWaitingCI && failedCount > 0 && round < maxRounds
+        let hasConflict = task.mergeable == "CONFLICTING" || task.mergeStateStatus == "DIRTY" || task.localMergeClean == false
+        let canRetryNow = isWaitingCI && (failedCount > 0 || hasConflict || (task.ciStatus == .none && pendingCount == 0)) && round < maxRounds
 
         let subtitle: String = {
             if isWaitingCI {
