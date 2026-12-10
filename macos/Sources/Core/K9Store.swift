@@ -947,6 +947,26 @@ public final class K9Store {
         )
     }
 
+    public func setProvider(_ provider: String) async {
+        guard snapshot?.activeProvider != provider else { return }
+        await performIPCAction(
+            label: String(localized: "Switching API provider..."),
+            action: .setProvider,
+            payload: ["provider": .string(provider)],
+            successNotice: String(localized: "Switched API provider to \(K9HarnessMark.displayTitle(for: provider))")
+        )
+    }
+
+    public func setEngine(_ engine: String) async {
+        guard snapshot?.activeEngine != engine else { return }
+        await performIPCAction(
+            label: String(localized: "Switching Rex engine..."),
+            action: .setEngine,
+            payload: ["engine": .string(engine)],
+            successNotice: String(localized: "Switched Rex engine to \(K9HarnessMark.displayTitle(for: engine))")
+        )
+    }
+
     @discardableResult
     public func setWorktreeRoot(_ path: String) async -> Bool {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)

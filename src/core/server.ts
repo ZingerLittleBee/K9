@@ -472,6 +472,34 @@ export async function runServerDaemon(): Promise<void> {
               sendResp(true, undefined, undefined, buildSnapshot());
               break;
             }
+            case "set_provider": {
+              const cfg = loadConfig();
+              const target = String(req.payload?.provider || "").trim();
+              if (!target || !cfg.dispatcher.providers[target]) {
+                throw new Error(`Unknown API provider: ${target || "(empty)"}`);
+              }
+              if (cfg.dispatcher.active_provider !== target) {
+                updateConfigKey("dispatcher", "active_provider", target);
+                log(`Switched active API provider -> ${target}`);
+              }
+              broadcastSnapshot();
+              sendResp(true, { active_provider: target }, undefined, buildSnapshot());
+              break;
+            }
+            case "set_engine": {
+              const cfg = loadConfig();
+              const target = String(req.payload?.engine || "").trim();
+              if (!target || !cfg.executor.engines[target]) {
+                throw new Error(`Unknown Rex execution engine: ${target || "(empty)"}`);
+              }
+              if (cfg.executor.active_engine !== target) {
+                updateConfigKey("executor", "active_engine", target);
+                log(`Switched active Rex execution engine -> ${target}`);
+              }
+              broadcastSnapshot();
+              sendResp(true, { active_engine: target }, undefined, buildSnapshot());
+              break;
+            }
             case "set_worktree_root": {
               const rawPath = String(req.payload?.path || "").trim();
               if (!rawPath) {

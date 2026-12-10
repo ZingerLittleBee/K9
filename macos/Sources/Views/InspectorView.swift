@@ -214,7 +214,7 @@ struct InspectorView: View {
                 }
 
                 if let engine = nonEmpty(task.engine) {
-                    K9MetaTag(text: engine, symbolName: "cpu")
+                    K9HarnessMetaTag(name: engine)
                 }
             }
             .lineLimit(1)

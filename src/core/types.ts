@@ -293,6 +293,8 @@ export interface IpcRequest {
     | "unarchive_task"
     | "cycle_provider"
     | "cycle_engine"
+    | "set_provider"
+    | "set_engine"
     | "set_worktree_root"
     | "approve_draft"
     | "dismiss_draft"

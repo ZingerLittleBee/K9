@@ -749,6 +749,17 @@
         }
       }
     },
+    "API Provider (Click to choose)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API 通道（点击选择）"
+          }
+        }
+      }
+    },
     "API Provider (Click to switch)": {
       "extractionState": "manual",
       "localizations": {
@@ -766,6 +777,17 @@
         }
       }
     },
+    "API Provider: %@ (Click to choose)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API 通道：%@（点击选择）"
+          }
+        }
+      }
+    },
     "API Provider: %@ (Click to cycle)": {
       "extractionState": "manual",
       "localizations": {
@@ -779,6 +801,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "API 通道: %@ (点击切换)"
+          }
+        }
+      }
+    },
+    "API Provider: %@ (effort: %@). Click to choose.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API 通道：%@（强度：%@），点击打开选择菜单。"
           }
         }
       }
@@ -2019,6 +2052,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "检测中"
+          }
+        }
+      }
+    },
+    "Choose API Provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择 API 通道"
+          }
+        }
+      }
+    },
+    "Choose Rex Engine": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择 Rex 执行引擎"
           }
         }
       }
@@ -3661,6 +3716,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "向 %@ 发送追问失败。"
+          }
+        }
+      }
+    },
+    "Fallback: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "备用链：%@"
           }
         }
       }
@@ -7919,6 +7985,17 @@
         }
       }
     },
+    "Rex Engine (Click to choose)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rex 引擎（点击选择）"
+          }
+        }
+      }
+    },
     "Rex Engine (Click to switch)": {
       "extractionState": "manual",
       "localizations": {
@@ -7936,6 +8013,17 @@
         }
       }
     },
+    "Rex Engine: %@ (Click to choose)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rex 引擎：%@（点击选择）"
+          }
+        }
+      }
+    },
     "Rex Engine: %@ (Click to cycle)": {
       "extractionState": "manual",
       "localizations": {
@@ -7949,6 +8037,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rex 引擎: %@ (点击切换)"
+          }
+        }
+      }
+    },
+    "Rex Engine: %@ (effort: %@). Click to choose.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rex 引擎：%@（强度：%@），点击打开选择菜单。"
           }
         }
       }
@@ -8991,6 +9090,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "左右互换"
+          }
+        }
+      }
+    },
+    "Switch...": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换..."
+          }
+        }
+      }
+    },
+    "Switched API provider to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已切换 API 通道为 %@"
+          }
+        }
+      }
+    },
+    "Switched Rex engine to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已切换 Rex 引擎为 %@"
           }
         }
       }

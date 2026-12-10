@@ -130,33 +130,55 @@ struct ContentView: View {
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    Task { await store.cycleProvider() }
+                Menu {
+                    K9HarnessPickerMenuContent(
+                        sectionTitle: String(localized: "Choose API Provider"),
+                        activeValue: store.snapshot?.activeProvider,
+                        options: store.snapshot?.availableProviders ?? [],
+                        chainLabel: store.snapshot?.providerChainLabel,
+                        effort: store.snapshot?.providerEffort,
+                        onSelect: { provider in
+                            Task { await store.setProvider(provider) }
+                        }
+                    )
                 } label: {
-                    HStack(alignment: .center, spacing: 4.5) {
-                        Image(systemName: "cpu")
-                            .font(.system(size: 11, weight: .medium))
-                            .frame(width: 13, height: 13, alignment: .center)
-                        Text(store.snapshot?.activeProvider ?? "API")
+                    HStack(alignment: .center, spacing: 5) {
+                        if let nsImg = K9HarnessMark.menuNSImage(for: store.snapshot?.activeProvider, pointSize: 13) {
+                            Image(nsImage: nsImg)
+                        } else {
+                            Image(systemName: "cpu")
+                        }
+                        Text(K9HarnessMark.displayTitle(for: store.snapshot?.activeProvider))
                             .font(.system(size: 11.5, weight: .medium))
                     }
                 }
-                .disabled(!store.connectionState.isConnected || store.isPerformingAction)
-                .help(String(localized: "API Provider: \(store.snapshot?.providerChainLabel ?? "-") (Click to cycle)"))
+                .disabled(!store.connectionState.isConnected || store.isPerformingAction || (store.snapshot?.availableProviders.isEmpty ?? true))
+                .help(String(localized: "API Provider: \(store.snapshot?.providerChainLabel ?? "-") (Click to choose)"))
 
-                Button {
-                    Task { await store.cycleEngine() }
+                Menu {
+                    K9HarnessPickerMenuContent(
+                        sectionTitle: String(localized: "Choose Rex Engine"),
+                        activeValue: store.snapshot?.activeEngine,
+                        options: store.snapshot?.availableEngines ?? [],
+                        chainLabel: store.snapshot?.engineChainLabel,
+                        effort: store.snapshot?.engineEffort,
+                        onSelect: { engine in
+                            Task { await store.setEngine(engine) }
+                        }
+                    )
                 } label: {
-                    HStack(alignment: .center, spacing: 4.5) {
-                        Image(systemName: "bolt.horizontal.circle")
-                            .font(.system(size: 11, weight: .medium))
-                            .frame(width: 13, height: 13, alignment: .center)
-                        Text(store.snapshot?.activeEngine ?? String(localized: "Engine"))
+                    HStack(alignment: .center, spacing: 5) {
+                        if let nsImg = K9HarnessMark.menuNSImage(for: store.snapshot?.activeEngine, pointSize: 13) {
+                            Image(nsImage: nsImg)
+                        } else {
+                            Image(systemName: "bolt.horizontal.circle")
+                        }
+                        Text(K9HarnessMark.displayTitle(for: store.snapshot?.activeEngine))
                             .font(.system(size: 11.5, weight: .medium))
                     }
                 }
-                .disabled(!store.connectionState.isConnected || store.isPerformingAction)
-                .help(String(localized: "Rex Engine: \(store.snapshot?.engineChainLabel ?? "-") (Click to cycle)"))
+                .disabled(!store.connectionState.isConnected || store.isPerformingAction || (store.snapshot?.availableEngines.isEmpty ?? true))
+                .help(String(localized: "Rex Engine: \(store.snapshot?.engineChainLabel ?? "-") (Click to choose)"))
             }
 
             ToolbarItemGroup(placement: .primaryAction) {

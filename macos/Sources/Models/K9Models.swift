@@ -1171,6 +1171,8 @@ public enum IpcAction: String, Codable, Sendable {
     case unarchiveTask = "unarchive_task"
     case cycleProvider = "cycle_provider"
     case cycleEngine = "cycle_engine"
+    case setProvider = "set_provider"
+    case setEngine = "set_engine"
     case setWorktreeRoot = "set_worktree_root"
     case approveDraft = "approve_draft"
     case dismissDraft = "dismiss_draft"

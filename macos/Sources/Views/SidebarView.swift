@@ -9,6 +9,7 @@ struct SidebarView: View {
     @State private var hoveredTab: K9Tab?
     @State private var hoveredSimulatorId: String?
     @State private var hoveredControlId: String?
+    @State private var openControlPopoverId: String?
     @State private var isServerFooterHovered: Bool = false
 
     private let iconSlotWidth: CGFloat = 38
@@ -162,29 +163,33 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 6) {
             sectionHeader(String(localized: "Controls"))
 
-            controlRow(
+            controlMenuRow(
                 id: "api",
                 label: String(localized: "API Provider"),
-                activeValue: store.snapshot?.activeProvider ?? "-",
+                menuTitle: String(localized: "Choose API Provider"),
+                activeValue: store.snapshot?.activeProvider,
+                options: store.snapshot?.availableProviders ?? [],
                 effort: store.snapshot?.providerEffort,
                 chain: store.snapshot?.providerChainLabel ?? String(localized: "Connecting..."),
-                symbolName: "cpu",
+                fallbackSymbol: "cpu",
                 tooltip: providerTooltip,
-                action: {
-                    Task { await store.cycleProvider() }
+                onSelect: { provider in
+                    Task { await store.setProvider(provider) }
                 }
             )
 
-            controlRow(
+            controlMenuRow(
                 id: "engine",
                 label: String(localized: "Rex Engine"),
-                activeValue: store.snapshot?.activeEngine ?? "-",
+                menuTitle: String(localized: "Choose Rex Engine"),
+                activeValue: store.snapshot?.activeEngine,
+                options: store.snapshot?.availableEngines ?? [],
                 effort: store.snapshot?.engineEffort,
                 chain: store.snapshot?.engineChainLabel ?? String(localized: "Connecting..."),
-                symbolName: "bolt.horizontal.circle",
+                fallbackSymbol: "bolt.horizontal.circle",
                 tooltip: engineTooltip,
-                action: {
-                    Task { await store.cycleEngine() }
+                onSelect: { engine in
+                    Task { await store.setEngine(engine) }
                 }
             )
         }
@@ -395,91 +400,117 @@ struct SidebarView: View {
         )
     }
 
-    private func controlRow(
+    private func controlMenuRow(
         id: String,
         label: String,
-        activeValue: String,
+        menuTitle: String,
+        activeValue: String?,
+        options: [String],
         effort: String?,
         chain: String,
-        symbolName: String,
+        fallbackSymbol: String,
         tooltip: String,
-        action: @escaping () -> Void
+        onSelect: @escaping (String) -> Void
     ) -> some View {
         let isHovered = hoveredControlId == id
-
-        return Button(action: action) {
-            HStack(alignment: .center, spacing: 0) {
-                Image(systemName: symbolName)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(isHovered ? Color.accentColor : Color.secondary)
-                    .frame(width: iconSlotWidth, height: collapsed ? 32 : 44)
-
-                VStack(alignment: .leading, spacing: 2.5) {
-                    HStack(alignment: .center, spacing: 4) {
-                        Text(label.uppercased())
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .tracking(0.4)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        if let effort, !effort.isEmpty {
-                            Text(effort)
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(Color.accentColor)
-                                .padding(.horizontal, 5.5)
-                                .padding(.vertical, 1.5)
-                                .background(Capsule().fill(Color.accentColor.opacity(0.12)))
-                                .fixedSize()
-                        }
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                            .frame(width: 12, height: 12, alignment: .center)
-                            .fixedSize()
-                    }
-                    .frame(height: 15)
-
-                    Text(activeValue)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    Text(chain)
-                        .font(.system(size: 10, weight: .regular, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+        let isPresented = Binding<Bool>(
+            get: { openControlPopoverId == id },
+            set: { newValue in
+                if newValue {
+                    openControlPopoverId = id
+                } else if openControlPopoverId == id {
+                    openControlPopoverId = nil
                 }
-                .padding(.leading, 2)
+            }
+        )
+        let displayName = K9HarnessMark.displayTitle(for: activeValue)
+
+        return Button {
+            openControlPopoverId = openControlPopoverId == id ? nil : id
+        } label: {
+            HStack(alignment: .center, spacing: 0) {
+                K9HarnessBadge(
+                    name: activeValue,
+                    size: collapsed ? 26 : 28,
+                    fallbackSymbol: fallbackSymbol
+                )
+                .frame(width: iconSlotWidth, height: collapsed ? 34 : 46)
+
+                HStack(alignment: .center, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .center, spacing: 5) {
+                            Text(label)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            if let effort, !effort.isEmpty {
+                                Text(effort)
+                                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                                    .fixedSize()
+                            }
+                        }
+
+                        Text(displayName)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(isHovered ? Color.primary.opacity(0.75) : Color.secondary.opacity(0.6))
+                        .frame(width: 12, height: 14, alignment: .center)
+                        .fixedSize()
+                }
+                .padding(.leading, 4)
                 .padding(.trailing, 9)
-                .padding(.vertical, 6)
                 .frame(width: trailingExpandedWidth, alignment: .leading)
                 .frame(width: collapsed ? 0 : trailingExpandedWidth, alignment: .leading)
                 .clipped()
                 .opacity(collapsed ? 0 : 1)
                 .allowsHitTesting(!collapsed)
             }
-            .frame(width: rowWidth, height: collapsed ? 34 : 56, alignment: .leading)
+            .frame(width: rowWidth, height: collapsed ? 34 : 46, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
                     .fill(
-                        isHovered
-                            ? Color(nsColor: .controlBackgroundColor).opacity(0.88)
+                        (isHovered || openControlPopoverId == id)
+                            ? Color(nsColor: .controlBackgroundColor).opacity(0.92)
                             : Color(nsColor: .controlBackgroundColor).opacity(0.55)
                     )
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
                     .strokeBorder(
-                        isHovered ? Color.accentColor.opacity(0.38) : Color(nsColor: .separatorColor).opacity(0.55),
+                        (isHovered || openControlPopoverId == id)
+                            ? Color.accentColor.opacity(0.42)
+                            : Color(nsColor: .separatorColor).opacity(0.55),
                         lineWidth: 0.5
                     )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
         }
         .buttonStyle(K9PressableStyle())
-        .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+        .disabled(!store.connectionState.isConnected || store.isPerformingAction || options.isEmpty)
+        .popover(isPresented: isPresented, arrowEdge: .trailing) {
+            K9HarnessPickerPopover(
+                title: menuTitle,
+                activeValue: activeValue,
+                options: options,
+                chainLabel: chain,
+                effort: effort,
+                onSelect: { selected in
+                    openControlPopoverId = nil
+                    onSelect(selected)
+                }
+            )
+        }
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 hoveredControlId = hovering ? id : (hoveredControlId == id ? nil : hoveredControlId)
@@ -610,13 +641,13 @@ struct SidebarView: View {
     }
 
     private var providerTooltip: String {
-        guard let snap = store.snapshot else { return String(localized: "API Provider (Click to switch)") }
-        return String(localized: "API Provider: \(snap.providerChainLabel) (effort: \(snap.providerEffort)). Click to switch.")
+        guard let snap = store.snapshot else { return String(localized: "API Provider (Click to choose)") }
+        return String(localized: "API Provider: \(snap.providerChainLabel) (effort: \(snap.providerEffort)). Click to choose.")
     }
 
     private var engineTooltip: String {
-        guard let snap = store.snapshot else { return String(localized: "Rex Engine (Click to switch)") }
-        return String(localized: "Rex Engine: \(snap.engineChainLabel) (effort: \(snap.engineEffort)). Click to switch.")
+        guard let snap = store.snapshot else { return String(localized: "Rex Engine (Click to choose)") }
+        return String(localized: "Rex Engine: \(snap.engineChainLabel) (effort: \(snap.engineEffort)). Click to choose.")
     }
 
     private var serverTooltip: String {

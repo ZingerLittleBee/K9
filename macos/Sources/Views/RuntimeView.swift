@@ -97,29 +97,35 @@ struct RuntimeView: View {
                 Task { await store.togglePausePolling() }
             }
 
-            telemetryCard(
+            harnessTelemetryCard(
                 title: String(localized: "API Dispatcher"),
                 symbol: "cpu",
-                value: store.snapshot?.activeProvider ?? "-",
+                activeValue: store.snapshot?.activeProvider,
+                options: store.snapshot?.availableProviders ?? [],
+                menuTitle: String(localized: "Choose API Provider"),
+                chainLabel: store.snapshot?.providerChainLabel,
+                effort: store.snapshot?.providerEffort,
                 tone: .blue,
                 detail: store.snapshot.map { "\($0.providerChainLabel) · \($0.providerEffort)" } ?? "-",
-                actionTitle: String(localized: "Cycle API"),
-                requiresConnection: true
-            ) {
-                Task { await store.cycleProvider() }
-            }
+                onSelect: { provider in
+                    Task { await store.setProvider(provider) }
+                }
+            )
 
-            telemetryCard(
+            harnessTelemetryCard(
                 title: String(localized: "Rex Executor"),
                 symbol: "bolt.horizontal.circle",
-                value: store.snapshot?.activeEngine ?? "-",
+                activeValue: store.snapshot?.activeEngine,
+                options: store.snapshot?.availableEngines ?? [],
+                menuTitle: String(localized: "Choose Rex Engine"),
+                chainLabel: store.snapshot?.engineChainLabel,
+                effort: store.snapshot?.engineEffort,
                 tone: .purple,
                 detail: store.snapshot.map { String(localized: "\($0.engineChainLabel) · max \(String($0.maxConcurrency))") } ?? "-",
-                actionTitle: String(localized: "Cycle Engine"),
-                requiresConnection: true
-            ) {
-                Task { await store.cycleEngine() }
-            }
+                onSelect: { engine in
+                    Task { await store.setEngine(engine) }
+                }
+            )
         }
     }
 
@@ -167,6 +173,79 @@ struct RuntimeView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(store.isPerformingAction || (requiresConnection && !store.connectionState.isConnected))
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.5))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
+        )
+    }
+
+    private func harnessTelemetryCard(
+        title: String,
+        symbol: String,
+        activeValue: String?,
+        options: [String],
+        menuTitle: String,
+        chainLabel: String?,
+        effort: String?,
+        tone: K9StatusTone,
+        detail: String,
+        onSelect: @escaping (String) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 6) {
+                HStack(alignment: .center, spacing: 5) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 14, height: 14, alignment: .center)
+                    Text(title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Circle()
+                    .fill(tone.foregroundColor)
+                    .frame(width: 7, height: 7)
+            }
+
+            HStack(alignment: .center, spacing: 8) {
+                K9HarnessBadge(name: activeValue, size: 22, fallbackSymbol: symbol)
+                Text(K9HarnessMark.displayTitle(for: activeValue))
+                    .font(.system(size: 15.5, weight: .bold))
+                    .lineLimit(1)
+            }
+
+            Text(detail)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 2)
+
+            Menu {
+                K9HarnessPickerMenuContent(
+                    sectionTitle: menuTitle,
+                    activeValue: activeValue,
+                    options: options,
+                    chainLabel: chainLabel,
+                    effort: effort,
+                    onSelect: onSelect
+                )
+            } label: {
+                Text(String(localized: "Switch..."))
+            }
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(store.isPerformingAction || !store.connectionState.isConnected || options.isEmpty)
         }
         .padding(13)
         .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
