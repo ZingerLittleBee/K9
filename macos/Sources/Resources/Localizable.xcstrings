@@ -3835,6 +3835,17 @@
         }
       }
     },
+    "Fix Conflicts & CI": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一次解冲突并修 CI"
+          }
+        }
+      }
+    },
     "Fix Verified & Ready for PR": {
       "extractionState": "manual",
       "localizations": {
@@ -5049,6 +5060,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "存在合并冲突"
+          }
+        }
+      }
+    },
+    "Merge Conflict & Failing CI": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "存在合并冲突且 CI 失败"
           }
         }
       }
@@ -7531,6 +7553,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "需先解决冲突"
+          }
+        }
+      }
+    },
+    "Resolve conflicts with origin/main and fix failing CI together in one Rex pass, then auto-push and watch until green.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交给 Rex 一次解决与 origin/main 的冲突并修复失败的 CI，完成后自动推送并盯到全部通过。"
           }
         }
       }

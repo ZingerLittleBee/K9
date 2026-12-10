@@ -413,7 +413,12 @@ struct TaskListView: View {
                 Button {
                     Task { await store.fixCI(for: task) }
                 } label: {
-                    Label("Fix CI in Rex", systemImage: "wrench.and.screwdriver.fill")
+                    Label(
+                        task.mergeConflictState() == .conflicting
+                            ? String(localized: "Fix Conflicts & CI")
+                            : String(localized: "Fix CI in Rex"),
+                        systemImage: "wrench.and.screwdriver.fill"
+                    )
                 }
                 .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
 

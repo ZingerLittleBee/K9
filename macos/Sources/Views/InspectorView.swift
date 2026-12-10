@@ -127,7 +127,7 @@ struct InspectorView: View {
                     }
 
                     if task.isPR {
-                        ciChecksCard(task: task)
+                        ciChecksCard(task: task, conflictState: conflictState)
                     }
 
                     ForEach(taskDrafts) { draft in
@@ -653,6 +653,8 @@ struct InspectorView: View {
 
     private func mergeConflictBanner(task: TaskRecord) -> some View {
         let files = task.conflictFiles
+        let hasFailingCI = task.ciStatus == .failing
+        let isBusy = task.isRunningInRex || task.isCIFixLoopActive
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 11) {
@@ -664,8 +666,12 @@ struct InspectorView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .center, spacing: 6) {
-                        Text("Merge Conflict with origin/main")
-                            .font(.system(size: 12.5, weight: .bold))
+                        Text(
+                            hasFailingCI
+                                ? String(localized: "Merge Conflict & Failing CI")
+                                : String(localized: "Merge Conflict with origin/main")
+                        )
+                        .font(.system(size: 12.5, weight: .bold))
                         if !files.isEmpty {
                             K9StatusBadge(
                                 text: files.count == 1
@@ -675,30 +681,56 @@ struct InspectorView: View {
                             )
                         }
                     }
-                    Text("Direct merge is blocked until conflicts with the latest origin/main are resolved.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        hasFailingCI
+                            ? String(localized: "Resolve conflicts with origin/main and fix failing CI together in one Rex pass, then auto-push and watch until green.")
+                            : String(localized: "Direct merge is blocked until conflicts with the latest origin/main are resolved.")
+                    )
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Spacer(minLength: 8)
 
-                Button {
-                    Task { await store.rerunTask(task.id) }
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Resolve in Rex"),
-                        symbolName: "arrow.triangle.branch",
-                        iconSize: 11.5,
-                        fontSize: 11.5,
-                        weight: .semibold
-                    )
+                if !isBusy {
+                    if hasFailingCI {
+                        Button {
+                            Task { await store.fixCI(for: task) }
+                        } label: {
+                            K9ActionButtonLabel(
+                                title: String(localized: "Fix Conflicts & CI"),
+                                symbolName: "wrench.and.screwdriver.fill",
+                                iconSize: 11,
+                                fontSize: 11.5,
+                                weight: .semibold,
+                                isLoading: store.fixingCITaskId == task.id
+                            )
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color(nsColor: .systemOrange))
+                        .controlSize(.regular)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
+                    } else {
+                        Button {
+                            Task { await store.rerunTask(task.id) }
+                        } label: {
+                            K9ActionButtonLabel(
+                                title: String(localized: "Resolve in Rex"),
+                                symbolName: "arrow.triangle.branch",
+                                iconSize: 11.5,
+                                fontSize: 11.5,
+                                weight: .semibold
+                            )
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color(nsColor: .systemOrange))
+                        .controlSize(.regular)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemOrange))
-                .controlSize(.regular)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             }
 
             if !files.isEmpty {
@@ -1135,7 +1167,7 @@ struct InspectorView: View {
         )
     }
 
-    private func ciChecksCard(task: TaskRecord) -> some View {
+    private func ciChecksCard(task: TaskRecord, conflictState: MergeConflictState) -> some View {
         let status = task.ciStatus ?? .none
         let sortedChecks = task.ciChecks.sorted { lhs, rhs in
             let rank: (CICheckItem) -> Int = { item in
@@ -1183,6 +1215,7 @@ struct InspectorView: View {
             } else {
                 VStack(spacing: 0) {
                     if status == .failing
+                        && conflictState != .conflicting
                         && !task.isRunningInRex
                         && !task.isCIFixLoopActive
                         && task.status != .archived
@@ -2600,19 +2633,37 @@ struct InspectorView: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.isPR && conflictState == .conflicting {
-                Button {
-                    Task { await store.rerunTask(task.id) }
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Resolve in Rex"),
-                        symbolName: "arrow.triangle.branch",
-                        weight: .semibold
-                    )
+                if task.ciStatus == .failing {
+                    Button {
+                        Task { await store.fixCI(for: task) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Fix Conflicts & CI"),
+                            symbolName: "wrench.and.screwdriver.fill",
+                            iconSize: 10.5,
+                            weight: .semibold,
+                            isLoading: store.fixingCITaskId == task.id
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemOrange))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
+                } else {
+                    Button {
+                        Task { await store.rerunTask(task.id) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Resolve in Rex"),
+                            symbolName: "arrow.triangle.branch",
+                            weight: .semibold
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemOrange))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemOrange))
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.isPR && task.status == .tracking {
                 Button {
                     Task { await store.approveAndRunTask(task.id) }

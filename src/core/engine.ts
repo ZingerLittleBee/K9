@@ -802,6 +802,7 @@ export async function dispatchQueuedTasks(
       let attachedScreenshots = "(none)";
       let followupMessage = "";
       let failedCISummary = "(none)";
+      let mergeConflictSummary = "No merge conflicts with origin/main.";
       let openInRexAfterLaunch = false;
 
       if (isFollowupMode) {
@@ -851,11 +852,15 @@ export async function dispatchQueuedTasks(
         try {
           const reqData = JSON.parse(readFileSync(fixCIReqPath, "utf8")) as {
             failed_ci_summary?: string;
+            merge_conflict_summary?: string;
             prior_findings?: string;
             guidance?: string;
           };
           if (reqData.failed_ci_summary && reqData.failed_ci_summary.trim()) {
             failedCISummary = reqData.failed_ci_summary.trim();
+          }
+          if (reqData.merge_conflict_summary && reqData.merge_conflict_summary.trim()) {
+            mergeConflictSummary = reqData.merge_conflict_summary.trim();
           }
           if (reqData.prior_findings && reqData.prior_findings.trim()) {
             priorFindings = reqData.prior_findings.trim();
@@ -978,6 +983,7 @@ export async function dispatchQueuedTasks(
         ATTACHED_SCREENSHOTS: attachedScreenshots,
         FOLLOWUP_MESSAGE: followupMessage.slice(0, 4000),
         FAILED_CI_SUMMARY: failedCISummary.slice(0, 15000),
+        MERGE_CONFLICT_SUMMARY: mergeConflictSummary.slice(0, 4000),
       });
 
       const rex = await launchRexAgent({
@@ -2621,11 +2627,16 @@ export async function fixPRCIAction(
   const attempt = Math.max(1, options.attempt ?? 1);
 
   let liveChecks: import("./types").CICheckItem[] = [];
+  let livePR: GitHubPR | null = null;
   try {
-    const livePR = await getPR(config.repo, task.number);
+    await fetchOriginMain(config.repo_path);
+  } catch {}
+  try {
+    livePR = await getPR(config.repo, task.number);
     const ci = summarizePRChecks(livePR.statusCheckRollup);
     liveChecks = ci.checks;
     db.updateTaskCI(taskId, ci.ciStatus, JSON.stringify(ci.checks));
+    await syncPRMergeState(config, db, taskId, livePR);
   } catch {
     if (task.ci_checks_json) {
       try {
@@ -2633,6 +2644,31 @@ export async function fixPRCIAction(
       } catch {}
     }
   }
+
+  const refreshedForConflict = db.getTask(taskId) || task;
+  let conflictFiles: string[] = [];
+  if (refreshedForConflict.conflict_files_json) {
+    try {
+      const parsed = JSON.parse(refreshedForConflict.conflict_files_json);
+      if (Array.isArray(parsed)) {
+        conflictFiles = parsed.filter((f): f is string => typeof f === "string" && f.trim().length > 0);
+      }
+    } catch {}
+  }
+  const hasMergeConflict =
+    refreshedForConflict.mergeable === "CONFLICTING" ||
+    refreshedForConflict.merge_state_status === "DIRTY" ||
+    refreshedForConflict.local_merge_clean === 0 ||
+    conflictFiles.length > 0;
+  const mergeConflictSummary = hasMergeConflict
+    ? [
+        "THIS PR HAS MERGE CONFLICTS WITH `origin/main`.",
+        conflictFiles.length > 0
+          ? `Conflicting file(s): ${conflictFiles.map((f) => `\`${f}\``).join(", ")}`
+          : "GitHub reports `CONFLICTING` / `DIRTY` against `origin/main`.",
+        "FIRST run `git fetch origin main && git merge origin/main` in the worktree and resolve all conflicts cleanly before running and fixing CI checks.",
+      ].join("\n")
+    : "No merge conflicts with origin/main.";
 
   const failedEntries = await fetchFailedCILogs(config.repo, liveChecks);
   const failedCISummary =
@@ -2697,8 +2733,11 @@ export async function fixPRCIAction(
     } catch {}
   }
 
-  const roundNote =
-    attempt > 1
+  const roundNote = hasMergeConflict
+    ? attempt > 1
+      ? `Automated conflict & CI fix round ${attempt} of ${maxAttempts}. Merge latest origin/main to clear all conflicts first, then fix every failing CI check and run the FULL failing test suite locally before committing.`
+      : `Automated conflict & CI fix round 1 of ${maxAttempts}. FIRST merge origin/main and resolve all conflicts cleanly, then fix all failing CI checks and run the FULL failing test suite locally before committing; K9 will auto-push and monitor until conflicts are cleared and CI passes.`
+    : attempt > 1
       ? `This is automated CI fix round ${attempt} of ${maxAttempts}. Previous push still failed GitHub CI; inspect the fresh logs above carefully and run the FULL failing test suite locally before committing.`
       : `Automated CI fix round 1 of ${maxAttempts}. Run the FULL failing CI check locally before committing; K9 will automatically push your commit and monitor GitHub CI until all checks pass.`;
   const mergedGuidance = [roundNote, (options.guidance || "").trim()].filter(Boolean).join("\n\n");
@@ -2708,6 +2747,7 @@ export async function fixPRCIAction(
     `${JSON.stringify(
       {
         failed_ci_summary: failedCISummary,
+        merge_conflict_summary: mergeConflictSummary,
         prior_findings: priorParts.join("\n\n").trim() || "(none)",
         guidance: mergedGuidance,
         attempt,
@@ -2743,7 +2783,9 @@ export async function fixPRCIAction(
     rex_session_label: null,
     simulator_udid: null,
     progress_percent: 0,
-    progress_step: `Queued for CI fix (round ${attempt}/${maxAttempts})`,
+    progress_step: hasMergeConflict
+      ? `Queued for conflict & CI fix (round ${attempt}/${maxAttempts})`
+      : `Queued for CI fix (round ${attempt}/${maxAttempts})`,
     live_activity: null,
     last_activity_at: null,
     finished_at: null,
@@ -2754,7 +2796,9 @@ export async function fixPRCIAction(
     retry_count: 0,
     last_retry_at: null,
     last_error: null,
-    summary: `CI auto-fix round ${attempt}/${maxAttempts}`,
+    summary: hasMergeConflict
+      ? `Conflict & CI auto-fix round ${attempt}/${maxAttempts}`
+      : `CI auto-fix round ${attempt}/${maxAttempts}`,
   });
 
   log(
@@ -3160,11 +3204,18 @@ async function pushPRWorktreeFixes(
     db.updateTask(task.id, { head_sha: pushedSha });
   }
   db.updateTaskCI(task.id, "pending", "[]");
+  let localClean = 1;
+  let remainingConflicts: string[] = [];
+  try {
+    const check = await checkWorktreeMergeability(task.worktree_path);
+    localClean = check.clean ? 1 : 0;
+    remainingConflicts = check.conflictFiles;
+  } catch {}
   db.updateTaskMergeState(task.id, {
-    mergeable: "MERGEABLE",
-    merge_state_status: "CLEAN",
-    local_merge_clean: 1,
-    conflict_files_json: "[]",
+    mergeable: localClean === 1 ? "MERGEABLE" : "CONFLICTING",
+    merge_state_status: localClean === 1 ? "CLEAN" : "DIRTY",
+    local_merge_clean: localClean,
+    conflict_files_json: JSON.stringify(remainingConflicts),
   });
   log(`Pushed ${aheadCount} local fix commit(s) for ${task.id}`);
   return { pushed: true, aheadCount, pushedSha };
@@ -3247,7 +3298,35 @@ export async function checkActiveCIFixLoops(
       changed = true;
     }
 
+    try {
+      await syncPRMergeState(config, db, task.id, pr);
+    } catch {}
+
     if (ci.ciStatus === "passing") {
+      const latestAfterSync = db.getTask(task.id) || task;
+      const stillConflicting =
+        latestAfterSync.mergeable === "CONFLICTING" || latestAfterSync.local_merge_clean === 0;
+      const currentAttempt = task.ci_fix_attempt || 1;
+      const maxAttempts = task.ci_fix_max_attempts || 5;
+      if (stillConflicting && currentAttempt < maxAttempts) {
+        const nextAttempt = currentAttempt + 1;
+        log(
+          `CI passed for ${task.id} but merge conflicts with origin/main remain; starting round ${nextAttempt}/${maxAttempts}...`
+        );
+        try {
+          await fixPRCIAction(config, db, task.id, {
+            attempt: nextAttempt,
+            maxAttempts,
+            log,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+          log(`Failed to dispatch conflict-resolution round ${nextAttempt} for ${task.id}: ${msg}`);
+        }
+        changed = true;
+        continue;
+      }
       db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
       db.updateTask(task.id, {
         progress_step: `GitHub CI passed after ${task.ci_fix_attempt} fix round(s)`,

@@ -14,6 +14,10 @@ You are fixing failing GitHub CI check(s) on Pull Request #{{NUMBER}} for `{{REP
 - **Shared Device DerivedData (for maintainer `make install`):** `{{DEVICE_DERIVED_PATH}}`
 - **Report Language:** `{{REPORT_LANGUAGE}}`
 
+## Merge Conflicts with origin/main
+
+{{MERGE_CONFLICT_SUMMARY}}
+
 ## Failing GitHub CI Checks & Logs
 
 {{FAILED_CI_SUMMARY}}
@@ -35,17 +39,21 @@ Example milestones: `15` (analyzing failing CI logs), `45` (fixing root cause & 
 ## Workflow
 
 1. Work cleanly inside `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}`, preserving all existing commits on this branch.
-2. Read the failing GitHub CI job names and logs above carefully, and inspect the corresponding workflow step in `.github/workflows/` if needed so you reproduce the EXACT failing CI command locally.
-3. Implement the minimal, clean fix for the failing CI check(s):
+2. **If `Merge Conflicts with origin/main` above indicates conflicts**, resolve them FIRST before debugging CI:
+   - Run `git fetch origin main && git merge origin/main`.
+   - Resolve every conflicting file cleanly while preserving both the PR's intent and the latest changes from `origin/main` (follow `AGENTS.md`, write ZERO code comments, and run `make generate` if Swift source files or `project.yml` changed).
+   - Ensure there are no remaining conflict markers before proceeding.
+3. Read the failing GitHub CI job names and logs above carefully, and inspect the corresponding workflow step in `.github/workflows/` if needed so you reproduce the EXACT failing CI command locally on top of the updated branch.
+4. Implement the minimal, clean fix for the failing CI check(s):
    - Follow `AGENTS.md` strictly (write ZERO code comments, regenerate `Heeler.xcodeproj` via `make generate` if Swift source files or `project.yml` changed).
    - Keep existing PR behavior and contributor intent intact.
-4. Re-run the exact CI check(s) that failed locally (for example `swift test --package-path Packages/HeelerKit`, `make check-invariants`, `make check-test-membership`, `python3 scripts/check-localizations.py`, `npm --prefix plugin test`, `npm --prefix relay test`, etc.) until every failing check passes cleanly.
-5. If app/UI code changed, also verify the Simulator build on `{{SIMULATOR_UDID}}` using shared cache:
+5. Re-run the exact CI check(s) that failed locally (for example `swift test --package-path Packages/HeelerKit`, `make check-invariants`, `make check-test-membership`, `python3 scripts/check-localizations.py`, `npm --prefix plugin test`, `npm --prefix relay test`, etc.) until every failing check passes cleanly.
+6. If app/UI code changed, also verify the Simulator build on `{{SIMULATOR_UDID}}` using shared cache:
    `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
    - NEVER delete or overwrite existing `before-*.png`, `repro-*.png`, `after-*.png`, or `step-*.png` screenshots in `{{RUN_DIR}}/`.
    - If you capture fresh screenshots after UI edits, name them `after-ci-1.png`, `after-ci-2.png`, ... and tag their checks with `"phase": "after"`.
-6. Commit your CI fix locally on `{{BRANCH_NAME}}` using Conventional Commits (imperative, lowercase subject under 72 characters; NO AI attribution trailers).
-   - NEVER push to GitHub, NEVER merge, and NEVER post comments directly. As soon as you write `{{RESULT_PATH}}`, K9 will automatically push your local commit(s) to the PR branch, monitor GitHub CI, and re-dispatch with fresh logs if another check fails.
+7. Commit your merge/CI fix locally on `{{BRANCH_NAME}}` using Conventional Commits (imperative, lowercase subject under 72 characters; NO AI attribution trailers).
+   - NEVER push to GitHub, NEVER merge, and NEVER post comments directly. As soon as you write `{{RESULT_PATH}}`, K9 will automatically push your local commit(s) to the PR branch, refresh mergeability, monitor GitHub CI, and re-dispatch with fresh logs if another check fails.
    - Make sure you run the FULL failing test target locally (not just one filtered test) before committing so we avoid unnecessary extra CI rounds.
 
 ## Output Contract
