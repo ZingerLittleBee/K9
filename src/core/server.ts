@@ -37,6 +37,7 @@ import { isServerAlive } from "./ipc";
 import { LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
 import { getRexFinalLogPath } from "./prompts";
 import {
+  buildAgentResumeCommand,
   captureRexTaskTail,
   focusRexTaskTab,
   formatRexTabLabel,
@@ -335,6 +336,7 @@ export async function runServerDaemon(): Promise<void> {
               break;
             }
             case "focus_rex": {
+              const cfg = loadConfig();
               const taskId = String(req.payload?.task_id || "");
               const openExternal = req.payload?.open_external !== false;
               const explicitSessionId =
@@ -345,12 +347,19 @@ export async function runServerDaemon(): Promise<void> {
               const tabLabel = task
                 ? formatRexTabLabel(task.kind, task.number)
                 : String(req.payload?.label || taskId || "Shell");
+              const agentCommand = task
+                ? await buildAgentResumeCommand(cfg, task.engine, {
+                    kind: task.kind,
+                    number: task.number,
+                  })
+                : null;
               const result = await focusRexTaskTab({
                 sessionId: explicitSessionId || task?.rex_session_id || null,
                 windowId: explicitWindowId || task?.rex_window_id || null,
                 tabLabel,
                 worktreePath: task?.worktree_path || null,
                 openExternal,
+                agentCommand,
               });
               if (!result.focused) {
                 sendResp(false, result, result.error || `Could not focus Rex tab for ${taskId || tabLabel}`);

@@ -1184,7 +1184,10 @@ export async function reapCompletedAndStalledRuns(
           }
         } catch {}
 
-        await closeRexTaskTab(task.rex_session_id, task.rex_window_id, task.rex_session_label);
+        const cleanTabLabel = formatRexTabLabel(task.kind, task.number, false);
+        if (task.rex_session_id && task.rex_window_id && task.rex_session_label !== cleanTabLabel) {
+          await renameRexTaskTab(task.rex_session_id, task.rex_window_id, cleanTabLabel);
+        }
         db.releaseSimulator(task.id);
         notifiedInputForTask.delete(task.id);
         lastTailHash.delete(task.id);
@@ -1197,9 +1200,7 @@ export async function reapCompletedAndStalledRuns(
             ? JSON.stringify(result.fixes_applied_by_agent)
             : null,
           needs_device: result.needs_physical_device ? 1 : 0,
-          rex_session_id: null,
-          rex_window_id: null,
-          rex_session_label: null,
+          rex_session_label: task.rex_session_id ? cleanTabLabel : null,
           simulator_udid: null,
           progress_percent: 100,
           progress_step: `Finished (${result.status})`,

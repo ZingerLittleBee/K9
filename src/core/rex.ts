@@ -537,12 +537,75 @@ async function findLocalRexAppClientId(): Promise<string | null> {
   }
 }
 
+async function findAgyConversationIdForTask(
+  kind: TaskKind,
+  number: number
+): Promise<string | null> {
+  const res = await runCommand(["agy", "conversations", "list", "--sort", "age", "--limit", "0"], {
+    timeoutMs: 8000,
+  });
+  if (res.exitCode !== 0 || !res.stdout.trim()) {
+    return null;
+  }
+  const prefix = kind === "pr" ? "pr" : "issue";
+  const pattern = new RegExp(`\\b${prefix}[\\s#-]+${number}\\b`, "i");
+  const lines = res.stdout.split("\n").reverse();
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const match = trimmed.match(/^([0-9a-f-]{36})\s+\S+\s+\S+\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+\S+\s+(.+)$/i);
+    if (!match) continue;
+    const [, convId, title] = match;
+    if (pattern.test(title)) {
+      return convId;
+    }
+  }
+  return null;
+}
+
+export async function buildAgentResumeCommand(
+  config: K9Config,
+  preferredEngine?: string | null,
+  taskHint?: { kind: TaskKind; number: number } | null
+): Promise<string[] | null> {
+  const order = getEngineOrder(config, preferredEngine);
+  for (const engineName of order) {
+    const engine = config.executor.engines[engineName];
+    if (!engine) continue;
+    const available = await isCommandAvailable(engine.command);
+    if (!available) continue;
+
+    const args = [...engine.args];
+    if (config.executor.effort && !args.includes("--effort")) {
+      args.push("--effort", config.executor.effort);
+    }
+
+    if (engine.command === "agy") {
+      if (taskHint) {
+        const convId = await findAgyConversationIdForTask(taskHint.kind, taskHint.number);
+        if (convId) {
+          return [engine.command, ...args, "--resume", convId];
+        }
+      }
+      return [engine.command, ...args];
+    }
+
+    if (engine.command === "claude") {
+      return [engine.command, ...args, "--continue"];
+    }
+
+    return [engine.command, ...args];
+  }
+  return null;
+}
+
 export async function focusRexTaskTab(input: {
   sessionId: string | null;
   windowId: string | null;
   tabLabel: string;
   worktreePath: string | null;
   openExternal?: boolean;
+  agentCommand?: string[] | null;
 }): Promise<RexFocusResult> {
   let matchedSessionId: string | null = null;
   let matchedWindowId: string | null = null;
@@ -581,6 +644,10 @@ export async function focusRexTaskTab(input: {
   if (!matchedSessionId && input.worktreePath && existsSync(input.worktreePath)) {
     const sessions = await listRexSessions();
     const k9Session = sessions.find((s) => s.label === K9_REX_SESSION_LABEL);
+    const cmdTail =
+      input.agentCommand && input.agentCommand.length > 0
+        ? ["--keep-open", "--json", "--", ...input.agentCommand]
+        : ["--json"];
     if (k9Session) {
       const res = await runCommand(
         [
@@ -592,7 +659,7 @@ export async function focusRexTaskTab(input: {
           input.tabLabel,
           "--cwd",
           input.worktreePath,
-          "--json",
+          ...cmdTail,
         ],
         { timeoutMs: 15000 }
       );
@@ -625,7 +692,7 @@ export async function focusRexTaskTab(input: {
       }
     } else {
       const res = await runCommand(
-        ["rex", "new", K9_REX_SESSION_LABEL, "--cwd", input.worktreePath, "--json"],
+        ["rex", "new", K9_REX_SESSION_LABEL, "--cwd", input.worktreePath, ...cmdTail],
         { timeoutMs: 15000 }
       );
       if (res.exitCode === 0) {
