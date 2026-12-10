@@ -1,3 +1,6 @@
+import { unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runCommand } from "./exec";
 import type { CICheckItem, CIStatus, MergeableStatus } from "./types";
 
@@ -39,8 +42,39 @@ export interface GitHubPR {
   statusCheckRollup?: GitHubStatusCheckEntry[];
   mergeable?: MergeableStatus;
   mergeStateStatus?: string;
+  reviewDecision?: string | null;
   comments?: Array<{ id?: string }>;
   commentsCount: number;
+}
+
+export interface GitHubReviewThread {
+  id: string;
+  commentId: string | null;
+  path: string;
+  line: number | null;
+  author: string;
+  isBot: boolean;
+  isBugbot: boolean;
+  body: string;
+  url: string;
+  updatedAt: string;
+  isOutdated: boolean;
+  commentsCount: number;
+}
+
+export interface PRMergeReadBack {
+  state: string;
+  mergedAt: string | null;
+  baseRefName: string;
+  mergeStateStatus: string | null;
+  headRefOid: string | null;
+}
+
+export interface ExistingFixMatch {
+  ref: string;
+  kind: "open_pr" | "main_commit";
+  title: string;
+  url?: string;
 }
 
 export interface GitHubIssue {
@@ -65,7 +99,7 @@ const ALLOWED_ISSUE_LABELS = new Set([
   "needs-review",
 ]);
 
-export async function listOpenPRs(repo: string, limit = 20): Promise<GitHubPR[]> {
+export async function listOpenPRs(repo: string, limit = 50): Promise<GitHubPR[]> {
   const res = await runCommand(
     [
       "gh",
@@ -78,9 +112,9 @@ export async function listOpenPRs(repo: string, limit = 20): Promise<GitHubPR[]>
       "--limit",
       String(limit),
       "--json",
-      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup,mergeable,mergeStateStatus,comments",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,comments",
     ],
-    { timeoutMs: 20000 }
+    { timeoutMs: 25000 }
   );
   if (res.exitCode !== 0) {
     throw new Error(`gh pr list failed: ${res.stderr.trim()}`);
@@ -92,7 +126,7 @@ export async function listOpenPRs(repo: string, limit = 20): Promise<GitHubPR[]>
   }));
 }
 
-export async function listOpenIssues(repo: string, limit = 20): Promise<GitHubIssue[]> {
+export async function listOpenIssues(repo: string, limit = 50): Promise<GitHubIssue[]> {
   const res = await runCommand(
     [
       "gh",
@@ -129,7 +163,7 @@ export async function getPR(repo: string, number: number): Promise<GitHubPR> {
       "--repo",
       repo,
       "--json",
-      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup,mergeable,mergeStateStatus,comments",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,comments",
     ],
     { timeoutMs: 20000 }
   );
@@ -542,4 +576,365 @@ export async function fetchFailedCILogs(
   }
 
   return results;
+}
+
+function splitRepoOwnerName(repo: string): { owner: string; name: string } {
+  const parts = repo.split("/");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    throw new Error(`Invalid repository format: ${repo}`);
+  }
+  return { owner: parts[0], name: parts[1] };
+}
+
+async function runGhApiWithJsonInput(
+  endpoint: string,
+  payload: Record<string, unknown>,
+  extraArgs: string[] = [],
+  timeoutMs = 25000
+): Promise<string> {
+  const tempPath = join(
+    tmpdir(),
+    `k9-gh-input-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.json`
+  );
+  writeFileSync(tempPath, JSON.stringify(payload), "utf8");
+  try {
+    const res = await runCommand(["gh", "api", endpoint, ...extraArgs, "--input", tempPath], {
+      timeoutMs,
+    });
+    if (res.exitCode !== 0) {
+      const detail = res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
+      throw new Error(`gh api ${endpoint} failed: ${detail}`);
+    }
+    return res.stdout;
+  } finally {
+    try {
+      unlinkSync(tempPath);
+    } catch {}
+  }
+}
+
+function detectBotIdentity(login: string, typename?: string | null): { isBot: boolean; isBugbot: boolean } {
+  const lower = login.toLowerCase();
+  const isBugbot =
+    lower.includes("bugbot") ||
+    lower.includes("cursor") ||
+    lower.includes("coderabbit") ||
+    lower.includes("copilot") ||
+    lower.includes("greptile") ||
+    lower.includes("sourcery");
+  const isBot =
+    isBugbot ||
+    typename === "Bot" ||
+    lower.endsWith("[bot]") ||
+    lower.endsWith("-bot") ||
+    lower === "github-actions";
+  return { isBot, isBugbot };
+}
+
+export async function fetchPRReviewThreads(
+  repo: string,
+  prNumber: number
+): Promise<GitHubReviewThread[]> {
+  const { owner, name } = splitRepoOwnerName(repo);
+  const query = `
+    query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) {
+          reviewThreads(first: 50, after: $cursor) {
+            pageInfo {
+              hasNextPage
+              endCursor
+            }
+            nodes {
+              id
+              isResolved
+              isOutdated
+              path
+              line
+              originalLine
+              comments(first: 20) {
+                totalCount
+                nodes {
+                  id
+                  databaseId
+                  body
+                  url
+                  updatedAt
+                  author {
+                    __typename
+                    login
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  `;
+
+  const threads: GitHubReviewThread[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 10; page++) {
+    const variables: Record<string, unknown> = { owner, name, number: prNumber };
+    if (cursor) {
+      variables.cursor = cursor;
+    }
+    const stdout = await runGhApiWithJsonInput("graphql", { query, variables }, [], 25000);
+    const parsed = JSON.parse(stdout) as {
+      data?: {
+        repository?: {
+          pullRequest?: {
+            reviewThreads?: {
+              pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+              nodes?: Array<{
+                id: string;
+                isResolved?: boolean;
+                isOutdated?: boolean;
+                path?: string | null;
+                line?: number | null;
+                originalLine?: number | null;
+                comments?: {
+                  totalCount?: number;
+                  nodes?: Array<{
+                    id?: string;
+                    databaseId?: number | null;
+                    body?: string;
+                    url?: string;
+                    updatedAt?: string;
+                    author?: { __typename?: string; login?: string } | null;
+                  }>;
+                };
+              }>;
+            };
+          };
+        };
+      };
+    };
+
+    const conn = parsed.data?.repository?.pullRequest?.reviewThreads;
+    const nodes = conn?.nodes || [];
+    for (const node of nodes) {
+      if (node.isResolved) {
+        continue;
+      }
+      const commentNodes = node.comments?.nodes || [];
+      const first = commentNodes[0];
+      const latest = commentNodes[commentNodes.length - 1] || first;
+      const author = first?.author?.login || "unknown";
+      const botFlags = detectBotIdentity(author, first?.author?.__typename);
+      threads.push({
+        id: node.id,
+        commentId: first?.databaseId ? String(first.databaseId) : first?.id || null,
+        path: node.path || "",
+        line: typeof node.line === "number" ? node.line : typeof node.originalLine === "number" ? node.originalLine : null,
+        author,
+        isBot: botFlags.isBot,
+        isBugbot: botFlags.isBugbot,
+        body: (first?.body || "").trim(),
+        url: latest?.url || first?.url || "",
+        updatedAt: latest?.updatedAt || first?.updatedAt || "",
+        isOutdated: Boolean(node.isOutdated),
+        commentsCount: Number(node.comments?.totalCount || commentNodes.length || 0),
+      });
+    }
+
+    if (!conn?.pageInfo?.hasNextPage || !conn.pageInfo.endCursor) {
+      break;
+    }
+    cursor = conn.pageInfo.endCursor;
+  }
+
+  return threads;
+}
+
+export async function replyToPRReviewThread(
+  repo: string,
+  prNumber: number,
+  commentOrThreadId: string,
+  body: string
+): Promise<void> {
+  const trimmedBody = body.trim();
+  if (!trimmedBody) {
+    throw new Error("Reply body cannot be empty");
+  }
+  const target = commentOrThreadId.trim();
+  if (!target) {
+    throw new Error("Review thread or comment ID is required");
+  }
+
+  if (/^\d+$/.test(target)) {
+    const { owner, name } = splitRepoOwnerName(repo);
+    await runGhApiWithJsonInput(
+      `repos/${owner}/${name}/pulls/${prNumber}/comments/${target}/replies`,
+      { body: trimmedBody },
+      ["--method", "POST"],
+      25000
+    );
+    return;
+  }
+
+  const mutation = `
+    mutation($threadId: ID!, $body: String!) {
+      addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) {
+        comment {
+          id
+          url
+        }
+      }
+    }
+  `;
+  await runGhApiWithJsonInput(
+    "graphql",
+    {
+      query: mutation,
+      variables: { threadId: target, body: trimmedBody },
+    },
+    [],
+    25000
+  );
+}
+
+export async function resolvePRReviewThread(threadId: string): Promise<void> {
+  const target = threadId.trim();
+  if (!target) {
+    throw new Error("Review thread ID is required");
+  }
+  const mutation = `
+    mutation($threadId: ID!) {
+      resolveReviewThread(input: { threadId: $threadId }) {
+        thread {
+          id
+          isResolved
+        }
+      }
+    }
+  `;
+  await runGhApiWithJsonInput(
+    "graphql",
+    {
+      query: mutation,
+      variables: { threadId: target },
+    },
+    [],
+    25000
+  );
+}
+
+export async function readBackPRMergeState(repo: string, prNumber: number): Promise<PRMergeReadBack> {
+  const res = await runCommand(
+    [
+      "gh",
+      "pr",
+      "view",
+      String(prNumber),
+      "--repo",
+      repo,
+      "--json",
+      "state,mergedAt,baseRefName,mergeStateStatus,headRefOid",
+    ],
+    { timeoutMs: 20000 }
+  );
+  if (res.exitCode !== 0) {
+    throw new Error(`gh pr view #${prNumber} merge state failed: ${res.stderr.trim()}`);
+  }
+  const parsed = JSON.parse(res.stdout) as {
+    state?: string;
+    mergedAt?: string | null;
+    baseRefName?: string;
+    mergeStateStatus?: string | null;
+    headRefOid?: string | null;
+  };
+  return {
+    state: (parsed.state || "OPEN").toUpperCase(),
+    mergedAt: parsed.mergedAt || null,
+    baseRefName: parsed.baseRefName || "main",
+    mergeStateStatus: parsed.mergeStateStatus ? parsed.mergeStateStatus.toUpperCase() : null,
+    headRefOid: parsed.headRefOid || null,
+  };
+}
+
+export async function retargetPRBase(
+  repo: string,
+  prNumber: number,
+  newBase: string
+): Promise<void> {
+  const res = await runCommand(
+    ["gh", "pr", "edit", String(prNumber), "--repo", repo, "--base", newBase],
+    { timeoutMs: 25000 }
+  );
+  if (res.exitCode !== 0) {
+    const detail = res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
+    throw new Error(`gh pr edit #${prNumber} --base ${newBase} failed: ${detail}`);
+  }
+}
+
+export async function findExistingFixesForIssue(
+  repo: string,
+  issueNumber: number,
+  repoPath?: string
+): Promise<ExistingFixMatch | null> {
+  const needle = new RegExp(`(^|[^0-9#])#${issueNumber}(?![0-9])`);
+  try {
+    const prRes = await runCommand(
+      [
+        "gh",
+        "pr",
+        "list",
+        "--repo",
+        repo,
+        "--state",
+        "open",
+        "--limit",
+        "50",
+        "--json",
+        "number,title,body,url,headRefName",
+      ],
+      { timeoutMs: 20000 }
+    );
+    if (prRes.exitCode === 0 && prRes.stdout.trim()) {
+      const prs = JSON.parse(prRes.stdout) as Array<{
+        number: number;
+        title?: string;
+        body?: string;
+        url?: string;
+        headRefName?: string;
+      }>;
+      for (const pr of prs) {
+        const haystack = `${pr.title || ""}\n${pr.body || ""}\n${pr.headRefName || ""}`;
+        const branchPattern = new RegExp(`issue[-_/]?${issueNumber}(?![0-9])`, "i");
+        if (needle.test(haystack) || branchPattern.test(pr.headRefName || "")) {
+          return {
+            ref: `PR #${pr.number}`,
+            kind: "open_pr",
+            title: pr.title || `PR #${pr.number}`,
+            url: pr.url,
+          };
+        }
+      }
+    }
+  } catch {}
+
+  if (repoPath) {
+    try {
+      const logRes = await runCommand(
+        ["git", "-C", repoPath, "log", "origin/main", "-n", "60", "--pretty=format:%H\t%s"],
+        { timeoutMs: 15000 }
+      );
+      if (logRes.exitCode === 0 && logRes.stdout.trim()) {
+        for (const line of logRes.stdout.split("\n")) {
+          const [sha, subject] = line.split("\t");
+          if (sha && subject && needle.test(subject)) {
+            return {
+              ref: `commit ${sha.slice(0, 8)}`,
+              kind: "main_commit",
+              title: subject.trim(),
+            };
+          }
+        }
+      }
+    } catch {}
+  }
+
+  return null;
 }

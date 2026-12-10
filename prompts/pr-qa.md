@@ -42,18 +42,20 @@ Run these checks in the worktree (skip any target that does not exist on an olde
   `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
 
 ### Step 3: End-to-End Simulator Acceptance & Screenshots
-1. Derive a concrete user-flow verification checklist directly from the PR diff.
-2. Exercise the affected flows on simulator `{{SIMULATOR_UDID}}` using `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` when backend connectivity is affected).
-3. Capture screenshots into `{{RUN_DIR}}/` at every key verification step via:
-   - For bug-fix PRs where pre-fix behavior can be observed or reproduced, capture pre-fix evidence as `before-1.png` (`"phase": "before"`) when practical, and NEVER delete existing `before-*.png` / `repro-*.png` files.
-   - Capture post-fix verification screenshots as `after-1.png`, `after-2.png`, ... (`"phase": "after"`) via:
+1. If `.agents/skills/verify-heeler/SKILL.md` exists in the worktree, read it and run `bash .agents/skills/verify-heeler/scripts/doctor.sh` first.
+2. Derive a concrete user-flow verification checklist directly from the PR diff.
+3. Exercise the affected flows on simulator `{{SIMULATOR_UDID}}` using `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` when backend connectivity is affected).
+4. **Strict 1:1 Same-Screen Evidence Pairing**:
+   - For bug-fix PRs with visible UI impact where pre-fix behavior can be observed, capture pre-fix evidence as `before-1.png` (`"phase": "before"`) on the EXACT target screen (NEVER name host-setup/onboarding/lobby screens `before-N.png`), and NEVER delete existing `before-*.png` / `repro-*.png` files.
+   - Capture matching post-fix verification screenshots on the EXACT SAME screen/state as `after-1.png`, `after-2.png`, ... (`"phase": "after"`) via:
      `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/after-1.png`
-4. Inspect every screenshot and accessibility dump carefully for regressions, layout glitches, or crashes.
-5. Flag `needs_physical_device: true` if the PR touches hardware-only capabilities (external keyboards, haptics, background SSH keepalive, physical device networking).
+   - For non-visual / backend-only PRs where UI appearance does not change, skip forced before/after visual pairing and capture concrete functional proof in `checks`.
+5. Inspect every screenshot and accessibility dump carefully for regressions, layout glitches, or crashes, and clean up temporary test hosts without deleting captured screenshot/log evidence.
+6. Flag `needs_physical_device: true` if the PR touches hardware-only capabilities (external keyboards, haptics, background SSH keepalive, physical device networking).
 
 ### Step 4: Take Over and Fix (Do Not Bounce Back to Contributor)
-If the PR is valuable and has build errors, failing invariants, missing localizations, missing `CHANGELOG.md` `[Unreleased]` entry, merge conflicts, or UI/behavior bugs:
-1. Fix them directly in this worktree (keep code clean, no code comments, regenerate `Heeler.xcodeproj` via `make generate` if files or `project.yml` changed).
+If the PR is valuable and has build errors, failing invariants, missing localizations, missing `CHANGELOG.md` `[Unreleased]` entry, merge conflicts, comment slop / lint suppressions, or UI/behavior bugs:
+1. Fix them directly in this worktree (keep code clean, ZERO code comments and ZERO lint/type suppressions, regenerate `Heeler.xcodeproj` via `make generate` if files or `project.yml` changed).
 2. Commit your fix locally on this branch using Conventional Commits (preserve contributor credit; do NOT push or merge).
 3. Re-run the affected Simulator flows and capture fresh verification screenshots until everything passes.
 4. Set `status: "took_over_and_fixed"` and list every fix in `fixes_applied_by_agent`.

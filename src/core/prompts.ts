@@ -32,13 +32,35 @@ export function getFixCIRequestPath(taskId: string): string {
   return join(getRunDir(taskId), "fix_ci_request.json");
 }
 
+export function getThreadsRequestPath(taskId: string): string {
+  return join(getRunDir(taskId), "threads_request.json");
+}
+
+export function getVerifyRequestPath(taskId: string): string {
+  return join(getRunDir(taskId), "verify_request.json");
+}
+
+export function getInterrogateRequestPath(taskId: string): string {
+  return join(getRunDir(taskId), "interrogate_request.json");
+}
+
 export function getRexFinalLogPath(taskId: string): string {
   return join(getRunDir(taskId), "rex-final.log");
 }
 
 export function renderPromptFile(
   taskId: string,
-  templateName: "pr-qa.md" | "pr-fix-ci.md" | "issue-repro.md" | "issue-feature.md" | "issue-fix.md" | "task-followup.md",
+  templateName:
+    | "pr-qa.md"
+    | "pr-fix-ci.md"
+    | "issue-repro.md"
+    | "issue-feature.md"
+    | "issue-fix.md"
+    | "task-followup.md"
+    | "pr-babysit-threads.md"
+    | "pr-verify.md"
+    | "pr-interrogate.md"
+    | "local-qa.md",
   vars: Record<string, string>
 ): string {
   const templatePath = join(PROMPTS_DIR, templateName);

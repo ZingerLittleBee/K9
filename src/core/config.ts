@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_PATH, ENV_PATH, K9_HOME, RUNS_DIR, RUNTIME_DIR, expandHome } from "./paths";
-import type { K9Config, SelfPRMode } from "./types";
+import type { AutonomyConfig, AutonomyLevel, K9Config, SelfPRMode } from "./types";
 
 const DEFAULT_CONFIG_TOML = `repo = "ZingerLittleBee/Heeler"
 repo_path = "~/Documents/Heeler"
@@ -19,6 +19,15 @@ macos_popup = true
 [pr_policy]
 self_authors = ["ZingerLittleBee"]
 self_pr_mode = "track_only"
+
+[autonomy]
+default_level = "babysit"
+auto_fix_ci_and_conflicts = false
+auto_triage_review_threads = false
+auto_advance_reproduced_issue = false
+require_independent_verifier = false
+verifier_harness = "claude"
+auto_restack_children = true
 
 [dispatcher]
 active_provider = "claude"
@@ -108,6 +117,24 @@ export function loadConfig(): K9Config {
       ? rawSelfPRMode
       : "track_only";
 
+  const rawDefaultLevel = parsed.autonomy?.default_level;
+  const defaultAutonomyLevel: AutonomyLevel =
+    rawDefaultLevel === "manual" || rawDefaultLevel === "babysit" || rawDefaultLevel === "autopilot"
+      ? rawDefaultLevel
+      : "babysit";
+  const autonomy: AutonomyConfig = {
+    default_level: defaultAutonomyLevel,
+    auto_fix_ci_and_conflicts: parsed.autonomy?.auto_fix_ci_and_conflicts === true,
+    auto_triage_review_threads: parsed.autonomy?.auto_triage_review_threads === true,
+    auto_advance_reproduced_issue: parsed.autonomy?.auto_advance_reproduced_issue === true,
+    require_independent_verifier: parsed.autonomy?.require_independent_verifier === true,
+    verifier_harness:
+      typeof parsed.autonomy?.verifier_harness === "string" && parsed.autonomy.verifier_harness.trim()
+        ? parsed.autonomy.verifier_harness.trim()
+        : "claude",
+    auto_restack_children: parsed.autonomy?.auto_restack_children !== false,
+  };
+
   return {
     ...parsed,
     repo_path: expandHome(parsed.repo_path),
@@ -128,6 +155,7 @@ export function loadConfig(): K9Config {
       self_authors: rawSelfAuthors,
       self_pr_mode: selfPRMode,
     },
+    autonomy,
     dispatcher: {
       active_provider: parsed.dispatcher?.active_provider || "claude",
       fallback_providers: parsed.dispatcher?.fallback_providers || [],
@@ -236,6 +264,82 @@ export function updateRootConfigKey(key: string, value: string): void {
     lines.splice(firstSectionIdx, 0, `${key} = "${escaped}"`);
   }
   writeFileSync(CONFIG_PATH, lines.join("\n"), "utf8");
+}
+
+export function updateAutonomyConfig(patch: Partial<AutonomyConfig>): AutonomyConfig {
+  ensureK9Home();
+  const current = loadConfig().autonomy;
+  const next: AutonomyConfig = {
+    default_level:
+      patch.default_level === "manual" ||
+      patch.default_level === "babysit" ||
+      patch.default_level === "autopilot"
+        ? patch.default_level
+        : current.default_level,
+    auto_fix_ci_and_conflicts:
+      typeof patch.auto_fix_ci_and_conflicts === "boolean"
+        ? patch.auto_fix_ci_and_conflicts
+        : current.auto_fix_ci_and_conflicts,
+    auto_triage_review_threads:
+      typeof patch.auto_triage_review_threads === "boolean"
+        ? patch.auto_triage_review_threads
+        : current.auto_triage_review_threads,
+    auto_advance_reproduced_issue:
+      typeof patch.auto_advance_reproduced_issue === "boolean"
+        ? patch.auto_advance_reproduced_issue
+        : current.auto_advance_reproduced_issue,
+    require_independent_verifier:
+      typeof patch.require_independent_verifier === "boolean"
+        ? patch.require_independent_verifier
+        : current.require_independent_verifier,
+    verifier_harness:
+      typeof patch.verifier_harness === "string" && patch.verifier_harness.trim()
+        ? patch.verifier_harness.trim()
+        : current.verifier_harness,
+    auto_restack_children:
+      typeof patch.auto_restack_children === "boolean"
+        ? patch.auto_restack_children
+        : current.auto_restack_children,
+  };
+
+  const raw = readFileSync(CONFIG_PATH, "utf8");
+  const lines = raw.split("\n");
+  const entries: Array<[keyof AutonomyConfig, string]> = [
+    ["default_level", `"${next.default_level}"`],
+    ["auto_fix_ci_and_conflicts", String(next.auto_fix_ci_and_conflicts)],
+    ["auto_triage_review_threads", String(next.auto_triage_review_threads)],
+    ["auto_advance_reproduced_issue", String(next.auto_advance_reproduced_issue)],
+    ["require_independent_verifier", String(next.require_independent_verifier)],
+    ["verifier_harness", `"${next.verifier_harness.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`],
+    ["auto_restack_children", String(next.auto_restack_children)],
+  ];
+
+  let sectionStart = -1;
+  let sectionEnd = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (trimmed === "[autonomy]") {
+      sectionStart = i;
+      continue;
+    }
+    if (sectionStart >= 0 && trimmed.startsWith("[")) {
+      sectionEnd = i;
+      break;
+    }
+  }
+
+  const blockLines = ["[autonomy]", ...entries.map(([k, v]) => `${k} = ${v}`), ""];
+  if (sectionStart >= 0) {
+    lines.splice(sectionStart, sectionEnd - sectionStart, ...blockLines);
+  } else {
+    if (lines.length > 0 && lines[lines.length - 1].trim() !== "") {
+      lines.push("");
+    }
+    lines.push(...blockLines);
+  }
+
+  writeFileSync(CONFIG_PATH, lines.join("\n"), "utf8");
+  return next;
 }
 
 export function loadSecrets(): Record<string, string> {

@@ -11,6 +11,7 @@ You are attempting to reproduce Issue #{{NUMBER}} for `{{REPO}}` in an isolated 
 - **Shared SwiftPM Cache:** `{{SOURCE_PACKAGES_PATH}}`
 - **Dedicated Simulator DerivedData:** `{{SIM_DERIVED_PATH}}`
 - **Report Language:** `{{REPORT_LANGUAGE}}`
+- **Existing Fix Detected:** {{EXISTING_FIX_REF}}
 
 ## Issue Description
 
@@ -24,15 +25,21 @@ Example milestones: `20` (reading code), `50` (building & launching simulator), 
 
 ## Workflow
 
-1. Read the issue and locate the relevant code in Heeler.
-2. Build, install, and launch Heeler on ONLY the assigned simulator (`DERIVED` is dedicated to this simulator slot; `COMPILATION_CACHE_CAS_PATH` inside `BUILD_FLAGS` is safely shared across worktrees):
+1. Read the issue and locate the relevant code in Heeler. If `.agents/skills/verify-heeler/SKILL.md` exists in the worktree, read it and run `bash .agents/skills/verify-heeler/scripts/doctor.sh` first so environment issues fail fast.
+2. **Verify-Existing-Fix Mode**: If `Existing Fix Detected` above is NOT `(none)` (an open PR or recent `main` commit already addresses this issue):
+   - Verify whether that existing fix actually resolves the bug instead of proposing a competing implementation.
+   - Confirm baseline failure (if practical) vs patched behavior on Simulator, set `"existing_fix_verified": true` if confirmed, and record the exact ref (`{{EXISTING_FIX_REF}}`) in `summary` and `decision_card.solution_summary`.
+3. Build, install, and launch Heeler on ONLY the assigned simulator (`DERIVED` is dedicated to this simulator slot; `COMPILATION_CACHE_CAS_PATH` inside `BUILD_FLAGS` is safely shared across worktrees):
    `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
-3. Attempt to reproduce the reported bug step by step using `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` if SSH/herdr backend interaction is involved).
-4. Capture bug reproduction evidence screenshots into `{{RUN_DIR}}/` named `before-1.png`, `before-2.png`, ... via:
-   `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/before-1.png`
-   Tag every reproduction screenshot check with `"phase": "before"` so K9 can compare them side-by-side against post-fix screenshots later.
-5. Decide outcome:
-   - **Reproduced:** Set `status: "reproduced"`, document exact reproduction steps, suspected root cause (with file paths), and attach screenshots.
+4. **2x Independent Reproduction Rule**: Attempt to reproduce the reported bug step by step using `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` if SSH/herdr backend interaction is involved). Confirm the failure reproduces **twice independently** (e.g. fresh app launch or clean state reset) before marking `status: "reproduced"` so transient flakiness is never misreported as a bug.
+5. **Strict 1:1 Same-Screen Evidence Pairing**:
+   - Capture bug reproduction evidence screenshots into `{{RUN_DIR}}/` named `before-1.png`, `before-2.png`, ... via:
+     `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/before-1.png`
+   - NEVER name host setup, onboarding, login, or lobby screens `before-N.png` unless the bug itself is on that screen. Every `before-N.png` MUST capture the exact buggy screen/state that a future `after-N.png` will match 1:1.
+   - For non-visual / backend-only bugs where screenshots cannot demonstrate the failure, do not force bogus UI screenshots; capture command/log evidence in `checks` instead.
+   - Tag every reproduction screenshot check with `"phase": "before"`.
+6. Decide outcome:
+   - **Reproduced:** Set `status: "reproduced"`, document exact 2x reproduction steps, suspected root cause (with file paths), and attach screenshots.
    - **Not reproduced:** Set `status: "needs_info"`, document every step and environment tested, and write a concise, polite English `draft_github_comment` asking the reporter for the exact missing details needed to reproduce.
 
 ## Output Contract

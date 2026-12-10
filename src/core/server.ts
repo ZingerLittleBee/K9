@@ -6,18 +6,24 @@ import {
   approveDraftAction,
   approveTaskForExecution,
   archiveTaskAction,
+  auditDiskAction,
+  babysitPRAction,
   cancelAutoMergeAction,
   cancelFixCILoopAction,
   checkActiveCIFixLoops,
   checkArmedAutoMerges,
+  cleanDiskAction,
   closeTaskAction,
   createPRFromIssueAction,
   dismissDraftAction,
   dispatchQueuedTasks,
   enqueueIssue,
+  enqueueLocalBranchAction,
   enqueuePR,
   fixPRCIAction,
   followupTaskAction,
+  getDecisionLogAction,
+  getReflectLessonsAction,
   holdTaskAction,
   implementIssueAction,
   installOnDeviceAction,
@@ -26,12 +32,22 @@ import {
   reapCompletedAndStalledRuns,
   refreshDecisionSummaryAction,
   regenerateDraftAction,
+  replyReviewThreadAction,
   reportTaskProgress,
   rerunTaskAction,
+  restackStackAction,
   runGC,
+  runIndependentVerifyAction,
+  runInterrogateAction,
+  runReflectAction,
   runTick,
+  scanCommentSlopAction,
+  setAutonomyConfigAction,
+  setTaskAutonomyAction,
+  shipStackAction,
   skipTaskAction,
   syncSimulatorPool,
+  triageReviewThreadsAction,
   unarchiveTaskAction,
   unholdTaskAction,
 } from "./engine";
@@ -45,7 +61,7 @@ import {
   formatRexTabLabel,
   listRexSessionsWithWindows,
 } from "./rex";
-import type { IpcEvent, IpcRequest, RexSessionInfo, ServerSnapshot } from "./types";
+import type { AutonomyConfig, AutonomyLevel, IpcEvent, IpcRequest, RexSessionInfo, ServerSnapshot } from "./types";
 
 export async function runServerDaemon(): Promise<void> {
   ensureK9Home();
@@ -131,6 +147,7 @@ export async function runServerDaemon(): Promise<void> {
       available_engines: Object.keys(cfg.executor.engines),
       repo: cfg.repo,
       worktree_root: cfg.worktree_root,
+      autonomy: cfg.autonomy,
       tasks: allTasks,
       archived_count: archivedCount,
       drafts: db.listDrafts("pending"),
@@ -351,7 +368,7 @@ export async function runServerDaemon(): Promise<void> {
                 typeof req.payload?.window_id === "string" ? req.payload.window_id : null;
               const task = taskId ? db.getTask(taskId) : null;
               const tabLabel = task
-                ? formatRexTabLabel(task.kind, task.number)
+                ? formatRexTabLabel(task.kind, task.number, false, task.branch_name)
                 : String(req.payload?.label || taskId || "Shell");
               const agentCommand = task
                 ? await buildAgentResumeCommand(cfg, task.engine, {
@@ -693,6 +710,176 @@ export async function runServerDaemon(): Promise<void> {
               const taskId = String(req.payload?.task_id || "");
               const result = await installOnDeviceAction(cfg, db, taskId, { log });
               sendResp(true, { output: result.output });
+              break;
+            }
+            case "babysit_pr": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const result = await babysitPRAction(cfg, db, taskId, log);
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, result, undefined, buildSnapshot());
+              break;
+            }
+            case "reply_review_thread": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const threadId = String(req.payload?.thread_id || "");
+              const commentId =
+                typeof req.payload?.comment_id === "string" ? req.payload.comment_id : null;
+              const body = String(req.payload?.body || "");
+              const resolve = Boolean(req.payload?.resolve);
+              const result = await replyReviewThreadAction(cfg, db, taskId, {
+                threadId,
+                commentId,
+                body,
+                resolve,
+                log,
+              });
+              broadcastSnapshot();
+              sendResp(true, result, undefined, buildSnapshot());
+              break;
+            }
+            case "triage_review_threads": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const guidance =
+                typeof req.payload?.guidance === "string" ? req.payload.guidance : null;
+              const preferredEngine =
+                typeof req.payload?.engine === "string" ? req.payload.engine : null;
+              const task = await triageReviewThreadsAction(cfg, db, taskId, {
+                guidance,
+                preferredEngine,
+                log,
+              });
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "set_autonomy_config": {
+              const patch = (req.payload || {}) as Partial<AutonomyConfig>;
+              const autonomy = setAutonomyConfigAction(patch, log);
+              broadcastSnapshot();
+              sendResp(true, { autonomy }, undefined, buildSnapshot());
+              break;
+            }
+            case "set_task_autonomy": {
+              const taskId = String(req.payload?.task_id || "");
+              const rawLevel = req.payload?.level;
+              const level: AutonomyLevel | null =
+                rawLevel === "manual" || rawLevel === "babysit" || rawLevel === "autopilot"
+                  ? rawLevel
+                  : null;
+              const task = setTaskAutonomyAction(db, taskId, level, log);
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "run_independent_verify": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const preferredEngine =
+                typeof req.payload?.engine === "string" ? req.payload.engine : null;
+              const task = await runIndependentVerifyAction(cfg, db, taskId, {
+                preferredEngine,
+                log,
+              });
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "run_interrogate": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const preferredEngine =
+                typeof req.payload?.engine === "string" ? req.payload.engine : null;
+              const task = await runInterrogateAction(cfg, db, taskId, {
+                preferredEngine,
+                log,
+              });
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "get_decision_log": {
+              const taskId = String(req.payload?.task_id || "");
+              const entries = getDecisionLogAction(taskId);
+              sendResp(true, { task_id: taskId, entries });
+              break;
+            }
+            case "restack_stack": {
+              const cfg = loadConfig();
+              const target = String(req.payload?.stack_id || req.payload?.task_id || "");
+              const result = await restackStackAction(cfg, db, target, log);
+              broadcastSnapshot();
+              sendResp(true, result, undefined, buildSnapshot());
+              break;
+            }
+            case "ship_stack": {
+              const cfg = loadConfig();
+              const target = String(req.payload?.stack_id || req.payload?.task_id || "");
+              const rawMethod = typeof req.payload?.method === "string" ? req.payload.method : "merge";
+              const method =
+                rawMethod === "squash" || rawMethod === "rebase" ? rawMethod : "merge";
+              const result = await shipStackAction(cfg, db, target, { method, log });
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, result, undefined, buildSnapshot());
+              break;
+            }
+            case "audit_disk": {
+              const cfg = loadConfig();
+              const report = await auditDiskAction(cfg, db);
+              sendResp(true, { report });
+              break;
+            }
+            case "clean_disk": {
+              const cfg = loadConfig();
+              const result = await cleanDiskAction(cfg, db, {
+                cleanWorktrees: req.payload?.clean_worktrees !== false,
+                cleanUnavailableSimulators: req.payload?.clean_unavailable_simulators !== false,
+                cleanOrphanDerivedData: req.payload?.clean_orphan_derived_data !== false,
+                log,
+              });
+              sendResp(true, result);
+              break;
+            }
+            case "enqueue_local_branch": {
+              const cfg = loadConfig();
+              const branch = String(req.payload?.branch || "");
+              const preferredEngine =
+                typeof req.payload?.engine === "string" ? req.payload.engine : null;
+              const guidance =
+                typeof req.payload?.guidance === "string" ? req.payload.guidance : null;
+              const task = await enqueueLocalBranchAction(cfg, db, branch, {
+                preferredEngine,
+                guidance,
+                log,
+              });
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "scan_comment_slop": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const result = await scanCommentSlopAction(cfg, db, taskId, log);
+              broadcastSnapshot();
+              sendResp(true, result, undefined, buildSnapshot());
+              break;
+            }
+            case "get_reflect_lessons": {
+              const report = getReflectLessonsAction(db);
+              sendResp(true, { report });
+              break;
+            }
+            case "run_reflect": {
+              const report = runReflectAction(db, log);
+              sendResp(true, { report });
               break;
             }
             case "shutdown": {

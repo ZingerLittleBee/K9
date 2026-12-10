@@ -72,23 +72,25 @@ export async function preparePRWorktree(config: K9Config, prNumber: number): Pro
 export async function prepareIssueWorktree(
   config: K9Config,
   issueNumber: number,
-  options: { resetIfClean?: boolean } = {}
+  options: { resetIfClean?: boolean; baseRef?: string } = {}
 ): Promise<WorktreeInfo> {
   mkdirSync(config.worktree_root, { recursive: true });
   const branchName = `k9/issue-${issueNumber}`;
   const worktreePath = join(config.worktree_root, `issue-${issueNumber}`);
+  const baseRef = options.baseRef || "origin/main";
+  const remoteBranch = baseRef.startsWith("origin/") ? baseRef.slice("origin/".length) : baseRef;
 
-  const fetchRes = await runCommand(["git", "-C", config.repo_path, "fetch", "origin", "main"], {
+  const fetchRes = await runCommand(["git", "-C", config.repo_path, "fetch", "origin", remoteBranch], {
     timeoutMs: 60000,
   });
   if (fetchRes.exitCode !== 0) {
-    throw new Error(`Failed to fetch origin/main: ${fetchRes.stderr.trim()}`);
+    throw new Error(`Failed to fetch ${baseRef}: ${fetchRes.stderr.trim()}`);
   }
 
   if (existsSync(worktreePath) && existsSync(join(worktreePath, ".git"))) {
     if (options.resetIfClean) {
       const [aheadRes, statusRes] = await Promise.all([
-        runCommand(["git", "-C", worktreePath, "rev-list", "--count", "origin/main..HEAD"], {
+        runCommand(["git", "-C", worktreePath, "rev-list", "--count", `${baseRef}..HEAD`], {
           timeoutMs: 15000,
         }),
         runCommand(["git", "-C", worktreePath, "status", "--porcelain"], {
@@ -98,7 +100,7 @@ export async function prepareIssueWorktree(
       const aheadCount = aheadRes.exitCode === 0 ? Number(aheadRes.stdout.trim() || "0") : 1;
       const isClean = statusRes.exitCode === 0 && statusRes.stdout.trim().length === 0;
       if (aheadCount === 0 && isClean) {
-        await runCommand(["git", "-C", worktreePath, "checkout", "-B", branchName, "origin/main"], {
+        await runCommand(["git", "-C", worktreePath, "checkout", "-B", branchName, baseRef], {
           timeoutMs: 20000,
         });
       }
@@ -111,7 +113,7 @@ export async function prepareIssueWorktree(
   }
 
   const addRes = await runCommand(
-    ["git", "-C", config.repo_path, "worktree", "add", "--force", "-B", branchName, worktreePath, "origin/main"],
+    ["git", "-C", config.repo_path, "worktree", "add", "--force", "-B", branchName, worktreePath, baseRef],
     { timeoutMs: 30000 }
   );
   if (addRes.exitCode !== 0) {
@@ -138,18 +140,24 @@ export async function removeWorktree(
   }
 }
 
-export async function fetchOriginMain(repoPath: string): Promise<boolean> {
-  const res = await runCommand(["git", "-C", repoPath, "fetch", "origin", "main"], {
+export async function fetchOriginBranch(repoPath: string, branchName: string): Promise<boolean> {
+  const cleanBranch = branchName.startsWith("origin/") ? branchName.slice("origin/".length) : branchName;
+  const res = await runCommand(["git", "-C", repoPath, "fetch", "origin", cleanBranch], {
     timeoutMs: 45000,
   });
   return res.exitCode === 0;
 }
 
+export async function fetchOriginMain(repoPath: string): Promise<boolean> {
+  return fetchOriginBranch(repoPath, "main");
+}
+
 export async function checkWorktreeMergeability(
-  worktreePath: string
+  worktreePath: string,
+  baseRef = "origin/main"
 ): Promise<{ clean: boolean; conflictFiles: string[] }> {
   const res = await runCommand(
-    ["git", "-C", worktreePath, "merge-tree", "--write-tree", "origin/main", "HEAD"],
+    ["git", "-C", worktreePath, "merge-tree", "--write-tree", baseRef, "HEAD"],
     { timeoutMs: 20000 }
   );
   if (res.exitCode === 0) {
@@ -183,4 +191,143 @@ export async function checkWorktreeMergeability(
   throw new Error(
     `git merge-tree failed in ${worktreePath} (exit ${res.exitCode}): ${res.stderr.trim() || res.stdout.trim()}`
   );
+}
+
+export async function rebaseWorktreeOnto(
+  worktreePath: string,
+  baseRef = "origin/main"
+): Promise<{ ok: boolean; conflicting: boolean; headSha: string | null; error?: string }> {
+  const remoteBranch = baseRef.startsWith("origin/") ? baseRef.slice("origin/".length) : baseRef;
+  await fetchOriginBranch(worktreePath, remoteBranch);
+
+  const rebaseRes = await runCommand(["git", "-C", worktreePath, "rebase", baseRef], {
+    timeoutMs: 60000,
+  });
+  if (rebaseRes.exitCode !== 0) {
+    await runCommand(["git", "-C", worktreePath, "rebase", "--abort"], { timeoutMs: 15000 });
+    const detail = rebaseRes.stderr.trim() || rebaseRes.stdout.trim() || `exit ${rebaseRes.exitCode}`;
+    const conflicting = /CONFLICT|could not apply|merge conflict/i.test(detail);
+    return { ok: false, conflicting, headSha: null, error: detail };
+  }
+
+  const shaRes = await runCommand(["git", "-C", worktreePath, "rev-parse", "HEAD"], { timeoutMs: 10000 });
+  const headSha = shaRes.exitCode === 0 ? shaRes.stdout.trim() : null;
+  return { ok: true, conflicting: false, headSha };
+}
+
+export async function pushWorktreeWithLease(
+  worktreePath: string,
+  remoteBranch: string
+): Promise<{ ok: boolean; headSha: string | null; error?: string }> {
+  const pushRes = await runCommand(
+    ["git", "-C", worktreePath, "push", "--force-with-lease", "origin", `HEAD:${remoteBranch}`],
+    { timeoutMs: 45000 }
+  );
+  if (pushRes.exitCode !== 0) {
+    const detail = pushRes.stderr.trim() || pushRes.stdout.trim() || `exit ${pushRes.exitCode}`;
+    return { ok: false, headSha: null, error: detail };
+  }
+  const shaRes = await runCommand(["git", "-C", worktreePath, "rev-parse", "HEAD"], { timeoutMs: 10000 });
+  const headSha = shaRes.exitCode === 0 ? shaRes.stdout.trim() : null;
+  return { ok: true, headSha };
+}
+
+export interface LocalBranchInspection {
+  branchName: string;
+  slug: string;
+  worktreePath: string;
+  attachedExisting: boolean;
+  headSha: string | null;
+  aheadCount: number;
+  subject: string;
+}
+
+export function slugifyBranchName(branchName: string): string {
+  return branchName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48) || "branch";
+}
+
+export async function inspectLocalBranch(
+  config: K9Config,
+  branchName: string
+): Promise<LocalBranchInspection> {
+  const cleanBranch = branchName.trim();
+  if (!cleanBranch) {
+    throw new Error("Local branch name is required");
+  }
+
+  const verifyRes = await runCommand(
+    ["git", "-C", config.repo_path, "rev-parse", "--verify", `refs/heads/${cleanBranch}`],
+    { timeoutMs: 15000 }
+  );
+  if (verifyRes.exitCode !== 0) {
+    throw new Error(`Local branch "${cleanBranch}" does not exist in ${config.repo_path}`);
+  }
+  const headSha = verifyRes.stdout.trim() || null;
+
+  const listRes = await runCommand(["git", "-C", config.repo_path, "worktree", "list", "--porcelain"], {
+    timeoutMs: 15000,
+  });
+  let existingWorktreePath: string | null = null;
+  if (listRes.exitCode === 0) {
+    const blocks = listRes.stdout.split("\n\n");
+    for (const block of blocks) {
+      let wtPath = "";
+      let wtBranch = "";
+      for (const line of block.split("\n")) {
+        if (line.startsWith("worktree ")) {
+          wtPath = line.slice("worktree ".length).trim();
+        } else if (line.startsWith("branch refs/heads/")) {
+          wtBranch = line.slice("branch refs/heads/".length).trim();
+        }
+      }
+      if (wtPath && wtBranch === cleanBranch) {
+        existingWorktreePath = wtPath;
+        break;
+      }
+    }
+  }
+
+  const slug = slugifyBranchName(cleanBranch);
+  let worktreePath = existingWorktreePath || join(config.worktree_root, `local-${slug}`);
+  let attachedExisting = Boolean(existingWorktreePath);
+
+  if (!existingWorktreePath) {
+    mkdirSync(config.worktree_root, { recursive: true });
+    if (existsSync(worktreePath)) {
+      await removeWorktree(config.repo_path, worktreePath, null);
+    }
+    const addRes = await runCommand(
+      ["git", "-C", config.repo_path, "worktree", "add", worktreePath, cleanBranch],
+      { timeoutMs: 30000 }
+    );
+    if (addRes.exitCode !== 0) {
+      throw new Error(`Failed to attach worktree for branch ${cleanBranch}: ${addRes.stderr.trim()}`);
+    }
+    linkSourcePackagesCache(config.repo_path, worktreePath);
+  } else {
+    linkSourcePackagesCache(config.repo_path, worktreePath);
+  }
+
+  await fetchOriginMain(config.repo_path);
+  const [aheadRes, subjectRes] = await Promise.all([
+    runCommand(["git", "-C", worktreePath, "rev-list", "--count", "origin/main..HEAD"], { timeoutMs: 15000 }),
+    runCommand(["git", "-C", worktreePath, "log", "-1", "--pretty=format:%s"], { timeoutMs: 10000 }),
+  ]);
+  const aheadCount = aheadRes.exitCode === 0 ? Number(aheadRes.stdout.trim() || "0") : 0;
+  const subject = subjectRes.exitCode === 0 && subjectRes.stdout.trim() ? subjectRes.stdout.trim() : cleanBranch;
+
+  return {
+    branchName: cleanBranch,
+    slug,
+    worktreePath,
+    attachedExisting,
+    headSha,
+    aheadCount,
+    subject,
+  };
 }

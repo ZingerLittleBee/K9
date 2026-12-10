@@ -4,8 +4,21 @@ import {
   resolveDeviceDerivedPath,
   resolveSimBuildFlags,
   resolveSimDerivedPath,
+  updateAutonomyConfig,
 } from "./config";
 import type { K9Database } from "./db";
+import {
+  appendDecisionEntry,
+  buildKetchupBriefing,
+  readDecisionLog,
+  type DecisionEntry,
+} from "./decision-log";
+import {
+  auditDiskUsage,
+  cleanSafeDiskItems,
+  type DiskAuditReport,
+  type DiskCleanupResult,
+} from "./disk-audit";
 import {
   hasSensitiveBuildFiles,
   regenerateDraftComment,
@@ -19,6 +32,8 @@ import {
   closeItem,
   createPullRequest,
   fetchFailedCILogs,
+  fetchPRReviewThreads,
+  findExistingFixesForIssue,
   getIssue,
   getItemState,
   getPR,
@@ -30,21 +45,36 @@ import {
   listOpenPRs,
   mergePR,
   postComment,
+  readBackPRMergeState,
+  replyToPRReviewThread,
+  resolvePRReviewThread,
+  retargetPRBase,
   summarizePRChecks,
   type GitHubPR,
+  type GitHubReviewThread,
   type MergeMethod,
 } from "./github";
 import { notifyMacOS } from "./notify";
+import { LESSONS_PATH, RUNS_DIR } from "./paths";
 import {
   getFixCIRequestPath,
   getFollowupRequestPath,
   getImplementRequestPath,
+  getInterrogateRequestPath,
   getProgressPath,
   getResultPath,
   getRexFinalLogPath,
   getRunDir,
+  getThreadsRequestPath,
+  getVerifyRequestPath,
   renderPromptFile,
 } from "./prompts";
+import {
+  distillLessons,
+  scanDiffForCommentSlop,
+  type CommentSlopReport,
+  type ReflectReport,
+} from "./quality-gates";
 import { renderHtmlReport } from "./report";
 import {
   captureRexTaskTail,
@@ -59,6 +89,10 @@ import {
 } from "./rex";
 import { discoverSimulators } from "./sim-pool";
 import type {
+  AutonomyConfig,
+  AutonomyLevel,
+  BlockerTier,
+  CICheckItem,
   DecisionCard,
   DecisionRiskLevel,
   DecisionVerdict,
@@ -69,13 +103,27 @@ import type {
   TaskKind,
   TaskRecord,
   TaskStatus,
+  VerifierVerdict,
 } from "./types";
 import {
+  computePatchId,
+  evaluatePreMergeRebase,
+  orderStack,
+  selectTierMajorDecision,
+  type PRWatchSnapshot,
+  type ReviewThreadSummary,
+  type TierDecision,
+} from "./watch-pr";
+import {
   checkWorktreeMergeability,
+  fetchOriginBranch,
   fetchOriginMain,
+  inspectLocalBranch,
   isPathInsideWorktreeRoot,
   prepareIssueWorktree,
   preparePRWorktree,
+  pushWorktreeWithLease,
+  rebaseWorktreeOnto,
   removeWorktree,
 } from "./worktree";
 
@@ -131,11 +179,235 @@ function normalizeMergeable(value?: string | null): MergeableStatus {
   return "UNKNOWN";
 }
 
+function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) {
+    return fallback;
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function effectiveAutonomyLevel(config: K9Config, task: TaskRecord): AutonomyLevel {
+  return task.autonomy_level || config.autonomy.default_level;
+}
+
+function resolveBaseRef(task: Pick<TaskRecord, "base_branch">): string {
+  const base = (task.base_branch || "main").trim() || "main";
+  return base.startsWith("origin/") ? base : `origin/${base}`;
+}
+
+function resolveVerifierHarness(config: K9Config, authorEngine?: string | null): string {
+  const configured = config.autonomy.verifier_harness;
+  const engines = getEngineOrder(config, configured);
+  if (configured && configured !== authorEngine && config.executor.engines[configured]) {
+    return configured;
+  }
+  const alternate = engines.find((e) => e !== authorEngine);
+  if (alternate) {
+    return alternate;
+  }
+  return configured || config.executor.active_engine;
+}
+
+function recordTaskDecision(
+  taskId: string,
+  entry: { phase: string; decision: string; why: string; evidence: string; result: string }
+): void {
+  try {
+    appendDecisionEntry(getRunDir(taskId), entry);
+  } catch {}
+}
+
+function refreshTaskDecisionBrief(
+  db: K9Database,
+  taskId: string,
+  explicitResult?: RunResult | null
+): void {
+  const task = db.getTask(taskId);
+  if (!task) {
+    return;
+  }
+  const runDir = getRunDir(taskId);
+  let runResult: RunResult | null = explicitResult ?? null;
+  if (!runResult) {
+    const resultPath = getResultPath(taskId);
+    if (existsSync(resultPath)) {
+      try {
+        runResult = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
+      } catch {}
+    }
+  }
+  const reviewThreads = parseJsonSafe<ReviewThreadSummary[]>(task.review_threads_json, []);
+  const ciChecks = parseJsonSafe<CICheckItem[]>(task.ci_checks_json, []);
+  const decisions = readDecisionLog(runDir);
+  try {
+    const brief = buildKetchupBriefing({
+      task,
+      result: runResult,
+      reviewThreads,
+      ciChecks,
+      verifierVerdict: task.verifier_verdict,
+      verifierSummary: task.verifier_summary,
+      decisions,
+      runDir,
+    });
+    const encoded = JSON.stringify(brief);
+    if (encoded !== task.decision_brief_json) {
+      db.updateTask(taskId, { decision_brief_json: encoded });
+    }
+  } catch {}
+}
+
+function buildWatchSnapshotForTask(
+  task: TaskRecord,
+  pr?: Partial<GitHubPR>,
+  threadsOverride?: ReviewThreadSummary[]
+): PRWatchSnapshot {
+  const checks = parseJsonSafe<CICheckItem[]>(task.ci_checks_json, []);
+  const conflictFiles = parseJsonSafe<string[]>(task.conflict_files_json, []);
+  const threads = threadsOverride ?? parseJsonSafe<ReviewThreadSummary[]>(task.review_threads_json, []);
+  return {
+    number: task.number,
+    title: pr?.title ?? task.title,
+    state: pr?.state ?? (task.status === "archived" ? "CLOSED" : "OPEN"),
+    isDraft: pr?.isDraft ?? isHeldAsDraftPR(task),
+    headRefName: pr?.headRefName ?? task.head_ref_name ?? undefined,
+    baseRefName: pr?.baseRefName ?? task.base_branch ?? "main",
+    headRefOid: pr?.headRefOid ?? task.head_sha,
+    mergeable: pr?.mergeable ?? task.mergeable,
+    mergeStateStatus: pr?.mergeStateStatus ?? task.merge_state_status,
+    reviewDecision: pr?.reviewDecision ?? task.review_decision,
+    localConflictFiles: task.local_merge_clean === 0 ? conflictFiles : [],
+    unresolvedThreads: threads,
+    unresolvedThreadsCount: threads.length,
+    checks,
+  };
+}
+
+function toReviewThreadSummaries(threads: GitHubReviewThread[]): ReviewThreadSummary[] {
+  return threads.map((t) => ({
+    id: t.id,
+    commentId: t.commentId,
+    path: t.path || null,
+    line: t.line,
+    author: t.author,
+    isBot: t.isBot,
+    isBugbot: t.isBugbot,
+    body: t.body,
+    url: t.url || null,
+    updatedAt: t.updatedAt || null,
+    isOutdated: t.isOutdated,
+    commentsCount: t.commentsCount,
+    isResolved: false,
+  }));
+}
+
+async function syncPRWatchMetadata(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  pr: GitHubPR,
+  options: { fetchThreads?: boolean; log?: LogFn } = {}
+): Promise<TierDecision | null> {
+  const existing = db.getTask(taskId);
+  if (!existing) {
+    return null;
+  }
+
+  let threads = parseJsonSafe<ReviewThreadSummary[]>(existing.review_threads_json, []);
+  if (options.fetchThreads !== false) {
+    try {
+      const liveThreads = await fetchPRReviewThreads(config.repo, pr.number);
+      threads = toReviewThreadSummaries(liveThreads);
+    } catch {}
+  }
+
+  const snapshot = buildWatchSnapshotForTask(existing, pr, threads);
+  const decision = selectTierMajorDecision([snapshot]);
+
+  const baseBranch = pr.baseRefName || existing.base_branch || "main";
+  const headRefName = pr.headRefName || existing.head_ref_name || null;
+  const reviewDecision = pr.reviewDecision ?? existing.review_decision ?? null;
+  const threadsJson = JSON.stringify(threads);
+
+  const patch: Partial<TaskRecord> = {};
+  if (existing.base_branch !== baseBranch) {
+    patch.base_branch = baseBranch;
+  }
+  if (existing.head_ref_name !== headRefName) {
+    patch.head_ref_name = headRefName;
+  }
+  if (existing.review_decision !== reviewDecision) {
+    patch.review_decision = reviewDecision;
+  }
+  if (existing.unresolved_threads_count !== threads.length) {
+    patch.unresolved_threads_count = threads.length;
+  }
+  if (existing.review_threads_json !== threadsJson) {
+    patch.review_threads_json = threadsJson;
+  }
+  if (existing.blocker_tier !== decision.tier) {
+    patch.blocker_tier = decision.tier;
+  }
+
+  if (Object.keys(patch).length > 0) {
+    db.updateTask(taskId, patch);
+    refreshTaskDecisionBrief(db, taskId);
+  }
+
+  return decision;
+}
+
+function syncAllPRStacks(db: K9Database): void {
+  const activePRs = db
+    .listTasks(false)
+    .filter((t) => t.kind === "pr" && Boolean(t.head_ref_name));
+  if (activePRs.length === 0) {
+    return;
+  }
+  const nodes = orderStack(
+    activePRs.map((t) => ({
+      number: t.number,
+      headRefName: t.head_ref_name!,
+      baseRefName: t.base_branch || "main",
+      state: "OPEN",
+    })),
+    "main"
+  );
+  const byNumber = new Map(nodes.map((n) => [n.number, n]));
+  for (const task of activePRs) {
+    const node = byNumber.get(task.number);
+    if (!node) {
+      continue;
+    }
+    const parentTaskId = node.parentPrNumber !== null ? `pr-${node.parentPrNumber}` : null;
+    const stackId = node.stackTotal > 1 ? node.stackId : null;
+    const stackOrder = node.stackTotal > 1 ? node.stackOrder : null;
+    const stackTotal = node.stackTotal > 1 ? node.stackTotal : null;
+    if (
+      task.parent_task_id !== parentTaskId ||
+      task.stack_id !== stackId ||
+      task.stack_order !== stackOrder ||
+      task.stack_total !== stackTotal
+    ) {
+      db.updateTask(task.id, {
+        parent_task_id: parentTaskId,
+        stack_id: stackId,
+        stack_order: stackOrder,
+        stack_total: stackTotal,
+      });
+    }
+  }
+}
+
 async function syncPRMergeState(
   config: K9Config,
   db: K9Database,
   taskId: string,
-  pr: Pick<GitHubPR, "number" | "mergeable" | "mergeStateStatus">
+  pr: Pick<GitHubPR, "number" | "mergeable" | "mergeStateStatus"> & { baseRefName?: string }
 ): Promise<void> {
   const existing = db.getTask(taskId);
   if (!existing) {
@@ -156,7 +428,12 @@ async function syncPRMergeState(
   let conflictFilesJson: string | null = null;
   if (existing.worktree_path && existsSync(existing.worktree_path)) {
     try {
-      const check = await checkWorktreeMergeability(existing.worktree_path);
+      const baseBranch = pr.baseRefName || existing.base_branch || "main";
+      const baseRef = baseBranch.startsWith("origin/") ? baseBranch : `origin/${baseBranch}`;
+      if (baseBranch !== "main") {
+        await fetchOriginBranch(config.repo_path, baseBranch);
+      }
+      const check = await checkWorktreeMergeability(existing.worktree_path, baseRef);
       localMergeClean = check.clean ? 1 : 0;
       conflictFilesJson = JSON.stringify(check.conflictFiles);
     } catch {}
@@ -417,6 +694,16 @@ export async function enqueuePR(
   db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
   await fetchOriginMain(config.repo_path);
   await syncPRMergeState(config, db, taskId, pr);
+  await syncPRWatchMetadata(config, db, taskId, pr, { log });
+  syncAllPRStacks(db);
+  recordTaskDecision(taskId, {
+    phase: "triage",
+    decision: "queued",
+    why: screenSummary,
+    evidence: `base=${pr.baseRefName || "main"} sha=${(pr.headRefOid || "").slice(0, 7)}`,
+    result: "queued",
+  });
+  refreshTaskDecisionBrief(db, taskId);
 
   log(`Queued ${taskId} (${pr.title})`);
   await dispatchQueuedTasks(config, db, log);
@@ -444,6 +731,14 @@ export async function enqueueIssue(
   let holdReason = "";
   let draftFollowup = "";
   let providerName = "manual";
+  let existingFixRef: string | null = null;
+  try {
+    const existingFix = await findExistingFixesForIssue(config.repo, issue.number, config.repo_path);
+    if (existingFix) {
+      existingFixRef = `${existingFix.ref} (${existingFix.title.slice(0, 90)})`;
+      log(`Detected existing fix candidate for ${taskId}: ${existingFixRef}`);
+    }
+  } catch {}
 
   if (options.force) {
     const labelNames = new Set((issue.labels || []).map((l) => l.name.toLowerCase()));
@@ -595,6 +890,17 @@ export async function enqueueIssue(
     engine: options.preferredEngine || existing?.engine || null,
     summary,
   });
+  if (existingFixRef) {
+    db.updateTask(taskId, { existing_fix_ref: existingFixRef });
+  }
+  recordTaskDecision(taskId, {
+    phase: "triage",
+    decision: action,
+    why: summary,
+    evidence: existingFixRef ? `existing_fix=${existingFixRef}` : `kind=${kind}`,
+    result: "queued",
+  });
+  refreshTaskDecisionBrief(db, taskId);
 
   log(`Queued ${taskId} (${kind})`);
   await dispatchQueuedTasks(config, db, log);
@@ -777,11 +1083,42 @@ export async function dispatchQueuedTasks(
 
     const followupReqPath = getFollowupRequestPath(task.id);
     const isFollowupMode = existsSync(followupReqPath);
+    const threadsReqPath = getThreadsRequestPath(task.id);
+    const isThreadsMode = !isFollowupMode && task.kind === "pr" && existsSync(threadsReqPath);
+    const verifyReqPath = getVerifyRequestPath(task.id);
+    const isVerifyMode = !isFollowupMode && !isThreadsMode && existsSync(verifyReqPath);
+    const interrogateReqPath = getInterrogateRequestPath(task.id);
+    const isInterrogateMode =
+      !isFollowupMode && !isThreadsMode && !isVerifyMode && existsSync(interrogateReqPath);
     const fixCIReqPath = getFixCIRequestPath(task.id);
-    const isFixCIMode = !isFollowupMode && task.kind === "pr" && existsSync(fixCIReqPath);
+    const isFixCIMode =
+      !isFollowupMode &&
+      !isThreadsMode &&
+      !isVerifyMode &&
+      !isInterrogateMode &&
+      task.kind === "pr" &&
+      existsSync(fixCIReqPath);
     const implementReqPath = getImplementRequestPath(task.id);
-    const isImplementMode = !isFollowupMode && !isFixCIMode && task.kind !== "pr" && existsSync(implementReqPath);
-    const needsSim = task.kind === "pr" || task.kind === "issue_bug" || isImplementMode || isFollowupMode;
+    const isImplementMode =
+      !isFollowupMode &&
+      !isThreadsMode &&
+      !isVerifyMode &&
+      !isInterrogateMode &&
+      !isFixCIMode &&
+      task.kind !== "pr" &&
+      task.kind !== "local" &&
+      existsSync(implementReqPath);
+    const isLocalMode =
+      !isFollowupMode && !isVerifyMode && !isInterrogateMode && task.kind === "local";
+    const needsSim =
+      !isInterrogateMode &&
+      (task.kind === "pr" ||
+        task.kind === "issue_bug" ||
+        isLocalMode ||
+        isImplementMode ||
+        isFollowupMode ||
+        isThreadsMode ||
+        isVerifyMode);
     let simUdid = task.simulator_udid;
 
     if (needsSim) {
@@ -795,15 +1132,19 @@ export async function dispatchQueuedTasks(
 
     try {
       let worktreePath = config.repo_path;
-      let branchName: string | null = null;
+      let branchName: string | null = task.branch_name || null;
+      const baseRef = resolveBaseRef(task);
       let body = "";
       let priorFindings = "(none)";
       let maintainerGuidance = "(none)";
       let attachedScreenshots = "(none)";
       let followupMessage = "";
       let failedCISummary = "(none)";
-      let mergeConflictSummary = "No merge conflicts with origin/main.";
+      let mergeConflictSummary = `No merge conflicts with ${baseRef}.`;
+      let reviewThreadsSummary = "(none)";
       let openInRexAfterLaunch = false;
+      let forceFreshRexTab = false;
+      let preferredRunEngine = task.engine;
 
       if (isFollowupMode) {
         if (task.worktree_path && existsSync(task.worktree_path)) {
@@ -815,7 +1156,7 @@ export async function dispatchQueuedTasks(
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         } else {
-          const wt = await prepareIssueWorktree(config, task.number);
+          const wt = await prepareIssueWorktree(config, task.number, { baseRef });
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         }
@@ -839,6 +1180,71 @@ export async function dispatchQueuedTasks(
               .join("\n");
           }
           openInRexAfterLaunch = Boolean(reqData.open_in_rex);
+        } catch {}
+      } else if (isThreadsMode) {
+        if (task.worktree_path && existsSync(task.worktree_path)) {
+          worktreePath = task.worktree_path;
+          branchName = task.branch_name || `k9/pr-${task.number}`;
+        } else {
+          const wt = await preparePRWorktree(config, task.number);
+          worktreePath = wt.worktreePath;
+          branchName = wt.branchName;
+        }
+        try {
+          const reqData = JSON.parse(readFileSync(threadsReqPath, "utf8")) as {
+            threads_summary?: string;
+            guidance?: string;
+          };
+          if (reqData.threads_summary && reqData.threads_summary.trim()) {
+            reviewThreadsSummary = reqData.threads_summary.trim();
+          }
+          if (reqData.guidance && reqData.guidance.trim()) {
+            maintainerGuidance = reqData.guidance.trim();
+          }
+        } catch {}
+      } else if (isVerifyMode) {
+        forceFreshRexTab = true;
+        if (task.worktree_path && existsSync(task.worktree_path)) {
+          worktreePath = task.worktree_path;
+          branchName = task.branch_name || (task.kind === "pr" ? `k9/pr-${task.number}` : `k9/issue-${task.number}`);
+        } else if (task.kind === "pr") {
+          const wt = await preparePRWorktree(config, task.number);
+          worktreePath = wt.worktreePath;
+          branchName = wt.branchName;
+        }
+        try {
+          const reqData = JSON.parse(readFileSync(verifyReqPath, "utf8")) as {
+            verifier_engine?: string;
+            prior_findings?: string;
+          };
+          if (reqData.verifier_engine) {
+            preferredRunEngine = reqData.verifier_engine;
+          }
+          if (reqData.prior_findings && reqData.prior_findings.trim()) {
+            priorFindings = reqData.prior_findings.trim();
+          }
+        } catch {}
+      } else if (isInterrogateMode) {
+        forceFreshRexTab = true;
+        if (task.worktree_path && existsSync(task.worktree_path)) {
+          worktreePath = task.worktree_path;
+          branchName = task.branch_name || (task.kind === "pr" ? `k9/pr-${task.number}` : `k9/issue-${task.number}`);
+        } else if (task.kind === "pr") {
+          const wt = await preparePRWorktree(config, task.number);
+          worktreePath = wt.worktreePath;
+          branchName = wt.branchName;
+        }
+        try {
+          const reqData = JSON.parse(readFileSync(interrogateReqPath, "utf8")) as {
+            interrogate_engine?: string;
+            prior_findings?: string;
+          };
+          if (reqData.interrogate_engine) {
+            preferredRunEngine = reqData.interrogate_engine;
+          }
+          if (reqData.prior_findings && reqData.prior_findings.trim()) {
+            priorFindings = reqData.prior_findings.trim();
+          }
         } catch {}
       } else if (isFixCIMode) {
         if (task.worktree_path && existsSync(task.worktree_path)) {
@@ -869,6 +1275,18 @@ export async function dispatchQueuedTasks(
             maintainerGuidance = reqData.guidance.trim();
           }
         } catch {}
+      } else if (isLocalMode) {
+        if (task.worktree_path && existsSync(task.worktree_path)) {
+          worktreePath = task.worktree_path;
+          branchName = task.branch_name || task.head_ref_name || task.id;
+        } else if (task.branch_name || task.head_ref_name) {
+          const inspected = await inspectLocalBranch(config, task.branch_name || task.head_ref_name!);
+          worktreePath = inspected.worktreePath;
+          branchName = inspected.branchName;
+        }
+        if (task.summary) {
+          maintainerGuidance = task.summary;
+        }
       } else if (task.kind === "pr") {
         const pr = await getPR(config.repo, task.number);
         body = pr.body || "(no description)";
@@ -887,7 +1305,7 @@ export async function dispatchQueuedTasks(
           worktreePath = task.worktree_path;
           branchName = task.branch_name || `k9/issue-${task.number}`;
         } else {
-          const wt = await prepareIssueWorktree(config, task.number, { resetIfClean: true });
+          const wt = await prepareIssueWorktree(config, task.number, { resetIfClean: true, baseRef });
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         }
@@ -910,7 +1328,7 @@ export async function dispatchQueuedTasks(
           worktreePath = task.worktree_path;
           branchName = task.branch_name || `k9/issue-${task.number}`;
         } else {
-          const wt = await prepareIssueWorktree(config, task.number);
+          const wt = await prepareIssueWorktree(config, task.number, { baseRef });
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         }
@@ -937,17 +1355,25 @@ export async function dispatchQueuedTasks(
 
       const templateName = isFollowupMode
         ? "task-followup.md"
-        : isFixCIMode
-          ? "pr-fix-ci.md"
-          : task.kind === "pr"
-            ? "pr-qa.md"
-            : isImplementMode
-              ? "issue-fix.md"
-              : task.kind === "issue_bug"
-                ? "issue-repro.md"
-                : "issue-feature.md";
+        : isThreadsMode
+          ? "pr-babysit-threads.md"
+          : isVerifyMode
+            ? "pr-verify.md"
+            : isInterrogateMode
+              ? "pr-interrogate.md"
+              : isFixCIMode
+                ? "pr-fix-ci.md"
+                : isLocalMode
+                  ? "local-qa.md"
+                  : task.kind === "pr"
+                    ? "pr-qa.md"
+                    : isImplementMode
+                      ? "issue-fix.md"
+                      : task.kind === "issue_bug"
+                        ? "issue-repro.md"
+                        : "issue-feature.md";
 
-      const chosenEngine = task.engine || config.executor.active_engine;
+      const chosenEngine = preferredRunEngine || config.executor.active_engine;
       const simDerivedPath =
         config.build_cache.enabled && simUdid
           ? resolveSimDerivedPath(config, simUdid)
@@ -956,10 +1382,15 @@ export async function dispatchQueuedTasks(
       const deviceDerivedPath = config.build_cache.enabled
         ? resolveDeviceDerivedPath(config)
         : "build/DerivedData-device";
-      const tabLabel = formatRexTabLabel(task.kind, task.number);
+      const baseTabLabel = formatRexTabLabel(task.kind, task.number, false, branchName);
+      const tabLabel = isVerifyMode
+        ? `${baseTabLabel} · Verify`
+        : isInterrogateMode
+          ? `${baseTabLabel} · Interrogate`
+          : baseTabLabel;
       const promptPath = renderPromptFile(task.id, templateName, {
         TASK_ID: task.id,
-        TARGET_LABEL: tabLabel,
+        TARGET_LABEL: baseTabLabel,
         REPO: config.repo,
         NUMBER: String(task.number),
         TITLE: task.title,
@@ -969,6 +1400,8 @@ export async function dispatchQueuedTasks(
         WORKTREE_PATH: worktreePath,
         BRANCH_NAME:
           branchName || (task.kind === "pr" ? `k9/pr-${task.number}` : `k9/issue-${task.number}`),
+        BASE_REF: baseRef,
+        EXISTING_FIX_REF: task.existing_fix_ref || "(none)",
         SIMULATOR_UDID: simUdid || "NONE",
         RUN_DIR: runDir,
         RESULT_PATH: resultPath,
@@ -984,6 +1417,7 @@ export async function dispatchQueuedTasks(
         FOLLOWUP_MESSAGE: followupMessage.slice(0, 4000),
         FAILED_CI_SUMMARY: failedCISummary.slice(0, 15000),
         MERGE_CONFLICT_SUMMARY: mergeConflictSummary.slice(0, 4000),
+        REVIEW_THREADS_SUMMARY: reviewThreadsSummary.slice(0, 15000),
       });
 
       const rex = await launchRexAgent({
@@ -992,14 +1426,25 @@ export async function dispatchQueuedTasks(
         cwd: worktreePath,
         promptPath,
         resultPath,
-        preferredEngine: task.engine,
-        existingWindowId: task.rex_window_id,
+        preferredEngine: preferredRunEngine,
+        existingWindowId: forceFreshRexTab ? null : task.rex_window_id,
       });
 
       const nowIso = new Date().toISOString();
+      const stepLabel = isFollowupMode
+        ? `Follow-up in Rex (${rex.engine})`
+        : isThreadsMode
+          ? `Triaging review threads (${rex.engine})`
+          : isVerifyMode
+            ? `Independent verification (${rex.engine})`
+            : isInterrogateMode
+              ? `Adversarial interrogation (${rex.engine})`
+              : isLocalMode
+                ? `Pre-PR local QA (${rex.engine})`
+                : `Launched in Rex (${rex.engine})`;
       db.updateTask(task.id, {
         status: "running",
-        engine: rex.engine,
+        engine: isVerifyMode || isInterrogateMode ? task.engine : rex.engine,
         worktree_path: worktreePath,
         branch_name: branchName,
         rex_session_id: rex.sessionId,
@@ -1009,14 +1454,18 @@ export async function dispatchQueuedTasks(
         started_at: nowIso,
         last_activity_at: nowIso,
         progress_percent: 5,
-        progress_step: isFollowupMode
-          ? `Follow-up in Rex (${rex.engine})`
-          : `Launched in Rex (${rex.engine})`,
+        progress_step: stepLabel,
         live_activity: "Initializing agent session...",
         screenshot_count: countRunScreenshots(task.id),
-        summary: isFollowupMode
-          ? `Follow-up running in Rex (${rex.engine})`
-          : `Running in Rex (${rex.engine})`,
+        summary: stepLabel,
+      });
+
+      recordTaskDecision(task.id, {
+        phase: "start",
+        decision: `dispatch:${templateName}`,
+        why: stepLabel,
+        evidence: `engine=${rex.engine} tab=${rex.label} base=${baseRef}`,
+        result: "running",
       });
 
       if (openInRexAfterLaunch) {
@@ -1186,6 +1635,13 @@ async function requeueTaskForAutoRetry(
     progress_step: `Auto-retrying (${nextRetry}/${maxRetries}) with ${nextEngine}`,
     summary: `Auto-retrying (${nextRetry}/${maxRetries}) with ${nextEngine}: ${reason.slice(0, 120)}`,
   });
+  recordTaskDecision(task.id, {
+    phase: "retry",
+    decision: `auto-retry:${nextRetry}/${maxRetries}`,
+    why: reason,
+    evidence: `engine=${nextEngine}`,
+    result: "queued",
+  });
   log(`Auto-retrying ${task.id} (${nextRetry}/${maxRetries}) with ${nextEngine}: ${reason}`);
 }
 
@@ -1200,6 +1656,9 @@ function clearPendingRequestFiles(taskId: string): void {
     getFollowupRequestPath(taskId),
     getImplementRequestPath(taskId),
     getFixCIRequestPath(taskId),
+    getThreadsRequestPath(taskId),
+    getVerifyRequestPath(taskId),
+    getInterrogateRequestPath(taskId),
   ]) {
     if (existsSync(path)) {
       try {
@@ -1349,7 +1808,7 @@ export async function reapCompletedAndStalledRuns(
           }
         } catch {}
 
-        const cleanTabLabel = formatRexTabLabel(task.kind, task.number, false);
+        const cleanTabLabel = formatRexTabLabel(task.kind, task.number, false, task.branch_name);
         if (task.rex_session_id && task.rex_window_id && task.rex_session_label !== cleanTabLabel) {
           await renameRexTaskTab(task.rex_session_id, task.rex_window_id, cleanTabLabel);
         }
@@ -1357,14 +1816,18 @@ export async function reapCompletedAndStalledRuns(
         notifiedInputForTask.delete(task.id);
         lastTailHash.delete(task.id);
         transientErrorSeenAt.delete(task.id);
-        db.updateTask(task.id, {
+
+        const completionPatch: Partial<TaskRecord> = {
           status: result.status,
-          engine: result.engine || task.engine,
+          engine:
+            result.kind === "pr_verify" || result.kind === "pr_interrogate"
+              ? task.engine
+              : result.engine || task.engine,
           summary: result.decision_card?.problem_solved || result.summary,
           report_path: reportPath,
           fixes_json: result.fixes_applied_by_agent
             ? JSON.stringify(result.fixes_applied_by_agent)
-            : null,
+            : task.fixes_json,
           needs_device: result.needs_physical_device ? 1 : 0,
           rex_session_label: task.rex_session_id ? cleanTabLabel : null,
           simulator_udid: null,
@@ -1377,7 +1840,122 @@ export async function reapCompletedAndStalledRuns(
           retry_count: 0,
           last_retry_at: null,
           last_error: null,
-        });
+        };
+
+        const baseRef = resolveBaseRef(task);
+        if (task.worktree_path && existsSync(task.worktree_path)) {
+          try {
+            const slop = await scanDiffForCommentSlop(task.worktree_path, baseRef);
+            completionPatch.comment_slop_json = JSON.stringify(slop);
+          } catch {}
+        }
+
+        if (result.kind === "pr_verify") {
+          const verdict: VerifierVerdict =
+            result.verifier_verdict === "PASS" ||
+            result.verifier_verdict === "PASS+NOTES" ||
+            result.verifier_verdict === "FAIL"
+              ? result.verifier_verdict
+              : result.status === "ready_to_merge" || result.status === "needs_device"
+                ? "PASS"
+                : "FAIL";
+          completionPatch.verifier_verdict = verdict;
+          completionPatch.verifier_engine = result.engine || config.autonomy.verifier_harness;
+          completionPatch.verifier_summary = result.summary;
+          if (task.worktree_path && existsSync(task.worktree_path)) {
+            const shaRes = await runCommand(["git", "-C", task.worktree_path, "rev-parse", "HEAD"], {
+              timeoutMs: 10000,
+            });
+            if (shaRes.exitCode === 0 && shaRes.stdout.trim()) {
+              completionPatch.verified_head_sha = shaRes.stdout.trim();
+            }
+            const patchId = await computePatchId(task.worktree_path, baseRef, "HEAD");
+            if (patchId) {
+              completionPatch.verified_patch_id = patchId;
+            }
+          }
+          recordTaskDecision(task.id, {
+            phase: "verify",
+            decision: `verifier:${verdict}`,
+            why: result.summary,
+            evidence: `engine=${completionPatch.verifier_engine} patchId=${(completionPatch.verified_patch_id || "").slice(0, 12)}`,
+            result: verdict,
+          });
+        } else if (result.kind === "pr_interrogate") {
+          const findings = Array.isArray(result.interrogate_findings) ? result.interrogate_findings : [];
+          completionPatch.interrogate_report_json = JSON.stringify({
+            engine: result.engine || config.autonomy.verifier_harness,
+            summary: result.summary,
+            findings,
+            generatedAt: nowIso,
+          });
+          recordTaskDecision(task.id, {
+            phase: "interrogate",
+            decision: `findings:${findings.length}`,
+            why: result.summary,
+            evidence: `engine=${result.engine || config.autonomy.verifier_harness}`,
+            result: findings.length === 0 ? "clean" : "findings",
+          });
+        } else if (result.kind === "pr_babysit_threads") {
+          const actions = Array.isArray(result.thread_actions) ? result.thread_actions : [];
+          const autoReply =
+            config.autonomy.auto_triage_review_threads ||
+            effectiveAutonomyLevel(config, task) === "autopilot";
+          let repliedCount = 0;
+          if (autoReply && task.kind === "pr") {
+            for (const act of actions) {
+              if ((act.action === "fix" || act.action === "dismiss") && act.thread_id && act.reply) {
+                try {
+                  await replyToPRReviewThread(config.repo, task.number, act.thread_id, act.reply);
+                  if (act.resolve !== false) {
+                    await resolvePRReviewThread(act.thread_id);
+                  }
+                  repliedCount += 1;
+                } catch (replyErr) {
+                  log(
+                    `Failed to reply/resolve thread ${act.thread_id} on ${task.id}: ${replyErr instanceof Error ? replyErr.message : String(replyErr)}`
+                  );
+                }
+              }
+            }
+          }
+          recordTaskDecision(task.id, {
+            phase: "review-triage",
+            decision: `threads:${actions.length}`,
+            why: result.summary,
+            evidence: `autoReplied=${repliedCount}`,
+            result: result.status,
+          });
+        } else {
+          recordTaskDecision(task.id, {
+            phase: "complete",
+            decision: result.status,
+            why: result.summary,
+            evidence: `kind=${result.kind} shots=${shotCount}`,
+            result: result.status,
+          });
+        }
+
+        db.updateTask(task.id, completionPatch);
+        refreshTaskDecisionBrief(db, task.id, result);
+
+        if (
+          result.kind === "issue_repro" &&
+          result.status === "reproduced" &&
+          !result.existing_fix_verified &&
+          (config.autonomy.auto_advance_reproduced_issue ||
+            effectiveAutonomyLevel(config, task) === "autopilot")
+        ) {
+          log(`Auto-advancing confirmed reproduced ${task.id} into implementation & PR prep`);
+          recordTaskDecision(task.id, {
+            phase: "autonomy",
+            decision: "auto-advance-issue-fix",
+            why: "Reproduced issue auto-advanced per autonomy configuration",
+            evidence: `autonomy=${effectiveAutonomyLevel(config, task)}`,
+            result: "queued",
+          });
+          void implementIssueAction(config, db, task.id, { log });
+        }
 
         if (task.kind !== "pr") {
           if (result.status === "reproduced") {
@@ -1835,7 +2413,7 @@ export async function runGC(
   log: LogFn = () => {}
 ): Promise<string[]> {
   const cleaned: string[] = [];
-  const tasks = db.listTasks(false);
+  const tasks = db.listTasks(false).filter((t) => t.kind !== "local" && t.number > 0);
   const batchSize = 6;
 
   for (let i = 0; i < tasks.length; i += batchSize) {
@@ -1887,7 +2465,7 @@ export async function pollGitHubNewItems(
   }
 
   try {
-    const prs = await listOpenPRs(config.repo, 15);
+    const prs = await listOpenPRs(config.repo, 50);
     if (prs.length > 0) {
       await fetchOriginMain(config.repo_path);
     }
@@ -1901,6 +2479,7 @@ export async function pollGitHubNewItems(
       }
       if (existing) {
         await syncPRMergeState(config, db, taskId, pr);
+        await syncPRWatchMetadata(config, db, taskId, pr, { log });
       }
       if (existing?.status === "archived") {
         continue;
@@ -1938,6 +2517,7 @@ export async function pollGitHubNewItems(
           });
           db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
           await syncPRMergeState(config, db, taskId, pr);
+          await syncPRWatchMetadata(config, db, taskId, pr, { log });
           log(`Tracking self-authored ${taskId} (display only)`);
         } else {
           const patch: Partial<TaskRecord> = {};
@@ -2009,14 +2589,46 @@ export async function pollGitHubNewItems(
       }
       if (!existing || (existing.head_sha && existing.head_sha !== pr.headRefOid)) {
         await enqueuePR(config, db, pr.number, { fromPoll: true, log });
+        continue;
+      }
+      const latest = db.getTask(taskId);
+      if (
+        latest &&
+        latest.status !== "queued" &&
+        latest.status !== "running" &&
+        latest.status !== "awaiting_input" &&
+        latest.status !== "needs_decision" &&
+        latest.status !== "close_recommended" &&
+        latest.status !== "security_blocked" &&
+        latest.status !== "tracking" &&
+        latest.status !== "on_hold"
+      ) {
+        const level = effectiveAutonomyLevel(config, latest);
+        const allowAutoCI =
+          config.autonomy.auto_fix_ci_and_conflicts || level === "autopilot";
+        const allowAutoThreads =
+          config.autonomy.auto_triage_review_threads || level === "autopilot";
+        if (
+          allowAutoCI &&
+          (latest.blocker_tier === "merge-conflicts" || latest.blocker_tier === "failing-checks")
+        ) {
+          try {
+            await fixPRCIAction(config, db, taskId, { log });
+          } catch {}
+        } else if (allowAutoThreads && latest.blocker_tier === "review-threads") {
+          try {
+            await triageReviewThreadsAction(config, db, taskId, { log });
+          } catch {}
+        }
       }
     }
+    syncAllPRStacks(db);
   } catch (err) {
     log(`PR poll error: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   try {
-    const issues = await listOpenIssues(config.repo, 15);
+    const issues = await listOpenIssues(config.repo, 50);
     for (const issue of issues) {
       const taskId = `issue-${issue.number}`;
       const existing = db.getTask(taskId);
@@ -2319,9 +2931,10 @@ export async function refreshDecisionSummaryAction(
     summary: nextSummary,
     report_path: reportPath,
   })!;
+  refreshTaskDecisionBrief(db, taskId, updatedResult);
 
   log(`Refreshed decision summary for ${taskId} via ${outcome.provider}`);
-  return updatedTask;
+  return db.getTask(taskId) || updatedTask;
 }
 
 export async function implementIssueAction(
@@ -2457,11 +3070,13 @@ export async function createPRFromIssueAction(
   if (!task.worktree_path || !existsSync(task.worktree_path)) {
     throw new Error(`Worktree not found for ${taskId}; implement the fix first`);
   }
-  const branchName = task.branch_name || `k9/issue-${task.number}`;
+  const branchName = task.branch_name || task.head_ref_name || `k9/issue-${task.number}`;
+  const baseBranch = task.base_branch || "main";
+  const baseRef = resolveBaseRef(task);
 
-  await fetchOriginMain(config.repo_path);
+  await fetchOriginBranch(config.repo_path, baseBranch);
   const aheadRes = await runCommand(
-    ["git", "-C", task.worktree_path, "rev-list", "--count", "origin/main..HEAD"],
+    ["git", "-C", task.worktree_path, "rev-list", "--count", `${baseRef}..HEAD`],
     { timeoutMs: 15000 }
   );
   if (aheadRes.exitCode !== 0) {
@@ -2469,7 +3084,7 @@ export async function createPRFromIssueAction(
   }
   const aheadCount = Number(aheadRes.stdout.trim() || "0");
   if (aheadCount <= 0) {
-    throw new Error(`Branch ${branchName} has no commits ahead of origin/main to open a PR`);
+    throw new Error(`Branch ${branchName} has no commits ahead of ${baseRef} to open a PR`);
   }
 
   log(`Pushing ${branchName} (${aheadCount} commit(s)) to origin for ${taskId}...`);
@@ -2489,7 +3104,7 @@ export async function createPRFromIssueAction(
   log(`Creating GitHub PR from ${branchName}...`);
   const created = await createPullRequest(config.repo, {
     head: branchName,
-    base: "main",
+    base: baseBranch,
     title,
     body,
     draft: Boolean(options.draft),
@@ -2581,12 +3196,20 @@ export async function createPRFromIssueAction(
   db.updateTask(prTaskId, {
     worktree_path: worktreePath,
     branch_name: branchName,
+    head_ref_name: branchName,
+    base_branch: baseBranch,
     rex_session_id: rexSessionId,
     rex_window_id: rexWindowId,
     rex_session_label: rexSessionLabel,
     needs_device: needsDevice,
     fixes_json: fixesJson,
     screenshot_count: screenshotCount,
+    verified_patch_id: task.verified_patch_id,
+    verified_head_sha: task.verified_head_sha,
+    verifier_verdict: task.verifier_verdict,
+    verifier_engine: task.verifier_engine,
+    verifier_summary: task.verifier_summary,
+    comment_slop_json: task.comment_slop_json,
     progress_percent: 100,
     progress_step: `Finished (${handoffStatus})`,
     live_activity: null,
@@ -2594,6 +3217,8 @@ export async function createPRFromIssueAction(
     last_activity_at: nowIso,
     finished_at: nowIso,
   });
+  syncAllPRStacks(db);
+  refreshTaskDecisionBrief(db, prTaskId);
 
   if (fetchedPR) {
     const ci = summarizePRChecks(fetchedPR.statusCheckRollup);
@@ -3510,16 +4135,74 @@ export async function mergePRAction(
   const method: MergeMethod =
     options.method === "squash" || options.method === "rebase" ? options.method : "merge";
 
-  await fetchOriginMain(config.repo_path);
+  const baseBranch = task.base_branch || "main";
+  const baseRef = resolveBaseRef(task);
+  if (
+    config.autonomy.require_independent_verifier &&
+    task.verifier_verdict !== "PASS" &&
+    task.verifier_verdict !== "PASS+NOTES"
+  ) {
+    throw new Error(
+      `Cannot merge PR #${task.number}: independent verification is required (current verdict: ${task.verifier_verdict || "none"}). Run Independent Verify first.`
+    );
+  }
+
+  await fetchOriginBranch(config.repo_path, baseBranch);
   let localClean: boolean | null =
     task.local_merge_clean === 1 ? true : task.local_merge_clean === 0 ? false : null;
   let localConflictFiles: string[] = [];
   if (task.worktree_path && existsSync(task.worktree_path)) {
     try {
-      const check = await checkWorktreeMergeability(task.worktree_path);
+      const check = await checkWorktreeMergeability(task.worktree_path, baseRef);
       localClean = check.clean;
       localConflictFiles = check.conflictFiles;
     } catch {}
+    try {
+      const rebaseAssessment = await evaluatePreMergeRebase(
+        task.worktree_path,
+        baseRef,
+        task.rebase_attempts || 0
+      );
+      recordTaskDecision(taskId, {
+        phase: "rebase",
+        decision: rebaseAssessment.recommendation,
+        why: rebaseAssessment.reason,
+        evidence: `base=${baseRef} behind=${rebaseAssessment.commitsBehind} attempts=${rebaseAssessment.rebaseAttempts}`,
+        result: rebaseAssessment.mergeTreeClean ? "clean" : "conflicting",
+      });
+      if (rebaseAssessment.recommendation === "halt_max_rebases") {
+        throw new Error(
+          `Cannot merge PR #${task.number}: ${rebaseAssessment.reason}. Resolve manually before retrying.`
+        );
+      }
+      if (
+        (rebaseAssessment.recommendation === "safe_rebase" ||
+          rebaseAssessment.recommendation === "lockfile_rebase") &&
+        options.pushFixes
+      ) {
+        const rebased = await rebaseWorktreeOnto(task.worktree_path, baseRef);
+        const nextAttempts = (task.rebase_attempts || 0) + 1;
+        if (!rebased.ok) {
+          db.updateTask(taskId, { rebase_attempts: nextAttempts });
+          throw new Error(
+            `Pre-merge rebase onto ${baseRef} failed for PR #${task.number}: ${rebased.error || "conflict"}`
+          );
+        }
+        const newPatchId = await computePatchId(task.worktree_path, baseRef, "HEAD");
+        const preserveVerdict = Boolean(task.verified_patch_id && newPatchId === task.verified_patch_id);
+        db.updateTask(taskId, {
+          rebase_attempts: nextAttempts,
+          verified_head_sha: preserveVerdict ? rebased.headSha : task.verified_head_sha,
+          verifier_verdict: preserveVerdict ? task.verifier_verdict : null,
+        });
+        localClean = true;
+        localConflictFiles = [];
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith("Cannot merge PR") || (err instanceof Error && err.message.startsWith("Pre-merge rebase"))) {
+        throw err;
+      }
+    }
   }
 
   let remoteMergeable: MergeableStatus = normalizeMergeable(task.mergeable);
@@ -3595,6 +4278,28 @@ export async function mergePRAction(
   }
   log(`Merging PR #${task.number} via ${method}...`);
   await mergePR(config.repo, task.number, method);
+  const readBack = await readBackPRMergeState(config.repo, task.number);
+  const confirmedMerged = readBack.state === "MERGED" && Boolean(readBack.mergedAt);
+  recordTaskDecision(taskId, {
+    phase: "merge",
+    decision: confirmedMerged ? `merged:${method}` : `merge-queued:${readBack.state}`,
+    why: confirmedMerged
+      ? `Confirmed MERGED at ${readBack.mergedAt}`
+      : `PR remained ${readBack.state} after merge request (likely merge queue)`,
+    evidence: `base=${readBack.baseRefName} mergeState=${readBack.mergeStateStatus || "UNKNOWN"}`,
+    result: confirmedMerged ? "MERGED" : readBack.state,
+  });
+
+  if (!confirmedMerged) {
+    const expectedSha = pushedSha || readBack.headRefOid || currentHeadSha;
+    const armedTask = db.setTaskAutoMerge(taskId, method, expectedSha) || db.getTask(taskId) || task;
+    db.updateTask(taskId, {
+      progress_step: `Merge queued on GitHub (${readBack.state}); watching until confirmed merged`,
+    });
+    refreshTaskDecisionBrief(db, taskId);
+    return { task: db.getTask(taskId) || armedTask, armed: true };
+  }
+
   db.setTaskAutoMerge(taskId, null, null);
   const updated = await cleanupAndArchiveTask(
     config,
@@ -3604,6 +4309,10 @@ export async function mergePRAction(
     log
   );
   await archiveLinkedIssuesForMergedPR(config, db, task.number, log);
+  if (config.autonomy.auto_restack_children) {
+    await restackChildrenAfterParentMerge(config, db, task.number, readBack.baseRefName || baseBranch, log);
+  }
+  syncAllPRStacks(db);
   if (config.notifications.macos_popup) {
     notifyMacOS(`K9 · Merged PR #${task.number}`, `Merged (${method}) and cleaned up worktree`, task.title);
   }
@@ -3720,10 +4429,38 @@ export async function checkArmedAutoMerges(
     }
 
     if (ci.ciStatus === "passing" && mergeable !== "CONFLICTING" && mergeStateStatus !== "DIRTY") {
+      if (
+        config.autonomy.require_independent_verifier &&
+        task.verifier_verdict !== "PASS" &&
+        task.verifier_verdict !== "PASS+NOTES"
+      ) {
+        db.setTaskAutoMerge(task.id, null, null);
+        log(`Disarmed auto-merge for ${task.id}: independent verification required`);
+        changed = true;
+        continue;
+      }
       const method = task.auto_merge_method;
       try {
         log(`CI passed for ${task.id}; auto-merging PR #${task.number} via ${method}...`);
         await mergePR(config.repo, task.number, method);
+        const readBack = await readBackPRMergeState(config.repo, task.number);
+        const confirmedMerged = readBack.state === "MERGED" && Boolean(readBack.mergedAt);
+        recordTaskDecision(task.id, {
+          phase: "merge",
+          decision: confirmedMerged ? `auto-merged:${method}` : `merge-queued:${readBack.state}`,
+          why: confirmedMerged
+            ? `Confirmed MERGED at ${readBack.mergedAt}`
+            : `Remained ${readBack.state} after merge request`,
+          evidence: `base=${readBack.baseRefName}`,
+          result: confirmedMerged ? "MERGED" : readBack.state,
+        });
+        if (!confirmedMerged) {
+          db.updateTask(task.id, {
+            progress_step: `Merge queued on GitHub (${readBack.state}); watching until confirmed merged`,
+          });
+          changed = true;
+          continue;
+        }
         db.setTaskAutoMerge(task.id, null, null);
         await cleanupAndArchiveTask(
           config,
@@ -3733,6 +4470,16 @@ export async function checkArmedAutoMerges(
           log
         );
         await archiveLinkedIssuesForMergedPR(config, db, task.number, log);
+        if (config.autonomy.auto_restack_children) {
+          await restackChildrenAfterParentMerge(
+            config,
+            db,
+            task.number,
+            readBack.baseRefName || task.base_branch || "main",
+            log
+          );
+        }
+        syncAllPRStacks(db);
         if (config.notifications.macos_popup) {
           notifyMacOS(`K9 · Auto-Merged PR #${task.number}`, "CI passed; merged and cleaned up", task.title);
         }
@@ -3844,4 +4591,824 @@ export async function installOnDeviceAction(
   } finally {
     installingDeviceInFlight = null;
   }
+}
+
+function readPriorFindingsSummary(taskId: string, fallback?: string | null): string {
+  const resultPath = getResultPath(taskId);
+  const parts: string[] = [];
+  if (existsSync(resultPath)) {
+    try {
+      const prior = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
+      if (prior.decision_card?.problem_solved) {
+        parts.push(`Problem: ${prior.decision_card.problem_solved}`);
+      }
+      if (prior.decision_card?.solution_summary) {
+        parts.push(`Solution: ${prior.decision_card.solution_summary}`);
+      }
+      if (prior.summary && parts.length === 0) {
+        parts.push(prior.summary);
+      }
+      if (Array.isArray(prior.fixes_applied_by_agent) && prior.fixes_applied_by_agent.length > 0) {
+        parts.push(`Fixes:\n${prior.fixes_applied_by_agent.map((f) => `- ${f}`).join("\n")}`);
+      }
+    } catch {}
+  }
+  if (parts.length === 0 && fallback) {
+    parts.push(fallback);
+  }
+  return parts.join("\n\n").trim() || "(none)";
+}
+
+export async function replyReviewThreadAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: { threadId: string; commentId?: string | null; body: string; resolve?: boolean; log?: LogFn }
+): Promise<{ task: TaskRecord; unresolvedCount: number }> {
+  const log = options.log || (() => {});
+  const task = db.getTask(taskId);
+  if (!task || task.kind !== "pr") {
+    throw new Error(`PR task ${taskId} not found`);
+  }
+  const targetId = (options.commentId || options.threadId || "").trim();
+  if (!targetId) {
+    throw new Error("Review thread ID is required");
+  }
+  await replyToPRReviewThread(config.repo, task.number, targetId, options.body);
+  if (options.resolve && options.threadId) {
+    await resolvePRReviewThread(options.threadId);
+  }
+
+  let unresolvedCount = task.unresolved_threads_count;
+  try {
+    const livePR = await getPR(config.repo, task.number);
+    await syncPRWatchMetadata(config, db, taskId, livePR, { fetchThreads: true, log });
+    unresolvedCount = db.getTask(taskId)?.unresolved_threads_count ?? unresolvedCount;
+  } catch {}
+
+  recordTaskDecision(taskId, {
+    phase: "review-triage",
+    decision: options.resolve ? "reply+resolve" : "reply",
+    why: options.body.slice(0, 120),
+    evidence: `thread=${options.threadId}`,
+    result: `unresolved=${unresolvedCount}`,
+  });
+  refreshTaskDecisionBrief(db, taskId);
+  log(`Replied to review thread ${options.threadId} on ${taskId}`);
+  return { task: db.getTask(taskId) || task, unresolvedCount };
+}
+
+export async function triageReviewThreadsAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: { guidance?: string | null; preferredEngine?: string | null; log?: LogFn } = {}
+): Promise<TaskRecord> {
+  const log = options.log || (() => {});
+  const task = db.getTask(taskId);
+  if (!task || task.kind !== "pr") {
+    throw new Error(`PR task ${taskId} not found`);
+  }
+
+  const livePR = await getPR(config.repo, task.number);
+  await syncPRWatchMetadata(config, db, taskId, livePR, { fetchThreads: true, log });
+  const refreshed = db.getTask(taskId) || task;
+  const threads = parseJsonSafe<ReviewThreadSummary[]>(refreshed.review_threads_json, []);
+  if (threads.length === 0) {
+    throw new Error(`PR #${task.number} has no unresolved review threads to triage`);
+  }
+
+  const threadsSummary = threads
+    .map((t, idx) => {
+      const loc = t.path ? `${t.path}${t.line ? `:${t.line}` : ""}` : "(general)";
+      const badge = t.isBugbot ? "[bot/bugbot]" : t.isBot ? "[bot]" : "[human]";
+      return [
+        `### Thread ${idx + 1} (${t.id}) ${badge} by @${t.author} at \`${loc}\``,
+        t.url ? `URL: ${t.url}` : "",
+        `Comment:\n${t.body.slice(0, 1200)}`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+    })
+    .join("\n\n");
+
+  const runDir = getRunDir(taskId);
+  const resultPath = getResultPath(taskId);
+  if (existsSync(resultPath)) {
+    try {
+      copyFileSync(resultPath, join(runDir, "result-prior.json"));
+      unlinkSync(resultPath);
+    } catch {}
+  }
+  const progressPath = getProgressPath(taskId);
+  if (existsSync(progressPath)) {
+    try {
+      unlinkSync(progressPath);
+    } catch {}
+  }
+
+  writeFileSync(
+    getThreadsRequestPath(taskId),
+    `${JSON.stringify(
+      {
+        threads_summary: threadsSummary,
+        guidance: (options.guidance || "").trim(),
+        requested_at: new Date().toISOString(),
+      },
+      null,
+      2
+    )}\n`,
+    "utf8"
+  );
+
+  await stopOwnedRexSession(task);
+  db.releaseSimulator(taskId);
+  notifiedInputForTask.delete(taskId);
+  lastTailHash.delete(taskId);
+  transientErrorSeenAt.delete(taskId);
+
+  const nextEngine = options.preferredEngine || task.engine || config.executor.active_engine;
+  db.updateTask(taskId, {
+    status: "queued",
+    engine: nextEngine,
+    rex_session_id: null,
+    rex_window_id: null,
+    rex_session_label: null,
+    simulator_udid: null,
+    progress_percent: 0,
+    progress_step: `Queued to triage ${threads.length} review thread(s)`,
+    live_activity: null,
+    finished_at: null,
+    retry_count: 0,
+    last_error: null,
+    summary: `Queued to triage ${threads.length} review thread(s)`,
+  });
+
+  recordTaskDecision(taskId, {
+    phase: "review-triage",
+    decision: "queue-triage",
+    why: `Dispatching agent to triage ${threads.length} unresolved review thread(s)`,
+    evidence: `engine=${nextEngine}`,
+    result: "queued",
+  });
+  log(`Queued review thread triage for ${taskId} (${threads.length} thread(s))`);
+  await dispatchQueuedTasks(config, db, log);
+  return db.getTask(taskId) || refreshed;
+}
+
+export async function babysitPRAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  log: LogFn = () => {}
+): Promise<{ task: TaskRecord; decision: TierDecision; actionTaken: string }> {
+  const task = db.getTask(taskId);
+  if (!task || task.kind !== "pr") {
+    throw new Error(`PR task ${taskId} not found`);
+  }
+
+  const livePR = await getPR(config.repo, task.number);
+  const ci = summarizePRChecks(livePR.statusCheckRollup);
+  db.updateTaskCI(taskId, ci.ciStatus, JSON.stringify(ci.checks));
+  await fetchOriginBranch(config.repo_path, livePR.baseRefName || task.base_branch || "main");
+  await syncPRMergeState(config, db, taskId, livePR);
+  const decision =
+    (await syncPRWatchMetadata(config, db, taskId, livePR, { fetchThreads: true, log })) ||
+    selectTierMajorDecision([buildWatchSnapshotForTask(db.getTask(taskId) || task, livePR)]);
+  syncAllPRStacks(db);
+
+  let actionTaken = "none";
+  if (decision.tier === "merge-conflicts" || decision.tier === "failing-checks") {
+    await fixPRCIAction(config, db, taskId, { log });
+    actionTaken = `dispatched_fix_ci (${decision.tier})`;
+  } else if (decision.tier === "review-threads") {
+    await triageReviewThreadsAction(config, db, taskId, { log });
+    actionTaken = "dispatched_triage_review_threads";
+  } else if (decision.tier === "merge-gate") {
+    actionTaken = `waiting_merge_gate (${decision.gateReason || decision.reason})`;
+  } else {
+    actionTaken = "ready";
+  }
+
+  recordTaskDecision(taskId, {
+    phase: "babysit",
+    decision: decision.tier,
+    why: decision.reason,
+    evidence: `action=${actionTaken}`,
+    result: decision.tier,
+  });
+  refreshTaskDecisionBrief(db, taskId);
+  log(`Babysit ${taskId}: tier=${decision.tier} -> ${actionTaken}`);
+  return { task: db.getTask(taskId) || task, decision, actionTaken };
+}
+
+export function setAutonomyConfigAction(
+  patch: Partial<AutonomyConfig>,
+  log: LogFn = () => {}
+): AutonomyConfig {
+  const updated = updateAutonomyConfig(patch);
+  log(`Updated autonomy config: default=${updated.default_level}`);
+  return updated;
+}
+
+export function setTaskAutonomyAction(
+  db: K9Database,
+  taskId: string,
+  level: AutonomyLevel | null,
+  log: LogFn = () => {}
+): TaskRecord {
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  const validLevel: AutonomyLevel | null =
+    level === "manual" || level === "babysit" || level === "autopilot" ? level : null;
+  const updated = db.updateTask(taskId, { autonomy_level: validLevel }) || task;
+  recordTaskDecision(taskId, {
+    phase: "autonomy",
+    decision: `set-level:${validLevel || "inherit"}`,
+    why: "Maintainer updated per-task autonomy level",
+    evidence: `task=${taskId}`,
+    result: validLevel || "inherit",
+  });
+  log(`Updated autonomy level for ${taskId} -> ${validLevel || "inherit"}`);
+  return updated;
+}
+
+export async function runIndependentVerifyAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: { preferredEngine?: string | null; log?: LogFn } = {}
+): Promise<TaskRecord> {
+  const log = options.log || (() => {});
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  const verifierEngine = options.preferredEngine || resolveVerifierHarness(config, task.engine);
+  const priorFindings = readPriorFindingsSummary(taskId, task.summary);
+
+  const runDir = getRunDir(taskId);
+  const resultPath = getResultPath(taskId);
+  if (existsSync(resultPath)) {
+    try {
+      copyFileSync(resultPath, join(runDir, "result-author.json"));
+      unlinkSync(resultPath);
+    } catch {}
+  }
+  const progressPath = getProgressPath(taskId);
+  if (existsSync(progressPath)) {
+    try {
+      unlinkSync(progressPath);
+    } catch {}
+  }
+
+  writeFileSync(
+    getVerifyRequestPath(taskId),
+    `${JSON.stringify(
+      {
+        verifier_engine: verifierEngine,
+        author_engine: task.engine || config.executor.active_engine,
+        base_ref: resolveBaseRef(task),
+        prior_findings: priorFindings,
+        requested_at: new Date().toISOString(),
+      },
+      null,
+      2
+    )}\n`,
+    "utf8"
+  );
+
+  await stopOwnedRexSession(task);
+  db.releaseSimulator(taskId);
+  notifiedInputForTask.delete(taskId);
+  lastTailHash.delete(taskId);
+  transientErrorSeenAt.delete(taskId);
+
+  db.updateTask(taskId, {
+    status: "queued",
+    rex_session_id: null,
+    rex_window_id: null,
+    rex_session_label: null,
+    simulator_udid: null,
+    progress_percent: 0,
+    progress_step: `Queued for independent verification (${verifierEngine})`,
+    live_activity: null,
+    finished_at: null,
+    retry_count: 0,
+    last_error: null,
+    summary: `Queued for independent verification (${verifierEngine})`,
+  });
+
+  recordTaskDecision(taskId, {
+    phase: "verify",
+    decision: `queue-verifier:${verifierEngine}`,
+    why: `Independent verification requested (author=${task.engine || "unknown"})`,
+    evidence: `verifier=${verifierEngine}`,
+    result: "queued",
+  });
+  log(`Queued independent verification for ${taskId} using ${verifierEngine}`);
+  await dispatchQueuedTasks(config, db, log);
+  return db.getTask(taskId) || task;
+}
+
+export async function runInterrogateAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: { preferredEngine?: string | null; log?: LogFn } = {}
+): Promise<TaskRecord> {
+  const log = options.log || (() => {});
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  const interrogateEngine = options.preferredEngine || resolveVerifierHarness(config, task.engine);
+  const priorFindings = readPriorFindingsSummary(taskId, task.summary);
+
+  const runDir = getRunDir(taskId);
+  const resultPath = getResultPath(taskId);
+  if (existsSync(resultPath)) {
+    try {
+      copyFileSync(resultPath, join(runDir, "result-prior.json"));
+      unlinkSync(resultPath);
+    } catch {}
+  }
+  const progressPath = getProgressPath(taskId);
+  if (existsSync(progressPath)) {
+    try {
+      unlinkSync(progressPath);
+    } catch {}
+  }
+
+  writeFileSync(
+    getInterrogateRequestPath(taskId),
+    `${JSON.stringify(
+      {
+        interrogate_engine: interrogateEngine,
+        author_engine: task.engine || config.executor.active_engine,
+        base_ref: resolveBaseRef(task),
+        prior_findings: priorFindings,
+        requested_at: new Date().toISOString(),
+      },
+      null,
+      2
+    )}\n`,
+    "utf8"
+  );
+
+  await stopOwnedRexSession(task);
+  db.releaseSimulator(taskId);
+  notifiedInputForTask.delete(taskId);
+  lastTailHash.delete(taskId);
+  transientErrorSeenAt.delete(taskId);
+
+  db.updateTask(taskId, {
+    status: "queued",
+    rex_session_id: null,
+    rex_window_id: null,
+    rex_session_label: null,
+    simulator_udid: null,
+    progress_percent: 0,
+    progress_step: `Queued for adversarial interrogation (${interrogateEngine})`,
+    live_activity: null,
+    finished_at: null,
+    retry_count: 0,
+    last_error: null,
+    summary: `Queued for adversarial interrogation (${interrogateEngine})`,
+  });
+
+  recordTaskDecision(taskId, {
+    phase: "interrogate",
+    decision: `queue-interrogate:${interrogateEngine}`,
+    why: `Adversarial cross-model review requested (author=${task.engine || "unknown"})`,
+    evidence: `reviewer=${interrogateEngine}`,
+    result: "queued",
+  });
+  log(`Queued adversarial interrogation for ${taskId} using ${interrogateEngine}`);
+  await dispatchQueuedTasks(config, db, log);
+  return db.getTask(taskId) || task;
+}
+
+export function getDecisionLogAction(taskId: string): DecisionEntry[] {
+  return readDecisionLog(getRunDir(taskId));
+}
+
+async function restackSingleChildPR(
+  config: K9Config,
+  db: K9Database,
+  child: TaskRecord,
+  newBaseBranch: string,
+  retargetRemote: boolean,
+  log: LogFn
+): Promise<{ taskId: string; ok: boolean; verdictRetained: boolean; error?: string }> {
+  const targetBaseRef = newBaseBranch.startsWith("origin/") ? newBaseBranch : `origin/${newBaseBranch}`;
+  if (retargetRemote && child.base_branch !== newBaseBranch) {
+    try {
+      await retargetPRBase(config.repo, child.number, newBaseBranch);
+      db.updateTask(child.id, { base_branch: newBaseBranch });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { taskId: child.id, ok: false, verdictRetained: false, error: msg };
+    }
+  }
+
+  let worktreePath = child.worktree_path;
+  if (!worktreePath || !existsSync(worktreePath)) {
+    try {
+      const wt = await preparePRWorktree(config, child.number);
+      worktreePath = wt.worktreePath;
+      db.updateTask(child.id, { worktree_path: wt.worktreePath, branch_name: wt.branchName });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { taskId: child.id, ok: false, verdictRetained: false, error: msg };
+    }
+  }
+
+  const rebaseRes = await rebaseWorktreeOnto(worktreePath, targetBaseRef);
+  const nextAttempts = (child.rebase_attempts || 0) + 1;
+  if (!rebaseRes.ok) {
+    db.updateTask(child.id, { rebase_attempts: nextAttempts });
+    recordTaskDecision(child.id, {
+      phase: "restack",
+      decision: "rebase-conflict",
+      why: rebaseRes.error || "Rebase conflict during restack",
+      evidence: `target=${targetBaseRef}`,
+      result: "conflict",
+    });
+    return {
+      taskId: child.id,
+      ok: false,
+      verdictRetained: false,
+      error: rebaseRes.error || "Rebase conflict",
+    };
+  }
+
+  const remoteBranch = child.head_ref_name || child.branch_name || `k9/pr-${child.number}`;
+  const pushRes = await pushWorktreeWithLease(worktreePath, remoteBranch);
+  if (!pushRes.ok) {
+    return {
+      taskId: child.id,
+      ok: false,
+      verdictRetained: false,
+      error: pushRes.error || "force-with-lease push failed",
+    };
+  }
+
+  const newPatchId = await computePatchId(worktreePath, targetBaseRef, "HEAD");
+  const verdictRetained = Boolean(child.verified_patch_id && newPatchId === child.verified_patch_id);
+  db.updateTask(child.id, {
+    base_branch: newBaseBranch,
+    head_sha: pushRes.headSha || rebaseRes.headSha || child.head_sha,
+    rebase_attempts: nextAttempts,
+    verified_head_sha: verdictRetained ? pushRes.headSha || rebaseRes.headSha : child.verified_head_sha,
+    verifier_verdict: verdictRetained ? child.verifier_verdict : null,
+  });
+  recordTaskDecision(child.id, {
+    phase: "restack",
+    decision: verdictRetained ? "restacked+verdict-retained" : "restacked",
+    why: `Rebased onto ${targetBaseRef} and pushed with --force-with-lease`,
+    evidence: `patchId=${(newPatchId || "").slice(0, 12)} retained=${verdictRetained}`,
+    result: "ok",
+  });
+  refreshTaskDecisionBrief(db, child.id);
+  log(`Restacked ${child.id} onto ${newBaseBranch} (verdictRetained=${verdictRetained})`);
+  return { taskId: child.id, ok: true, verdictRetained };
+}
+
+async function restackChildrenAfterParentMerge(
+  config: K9Config,
+  db: K9Database,
+  mergedPrNumber: number,
+  targetBaseBranch: string,
+  log: LogFn
+): Promise<Array<{ taskId: string; ok: boolean; verdictRetained: boolean; error?: string }>> {
+  const parentTaskId = `pr-${mergedPrNumber}`;
+  const children = db.listChildTasks(parentTaskId);
+  const results: Array<{ taskId: string; ok: boolean; verdictRetained: boolean; error?: string }> = [];
+  for (const child of children) {
+    if (child.kind !== "pr") {
+      continue;
+    }
+    const res = await restackSingleChildPR(config, db, child, targetBaseBranch, true, log);
+    results.push(res);
+  }
+  return results;
+}
+
+function resolveStackTasks(db: K9Database, stackIdOrTaskId: string): TaskRecord[] {
+  const byStack = db.listStackTasks(stackIdOrTaskId);
+  if (byStack.length > 0) {
+    return byStack;
+  }
+  const task = db.getTask(stackIdOrTaskId);
+  if (!task) {
+    throw new Error(`Stack or task ${stackIdOrTaskId} not found`);
+  }
+  if (task.stack_id) {
+    const grouped = db.listStackTasks(task.stack_id);
+    if (grouped.length > 0) {
+      return grouped;
+    }
+  }
+  return [task];
+}
+
+export async function restackStackAction(
+  config: K9Config,
+  db: K9Database,
+  stackIdOrTaskId: string,
+  log: LogFn = () => {}
+): Promise<{ results: Array<{ taskId: string; ok: boolean; verdictRetained: boolean; error?: string }> }> {
+  syncAllPRStacks(db);
+  const stackTasks = resolveStackTasks(db, stackIdOrTaskId);
+  const results: Array<{ taskId: string; ok: boolean; verdictRetained: boolean; error?: string }> = [];
+
+  for (let i = 0; i < stackTasks.length; i++) {
+    const current = db.getTask(stackTasks[i].id) || stackTasks[i];
+    if (current.kind !== "pr") {
+      continue;
+    }
+    const parent = current.parent_task_id ? db.getTask(current.parent_task_id) : null;
+    const parentMerged = parent ? parent.status === "archived" : false;
+    const targetBase = parentMerged
+      ? parent?.base_branch || "main"
+      : current.base_branch || "main";
+    const res = await restackSingleChildPR(config, db, current, targetBase, parentMerged, log);
+    results.push(res);
+    if (!res.ok) {
+      break;
+    }
+  }
+
+  syncAllPRStacks(db);
+  return { results };
+}
+
+export async function shipStackAction(
+  config: K9Config,
+  db: K9Database,
+  stackIdOrTaskId: string,
+  options: { method?: MergeMethod; log?: LogFn } = {}
+): Promise<{
+  shipped: string[];
+  restacked: string[];
+  stoppedAt: string | null;
+  reason: string;
+}> {
+  const log = options.log || (() => {});
+  const method = options.method || "merge";
+  syncAllPRStacks(db);
+  const stackTasks = resolveStackTasks(db, stackIdOrTaskId);
+  const shipped: string[] = [];
+  const restacked: string[] = [];
+  let stoppedAt: string | null = null;
+  let reason = "All PRs in stack shipped cleanly.";
+
+  for (let i = 0; i < stackTasks.length; i++) {
+    const current = db.getTask(stackTasks[i].id) || stackTasks[i];
+    if (current.kind !== "pr" || current.status === "archived") {
+      continue;
+    }
+
+    const livePR = await getPR(config.repo, current.number);
+    const ci = summarizePRChecks(livePR.statusCheckRollup);
+    db.updateTaskCI(current.id, ci.ciStatus, JSON.stringify(ci.checks));
+    await syncPRMergeState(config, db, current.id, livePR);
+    const decision =
+      (await syncPRWatchMetadata(config, db, current.id, livePR, { fetchThreads: true, log })) ||
+      selectTierMajorDecision([buildWatchSnapshotForTask(current, livePR)]);
+    const refreshed = db.getTask(current.id) || current;
+
+    if (!decision.ready) {
+      stoppedAt = refreshed.id;
+      reason = `Stopped at PR #${refreshed.number} (${decision.tier}: ${decision.reason})`;
+      break;
+    }
+    if (
+      config.autonomy.require_independent_verifier &&
+      refreshed.verifier_verdict !== "PASS" &&
+      refreshed.verifier_verdict !== "PASS+NOTES"
+    ) {
+      stoppedAt = refreshed.id;
+      reason = `Stopped at PR #${refreshed.number}: independent verification required`;
+      break;
+    }
+
+    const mergeRes = await mergePRAction(config, db, refreshed.id, {
+      method,
+      pushFixes: false,
+      waitForCI: false,
+      log,
+    });
+    if (mergeRes.armed) {
+      stoppedAt = refreshed.id;
+      reason = `PR #${refreshed.number} queued for merge; waiting before shipping upper stack`;
+      break;
+    }
+    shipped.push(refreshed.id);
+
+    if (i + 1 < stackTasks.length) {
+      const nextChild = db.getTask(stackTasks[i + 1].id);
+      if (nextChild && nextChild.kind === "pr") {
+        const restackRes = await restackSingleChildPR(
+          config,
+          db,
+          nextChild,
+          refreshed.base_branch || "main",
+          true,
+          log
+        );
+        if (!restackRes.ok) {
+          stoppedAt = nextChild.id;
+          reason = `Merged PR #${refreshed.number}, but restack of PR #${nextChild.number} failed: ${restackRes.error}`;
+          break;
+        }
+        restacked.push(nextChild.id);
+        if (!restackRes.verdictRetained) {
+          stoppedAt = nextChild.id;
+          reason = `Merged PR #${refreshed.number} and restacked PR #${nextChild.number}; stopping for fresh CI/verification after patch-id changed`;
+          break;
+        }
+      }
+    }
+  }
+
+  syncAllPRStacks(db);
+  return { shipped, restacked, stoppedAt, reason };
+}
+
+export async function auditDiskAction(
+  config: K9Config,
+  db: K9Database
+): Promise<DiskAuditReport> {
+  const activeTasks = db.listTasks(false);
+  const activeWorktreePaths = new Set<string>();
+  const openPrBranches = new Set<string>();
+  for (const task of activeTasks) {
+    if (task.worktree_path) {
+      activeWorktreePaths.add(resolve(task.worktree_path));
+    }
+    if (task.kind === "pr") {
+      if (task.head_ref_name) {
+        openPrBranches.add(task.head_ref_name);
+      }
+      if (task.branch_name) {
+        openPrBranches.add(task.branch_name);
+      }
+    }
+  }
+  return auditDiskUsage({
+    repoPath: config.repo_path,
+    worktreeRoot: config.worktree_root,
+    derivedDataRoot: config.build_cache.root,
+    activeWorktreePaths,
+    openPrBranches,
+  });
+}
+
+export async function cleanDiskAction(
+  config: K9Config,
+  db: K9Database,
+  options: {
+    cleanWorktrees?: boolean;
+    cleanUnavailableSimulators?: boolean;
+    cleanOrphanDerivedData?: boolean;
+    log?: LogFn;
+  } = {}
+): Promise<{ report: DiskAuditReport; cleanup: DiskCleanupResult }> {
+  const log = options.log || (() => {});
+  const report = await auditDiskAction(config, db);
+  const cleanup = await cleanSafeDiskItems(report, {
+    repoPath: config.repo_path,
+    cleanWorktrees: options.cleanWorktrees,
+    cleanUnavailableSimulators: options.cleanUnavailableSimulators,
+    cleanOrphanDerivedData: options.cleanOrphanDerivedData,
+  });
+  log(
+    `Disk cleanup reclaimed ${Math.round(cleanup.reclaimedBytes / (1024 * 1024))} MB (${cleanup.removedPaths.length} path(s), ${cleanup.removedSimulatorUdids.length} simulator(s))`
+  );
+  const freshReport = await auditDiskAction(config, db);
+  return { report: freshReport, cleanup };
+}
+
+export async function enqueueLocalBranchAction(
+  config: K9Config,
+  db: K9Database,
+  branchName: string,
+  options: { preferredEngine?: string | null; guidance?: string | null; log?: LogFn } = {}
+): Promise<TaskRecord> {
+  const log = options.log || (() => {});
+  const inspected = await inspectLocalBranch(config, branchName);
+  const taskId = `local-${inspected.slug}`;
+
+  const task = db.upsertTask({
+    id: taskId,
+    kind: "local",
+    number: 0,
+    title: inspected.subject,
+    url: `file://${inspected.worktreePath}`,
+    author: config.pr_policy.self_authors[0] || "local",
+    head_sha: inspected.headSha,
+    status: "queued",
+    engine: options.preferredEngine || config.executor.active_engine,
+    summary:
+      (options.guidance && options.guidance.trim()) ||
+      `Local branch ${inspected.branchName} (${inspected.aheadCount} commit(s) ahead of origin/main)`,
+  });
+
+  let slopJson: string | null = null;
+  try {
+    const slop = await scanDiffForCommentSlop(inspected.worktreePath, "origin/main");
+    slopJson = JSON.stringify(slop);
+  } catch {}
+
+  db.updateTask(taskId, {
+    worktree_path: inspected.worktreePath,
+    branch_name: inspected.branchName,
+    head_ref_name: inspected.branchName,
+    base_branch: "main",
+    comment_slop_json: slopJson,
+  });
+
+  recordTaskDecision(taskId, {
+    phase: "triage",
+    decision: "enqueue-local-branch",
+    why: `Local branch ${inspected.branchName} queued for Pre-PR QA`,
+    evidence: `ahead=${inspected.aheadCount} worktree=${inspected.worktreePath}`,
+    result: "queued",
+  });
+  refreshTaskDecisionBrief(db, taskId);
+  log(`Enqueued local branch ${inspected.branchName} as ${taskId}`);
+  await dispatchQueuedTasks(config, db, log);
+  return db.getTask(taskId) || task;
+}
+
+export async function scanCommentSlopAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  log: LogFn = () => {}
+): Promise<{ task: TaskRecord; report: CommentSlopReport }> {
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (!task.worktree_path || !existsSync(task.worktree_path)) {
+    throw new Error(`Worktree not found for ${taskId}`);
+  }
+  const baseRef = resolveBaseRef(task);
+  const report = await scanDiffForCommentSlop(task.worktree_path, baseRef);
+  db.updateTask(taskId, { comment_slop_json: JSON.stringify(report) });
+  recordTaskDecision(taskId, {
+    phase: "quality-gate",
+    decision: report.passed ? "comment-slop:clean" : `comment-slop:${report.mustKillCount}`,
+    why: report.passed
+      ? "Zero newly added comments or lint suppressions"
+      : `${report.mustKillCount} must-kill comment/suppression finding(s)`,
+    evidence: `files=${report.scannedFiles} base=${baseRef}`,
+    result: report.passed ? "pass" : "fail",
+  });
+  refreshTaskDecisionBrief(db, taskId);
+  log(`Scanned comment slop for ${taskId}: ${report.mustKillCount} finding(s)`);
+  return { task: db.getTask(taskId) || task, report };
+}
+
+export function runReflectAction(db: K9Database, log: LogFn = () => {}): ReflectReport {
+  const allTasks = db.listTasks(true);
+  const enriched = allTasks.map((t) => {
+    const resultPath = getResultPath(t.id);
+    let resultJson: string | null = null;
+    if (existsSync(resultPath)) {
+      try {
+        resultJson = readFileSync(resultPath, "utf8");
+      } catch {}
+    }
+    return {
+      id: t.id,
+      title: t.title,
+      status: t.status,
+      last_error: t.last_error,
+      result_json: resultJson,
+      retry_count: t.retry_count,
+      comment_slop_json: t.comment_slop_json,
+    };
+  });
+  const report = distillLessons({
+    tasks: enriched,
+    runsDir: RUNS_DIR,
+    lessonsPath: LESSONS_PATH,
+  });
+  log(`Distilled ${report.summary.totalLessons} recurring lesson(s) across ${report.tasksAnalyzed} task(s)`);
+  return report;
+}
+
+export function getReflectLessonsAction(db: K9Database): ReflectReport {
+  if (existsSync(LESSONS_PATH)) {
+    try {
+      return JSON.parse(readFileSync(LESSONS_PATH, "utf8")) as ReflectReport;
+    } catch {}
+  }
+  return runReflectAction(db);
 }

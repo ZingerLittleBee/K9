@@ -137,6 +137,27 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN max_retries INTEGER NOT NULL DEFAULT 3",
       "ALTER TABLE tasks ADD COLUMN last_retry_at TEXT",
       "ALTER TABLE tasks ADD COLUMN last_error TEXT",
+      "ALTER TABLE tasks ADD COLUMN base_branch TEXT DEFAULT 'main'",
+      "ALTER TABLE tasks ADD COLUMN head_ref_name TEXT",
+      "ALTER TABLE tasks ADD COLUMN parent_task_id TEXT",
+      "ALTER TABLE tasks ADD COLUMN stack_id TEXT",
+      "ALTER TABLE tasks ADD COLUMN stack_order INTEGER",
+      "ALTER TABLE tasks ADD COLUMN stack_total INTEGER",
+      "ALTER TABLE tasks ADD COLUMN review_decision TEXT",
+      "ALTER TABLE tasks ADD COLUMN unresolved_threads_count INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE tasks ADD COLUMN review_threads_json TEXT",
+      "ALTER TABLE tasks ADD COLUMN blocker_tier TEXT",
+      "ALTER TABLE tasks ADD COLUMN rebase_attempts INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE tasks ADD COLUMN autonomy_level TEXT",
+      "ALTER TABLE tasks ADD COLUMN existing_fix_ref TEXT",
+      "ALTER TABLE tasks ADD COLUMN verified_patch_id TEXT",
+      "ALTER TABLE tasks ADD COLUMN verified_head_sha TEXT",
+      "ALTER TABLE tasks ADD COLUMN verifier_verdict TEXT",
+      "ALTER TABLE tasks ADD COLUMN verifier_engine TEXT",
+      "ALTER TABLE tasks ADD COLUMN verifier_summary TEXT",
+      "ALTER TABLE tasks ADD COLUMN interrogate_report_json TEXT",
+      "ALTER TABLE tasks ADD COLUMN decision_brief_json TEXT",
+      "ALTER TABLE tasks ADD COLUMN comment_slop_json TEXT",
     ];
     for (const sql of additions) {
       try {
@@ -178,6 +199,18 @@ export class K9Database {
     return this.db
       .query(`SELECT * FROM tasks WHERE status != 'archived' ${TASK_ORDER_SQL}`)
       .all() as TaskRecord[];
+  }
+
+  listStackTasks(stackId: string): TaskRecord[] {
+    return this.db
+      .query("SELECT * FROM tasks WHERE stack_id = ? AND status != 'archived' ORDER BY stack_order ASC, number ASC")
+      .all(stackId) as TaskRecord[];
+  }
+
+  listChildTasks(parentTaskId: string): TaskRecord[] {
+    return this.db
+      .query("SELECT * FROM tasks WHERE parent_task_id = ? AND status != 'archived' ORDER BY stack_order ASC, number ASC")
+      .all(parentTaskId) as TaskRecord[];
   }
 
   getTask(id: string): TaskRecord | null {

@@ -54,8 +54,18 @@ interface RexClientEntry {
   };
 }
 
-export function formatRexTabLabel(kind: TaskKind, number: number, awaitingInput = false): string {
-  const base = kind === "pr" ? `PR #${number}` : `Issue #${number}`;
+export function formatRexTabLabel(
+  kind: TaskKind,
+  number: number,
+  awaitingInput = false,
+  branchName?: string | null
+): string {
+  const base =
+    kind === "pr"
+      ? `PR #${number}`
+      : kind === "local"
+        ? `Local ${branchName || number}`
+        : `Issue #${number}`;
   return awaitingInput ? `⚠ ${base}` : base;
 }
 

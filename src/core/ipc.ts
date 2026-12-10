@@ -254,6 +254,18 @@ export function subscribeToServer(handlers: {
     "followup_task",
     "merge_pr",
     "close_task",
+    "babysit_pr",
+    "reply_review_thread",
+    "triage_review_threads",
+    "run_independent_verify",
+    "run_interrogate",
+    "restack_stack",
+    "ship_stack",
+    "audit_disk",
+    "clean_disk",
+    "enqueue_local_branch",
+    "scan_comment_slop",
+    "run_reflect",
   ]);
 
   return {

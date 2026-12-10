@@ -25,6 +25,19 @@ export interface BuildCacheConfig {
 }
 
 export type SelfPRMode = "track_only" | "ignore" | "auto";
+export type AutonomyLevel = "manual" | "babysit" | "autopilot";
+export type BlockerTier = "merge-conflicts" | "review-threads" | "failing-checks" | "merge-gate" | "ready";
+export type VerifierVerdict = "PASS" | "PASS+NOTES" | "FAIL";
+
+export interface AutonomyConfig {
+  default_level: AutonomyLevel;
+  auto_fix_ci_and_conflicts: boolean;
+  auto_triage_review_threads: boolean;
+  auto_advance_reproduced_issue: boolean;
+  require_independent_verifier: boolean;
+  verifier_harness: string;
+  auto_restack_children: boolean;
+}
 
 export interface PRPolicyConfig {
   self_authors: string[];
@@ -45,6 +58,7 @@ export interface K9Config {
     macos_popup: boolean;
   };
   pr_policy: PRPolicyConfig;
+  autonomy: AutonomyConfig;
   dispatcher: {
     active_provider: string;
     fallback_providers: string[];
@@ -64,7 +78,7 @@ export interface K9Config {
   build_cache: BuildCacheConfig;
 }
 
-export type TaskKind = "pr" | "issue_bug" | "issue_feature" | "issue_question";
+export type TaskKind = "pr" | "issue_bug" | "issue_feature" | "issue_question" | "local";
 
 export type TaskStatus =
   | "queued"
@@ -146,6 +160,27 @@ export interface TaskRecord {
   hold_comment_count: number | null;
   linked_pr_number: number | null;
   linked_pr_url: string | null;
+  base_branch: string | null;
+  head_ref_name: string | null;
+  parent_task_id: string | null;
+  stack_id: string | null;
+  stack_order: number | null;
+  stack_total: number | null;
+  review_decision: string | null;
+  unresolved_threads_count: number;
+  review_threads_json: string | null;
+  blocker_tier: BlockerTier | null;
+  rebase_attempts: number;
+  autonomy_level: AutonomyLevel | null;
+  existing_fix_ref: string | null;
+  verified_patch_id: string | null;
+  verified_head_sha: string | null;
+  verifier_verdict: VerifierVerdict | null;
+  verifier_engine: string | null;
+  verifier_summary: string | null;
+  interrogate_report_json: string | null;
+  decision_brief_json: string | null;
+  comment_slop_json: string | null;
   last_activity_at: string | null;
   created_at: string;
   updated_at: string;
@@ -201,9 +236,24 @@ export interface DecisionCard {
   review_caveats: string[];
 }
 
+export interface RunThreadAction {
+  thread_id: string;
+  action: "fix" | "dismiss" | "ask";
+  reply?: string;
+  resolve?: boolean;
+}
+
 export interface RunResult {
   task_id: string;
-  kind: "pr_qa" | "issue_repro" | "issue_feature" | "issue_fix";
+  kind:
+    | "pr_qa"
+    | "issue_repro"
+    | "issue_feature"
+    | "issue_fix"
+    | "pr_verify"
+    | "pr_interrogate"
+    | "pr_babysit_threads"
+    | "local_qa";
   engine?: string;
   status:
     | "ready_to_merge"
@@ -227,6 +277,18 @@ export interface RunResult {
   draft_github_comment?: string;
   recommendation?: "accept" | "defer" | "reject";
   decision_card?: DecisionCard;
+  verifier_verdict?: VerifierVerdict;
+  interrogate_findings?: Array<{
+    severity?: string;
+    title: string;
+    command: string;
+    output?: string;
+    file?: string;
+    line?: number;
+    recommendation?: string;
+  }>;
+  thread_actions?: RunThreadAction[];
+  existing_fix_verified?: boolean;
 }
 
 export interface RexWindowInfo {
@@ -259,6 +321,7 @@ export interface ServerSnapshot {
   available_engines: string[];
   repo: string;
   worktree_root: string;
+  autonomy: AutonomyConfig;
   tasks: TaskRecord[];
   archived_count: number;
   drafts: DraftRecord[];
@@ -309,6 +372,22 @@ export interface IpcRequest {
     | "cancel_auto_merge"
     | "close_task"
     | "install_on_device"
+    | "babysit_pr"
+    | "reply_review_thread"
+    | "triage_review_threads"
+    | "set_autonomy_config"
+    | "set_task_autonomy"
+    | "run_independent_verify"
+    | "run_interrogate"
+    | "get_decision_log"
+    | "restack_stack"
+    | "ship_stack"
+    | "audit_disk"
+    | "clean_disk"
+    | "enqueue_local_branch"
+    | "scan_comment_slop"
+    | "get_reflect_lessons"
+    | "run_reflect"
     | "shutdown";
   payload?: Record<string, unknown>;
 }

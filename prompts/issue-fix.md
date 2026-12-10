@@ -13,6 +13,7 @@ You are implementing a clean fix or feature for Issue #{{NUMBER}} in `{{REPO}}` 
 - **Dedicated Simulator DerivedData:** `{{SIM_DERIVED_PATH}}`
 - **Shared Device DerivedData (for maintainer `make install`):** `{{DEVICE_DERIVED_PATH}}`
 - **Report Language:** `{{REPORT_LANGUAGE}}`
+- **Existing Fix Detected:** {{EXISTING_FIX_REF}}
 
 ## Issue Description
 
@@ -34,24 +35,26 @@ Example milestones: `15` (reading codebase & prior findings), `45` (implementing
 
 ## Workflow
 
-1. Work cleanly inside `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}` (based on latest `origin/main`).
-2. Read `AGENTS.md` and the prior investigation findings above. Implement the minimal, clean fix or feature:
-   - Write ZERO code comments (`//`, `/* */`, doc comments, TODOs).
+1. Work cleanly inside `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}` (based on latest `origin/main`). If `.agents/skills/verify-heeler/SKILL.md` exists in the worktree, read it and run `bash .agents/skills/verify-heeler/scripts/doctor.sh` before building.
+2. **Verify-Existing-Fix Guard**: If `Existing Fix Detected` above is NOT `(none)`, inspect that PR/commit first. Do NOT author a redundant competing fix if the existing ref already fixes the issue; instead verify it and report clearly in `summary` and `decision_card`.
+3. Read `AGENTS.md` and the prior investigation findings above. For bug fixes without prior confirmed repro, confirm the bug reproduces twice independently before editing code. Implement the minimal, clean fix or feature:
+   - Write ZERO code comments (`//`, `/* */`, doc comments, TODOs) and ZERO lint/type suppressions (`swiftlint:disable`, `nonisolated(unsafe)`, `@ts-ignore`).
    - Regenerate `Heeler.xcodeproj` via `make generate` if Swift source files or `project.yml` changed.
    - Add a concise `CHANGELOG.md` `[Unreleased]` entry referencing `#{{NUMBER}}`.
-3. Run deterministic checks in `{{WORKTREE_PATH}}`:
+4. Run deterministic checks in `{{WORKTREE_PATH}}`:
    - `make check-invariants`
    - `make check-test-membership`
    - `python3 scripts/check-localizations.py`
    - If JS/TS files under `plugin/`, `relay/`, or `adhoc-host/` changed, run the relevant lint/check target; for Swift/Python-only changes run `uvx ruff check scripts/`.
-4. Build, install, and launch on ONLY the assigned simulator (`DERIVED` is dedicated to this simulator slot; `COMPILATION_CACHE_CAS_PATH` inside `BUILD_FLAGS` is safely shared across worktrees):
+5. Build, install, and launch on ONLY the assigned simulator (`DERIVED` is dedicated to this simulator slot; `COMPILATION_CACHE_CAS_PATH` inside `BUILD_FLAGS` is safely shared across worktrees):
    `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
-5. Verify the fix or feature end to end on simulator `{{SIMULATOR_UDID}}` using `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` when backend connectivity is involved):
+6. Verify the fix or feature end to end on simulator `{{SIMULATOR_UDID}}` using `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` when backend connectivity is involved):
    - NEVER delete or overwrite existing `before-*.png` or `repro-*.png` bug reproduction screenshots in `{{RUN_DIR}}/` so the maintainer can compare before vs after side-by-side.
+   - **Strict 1:1 Same-Screen Pairing**: For every `before-N.png`, capture `after-N.png` showing the EXACT SAME screen/state after the fix (never pair a setup/lobby screen with a detail screen). For non-visual fixes where UI does not change, skip forced before/after visual pairing and prove behavior via real execution evidence.
    - Capture clear post-fix evidence screenshots named `after-1.png`, `after-2.png`, ... into `{{RUN_DIR}}/` via:
      `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/after-1.png`
    - Tag every post-fix screenshot check with `"phase": "after"` in `checks`.
-6. Commit all changes cleanly locally on `{{BRANCH_NAME}}` using Conventional Commits (imperative, lowercase subject under 72 characters; NO AI attribution trailers).
+7. Commit all changes cleanly locally on `{{BRANCH_NAME}}` using Conventional Commits (imperative, lowercase subject under 72 characters; NO AI attribution trailers).
    - NEVER push to GitHub.
    - NEVER run `gh pr create` or post comments to GitHub.
 

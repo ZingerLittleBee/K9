@@ -33,11 +33,15 @@ Usage:
   k9 server logs                  Print recent server logs
   k9 pr <number> [--engine NAME]  Screen and enqueue PR verification and takeover workflow
   k9 issue <number> [--engine N]  Screen and enqueue issue triage / bug repro
+  k9 local <branch> [--engine N]  Enqueue a local git branch for Pre-PR verification
+  k9 babysit <task_id>            Run tier-major babysit step on a PR task
   k9 run <task_id> [--engine N]   Approve a needs_decision/on_hold task to run in Rex
   k9 progress <id> <pct> <step>   Report live progress for an active task
   k9 open <task_id>               Open HTML report for a task (e.g. pr-456)
   k9 approve <draft_id>           Approve and publish a pending GitHub draft
   k9 gc                           Clean up Rex sessions and worktrees for merged/closed items
+  k9 audit-disk                   Audit worktree, Simulator, and DerivedData disk usage
+  k9 reflect                      Distill recurring lessons from task history
   k9 config                       Show config and secret file paths
 `);
 }
@@ -207,6 +211,63 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     console.log(`Enqueued Issue #${num}`);
+    return;
+  }
+
+  if (cmd === "local") {
+    const branch = args[1];
+    if (!branch) {
+      console.error("Usage: k9 local <branch> [--engine agy|claude] [--guidance TEXT]");
+      process.exit(1);
+    }
+    const engine = parseFlag(args, "--engine");
+    const guidance = parseFlag(args, "--guidance");
+    await startServerDetached();
+    const res = await sendIpcRequest("enqueue_local_branch", { branch, engine, guidance }, 60000);
+    if (!res.ok) {
+      console.error(`Failed to enqueue local branch ${branch}: ${res.error}`);
+      process.exit(1);
+    }
+    const taskId = ((res.data as { task?: { id?: string } })?.task?.id || branch) as string;
+    console.log(`Enqueued local branch ${branch} (${taskId})`);
+    return;
+  }
+
+  if (cmd === "babysit") {
+    const taskId = args[1];
+    if (!taskId) {
+      console.error("Usage: k9 babysit <task_id>");
+      process.exit(1);
+    }
+    await startServerDetached();
+    const res = await sendIpcRequest("babysit_pr", { task_id: taskId }, 60000);
+    if (!res.ok) {
+      console.error(`Babysit failed for ${taskId}: ${res.error}`);
+      process.exit(1);
+    }
+    console.log(JSON.stringify(res.data, null, 2));
+    return;
+  }
+
+  if (cmd === "audit-disk") {
+    await startServerDetached();
+    const res = await sendIpcRequest("audit_disk", undefined, 60000);
+    if (!res.ok) {
+      console.error(`Disk audit failed: ${res.error}`);
+      process.exit(1);
+    }
+    console.log(JSON.stringify(res.data, null, 2));
+    return;
+  }
+
+  if (cmd === "reflect") {
+    await startServerDetached();
+    const res = await sendIpcRequest("run_reflect", undefined, 60000);
+    if (!res.ok) {
+      console.error(`Reflect failed: ${res.error}`);
+      process.exit(1);
+    }
+    console.log(JSON.stringify(res.data, null, 2));
     return;
   }
 
