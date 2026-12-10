@@ -245,10 +245,9 @@ public enum RexCLIRunner {
             "block_id": blockId,
             "args": [
                 "format": "vt",
+                "trim": true,
                 "extra_cursor": true,
                 "extra_style": true,
-                "extra_modes": true,
-                "extra_palette": true,
                 "max_bytes": 786_432,
             ],
         ]
@@ -266,7 +265,7 @@ public enum RexCLIRunner {
             return .success(content)
         }
 
-        let fallback = await run(["capture", "-s", sessionId, "-b", blockId, "--format=vt"], timeoutSeconds: 6.0)
+        let fallback = await run(["capture", "-s", sessionId, "-b", blockId, "--format=vt", "--trim"], timeoutSeconds: 6.0)
         if fallback.exitCode == 0, let text = String(data: fallback.stdout, encoding: .utf8) {
             return .success(text)
         }
@@ -432,6 +431,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     private var resizeTask: Task<Void, Never>?
     private var isFetching: Bool = false
     private var resolvedBlockId: String?
+    private var hasReceivedInitialSurfaceSize: Bool = false
 
     public var isScrolledUp: Bool {
         guard let sb = viewState.scrollbar else { return false }
@@ -521,7 +521,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
 
     public static func makeTerminalConfiguration(fontSize: Float) -> TerminalConfiguration {
         TerminalConfiguration(startingFrom: .default) { builder in
-            builder.withFontFamily("SF Mono")
+            builder.withFontFamily("Menlo")
             builder.withFontSize(fontSize)
             builder.withFontThicken(true)
             builder.withCursorStyle(.bar)
@@ -670,6 +670,12 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
 
     private func handleResize(_ viewport: InMemoryTerminalViewport) {
         guard case .rex(let sessionId, _, let windowId, let initialBlockId) = kind else { return }
+        if !hasReceivedInitialSurfaceSize && viewport.columns > 0 && viewport.rows > 0 {
+            hasReceivedInitialSurfaceSize = true
+            if !lastRenderedVT.isEmpty {
+                applyVTFrame(lastRenderedVT, force: true)
+            }
+        }
         resizeTask?.cancel()
         resizeTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(160))
@@ -695,7 +701,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
             )
             try? await Task.sleep(for: .milliseconds(90))
             guard !Task.isCancelled else { return }
-            await self.refreshOnce(force: false)
+            await self.refreshOnce(force: true)
         }
     }
 
@@ -753,7 +759,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         pendingVT = nil
         hasPendingUpdate = false
 
-        var frame = "\u{1B}[?2026h\u{1B}[?1049l\u{1B}c"
+        var frame = "\u{1B}[?2026h\u{1B}[?1049l\u{1B}[0m\u{1B}[3J\u{1B}[2J\u{1B}[H"
         frame.append(content)
         frame.append("\u{1B}[?2026l")
 
