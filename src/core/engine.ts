@@ -102,6 +102,7 @@ import type {
   K9Config,
   MergeableStatus,
   RunResult,
+  RunThreadAction,
   TaskKind,
   TaskRecord,
   TaskStatus,
@@ -2283,31 +2284,20 @@ export async function reapCompletedAndStalledRuns(
           const actions = Array.isArray(result.thread_actions) ? result.thread_actions : [];
           const taskLevel = effectiveAutonomyLevel(config, task);
           const autoReply =
+            !config.draft_only &&
+            task.kind === "pr" &&
             taskLevel !== "manual" &&
             (taskLevel === "autopilot" || config.autonomy.auto_triage_review_threads);
-          let repliedCount = 0;
-          if (autoReply && task.kind === "pr") {
-            for (const act of actions) {
-              if ((act.action === "fix" || act.action === "dismiss") && act.thread_id && act.reply) {
-                try {
-                  await replyToPRReviewThread(config.repo, task.number, act.thread_id, act.reply);
-                  if (act.resolve !== false) {
-                    await resolvePRReviewThread(act.thread_id);
-                  }
-                  repliedCount += 1;
-                } catch (replyErr) {
-                  log(
-                    `Failed to reply/resolve thread ${act.thread_id} on ${task.id}: ${replyErr instanceof Error ? replyErr.message : String(replyErr)}`
-                  );
-                }
-              }
-            }
-          }
+          const published = autoReply
+            ? await publishThreadActions(config, db, task, actions, log)
+            : { replied: 0, held: actions.length, pushedSha: null };
           recordTaskDecision(task.id, {
             phase: "review-triage",
             decision: `threads:${actions.length}`,
             why: result.summary,
-            evidence: `autoReplied=${repliedCount}`,
+            evidence: `autoReplied=${published.replied} held=${published.held}${
+              published.pushedSha ? ` commit=${published.pushedSha.slice(0, 7)}` : ""
+            }`,
             result: result.status,
           });
         } else {
@@ -4538,6 +4528,62 @@ async function pushPRWorktreeFixes(
   });
   log(`Pushed ${aheadCount} local fix commit(s) for ${task.id}`);
   return { pushed: true, aheadCount, pushedSha };
+}
+
+async function publishThreadActions(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  actions: RunThreadAction[],
+  log: LogFn
+): Promise<{ replied: number; held: number; pushedSha: string | null }> {
+  const botThreadIds = new Set(
+    parseJsonSafe<ReviewThreadSummary[]>(task.review_threads_json, [])
+      .filter((thread) => thread.isBot)
+      .map((thread) => thread.id)
+  );
+
+  let pushedSha: string | null = null;
+  if (actions.some((act) => act.action === "fix")) {
+    try {
+      const pushRes = await pushPRWorktreeFixes(config, db, db.getTask(task.id) || task, log);
+      pushedSha = pushRes.pushed ? pushRes.pushedSha : null;
+    } catch (err) {
+      log(
+        `Holding review thread replies for ${task.id}: push failed (${err instanceof Error ? err.message : String(err)})`
+      );
+    }
+  }
+
+  let replied = 0;
+  for (const act of actions) {
+    const reply = (act.reply || "").trim();
+    if (!act.thread_id || !reply) {
+      continue;
+    }
+    const body =
+      act.action === "fix" && pushedSha
+        ? `${reply} (${pushedSha.slice(0, 7)})`
+        : act.action === "dismiss" && botThreadIds.has(act.thread_id)
+          ? reply
+          : null;
+    if (!body) {
+      continue;
+    }
+    try {
+      await replyToPRReviewThread(config.repo, task.number, act.thread_id, body);
+      if (act.resolve !== false) {
+        await resolvePRReviewThread(act.thread_id);
+      }
+      replied += 1;
+    } catch (err) {
+      log(
+        `Failed to reply/resolve thread ${act.thread_id} on ${task.id}: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  return { replied, held: actions.length - replied, pushedSha };
 }
 
 export async function checkActiveCIFixLoops(
