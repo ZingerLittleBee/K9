@@ -27,6 +27,8 @@ import {
   summarizeDecisionCard,
   summarizeIssueBrief,
   triageIssueMetadata,
+  type DispatchOutcome,
+  type PRScreenDecision,
 } from "./dispatcher";
 import { runCommand } from "./exec";
 import {
@@ -149,6 +151,44 @@ function draftPRHoldReason(config: K9Config): string {
     return "草稿 PR，作者尚未标记为 Ready for Review，转正后将自动唤醒。";
   }
   return "Draft PR (not yet Ready for Review); will auto-wake when ready.";
+}
+
+const PR_DIFF_FETCH_DELAYS_MS = [0, 2000, 6000];
+
+async function fetchPRChanges(
+  repo: string,
+  prNumber: number
+): Promise<{ files: string[]; diff: string; error: string | null }> {
+  let error = "";
+  for (const delay of PR_DIFF_FETCH_DELAYS_MS) {
+    if (delay > 0) {
+      await Bun.sleep(delay);
+    }
+    try {
+      const [files, diff] = await Promise.all([getPRFiles(repo, prNumber), getPRDiff(repo, prNumber)]);
+      return { files, diff, error: null };
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+  }
+  return { files: [], diff: "", error };
+}
+
+function unscreenedPRDecision(config: K9Config, fetchError: string): PRScreenDecision {
+  const detail = fetchError.replace(/\s+/g, " ").slice(0, 160);
+  const lang = (config.report_language || "zh-CN").toLowerCase();
+  const reason = lang.startsWith("zh")
+    ? `K9 连续 ${PR_DIFF_FETCH_DELAYS_MS.length} 次没能从 GitHub 拉到这个 PR 的 diff（${detail}），所以没有做预筛，也无法确认是否改动了构建脚本。PR 本身未被判定有问题，批准后会照常在本地 worktree 验证。`
+    : `K9 could not fetch this PR's diff from GitHub in ${PR_DIFF_FETCH_DELAYS_MS.length} attempts (${detail}), so it was not pre-screened and build-script changes could not be ruled out. Nothing was found wrong with the PR itself; approving runs the usual local verification.`;
+  return {
+    decision: "needs_decision",
+    touches_build_scripts: false,
+    decision_reason: reason,
+    hold_reason: "",
+    summary: reason,
+    security_findings: [],
+    draft_comment: "",
+  };
 }
 
 function isSelfAuthoredPR(config: K9Config, author?: string | null): boolean {
@@ -703,7 +743,7 @@ export async function enqueuePR(
   const taskId = `pr-${pr.number}`;
   const ci = summarizePRChecks(pr.statusCheckRollup);
   const ciChecksJson = JSON.stringify(ci.checks);
-  const existing = db.getTask(taskId);
+  const seen = db.getTask(taskId);
 
   if (
     options.fromPoll &&
@@ -729,17 +769,42 @@ export async function enqueuePR(
     return db.getTask(taskId) || task;
   }
 
-  if (
-    existing &&
-    (existing.status === "running" || existing.status === "awaiting_input") &&
-    existing.head_sha === pr.headRefOid &&
-    !options.force
-  ) {
+  const runningOnHead = (task: TaskRecord | null): task is TaskRecord =>
+    !options.force &&
+    task !== null &&
+    (task.status === "running" || task.status === "awaiting_input") &&
+    task.head_sha === pr.headRefOid;
+  const refreshRunning = async (task: TaskRecord): Promise<TaskRecord> => {
     db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
     await syncPRMergeState(config, db, taskId, pr);
-    return db.getTask(taskId) || existing;
+    return db.getTask(taskId) || task;
+  };
+  if (runningOnHead(seen)) {
+    return refreshRunning(seen);
   }
 
+  let files: string[] = [];
+  let screened: DispatchOutcome<PRScreenDecision> | null = null;
+  let screenError = "";
+  if (!options.force && !pr.isDraft) {
+    const changes = await fetchPRChanges(config.repo, pr.number);
+    files = changes.files;
+    if (changes.error) {
+      log(`Could not fetch diff for ${taskId}: ${changes.error}`);
+      screened = { provider: "k9", result: unscreenedPRDecision(config, changes.error) };
+    } else {
+      try {
+        screened = await screenPRDiff(config, pr, files, changes.diff);
+      } catch (err) {
+        screenError = err instanceof Error ? err.message : String(err);
+      }
+    }
+  }
+
+  const existing = db.getTask(taskId);
+  if (runningOnHead(existing)) {
+    return refreshRunning(existing);
+  }
   if (existing && (existing.status === "running" || existing.status === "awaiting_input")) {
     await stopOwnedRexSession(existing);
     db.releaseSimulator(taskId);
@@ -804,136 +869,121 @@ export async function enqueuePR(
     return db.getTask(taskId) || task;
   }
 
-  let files: string[] = [];
-  let diff = "";
-  try {
-    [files, diff] = await Promise.all([
-      getPRFiles(config.repo, pr.number),
-      getPRDiff(config.repo, pr.number),
-    ]);
-  } catch (err) {
-    log(`Could not fetch diff for ${taskId}: ${err instanceof Error ? err.message : String(err)}`);
-  }
-
   let screenSummary = "Queued for PR verification";
-  if (!options.force) {
-    try {
-      const outcome = await screenPRDiff(config, pr, files, diff);
-      const screen = outcome.result;
-      const findings = Array.isArray(screen.security_findings) ? screen.security_findings : [];
-      const draftComment = typeof screen.draft_comment === "string" ? screen.draft_comment : "";
-      screenSummary = `[${outcome.provider}] ${screen.summary || "Screened"}`;
-      log(`Screened ${taskId} -> ${screen.decision} via ${outcome.provider}`);
+  if (screened) {
+    const screen = screened.result;
+    const findings = Array.isArray(screen.security_findings) ? screen.security_findings : [];
+    const draftComment = typeof screen.draft_comment === "string" ? screen.draft_comment : "";
+    screenSummary = `[${screened.provider}] ${screen.summary || "Screened"}`;
+    log(`Screened ${taskId} -> ${screen.decision} via ${screened.provider}`);
 
-      if (screen.decision !== "proceed") {
-        const mappedStatus: TaskStatus =
-          screen.decision === "on_hold"
-            ? "on_hold"
-            : screen.decision === "needs_decision"
-              ? "needs_decision"
-              : screen.decision === "security_blocked" || screen.decision === "close_recommended"
-                ? screen.decision
-                : "needs_decision";
+    if (screen.decision !== "proceed") {
+      const mappedStatus: TaskStatus =
+        screen.decision === "on_hold"
+          ? "on_hold"
+          : screen.decision === "needs_decision"
+            ? "needs_decision"
+            : screen.decision === "security_blocked" || screen.decision === "close_recommended"
+              ? screen.decision
+              : "needs_decision";
 
-        const aiHoldReason =
-          (typeof screen.hold_reason === "string" && screen.hold_reason.trim()) ||
-          screen.summary ||
-          "Automatically placed on hold by AI";
+      const aiHoldReason =
+        (typeof screen.hold_reason === "string" && screen.hold_reason.trim()) ||
+        screen.summary ||
+        "Automatically placed on hold by AI";
 
-        const detailText =
-          mappedStatus === "on_hold"
-            ? aiHoldReason
-            : mappedStatus === "needs_decision"
-              ? `Needs decision: ${screen.decision_reason || screen.summary}`
-              : screenSummary;
+      const detailText =
+        mappedStatus === "on_hold"
+          ? aiHoldReason
+          : mappedStatus === "needs_decision"
+            ? `Needs decision: ${screen.decision_reason || screen.summary}`
+            : screenSummary;
 
-        const task = db.upsertTask({
-          id: taskId,
-          kind: "pr",
-          number: pr.number,
-          title: pr.title,
-          url: pr.url,
-          author: pr.author?.login || "unknown",
-          head_sha: pr.headRefOid,
-          status: mappedStatus,
-          summary: detailText,
-        });
+      const task = db.upsertTask({
+        id: taskId,
+        kind: "pr",
+        number: pr.number,
+        title: pr.title,
+        url: pr.url,
+        author: pr.author?.login || "unknown",
+        head_sha: pr.headRefOid,
+        status: mappedStatus,
+        summary: detailText,
+      });
 
-        const reportStatus =
-          mappedStatus === "security_blocked"
-            ? "security_blocked"
-            : mappedStatus === "close_recommended"
-              ? "close_recommended"
-              : "needs_review";
+      const reportStatus =
+        mappedStatus === "security_blocked"
+          ? "security_blocked"
+          : mappedStatus === "close_recommended"
+            ? "close_recommended"
+            : "needs_review";
 
-        const reportPath = renderHtmlReport(task, {
+      const reportPath = renderHtmlReport(task, {
+        task_id: taskId,
+        kind: "pr_qa",
+        engine: screened.provider,
+        status: reportStatus,
+        summary: detailText,
+        details_markdown: [
+          `Decision: ${screen.decision}`,
+          mappedStatus === "on_hold" ? `\n## Hold Reason\n${aiHoldReason}` : "",
+          screen.decision_reason ? `\n## Why Maintainer Decision Is Needed\n${screen.decision_reason}` : "",
+          findings.length > 0
+            ? `\n## Security Findings\n${findings.map((f) => `- ${f}`).join("\n")}`
+            : "",
+          files.length > 0 ? `\n## Changed Files (${files.length})\n${files.map((f) => `- ${f}`).join("\n")}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        draft_github_comment: draftComment,
+      });
+
+      db.updateTask(taskId, {
+        report_path: reportPath,
+        finished_at: new Date().toISOString(),
+        hold_by: mappedStatus === "on_hold" ? "ai" : null,
+        hold_reason: mappedStatus === "on_hold" ? aiHoldReason : null,
+        hold_previous_status: null,
+        hold_comment_count: mappedStatus === "on_hold" ? pr.commentsCount : null,
+      });
+      db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
+      await syncPRMergeState(config, db, taskId, pr);
+
+      if (mappedStatus === "close_recommended" && draftComment.trim()) {
+        db.createDraft({
           task_id: taskId,
-          kind: "pr_qa",
-          engine: outcome.provider,
-          status: reportStatus,
-          summary: detailText,
-          details_markdown: [
-            `Decision: ${screen.decision}`,
-            mappedStatus === "on_hold" ? `\n## Hold Reason\n${aiHoldReason}` : "",
-            screen.decision_reason ? `\n## Why Maintainer Decision Is Needed\n${screen.decision_reason}` : "",
-            findings.length > 0
-              ? `\n## Security Findings\n${findings.map((f) => `- ${f}`).join("\n")}`
-              : "",
-            files.length > 0 ? `\n## Changed Files (${files.length})\n${files.map((f) => `- ${f}`).join("\n")}` : "",
-          ]
-            .filter(Boolean)
-            .join("\n"),
-          draft_github_comment: draftComment,
+          target_type: "pr",
+          target_number: pr.number,
+          kind: "close",
+          body: draftComment.trim(),
         });
-
-        db.updateTask(taskId, {
-          report_path: reportPath,
-          finished_at: new Date().toISOString(),
-          hold_by: mappedStatus === "on_hold" ? "ai" : null,
-          hold_reason: mappedStatus === "on_hold" ? aiHoldReason : null,
-          hold_previous_status: null,
-          hold_comment_count: mappedStatus === "on_hold" ? pr.commentsCount : null,
-        });
-        db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
-        await syncPRMergeState(config, db, taskId, pr);
-
-        if (mappedStatus === "close_recommended" && draftComment.trim()) {
-          db.createDraft({
-            task_id: taskId,
-            target_type: "pr",
-            target_number: pr.number,
-            kind: "close",
-            body: draftComment.trim(),
-          });
-        }
-
-        if (config.notifications.macos_popup && mappedStatus !== "on_hold") {
-          notifyMacOS(`K9 · ${taskId} (${mappedStatus})`, detailText, pr.title);
-        }
-        return db.getTask(taskId) || task;
       }
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      log(`PR pre-screen error for ${taskId}: ${errMsg}`);
-      if (hasSensitiveBuildFiles(files)) {
-        const task = db.upsertTask({
-          id: taskId,
-          kind: "pr",
-          number: pr.number,
-          title: pr.title,
-          url: pr.url,
-          author: pr.author?.login || "unknown",
-          head_sha: pr.headRefOid,
-          status: "security_blocked",
-          summary: `Blocked: touches build/script files and API pre-screen failed (${errMsg.slice(0, 90)})`,
-        });
-        db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
-        await syncPRMergeState(config, db, taskId, pr);
-        if (config.notifications.macos_popup) {
-          notifyMacOS(`K9 · ${taskId} Blocked`, "Build/script changes could not be pre-screened", pr.title);
-        }
-        return db.getTask(taskId) || task;
+
+      if (config.notifications.macos_popup && mappedStatus !== "on_hold") {
+        notifyMacOS(`K9 · ${taskId} (${mappedStatus})`, detailText, pr.title);
       }
+      return db.getTask(taskId) || task;
+    }
+  } else if (screenError) {
+    log(`PR pre-screen error for ${taskId}: ${screenError}`);
+    if (hasSensitiveBuildFiles(files)) {
+      const task = db.upsertTask({
+        id: taskId,
+        kind: "pr",
+        number: pr.number,
+        title: pr.title,
+        url: pr.url,
+        author: pr.author?.login || "unknown",
+        head_sha: pr.headRefOid,
+        status: "security_blocked",
+        summary: `Blocked: touches build/script files and API pre-screen failed (${screenError.slice(0, 90)})`,
+      });
+      db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
+      await syncPRMergeState(config, db, taskId, pr);
+      if (config.notifications.macos_popup) {
+        notifyMacOS(`K9 · ${taskId} Blocked`, "Build/script changes could not be pre-screened", pr.title);
+      }
+      return db.getTask(taskId) || task;
     }
   }
 
