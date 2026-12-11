@@ -2317,7 +2317,7 @@ struct InspectorView: View {
 
         return K9CollapsibleSectionCard(
             title: String(localized: "Agent Fixes Applied"),
-            symbolName: "wrench.and.screwdriver.fill",
+            symbolName: "wrench.and.screwdriver",
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,
             onToggle: {
@@ -2364,7 +2364,7 @@ struct InspectorView: View {
 
         return K9CollapsibleSectionCard(
             title: String(localized: "Verification Checks"),
-            symbolName: "checkmark.seal.fill",
+            symbolName: "checkmark.seal",
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,
             onToggle: {
@@ -3278,7 +3278,7 @@ private struct DraftReviewCard: View {
 
         return K9SectionCard(
             title: String(localized: "GitHub Draft #\(String(draft.id)) · \(draft.targetLabel)"),
-            symbolName: "doc.text.fill"
+            symbolName: "doc.text"
         ) {
             K9StatusBadge(text: statusText, tone: tone)
         } content: {

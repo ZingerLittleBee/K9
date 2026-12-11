@@ -1809,7 +1809,7 @@ struct FollowupConversationCardView: View {
     var body: some View {
         K9CollapsibleSectionCard(
             title: String(localized: "Agent Follow-up"),
-            symbolName: "bubble.left.and.text.bubble.right",
+            symbolName: "ellipsis.bubble",
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,
             onToggle: { isExpanded.toggle() }
