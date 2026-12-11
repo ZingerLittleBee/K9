@@ -2074,7 +2074,6 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
     public let toolOk: Bool?
     public let taskId: String?
     public let taskIds: [String]?
-    public let mode: String?
     public let detail: String?
     public let durationMs: Int?
     public let code: String?
@@ -2088,17 +2087,11 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
         case toolOk = "tool_ok"
         case taskId = "task_id"
         case taskIds = "task_ids"
-        case mode
         case detail
         case durationMs = "duration_ms"
         case code
         case createdAt = "created_at"
     }
-}
-
-public enum WorkbenchMode: String, Codable, Hashable, Sendable {
-    case act
-    case ask
 }
 
 public struct WorkbenchAttachment: Identifiable, Hashable, Sendable {
@@ -2146,12 +2139,10 @@ public struct WorkbenchDraft: Hashable, Sendable {
 public struct WorkbenchOutgoing: Hashable, Sendable {
     public let text: String
     public let taskIds: [String]
-    public let mode: WorkbenchMode
 
-    public init(text: String, taskIds: [String], mode: WorkbenchMode) {
+    public init(text: String, taskIds: [String]) {
         self.text = text
         self.taskIds = taskIds
-        self.mode = mode
     }
 }
 

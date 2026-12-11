@@ -265,7 +265,6 @@ struct WorkbenchAgentView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("workbench.composer.mode") private var modeRaw = WorkbenchMode.act.rawValue
     @State private var focusRequest = 0
     @State private var renameDraft = ""
     @State private var expandedSteps: Set<String> = []
@@ -710,8 +709,7 @@ struct WorkbenchAgentView: View {
                     text: user.text,
                     createdAt: user.createdAt,
                     id: user.id,
-                    taskIds: user.taskIds ?? [],
-                    mode: user.mode
+                    taskIds: user.taskIds ?? []
                 )
             }
             if !turn.replies.isEmpty || isLive {
@@ -724,8 +722,7 @@ struct WorkbenchAgentView: View {
         text: String,
         createdAt: String?,
         id: String,
-        taskIds: [String] = [],
-        mode: String? = nil
+        taskIds: [String] = []
     ) -> some View {
         let isHovered = hoveredItemId == id
         let lineCount = text.split(separator: "\n", omittingEmptySubsequences: false).count
@@ -756,15 +753,6 @@ struct WorkbenchAgentView: View {
                     .transition(.opacity)
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    if mode == WorkbenchMode.ask.rawValue {
-                        HStack(spacing: 4) {
-                            Image(systemName: "eye")
-                                .font(.system(size: 9, weight: .semibold))
-                            Text(String(localized: "Read-only"))
-                                .font(.system(size: 10.5, weight: .semibold))
-                        }
-                        .foregroundStyle(K9Hue.blue.textColor)
-                    }
                     Text(text)
                         .font(.system(size: 13))
                         .lineSpacing(2.5)
@@ -1374,9 +1362,8 @@ struct WorkbenchAgentView: View {
 
     private func useSuggestion(_ item: WorkbenchSuggestion) {
         if item.sendsImmediately {
-            submit(WorkbenchOutgoing(text: item.title, taskIds: [], mode: .ask))
+            submit(WorkbenchOutgoing(text: item.title, taskIds: []))
         } else {
-            modeRaw = WorkbenchMode.act.rawValue
             store.workbenchDrafts[store.workbenchDraftKey(session?.id)] = WorkbenchDraft(text: item.title)
             focusRequest += 1
         }
@@ -1392,8 +1379,7 @@ struct WorkbenchAgentView: View {
         guard let message else { return nil }
         return WorkbenchOutgoing(
             text: text ?? message.text,
-            taskIds: message.taskIds ?? [],
-            mode: WorkbenchMode(rawValue: message.mode ?? "") ?? .act
+            taskIds: message.taskIds ?? []
         )
     }
 

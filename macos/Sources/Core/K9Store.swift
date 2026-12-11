@@ -1207,8 +1207,7 @@ public final class K9Store {
         let trimmed = outgoing.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, connectionState.isConnected else { return false }
         var payload: [String: JSONValue] = [
-            "message": .string(trimmed),
-            "mode": .string(outgoing.mode.rawValue)
+            "message": .string(trimmed)
         ]
         if !outgoing.taskIds.isEmpty {
             payload["task_ids"] = .array(outgoing.taskIds.map { .string($0) })
@@ -1240,7 +1239,6 @@ public final class K9Store {
                         toolOk: nil,
                         taskId: nil,
                         taskIds: outgoing.taskIds.isEmpty ? nil : outgoing.taskIds,
-                        mode: outgoing.mode.rawValue,
                         detail: nil,
                         durationMs: nil,
                         code: nil,

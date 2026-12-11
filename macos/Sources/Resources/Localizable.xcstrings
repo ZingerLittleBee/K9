@@ -966,23 +966,6 @@
         }
       }
     },
-    "Act": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Act"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "可操作"
-          }
-        }
-      }
-    },
     "Action %@ failed": {
       "extractionState": "manual",
       "localizations": {
@@ -8366,40 +8349,6 @@
         }
       }
     },
-    "Read-only": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read-only"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只读"
-          }
-        }
-      }
-    },
-    "Read-only: ask or inspect, nothing will be changed...": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read-only: ask or inspect, nothing will be changed..."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只读：提问或检查，Agent 不会改动任何东西…"
-          }
-        }
-      }
-    },
     "Reads task details and logs to find the cause": {
       "extractionState": "manual",
       "localizations": {
@@ -11358,40 +11307,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Agent 正在回复，现在写的下一条会排队发送…"
-          }
-        }
-      }
-    },
-    "The agent may start, stop and rerun tasks when you ask.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The agent may start, stop and rerun tasks when you ask."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent 可以按你的要求启动、停止和重跑任务。"
-          }
-        }
-      }
-    },
-    "The agent only inspects and answers. Action tools are refused.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The agent only inspects and answers. Action tools are refused."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent 只查看和回答，会改动状态的工具一律拒绝。"
           }
         }
       }

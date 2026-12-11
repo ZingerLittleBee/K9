@@ -277,7 +277,6 @@ struct WorkbenchComposer: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("workbench.composer.mode") private var modeRaw = WorkbenchMode.act.rawValue
     @State private var editorHeight: CGFloat = WorkbenchTextEditor.minHeight
     @State private var isFocused = false
     @State private var trigger: WorkbenchComposerTrigger?
@@ -289,10 +288,6 @@ struct WorkbenchComposer: View {
 
     private static let attachmentThreshold = 1200
     private static let attachmentLineThreshold = 15
-
-    private var mode: WorkbenchMode {
-        WorkbenchMode(rawValue: modeRaw) ?? .act
-    }
 
     private var draftKey: String {
         store.workbenchDraftKey(sessionId)
@@ -405,10 +400,7 @@ struct WorkbenchComposer: View {
     }
 
     private var borderColor: Color {
-        if mode == .ask {
-            return isFocused ? K9Hue.blue.symbolColor.opacity(0.7) : K9Hue.blue.borderColor
-        }
-        return isFocused ? Color.accentColor.opacity(0.55) : K9Surface.hairlineBorder(colorScheme)
+        isFocused ? Color.accentColor.opacity(0.55) : K9Surface.hairlineBorder(colorScheme)
     }
 
     private var editor: some View {
@@ -448,9 +440,6 @@ struct WorkbenchComposer: View {
     private var placeholder: String {
         if isBusy {
             return String(localized: "The agent is replying. Write the next message and it will be queued...")
-        }
-        if mode == .ask {
-            return String(localized: "Read-only: ask or inspect, nothing will be changed...")
         }
         return String(localized: "Ask K9 Agent, or tell it what to start...")
     }
@@ -566,7 +555,6 @@ struct WorkbenchComposer: View {
 
     private var toolbar: some View {
         HStack(alignment: .center, spacing: 6) {
-            modePicker
             toolbarButton(symbolName: "at", help: String(localized: "Mention a task (@)")) {
                 startTrigger("@")
             }
@@ -597,47 +585,6 @@ struct WorkbenchComposer: View {
                 submitButton
             }
         }
-    }
-
-    private var modePicker: some View {
-        HStack(spacing: 2) {
-            modeOption(.ask, title: String(localized: "Read-only"), symbolName: "eye", hue: .blue,
-                       help: String(localized: "The agent only inspects and answers. Action tools are refused."))
-            modeOption(.act, title: String(localized: "Act"), symbolName: "bolt.fill", hue: .purple,
-                       help: String(localized: "The agent may start, stop and rerun tasks when you ask."))
-        }
-        .padding(2)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
-        )
-    }
-
-    private func modeOption(_ option: WorkbenchMode, title: String, symbolName: String, hue: K9Hue, help: String) -> some View {
-        let isActive = mode == option
-        return Button {
-            withAnimation(K9Motion.hoverEase) {
-                modeRaw = option.rawValue
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: symbolName)
-                    .font(.system(size: 9.5, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 11, weight: isActive ? .semibold : .medium))
-            }
-            .foregroundStyle(isActive ? hue.textColor : K9TextColor.secondary)
-            .padding(.horizontal, 7)
-            .frame(height: 22)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isActive ? hue.softFillColor : Color.clear)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     private func toolbarButton(symbolName: String, help: String, action: @escaping () -> Void) -> some View {
@@ -953,9 +900,8 @@ struct WorkbenchComposer: View {
     private func run(_ command: WorkbenchCommand) {
         switch command.action {
         case .send(let text):
-            send(WorkbenchOutgoing(text: text, taskIds: draft.taskIds, mode: .ask), clearing: true)
+            send(WorkbenchOutgoing(text: text, taskIds: draft.taskIds), clearing: true)
         case .fill(let text):
-            modeRaw = WorkbenchMode.act.rawValue
             updateDraft { $0.text = text }
             controller.focus()
         case .newConversation:
@@ -971,7 +917,7 @@ struct WorkbenchComposer: View {
 
     private func submit() {
         guard canSubmit else { return }
-        send(WorkbenchOutgoing(text: draft.composedText, taskIds: draft.taskIds, mode: mode), clearing: true)
+        send(WorkbenchOutgoing(text: draft.composedText, taskIds: draft.taskIds), clearing: true)
     }
 
     private func send(_ outgoing: WorkbenchOutgoing, clearing: Bool) {
