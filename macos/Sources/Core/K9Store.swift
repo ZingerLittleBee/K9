@@ -88,6 +88,8 @@ public final class K9Store {
     public private(set) var workbenchMessagesBySessionId: [String: [WorkbenchMessage]] = [:]
     public private(set) var unreadWorkbenchSessionIds: Set<String> = []
     public var renamingWorkbenchSessionId: String?
+    public var workbenchDrafts: [String: WorkbenchDraft] = [:]
+    public private(set) var queuedWorkbenchMessages: [String: WorkbenchOutgoing] = [:]
     public private(set) var pendingWorkbenchMessage: String?
     private var workbenchLoadedRevisions: [String: String] = [:]
     private var workbenchLoadingIds: Set<String> = []
@@ -1197,24 +1199,39 @@ public final class K9Store {
         }
     }
 
-    public func sendWorkbenchMessage(_ message: String) async -> Bool {
-        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+    public func workbenchDraftKey(_ sessionId: String?) -> String {
+        sessionId ?? "new"
+    }
+
+    public func sendWorkbenchMessage(_ outgoing: WorkbenchOutgoing, to sessionId: String?) async -> Bool {
+        let trimmed = outgoing.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, connectionState.isConnected else { return false }
-        var payload: [String: JSONValue] = ["message": .string(trimmed)]
-        if let sessionId = selectedWorkbenchSessionId {
+        var payload: [String: JSONValue] = [
+            "message": .string(trimmed),
+            "mode": .string(outgoing.mode.rawValue)
+        ]
+        if !outgoing.taskIds.isEmpty {
+            payload["task_ids"] = .array(outgoing.taskIds.map { .string($0) })
+        }
+        if let sessionId {
             payload["session_id"] = .string(sessionId)
         }
+        let isForeground = sessionId == selectedWorkbenchSessionId
         errorMessage = nil
-        isSendingWorkbenchMessage = true
-        pendingWorkbenchMessage = trimmed
+        if isForeground {
+            isSendingWorkbenchMessage = true
+            pendingWorkbenchMessage = trimmed
+        }
         defer {
-            isSendingWorkbenchMessage = false
-            pendingWorkbenchMessage = nil
+            if isForeground {
+                isSendingWorkbenchMessage = false
+                pendingWorkbenchMessage = nil
+            }
         }
         do {
             let response = try await client.send(action: .workbenchSend, payload: payload, timeoutSeconds: 15.0)
             if response.ok == true {
-                if let sessionId = response.data?["session_id"]?.decoded(as: String.self) {
+                if let targetId = response.data?["session_id"]?.decoded(as: String.self) {
                     let optimistic = WorkbenchMessage(
                         id: "pending-\(UUID().uuidString)",
                         role: "user",
@@ -1222,15 +1239,19 @@ public final class K9Store {
                         toolName: nil,
                         toolOk: nil,
                         taskId: nil,
+                        taskIds: outgoing.taskIds.isEmpty ? nil : outgoing.taskIds,
+                        mode: outgoing.mode.rawValue,
                         detail: nil,
                         durationMs: nil,
                         code: nil,
                         createdAt: ISO8601DateFormatter().string(from: Date())
                     )
-                    workbenchMessagesBySessionId[sessionId, default: []].append(optimistic)
-                    workbenchLoadedRevisions[sessionId] = nil
-                    showsArchivedWorkbenchSessions = false
-                    selectedWorkbenchSessionId = sessionId
+                    workbenchMessagesBySessionId[targetId, default: []].append(optimistic)
+                    workbenchLoadedRevisions[targetId] = nil
+                    if isForeground {
+                        showsArchivedWorkbenchSessions = false
+                        selectedWorkbenchSessionId = targetId
+                    }
                 }
                 if let updated = response.snapshot {
                     applySnapshot(updated)
@@ -1243,6 +1264,27 @@ public final class K9Store {
         } catch {
             errorMessage = error.localizedDescription
             return false
+        }
+    }
+
+    public func queueWorkbenchMessage(_ outgoing: WorkbenchOutgoing, for sessionId: String) {
+        let isBusy = workbench.sessions.first { $0.id == sessionId }?.busy ?? false
+        guard isBusy else {
+            Task { _ = await sendWorkbenchMessage(outgoing, to: sessionId) }
+            return
+        }
+        queuedWorkbenchMessages[sessionId] = outgoing
+    }
+
+    @discardableResult
+    public func cancelQueuedWorkbenchMessage(for sessionId: String) -> WorkbenchOutgoing? {
+        queuedWorkbenchMessages.removeValue(forKey: sessionId)
+    }
+
+    private func flushWorkbenchQueue(_ finished: Set<String>) {
+        for sessionId in finished {
+            guard let outgoing = queuedWorkbenchMessages.removeValue(forKey: sessionId) else { continue }
+            Task { _ = await sendWorkbenchMessage(outgoing, to: sessionId) }
         }
     }
 
@@ -1319,17 +1361,20 @@ public final class K9Store {
         }
     }
 
-    private func trackFinishedWorkbenchTurns(_ incoming: ServerSnapshot) {
-        guard let previous = snapshot?.workbench.sessions else { return }
+    private func trackFinishedWorkbenchTurns(_ incoming: ServerSnapshot) -> Set<String> {
+        guard let previous = snapshot?.workbench.sessions else { return [] }
         let wasBusy = Set(previous.filter(\.busy).map(\.id))
         let watching = selectedTab == .workbench ? selectedWorkbenchSessionId : nil
+        var finished: Set<String> = []
         for session in incoming.workbench.sessions where wasBusy.contains(session.id) && !session.busy {
-            if session.id != watching {
+            finished.insert(session.id)
+            if session.id != watching && queuedWorkbenchMessages[session.id] == nil {
                 unreadWorkbenchSessionIds.insert(session.id)
             }
         }
         let known = Set(incoming.workbench.sessions.map(\.id))
         unreadWorkbenchSessionIds.formIntersection(known)
+        return finished
     }
 
     private func loadSelectedWorkbenchSessionIfNeeded() {
@@ -2372,8 +2417,9 @@ public final class K9Store {
            !K9FilterMode.running.matches(updated) {
             settledInProgressTaskId = current.id
         }
-        trackFinishedWorkbenchTurns(incoming)
+        let finishedWorkbenchTurns = trackFinishedWorkbenchTurns(incoming)
         snapshot = incoming
+        flushWorkbenchQueue(finishedWorkbenchTurns)
         if liveLogs.isEmpty {
             liveLogs = incoming.recentLogs
         } else {

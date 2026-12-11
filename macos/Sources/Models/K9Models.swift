@@ -2029,6 +2029,8 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
     public let toolName: String?
     public let toolOk: Bool?
     public let taskId: String?
+    public let taskIds: [String]?
+    public let mode: String?
     public let detail: String?
     public let durationMs: Int?
     public let code: String?
@@ -2041,10 +2043,71 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
         case toolName = "tool_name"
         case toolOk = "tool_ok"
         case taskId = "task_id"
+        case taskIds = "task_ids"
+        case mode
         case detail
         case durationMs = "duration_ms"
         case code
         case createdAt = "created_at"
+    }
+}
+
+public enum WorkbenchMode: String, Codable, Hashable, Sendable {
+    case act
+    case ask
+}
+
+public struct WorkbenchAttachment: Identifiable, Hashable, Sendable {
+    public let id: UUID
+    public let text: String
+
+    public init(text: String) {
+        self.id = UUID()
+        self.text = text
+    }
+
+    public var lineCount: Int {
+        text.split(separator: "\n", omittingEmptySubsequences: false).count
+    }
+}
+
+public struct WorkbenchDraft: Hashable, Sendable {
+    public var text: String = ""
+    public var taskIds: [String] = []
+    public var attachments: [WorkbenchAttachment] = []
+
+    public init(text: String = "", taskIds: [String] = [], attachments: [WorkbenchAttachment] = []) {
+        self.text = text
+        self.taskIds = taskIds
+        self.attachments = attachments
+    }
+
+    public var isEmpty: Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty
+    }
+
+    public var composedText: String {
+        var parts: [String] = []
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typed.isEmpty {
+            parts.append(typed)
+        }
+        for attachment in attachments {
+            parts.append("```text\n\(attachment.text)\n```")
+        }
+        return parts.joined(separator: "\n\n")
+    }
+}
+
+public struct WorkbenchOutgoing: Hashable, Sendable {
+    public let text: String
+    public let taskIds: [String]
+    public let mode: WorkbenchMode
+
+    public init(text: String, taskIds: [String], mode: WorkbenchMode) {
+        self.text = text
+        self.taskIds = taskIds
+        self.mode = mode
     }
 }
 

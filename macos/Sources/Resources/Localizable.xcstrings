@@ -494,6 +494,35 @@
         }
       }
     },
+    "%lld lines": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld line"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld lines"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 行"
+          }
+        }
+      }
+    },
     "%lld messages": {
       "extractionState": "manual",
       "localizations": {
@@ -904,6 +933,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "API 通道: %1$@ (强度: %2$@)，点击切换。"
+          }
+        }
+      }
+    },
+    "Act": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Act"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可操作"
           }
         }
       }
@@ -1388,6 +1434,23 @@
         }
       }
     },
+    "Archive this conversation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive this conversation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "归档这个会话"
+          }
+        }
+      }
+    },
     "Archived": {
       "extractionState": "manual",
       "localizations": {
@@ -1537,6 +1600,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "直接发送这个问题"
+          }
+        }
+      }
+    },
+    "Asks now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Asks now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接提问"
           }
         }
       }
@@ -2075,6 +2155,23 @@
         }
       }
     },
+    "Cancel the queued message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel the queued message"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消排队的消息"
+          }
+        }
+      }
+    },
     "Cancelled": {
       "extractionState": "manual",
       "localizations": {
@@ -2347,6 +2444,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "清空搜索词或切换筛选条件以查看更多项目。"
+          }
+        }
+      }
+    },
+    "Click to preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click to preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击预览"
           }
         }
       }
@@ -2642,6 +2756,40 @@
         }
       }
     },
+    "Commands": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commands"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "命令"
+          }
+        }
+      }
+    },
+    "Commands (/)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commands (/)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "命令（/）"
+          }
+        }
+      }
+    },
     "Comment Text (Editable)": {
       "extractionState": "manual",
       "localizations": {
@@ -2655,23 +2803,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "评论内容 (发布前可直接编辑)"
-          }
-        }
-      }
-    },
-    "Common questions and requests": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Common questions and requests"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "常用问题和指令"
           }
         }
       }
@@ -2852,6 +2983,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "运行控制"
+          }
+        }
+      }
+    },
+    "Conversation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话"
           }
         }
       }
@@ -4364,6 +4512,23 @@
         }
       }
     },
+    "Fills the box": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fills the box"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "填入输入框"
+          }
+        }
+      }
+    },
     "Filter by #number, title, author...": {
       "extractionState": "manual",
       "localizations": {
@@ -5196,23 +5361,6 @@
         }
       }
     },
-    "Insert a task reference": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Insert a task reference"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "插入任务引用"
-          }
-        }
-      }
-    },
     "Inspect": {
       "extractionState": "manual",
       "localizations": {
@@ -5847,19 +5995,36 @@
         }
       }
     },
-    "Mention Task": {
+    "Mention a task": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mention Task"
+            "value": "Mention a task"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "引用任务"
+          }
+        }
+      }
+    },
+    "Mention a task (@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mention a task (@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "引用任务（@）"
           }
         }
       }
@@ -6075,6 +6240,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在合并 PR #%@..."
+          }
+        }
+      }
+    },
+    "Message to K9 Agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Message to K9 Agent"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发给 K9 Agent 的消息"
           }
         }
       }
@@ -6769,6 +6951,23 @@
         }
       }
     },
+    "One message is already queued": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One message is already queued"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已有一条消息在排队"
+          }
+        }
+      }
+    },
     "Open %@ live inside K9": {
       "localizations": {
         "zh-Hans": {
@@ -7295,6 +7494,23 @@
         }
       }
     },
+    "Pasted text": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pasted text"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴的文本"
+          }
+        }
+      }
+    },
     "Pause": {
       "extractionState": "manual",
       "localizations": {
@@ -7574,23 +7790,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "解决的问题"
-          }
-        }
-      }
-    },
-    "Prompts": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prompts"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "快捷指令"
           }
         }
       }
@@ -8020,6 +8219,23 @@
         }
       }
     },
+    "Queue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queue"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排队"
+          }
+        }
+      }
+    },
     "Queue an independent verification run": {
       "extractionState": "manual",
       "localizations": {
@@ -8033,6 +8249,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "排一次独立验证"
+          }
+        }
+      }
+    },
+    "Queue this message (⏎)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queue this message (⏎)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排队发送（⏎）"
           }
         }
       }
@@ -8067,6 +8300,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "队列"
+          }
+        }
+      }
+    },
+    "Read-only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read-only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只读"
+          }
+        }
+      }
+    },
+    "Read-only: ask or inspect, nothing will be changed...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read-only: ask or inspect, nothing will be changed..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只读：提问或检查，Agent 不会改动任何东西…"
           }
         }
       }
@@ -8169,23 +8436,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rebase"
-          }
-        }
-      }
-    },
-    "Recently Updated": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recently Updated"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最近更新"
           }
         }
       }
@@ -8445,6 +8695,40 @@
         }
       }
     },
+    "Remove this attachment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove this attachment"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除这个附件"
+          }
+        }
+      }
+    },
+    "Remove this task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove this task"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除这个任务"
+          }
+        }
+      }
+    },
     "Rename": {
       "extractionState": "manual",
       "localizations": {
@@ -8458,6 +8742,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "重命名"
+          }
+        }
+      }
+    },
+    "Rename this conversation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename this conversation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重命名这个会话"
           }
         }
       }
@@ -8848,6 +9149,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "恢复"
+          }
+        }
+      }
+    },
+    "Resume GitHub polling": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume GitHub polling"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复 GitHub 轮询"
           }
         }
       }
@@ -9921,6 +10239,40 @@
         }
       }
     },
+    "Show all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show all"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开全部"
+          }
+        }
+      }
+    },
+    "Show less": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show less"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起"
+          }
+        }
+      }
+    },
     "Show result": {
       "extractionState": "manual",
       "localizations": {
@@ -10927,6 +11279,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "当前 Rex 会话已暂停，正在等待交互确认或目录信任。"
+          }
+        }
+      }
+    },
+    "The agent is replying. Write the next message and it will be queued...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent is replying. Write the next message and it will be queued..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 正在回复，现在写的下一条会排队发送…"
+          }
+        }
+      }
+    },
+    "The agent may start, stop and rerun tasks when you ask.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent may start, stop and rerun tasks when you ask."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 可以按你的要求启动、停止和重跑任务。"
+          }
+        }
+      }
+    },
+    "The agent only inspects and answers. Action tools are refused.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent only inspects and answers. Action tools are refused."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 只查看和回答，会改动状态的工具一律拒绝。"
           }
         }
       }
@@ -16457,19 +16860,53 @@
         }
       }
     },
-    "⏎ to send · ⇧⏎ for a new line": {
+    "↑↓ to choose · ⏎ to pick · esc to close": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "⏎ to send · ⇧⏎ for a new line"
+            "value": "↑↓ to choose · ⏎ to pick · esc to close"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "⏎ 发送 · ⇧⏎ 换行"
+            "value": "↑↓ 选择 · ⏎ 确认 · esc 关闭"
+          }
+        }
+      }
+    },
+    "⏎ queues it for after this reply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⏎ queues it for after this reply"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⏎ 排队，等这轮回复结束后发送"
+          }
+        }
+      }
+    },
+    "⏎ to send · ⇧⏎ for a new line · ↑ for history": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⏎ to send · ⇧⏎ for a new line · ↑ for history"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⏎ 发送 · ⇧⏎ 换行 · ↑ 历史"
           }
         }
       }

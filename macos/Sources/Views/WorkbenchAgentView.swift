@@ -265,13 +265,14 @@ struct WorkbenchAgentView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var draft = ""
+    @AppStorage("workbench.composer.mode") private var modeRaw = WorkbenchMode.act.rawValue
+    @State private var focusRequest = 0
     @State private var renameDraft = ""
     @State private var expandedSteps: Set<String> = []
     @State private var expandedDetails: Set<String> = []
     @State private var hoveredItemId: String?
     @State private var copiedItemId: String?
-    @FocusState private var isComposerFocused: Bool
+    @State private var expandedUserMessages: Set<String> = []
     @FocusState private var isRenameFocused: Bool
 
     private static let bottomAnchor = "workbench-bottom"
@@ -307,16 +308,8 @@ struct WorkbenchAgentView: View {
         store.isSendingWorkbenchMessage ? store.pendingWorkbenchMessage : nil
     }
 
-    private var trimmedDraft: String {
-        draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var canSend: Bool {
-        !trimmedDraft.isEmpty
-            && !isBusy
-            && !isArchived
-            && !store.isSendingWorkbenchMessage
-            && store.connectionState.isConnected
+    private var userHistory: [String] {
+        messages.filter { $0.role == "user" }.map(\.text).reversed()
     }
 
     private var turns: [WorkbenchTurn] {
@@ -350,18 +343,25 @@ struct WorkbenchAgentView: View {
             if isArchived {
                 archivedBar
             } else {
-                composer
+                WorkbenchComposer(
+                    store: store,
+                    sessionId: session?.id,
+                    isBusy: isBusy,
+                    history: userHistory,
+                    focusRequest: focusRequest
+                )
+                .frame(maxWidth: Self.columnWidth)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 16)
+                .padding(.top, 6)
+                .frame(maxWidth: .infinity)
             }
         }
         .background(K9Surface.canvasBackground(colorScheme))
-        .onAppear {
-            isComposerFocused = true
-        }
         .onChange(of: store.selectedWorkbenchSessionId) {
             if store.renamingWorkbenchSessionId != store.selectedWorkbenchSessionId {
                 store.renamingWorkbenchSessionId = nil
             }
-            isComposerFocused = true
         }
         .onChange(of: store.renamingWorkbenchSessionId) {
             if isRenaming, let session {
@@ -706,7 +706,13 @@ struct WorkbenchAgentView: View {
         let isLive = isLast && isBusy
         return VStack(alignment: .leading, spacing: 14) {
             if let user = turn.user {
-                userBubble(text: user.text, createdAt: user.createdAt, id: user.id)
+                userBubble(
+                    text: user.text,
+                    createdAt: user.createdAt,
+                    id: user.id,
+                    taskIds: user.taskIds ?? [],
+                    mode: user.mode
+                )
             }
             if !turn.replies.isEmpty || isLive {
                 agentBlock(turn, isLast: isLast, isLive: isLive)
@@ -714,54 +720,113 @@ struct WorkbenchAgentView: View {
         }
     }
 
-    private func userBubble(text: String, createdAt: String?, id: String) -> some View {
+    private func userBubble(
+        text: String,
+        createdAt: String?,
+        id: String,
+        taskIds: [String] = [],
+        mode: String? = nil
+    ) -> some View {
         let isHovered = hoveredItemId == id
-        return HStack(alignment: .bottom, spacing: 8) {
-            Spacer(minLength: 120)
-            if isHovered {
-                HStack(spacing: 6) {
-                    if let createdAt {
-                        Text(WorkbenchFormat.clock(createdAt))
-                            .font(.system(size: 10.5))
-                            .monospacedDigit()
-                            .foregroundStyle(K9TextColor.tertiary)
+        let lineCount = text.split(separator: "\n", omittingEmptySubsequences: false).count
+        let isLong = text.count > 900 || lineCount > 14
+        let isExpanded = expandedUserMessages.contains(id)
+        let tasks = taskIds.compactMap { store.task(for: $0) }
+        let bubbleShape = UnevenRoundedRectangle(
+            topLeadingRadius: 14,
+            bottomLeadingRadius: 14,
+            bottomTrailingRadius: 4,
+            topTrailingRadius: 14,
+            style: .continuous
+        )
+
+        return VStack(alignment: .trailing, spacing: 6) {
+            HStack(alignment: .bottom, spacing: 8) {
+                Spacer(minLength: 120)
+                if isHovered {
+                    HStack(spacing: 6) {
+                        if let createdAt {
+                            Text(WorkbenchFormat.clock(createdAt))
+                                .font(.system(size: 10.5))
+                                .monospacedDigit()
+                                .foregroundStyle(K9TextColor.tertiary)
+                        }
+                        copyButton(id: id, text: text)
                     }
-                    copyButton(id: id, text: text)
+                    .transition(.opacity)
                 }
-                .transition(.opacity)
-            }
-            Text(text)
-                .font(.system(size: 13))
-                .lineSpacing(2.5)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    if mode == WorkbenchMode.ask.rawValue {
+                        HStack(spacing: 4) {
+                            Image(systemName: "eye")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text(String(localized: "Read-only"))
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        .foregroundStyle(K9Hue.blue.textColor)
+                    }
+                    Text(text)
+                        .font(.system(size: 13))
+                        .lineSpacing(2.5)
+                        .lineLimit(isLong && !isExpanded ? 12 : nil)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if isLong {
+                        Button(isExpanded ? String(localized: "Show less") : String(localized: "Show all")) {
+                            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                                toggle(&expandedUserMessages, id)
+                            }
+                        }
+                        .buttonStyle(.link)
+                        .font(.system(size: 11.5, weight: .medium))
+                    }
+                }
                 .padding(.horizontal, 13)
                 .padding(.vertical, 9)
-                .background(
-                    UnevenRoundedRectangle(
-                        topLeadingRadius: 14,
-                        bottomLeadingRadius: 14,
-                        bottomTrailingRadius: 4,
-                        topTrailingRadius: 14,
-                        style: .continuous
-                    )
-                    .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.12))
-                )
-                .overlay(
-                    UnevenRoundedRectangle(
-                        topLeadingRadius: 14,
-                        bottomLeadingRadius: 14,
-                        bottomTrailingRadius: 4,
-                        topTrailingRadius: 14,
-                        style: .continuous
-                    )
-                    .strokeBorder(Color.accentColor.opacity(colorScheme == .dark ? 0.34 : 0.22), lineWidth: 0.5)
-                )
+                .background(bubbleShape.fill(Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.12)))
+                .overlay(bubbleShape.strokeBorder(Color.accentColor.opacity(colorScheme == .dark ? 0.34 : 0.22), lineWidth: 0.5))
+            }
+            if !tasks.isEmpty {
+                HStack(spacing: 6) {
+                    Spacer(minLength: 120)
+                    ForEach(tasks) { task in
+                        attachedTaskChip(task)
+                    }
+                }
+            }
         }
         .contentShape(Rectangle())
         .onHover { hovering in
             setHovered(id, hovering)
         }
+    }
+
+    private func attachedTaskChip(_ task: TaskRecord) -> some View {
+        Button {
+            open(task)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: task.status.symbolName)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(task.status.tone.symbolColor)
+                Text(task.displayBadgeTag)
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+                Text(task.status.shortLabel)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(task.status.tone.textColor)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 7)
+            .frame(height: 20)
+            .background(
+                Capsule()
+                    .fill(K9Surface.subtleFill(colorScheme))
+            )
+        }
+        .buttonStyle(K9PressableStyle(pressedScale: 0.96))
+        .help(String(localized: "Show \(task.id)"))
     }
 
     private func agentShell<Content: View>(isLive: Bool, @ViewBuilder content: () -> Content) -> some View {
@@ -1190,7 +1255,8 @@ struct WorkbenchAgentView: View {
             default: return message.text
             }
         }()
-        let retryText = turn.user?.text
+        let retry = outgoing(repeating: turn.user)
+        let proceed = outgoing(repeating: turn.user, text: String(localized: "Continue"))
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1215,13 +1281,13 @@ struct WorkbenchAgentView: View {
             }
             if canAct {
                 HStack(spacing: 8) {
-                    if code == "step_limit" {
+                    if code == "step_limit", let proceed {
                         noticeButton(String(localized: "Continue"), symbolName: "play.fill") {
-                            submit(String(localized: "Continue"))
+                            submit(proceed)
                         }
-                    } else if code != "truncated", let retryText {
+                    } else if code != "truncated", let retry {
                         noticeButton(String(localized: "Retry"), symbolName: "arrow.clockwise") {
-                            submit(retryText)
+                            submit(retry)
                         }
                     }
                     if code == "failed" {
@@ -1306,218 +1372,29 @@ struct WorkbenchAgentView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var composer: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            TextField(
-                String(localized: "Ask K9 Agent, or tell it what to start..."),
-                text: $draft,
-                axis: .vertical
-            )
-            .textFieldStyle(.plain)
-            .font(.system(size: 13))
-            .lineLimit(1...8)
-            .focused($isComposerFocused)
-            .onSubmit(send)
-            .onKeyPress(.return, phases: .down) { press in
-                guard press.modifiers.contains(.shift) else { return .ignored }
-                draft.append("\n")
-                return .handled
-            }
-            .disabled(!store.connectionState.isConnected)
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
-
-            HStack(alignment: .center, spacing: 4) {
-                promptMenu
-                taskReferenceMenu
-                Spacer(minLength: 8)
-                Text(String(localized: "⏎ to send · ⇧⏎ for a new line"))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .lineLimit(1)
-                sendButton
-            }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 8)
-        }
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(K9Surface.inputFill(colorScheme))
-                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.07), radius: 12, y: 4)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(
-                    isComposerFocused ? Color.accentColor.opacity(0.55) : K9Surface.hairlineBorder(colorScheme),
-                    lineWidth: isComposerFocused ? 1 : 0.5
-                )
-        )
-        .animation(K9Motion.hoverEase, value: isComposerFocused)
-        .frame(maxWidth: Self.columnWidth)
-        .padding(.horizontal, 24)
-        .padding(.bottom, 16)
-        .padding(.top, 6)
-        .frame(maxWidth: .infinity)
-    }
-
-    private var promptMenu: some View {
-        Menu {
-            Section(String(localized: "Inspect")) {
-                ForEach(WorkbenchSuggestion.inspect) { item in
-                    Button {
-                        useSuggestion(item)
-                    } label: {
-                        Label(item.title, systemImage: item.symbolName)
-                    }
-                }
-            }
-            Section(String(localized: "Dispatch")) {
-                ForEach(WorkbenchSuggestion.dispatch) { item in
-                    Button {
-                        useSuggestion(item)
-                    } label: {
-                        Label(item.title, systemImage: item.symbolName)
-                    }
-                }
-            }
-        } label: {
-            composerMenuLabel(String(localized: "Prompts"), symbolName: "bolt")
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .disabled(isBusy || store.isSendingWorkbenchMessage || !store.connectionState.isConnected)
-        .help(String(localized: "Common questions and requests"))
-    }
-
-    private var taskReferenceMenu: some View {
-        let inProgress = store.inProgressTasks
-        let inProgressIds = Set(inProgress.map(\.id))
-        let recent = store.tasks
-            .filter { !inProgressIds.contains($0.id) && $0.status != .archived }
-            .sorted { $0.updatedAt > $1.updatedAt }
-            .prefix(10)
-
-        return Menu {
-            if !inProgress.isEmpty {
-                Section(String(localized: "In Progress")) {
-                    ForEach(inProgress) { task in
-                        Button {
-                            insertReference(task)
-                        } label: {
-                            Text(verbatim: "\(task.displayBadgeTag) · \(task.title)")
-                        }
-                    }
-                }
-            }
-            Section(String(localized: "Recently Updated")) {
-                ForEach(Array(recent)) { task in
-                    Button {
-                        insertReference(task)
-                    } label: {
-                        Text(verbatim: "\(task.displayBadgeTag) · \(task.title)")
-                    }
-                }
-            }
-        } label: {
-            composerMenuLabel(String(localized: "Mention Task"), symbolName: "number")
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .disabled(store.tasks.isEmpty || !store.connectionState.isConnected)
-        .help(String(localized: "Insert a task reference"))
-    }
-
-    private func composerMenuLabel(_ title: String, symbolName: String) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: symbolName)
-                .font(.system(size: 10.5, weight: .semibold))
-            Text(title)
-                .font(.system(size: 11.5, weight: .medium))
-        }
-        .foregroundStyle(K9TextColor.secondary)
-        .padding(.horizontal, 7)
-        .frame(height: 24)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
-        )
-    }
-
-    @ViewBuilder
-    private var sendButton: some View {
-        if isBusy {
-            Button {
-                Task { await store.stopWorkbench() }
-            } label: {
-                Image(systemName: "stop.fill")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color.white)
-                    .frame(width: 28, height: 28)
-                    .background(Circle().fill(K9Hue.red.solidFillColor))
-            }
-            .buttonStyle(K9PressableStyle(pressedScale: 0.92))
-            .help(String(localized: "Stop the agent (⌘.)"))
-            .accessibilityLabel(String(localized: "Stop"))
-        } else {
-            Button(action: send) {
-                Group {
-                    if store.isSendingWorkbenchMessage {
-                        ProgressView()
-                            .controlSize(.small)
-                            .scaleEffect(0.7)
-                    } else {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(canSend ? Color.white : K9TextColor.tertiary)
-                    }
-                }
-                .frame(width: 28, height: 28)
-                .background(Circle().fill(canSend ? Color.accentColor : K9Surface.subtleFill(colorScheme)))
-            }
-            .buttonStyle(K9PressableStyle(pressedScale: 0.92))
-            .disabled(!canSend)
-            .help(String(localized: "Send (⏎)"))
-            .accessibilityLabel(String(localized: "Send"))
-        }
-    }
-
     private func useSuggestion(_ item: WorkbenchSuggestion) {
         if item.sendsImmediately {
-            submit(item.title)
+            submit(WorkbenchOutgoing(text: item.title, taskIds: [], mode: .ask))
         } else {
-            draft = item.title
-            isComposerFocused = true
+            modeRaw = WorkbenchMode.act.rawValue
+            store.workbenchDrafts[store.workbenchDraftKey(session?.id)] = WorkbenchDraft(text: item.title)
+            focusRequest += 1
         }
     }
 
-    private func insertReference(_ task: TaskRecord) {
-        let reference = task.isLocal ? task.id : task.displayBadgeTag
-        if draft.isEmpty || draft.hasSuffix(" ") || draft.hasSuffix("\n") {
-            draft += "\(reference) "
-        } else {
-            draft += " \(reference) "
-        }
-        isComposerFocused = true
-    }
-
-    private func send() {
-        guard canSend else { return }
-        let message = trimmedDraft
-        draft = ""
-        Task {
-            let ok = await store.sendWorkbenchMessage(message)
-            if !ok && draft.isEmpty {
-                draft = message
-            }
-        }
-    }
-
-    private func submit(_ text: String) {
+    private func submit(_ outgoing: WorkbenchOutgoing) {
         guard store.connectionState.isConnected, !store.isSendingWorkbenchMessage, !isBusy, !isArchived else { return }
-        Task { _ = await store.sendWorkbenchMessage(text) }
+        let target = session?.id
+        Task { _ = await store.sendWorkbenchMessage(outgoing, to: target) }
+    }
+
+    private func outgoing(repeating message: WorkbenchMessage?, text: String? = nil) -> WorkbenchOutgoing? {
+        guard let message else { return nil }
+        return WorkbenchOutgoing(
+            text: text ?? message.text,
+            taskIds: message.taskIds ?? [],
+            mode: WorkbenchMode(rawValue: message.mode ?? "") ?? .act
+        )
     }
 
     private func open(_ task: TaskRecord) {
