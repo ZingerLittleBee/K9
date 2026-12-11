@@ -16,6 +16,7 @@ struct InspectorView: View {
     @State private var checksExpandedByTaskId: [String: Bool] = [:]
     @State private var fixesExpandedByTaskId: [String: Bool] = [:]
     @State private var detailsExpandedByTaskId: [String: Bool] = [:]
+    @AppStorage("k9.inspector.progressExpanded") private var isProgressExpanded = true
     @State private var issueGuidanceByTaskId: [String: String] = [:]
     @State private var screenshotStripModeByTaskId: [String: Bool] = [:]
 
@@ -163,7 +164,7 @@ struct InspectorView: View {
                     }
 
                     if task.isPR && task.status != .archived {
-                        ReviewThreadsBabysitCardView(store: store, task: task)
+                        ReviewThreadsCardView(store: store, task: task)
                     }
 
                     if task.showsQualityGates {
@@ -1410,8 +1411,19 @@ struct InspectorView: View {
         }()
         let shotCount = max(task.screenshotCount, artifacts.screenshots.count)
 
-        return K9SectionCard(title: String(localized: "Execution Progress"), symbolName: "gauge.with.dots.needle.67percent") {
+        return K9CollapsibleSectionCard(
+            title: String(localized: "Execution Progress"),
+            symbolName: "gauge.with.dots.needle.67percent",
+            isExpanded: isProgressExpanded,
+            reduceMotion: reduceMotion,
+            onToggle: { isProgressExpanded.toggle() }
+        ) {
             HStack(spacing: 8) {
+                if !isProgressExpanded {
+                    progressBar(progress: task.clampedProgress, hue: accentHue, height: 5)
+                        .frame(width: 160)
+                        .help(nonEmpty(task.progressStep) ?? "")
+                }
                 if task.retryCount > 0 {
                     K9StatusBadge(
                         text: String(localized: "Auto-retry \(String(task.retryCount))/\(String(task.maxRetries))"),
@@ -1434,17 +1446,7 @@ struct InspectorView: View {
             }
         } content: {
             VStack(alignment: .leading, spacing: 8) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(Color.primary.opacity(0.08))
-                        Capsule()
-                            .fill(accentHue.symbolColor)
-                            .frame(width: max(8, geo.size.width * CGFloat(task.clampedProgress) / 100.0))
-                            .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: task.clampedProgress)
-                    }
-                }
-                .frame(height: 6)
+                progressBar(progress: task.clampedProgress, hue: accentHue, height: 6)
 
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -1476,6 +1478,20 @@ struct InspectorView: View {
             }
             .padding(13)
         }
+    }
+
+    private func progressBar(progress: Int, hue: K9Hue, height: CGFloat) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.08))
+                Capsule()
+                    .fill(hue.symbolColor)
+                    .frame(width: max(height + 2, geo.size.width * CGFloat(progress) / 100.0))
+                    .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: progress)
+            }
+        }
+        .frame(height: height)
     }
 
     private func interruptionErrorBanner(task: TaskRecord) -> some View {

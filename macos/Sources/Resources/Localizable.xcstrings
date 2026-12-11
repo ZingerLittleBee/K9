@@ -2779,6 +2779,17 @@
         }
       }
     },
+    "Collapsed": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已收起"
+          }
+        }
+      }
+    },
     "Commands": {
       "extractionState": "manual",
       "localizations": {
@@ -4265,6 +4276,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "展开侧边栏 (⌘⌥S)"
+          }
+        }
+      }
+    },
+    "Expanded": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已展开"
           }
         }
       }

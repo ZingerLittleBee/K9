@@ -606,11 +606,13 @@ struct StackedPRCardView: View {
     }
 }
 
-struct ReviewThreadsBabysitCardView: View {
+struct ReviewThreadsCardView: View {
     @Bindable var store: K9Store
     let task: TaskRecord
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("k9.inspector.reviewThreadsExpanded") private var isExpanded = true
     @State private var replyDraftByThreadId: [String: String] = [:]
 
     private var unresolvedThreads: [ReviewThreadItem] {
@@ -622,7 +624,13 @@ struct ReviewThreadsBabysitCardView: View {
     }
 
     var body: some View {
-        K9SectionCard(title: String(localized: "Review Threads"), symbolName: "text.bubble") {
+        K9CollapsibleSectionCard(
+            title: String(localized: "Review Threads"),
+            symbolName: "text.bubble",
+            isExpanded: isExpanded,
+            reduceMotion: reduceMotion,
+            onToggle: { isExpanded.toggle() }
+        ) {
             HStack(alignment: .center, spacing: 6) {
                 if let tier = task.blockerTierEnum {
                     K9StatusBadge(
@@ -818,6 +826,7 @@ struct QualityGatesCardView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("k9.inspector.qualityGatesExpanded") private var isExpanded = true
     @State private var isSlopExpanded = false
     @State private var isVerifierExpanded = false
     @State private var isInterrogateExpanded = false
@@ -942,7 +951,13 @@ struct QualityGatesCardView: View {
 
     var body: some View {
         let summary = headerSummaryBadge
-        return K9SectionCard(title: String(localized: "Quality Gates"), symbolName: "checkmark.shield") {
+        return K9CollapsibleSectionCard(
+            title: String(localized: "Quality Gates"),
+            symbolName: "checkmark.shield",
+            isExpanded: isExpanded,
+            reduceMotion: reduceMotion,
+            onToggle: { isExpanded.toggle() }
+        ) {
             K9StatusBadge(
                 text: summary.text,
                 tone: summary.tone,
@@ -1770,6 +1785,8 @@ struct FollowupConversationCardView: View {
     var onOpenScreenshotFilename: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("k9.inspector.followupExpanded") private var isExpanded = true
     @State private var draftMessage: String = ""
     @State private var openInRex: Bool = false
 
@@ -1790,7 +1807,13 @@ struct FollowupConversationCardView: View {
     }
 
     var body: some View {
-        K9SectionCard(title: String(localized: "Agent Follow-up"), symbolName: "bubble.left.and.text.bubble.right") {
+        K9CollapsibleSectionCard(
+            title: String(localized: "Agent Follow-up"),
+            symbolName: "bubble.left.and.text.bubble.right",
+            isExpanded: isExpanded,
+            reduceMotion: reduceMotion,
+            onToggle: { isExpanded.toggle() }
+        ) {
             HStack(alignment: .center, spacing: 6) {
                 if !messages.isEmpty {
                     K9MetaTag(

@@ -547,12 +547,12 @@ struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                    onToggle()
-                }
-            } label: {
-                HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                Button {
+                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                        onToggle()
+                    }
+                } label: {
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
@@ -567,17 +567,19 @@ struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
                             .font(K9Type.sectionTitle)
                             .foregroundStyle(Color.primary)
                             .lineLimit(1)
+                        Spacer(minLength: 8)
                     }
-                    Spacer(minLength: 8)
-                    headerTrailing()
+                    .padding(.leading, 14)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(isHeaderHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.cardHeaderFill(colorScheme))
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
+                headerTrailing()
+                    .padding(.trailing, 14)
             }
-            .buttonStyle(.plain)
+            .background(isHeaderHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.cardHeaderFill(colorScheme))
             .onHover { hovering in
                 withAnimation(K9Motion.hoverEase) {
                     isHeaderHovered = hovering
