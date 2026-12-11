@@ -10,6 +10,7 @@ public final class K9Store {
     public var selectedTab: K9Tab = .prs {
         didSet {
             if oldValue != selectedTab {
+                settledInProgressTaskId = nil
                 ensureValidSelection()
             }
         }
@@ -31,10 +32,12 @@ public final class K9Store {
     public var selectedTaskId: String? {
         didSet {
             if oldValue != selectedTaskId {
+                settledInProgressTaskId = nil
                 handleSelectedTaskChanged()
             }
         }
     }
+    private var settledInProgressTaskId: String?
     public var selectedDraftId: Int? {
         didSet {
             if oldValue != selectedDraftId {
@@ -143,6 +146,20 @@ public final class K9Store {
                     && matchesSearch(taskHaystack(task))
             }
             .sorted(by: Self.stableTaskOrder)
+    }
+
+    public var inProgressTasks: [TaskRecord] {
+        tasks
+            .filter { task in
+                (K9FilterMode.running.matches(task)
+                    || (task.id == settledInProgressTaskId && task.status != .archived))
+                    && matchesSearch(taskHaystack(task))
+            }
+            .sorted(by: Self.stableTaskOrder)
+    }
+
+    public var inProgressCount: Int {
+        tasks.filter { K9FilterMode.running.matches($0) }.count
     }
 
     private static func statusSortBucket(_ status: TaskStatus) -> Int {
@@ -2139,6 +2156,13 @@ public final class K9Store {
     }
 
     private func applySnapshot(_ incoming: ServerSnapshot) {
+        if selectedTab == .inProgress,
+           let current = selectedTaskId.flatMap(task(for:)),
+           K9FilterMode.running.matches(current),
+           let updated = incoming.tasks.first(where: { $0.id == current.id }),
+           !K9FilterMode.running.matches(updated) {
+            settledInProgressTaskId = current.id
+        }
         snapshot = incoming
         if liveLogs.isEmpty {
             liveLogs = incoming.recentLogs
@@ -2162,26 +2186,13 @@ public final class K9Store {
     private func ensureValidSelection() {
         switch selectedTab {
         case .prs:
-            selectedDraftId = nil
-            let list = filteredPRTasks
-            if let current = selectedTaskId, list.contains(where: { $0.id == current }) {
-                return
-            }
-            selectedTaskId = list.first?.id
+            keepTaskSelection(within: filteredPRTasks)
         case .issues:
-            selectedDraftId = nil
-            let list = filteredIssueTasks
-            if let current = selectedTaskId, list.contains(where: { $0.id == current }) {
-                return
-            }
-            selectedTaskId = list.first?.id
+            keepTaskSelection(within: filteredIssueTasks)
         case .local:
-            selectedDraftId = nil
-            let list = filteredLocalTasks
-            if let current = selectedTaskId, list.contains(where: { $0.id == current }) {
-                return
-            }
-            selectedTaskId = list.first?.id
+            keepTaskSelection(within: filteredLocalTasks)
+        case .inProgress:
+            keepTaskSelection(within: inProgressTasks)
         case .inbox:
             let items = inboxItems
             if let currentDraftId = selectedDraftId,
@@ -2202,6 +2213,14 @@ public final class K9Store {
         case .liveRex, .runtime:
             break
         }
+    }
+
+    private func keepTaskSelection(within list: [TaskRecord]) {
+        selectedDraftId = nil
+        if let current = selectedTaskId, list.contains(where: { $0.id == current }) {
+            return
+        }
+        selectedTaskId = list.first?.id
     }
 
     private func handleSelectedTaskChanged() {

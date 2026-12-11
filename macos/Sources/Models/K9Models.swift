@@ -2294,17 +2294,23 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     case prs
     case issues
     case local
+    case inProgress
     case inbox
     case liveRex
     case runtime
 
     public var id: String { rawValue }
 
+    public var showsTaskList: Bool {
+        self != .liveRex && self != .runtime
+    }
+
     public var title: String {
         switch self {
         case .prs: return String(localized: "Pull Requests")
         case .issues: return String(localized: "Issues")
         case .local: return String(localized: "Local Branches")
+        case .inProgress: return String(localized: "In Progress")
         case .inbox: return String(localized: "Decisions & Inbox")
         case .liveRex: return String(localized: "Live Rex")
         case .runtime: return String(localized: "Runtime & Logs")
@@ -2316,6 +2322,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .prs: return String(localized: "PRs")
         case .issues: return String(localized: "Issues")
         case .local: return String(localized: "Local")
+        case .inProgress: return String(localized: "In Progress")
         case .inbox: return String(localized: "Inbox")
         case .liveRex: return String(localized: "Live Rex")
         case .runtime: return String(localized: "Runtime")
@@ -2327,6 +2334,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .prs: return "arrow.triangle.pull"
         case .issues: return "exclamationmark.circle"
         case .local: return "arrow.triangle.branch"
+        case .inProgress: return "play.circle"
         case .inbox: return "tray.full"
         case .liveRex: return "terminal.fill"
         case .runtime: return "waveform.path.ecg"

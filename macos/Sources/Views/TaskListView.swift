@@ -99,6 +99,8 @@ struct TaskListView: View {
                             .frame(width: 16)
                         }
                     )
+                } else if store.selectedTab == .inProgress {
+                    inProgressSummary
                 } else if store.selectedTab == .inbox {
                     HStack(spacing: 6) {
                         K9MetaTag(
@@ -123,6 +125,32 @@ struct TaskListView: View {
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .padding(.bottom, 10)
+    }
+
+    private var inProgressSummary: some View {
+        let active = store.tasks.filter { K9FilterMode.running.matches($0) }
+        let waiting = active.filter { $0.status == .awaitingInput }.count
+        let queued = active.filter { $0.status == .queued }.count
+        let running = active.count - waiting - queued
+
+        return HStack(spacing: 6) {
+            if waiting > 0 {
+                K9MetaTag(
+                    text: String(localized: "\(String(waiting)) Awaiting Input"),
+                    symbolName: TaskStatus.awaitingInput.symbolName,
+                    hue: TaskStatus.awaitingInput.tone.hue
+                )
+            }
+            K9MetaTag(
+                text: String(localized: "\(String(running)) Running"),
+                symbolName: TaskStatus.running.symbolName,
+                hue: running > 0 ? TaskStatus.running.tone.hue : nil
+            )
+            K9MetaTag(
+                text: String(localized: "\(String(queued)) Queued"),
+                symbolName: TaskStatus.queued.symbolName
+            )
+        }
     }
 
     private func filterPill(_ mode: K9FilterMode) -> some View {
@@ -217,7 +245,13 @@ struct TaskListView: View {
             }
         } else {
             let tasks = currentTasks
-            if tasks.isEmpty {
+            if tasks.isEmpty, store.selectedTab == .inProgress, store.searchQuery.isEmpty {
+                emptyStateView(
+                    symbolName: store.selectedTab.symbolName,
+                    title: String(localized: "Nothing in Progress"),
+                    subtitle: String(localized: "Queued, running and waiting tasks from every queue show up here.")
+                )
+            } else if tasks.isEmpty {
                 emptyStateView(
                     symbolName: store.selectedTab.symbolName,
                     title: store.searchQuery.isEmpty
@@ -300,6 +334,12 @@ struct TaskListView: View {
 
                 if task.status == .onHold, let reason = task.holdReason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
                     Text(reason)
+                        .font(K9Type.caption)
+                        .foregroundStyle(isEmphasized ? Color.white.opacity(0.84) : K9TextColor.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                } else if task.isRunningInRex, let step = task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines), !step.isEmpty {
+                    Text(step)
                         .font(K9Type.caption)
                         .foregroundStyle(isEmphasized ? Color.white.opacity(0.84) : K9TextColor.secondary)
                         .lineLimit(1)
@@ -765,6 +805,8 @@ struct TaskListView: View {
             return store.filteredIssueTasks
         case .local:
             return store.filteredLocalTasks
+        case .inProgress:
+            return store.inProgressTasks
         case .inbox, .liveRex, .runtime:
             return []
         }
@@ -779,7 +821,7 @@ struct TaskListView: View {
             base = store.tasks.filter { $0.isIssue }
         case .local:
             base = store.tasks.filter { $0.isLocal }
-        case .inbox, .liveRex, .runtime:
+        case .inProgress, .inbox, .liveRex, .runtime:
             base = []
         }
         return base.filter { mode.matches($0) }.count

@@ -66,26 +66,33 @@ struct K9App: App {
                 }
                 .keyboardShortcut("3", modifiers: [.command])
 
+                Button("In Progress") {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        store.selectTab(.inProgress)
+                    }
+                }
+                .keyboardShortcut("4", modifiers: [.command])
+
                 Button("Decisions & Inbox") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                         store.selectTab(.inbox)
                     }
                 }
-                .keyboardShortcut("4", modifiers: [.command])
+                .keyboardShortcut("5", modifiers: [.command])
 
                 Button("Live Rex") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                         store.selectTab(.liveRex)
                     }
                 }
-                .keyboardShortcut("5", modifiers: [.command])
+                .keyboardShortcut("6", modifiers: [.command])
 
                 Button("Runtime & Logs") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                         store.selectTab(.runtime)
                     }
                 }
-                .keyboardShortcut("6", modifiers: [.command])
+                .keyboardShortcut("7", modifiers: [.command])
 
                 Divider()
 
