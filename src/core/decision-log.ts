@@ -16,12 +16,24 @@ export interface DecisionEntry {
   result: string;
 }
 
+export type BriefSignalTone = "pass" | "fail" | "pending" | "info";
+
+export interface BriefSignal {
+  label: string;
+  tone: BriefSignalTone;
+  detail?: string;
+}
+
 export interface DecisionBriefing {
   why: string;
   whatChanged: string;
-  blastRadius: string;
-  tradeoffs: string;
-  verification: string;
+  scope: string;
+  files: string[];
+  agentFixes: string[];
+  signals: BriefSignal[];
+  verified: string[];
+  gaps: string[];
+  tradeoffs: string[];
   attention: string[];
   recommendedAction: string;
   generatedAt: string;
@@ -203,147 +215,94 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   const needsDevice = Boolean(task.needs_device || result?.needs_physical_device);
   const commentSlopCount = Math.max(0, Number(input.commentSlopMustKillCount ?? 0));
 
-  const whyParts: string[] = [];
-  if (card?.problem_solved) {
-    whyParts.push(card.problem_solved.trim());
-  } else if (card?.problem_and_impact) {
-    whyParts.push(card.problem_and_impact.trim());
-  }
-  if (task.existing_fix_ref) {
-    whyParts.push(
-      isZh
-        ? `已有相关修复: ${task.existing_fix_ref}`
-        : `Existing fix reference: ${task.existing_fix_ref}`
-    );
-  }
-  const why = whyParts.join(isZh ? "。" : " ");
+  const clean = (items: string[] | undefined): string[] =>
+    (items ?? []).map((item) => item.trim()).filter(Boolean);
 
-  const whatChangedParts: string[] = [];
-  if (card?.solution_summary) {
-    whatChangedParts.push(card.solution_summary.trim());
-  } else if (result?.summary) {
-    whatChangedParts.push(result.summary.trim());
-  }
-  if (result?.fixes_applied_by_agent && result.fixes_applied_by_agent.length > 0) {
-    whatChangedParts.push(
-      isZh
-        ? `已接管修复: ${formatListPreview(result.fixes_applied_by_agent, 3, true)}。`
-        : `Fixes applied: ${formatListPreview(result.fixes_applied_by_agent, 3, false)}.`
-    );
-  }
-  const whatChanged = whatChangedParts.join(" ");
+  const why = (card?.problem_solved || card?.problem_and_impact || "").trim();
+  const whatChanged = (card?.solution_summary || result?.summary || "").trim();
+  const scope = (card?.scope_summary || "").trim();
+  const files = clean(card?.files_changed);
+  const agentFixes = clean(result?.fixes_applied_by_agent);
+  const gaps = clean(card?.unverified_gaps);
+  const tradeoffs = clean(card?.review_caveats);
+  const verified = clean(card?.verified_highlights);
 
-  const blastParts: string[] = [];
-  if (card?.risk_level) {
-    const zhRisk =
-      card.risk_level === "low" ? "低风险" : card.risk_level === "medium" ? "中风险" : "高风险";
-    blastParts.push(isZh ? `${zhRisk}。` : `Risk: ${card.risk_level}.`);
-  }
-  if (card?.scope_summary) {
-    blastParts.push(card.scope_summary.trim());
-  }
-  if (card?.files_changed && card.files_changed.length > 0) {
-    blastParts.push(
-      isZh
-        ? `涉及 ${card.files_changed.length} 个文件: ${formatListPreview(card.files_changed, 5, true)}。`
-        : `${card.files_changed.length} file(s): ${formatListPreview(card.files_changed, 5, false)}.`
-    );
-  }
-  const blastRadius = blastParts.join(" ");
-
-  const tradeoffItems: string[] = [];
-  if (card?.review_caveats && card.review_caveats.length > 0) {
-    tradeoffItems.push(...card.review_caveats.map((item) => item.trim()).filter(Boolean));
-  }
-  if (card?.unverified_gaps && card.unverified_gaps.length > 0) {
-    tradeoffItems.push(
-      ...card.unverified_gaps
-        .map((item) => (isZh ? `未覆盖: ${item.trim()}` : `Unverified: ${item.trim()}`))
-        .filter(Boolean)
-    );
-  }
-  const tradeoffs =
-    tradeoffItems.length > 0
-      ? tradeoffItems.join(isZh ? "；" : " | ")
-      : !card
-        ? ""
-        : isZh
-          ? "暂无明显取舍或审查盲点。"
-          : "No tradeoffs or review caveats recorded.";
-
-  const verificationParts: string[] = [];
+  const signals: BriefSignal[] = [];
   if (checkSummary.total > 0) {
-    const ciDetail = isZh
-      ? `CI 通过 ${checkSummary.passed}/${checkSummary.total}`
-      : `CI ${checkSummary.passed}/${checkSummary.total} passing`;
     if (checkSummary.failing.length > 0) {
-      verificationParts.push(
-        isZh
-          ? `${ciDetail} (失败: ${formatListPreview(checkSummary.failing, 3, true)})`
-          : `${ciDetail} (failing: ${formatListPreview(checkSummary.failing, 3, false)})`
-      );
+      signals.push({
+        label: isZh
+          ? `CI ${checkSummary.failing.length} 项失败`
+          : `CI ${checkSummary.failing.length} failing`,
+        tone: "fail",
+        detail: checkSummary.failing.join("\n"),
+      });
     } else if (checkSummary.pending.length > 0) {
-      verificationParts.push(
-        isZh
-          ? `${ciDetail} (${checkSummary.pending.length} 项运行中)`
-          : `${ciDetail} (${checkSummary.pending.length} pending)`
-      );
+      signals.push({
+        label: isZh
+          ? `CI ${checkSummary.passed}/${checkSummary.total} · ${checkSummary.pending.length} 项运行中`
+          : `CI ${checkSummary.passed}/${checkSummary.total} · ${checkSummary.pending.length} running`,
+        tone: "pending",
+        detail: checkSummary.pending.join("\n"),
+      });
     } else {
-      verificationParts.push(isZh ? `${ciDetail} (全部通过)` : `${ciDetail} (green)`);
+      signals.push({ label: `CI ${checkSummary.passed}/${checkSummary.total}`, tone: "pass" });
     }
-  } else if (task.ci_status) {
-    verificationParts.push(isZh ? `CI 状态: ${task.ci_status}` : `CI: ${task.ci_status}`);
-  }
-
-  if (verifierVerdict) {
-    const engineSuffix = task.verifier_engine ? ` (${task.verifier_engine})` : "";
-    const noteSuffix = verifierSummary ? `: ${verifierSummary}` : "";
-    verificationParts.push(
-      isZh
-        ? `独立验证 ${verifierVerdict}${engineSuffix}${noteSuffix}`
-        : `Independent verifier ${verifierVerdict}${engineSuffix}${noteSuffix}`
-    );
+  } else if (task.ci_status === "failing") {
+    signals.push({ label: isZh ? "CI 失败" : "CI failing", tone: "fail" });
+  } else if (task.ci_status === "pending") {
+    signals.push({ label: isZh ? "CI 运行中" : "CI running", tone: "pending" });
+  } else if (task.ci_status === "passing") {
+    signals.push({ label: isZh ? "CI 通过" : "CI passing", tone: "pass" });
   }
 
   if (result?.checks && result.checks.length > 0) {
-    const passedChecks = result.checks.filter((check) => check.passed).length;
-    verificationParts.push(
-      isZh
-        ? `自动化验证 ${passedChecks}/${result.checks.length} 通过`
-        : `QA checks ${passedChecks}/${result.checks.length} passed`
-    );
+    const passedChecks = result.checks.filter((check) => check.passed);
+    const failedChecks = result.checks.filter((check) => !check.passed);
+    signals.push({
+      label: isZh
+        ? `自动化验证 ${passedChecks.length}/${result.checks.length}`
+        : `QA ${passedChecks.length}/${result.checks.length}`,
+      tone: failedChecks.length > 0 ? "fail" : "pass",
+      detail: result.checks.map((check) => `${check.passed ? "✓" : "✗"} ${check.name}`).join("\n"),
+    });
   }
-  if (card?.verified_highlights && card.verified_highlights.length > 0) {
-    verificationParts.push(
-      isZh
-        ? `已验证: ${formatListPreview(card.verified_highlights, 3, true)}`
-        : `Verified: ${formatListPreview(card.verified_highlights, 3, false)}`
-    );
-  }
-  if (result?.visual_change === false) {
-    const skipReason = (result.visual_skip_reason || "").trim();
-    verificationParts.push(
-      skipReason
+
+  if (verifierVerdict) {
+    const engineSuffix = task.verifier_engine ? ` · ${task.verifier_engine}` : "";
+    const passed = verifierVerdict === "PASS" || verifierVerdict === "PASS+NOTES";
+    signals.push({
+      label: passed
         ? isZh
-          ? `非视觉改动（已跳过截图）: ${skipReason}`
-          : `Non-visual change (screenshots skipped): ${skipReason}`
-        : isZh
-          ? "非视觉改动，已跳过模拟器截图"
-          : "Non-visual change; Simulator screenshots skipped"
-    );
-  } else if ((task.screenshot_count ?? 0) > 0) {
-    verificationParts.push(
-      isZh
-        ? `已采集 ${task.screenshot_count} 张截图`
-        : `${task.screenshot_count} screenshot(s) captured`
-    );
+          ? `独立验证通过${engineSuffix}`
+          : `Verifier passed${engineSuffix}`
+        : verifierVerdict === "FAIL"
+          ? isZh
+            ? `独立验证未通过${engineSuffix}`
+            : `Verifier failed${engineSuffix}`
+          : `${isZh ? "独立验证" : "Verifier"} ${verifierVerdict}${engineSuffix}`,
+      tone: passed ? "pass" : verifierVerdict === "FAIL" ? "fail" : "info",
+      detail: verifierSummary || undefined,
+    });
+    if (passed && verifierSummary) {
+      verified.unshift(isZh ? `独立验证: ${verifierSummary}` : `Independent verifier: ${verifierSummary}`);
+    }
   }
-  const verification =
-    verificationParts.length > 0
-      ? `${verificationParts.join(isZh ? "；" : ". ")}${isZh ? "。" : "."}`
-      : isZh
-        ? "暂无验证记录。"
-        : "No verification evidence recorded yet.";
+
+  if (result?.visual_change === false) {
+    signals.push({
+      label: isZh ? "非视觉改动" : "Non-visual change",
+      tone: "info",
+      detail:
+        (result.visual_skip_reason || "").trim() ||
+        (isZh ? "已跳过模拟器截图" : "Simulator screenshots skipped"),
+    });
+  } else if ((task.screenshot_count ?? 0) > 0) {
+    signals.push({
+      label: isZh ? `截图 ${task.screenshot_count} 张` : `${task.screenshot_count} screenshots`,
+      tone: "info",
+    });
+  }
 
   const attention: string[] = [];
   const mergeable = (task.mergeable || "").trim().toUpperCase();
@@ -428,12 +387,6 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
         : `Task has retried ${task.retry_count} times.`
     );
   }
-  if (card?.unverified_gaps && card.unverified_gaps.length > 0) {
-    for (const gap of card.unverified_gaps.slice(0, 2)) {
-      attention.push(isZh ? `未验证项: ${gap}` : `Unverified gap: ${gap}`);
-    }
-  }
-
   const recentDecisions = decisions.slice(-8);
   const decisionFamily = (entry: { phase: string; decision: string }): string =>
     `${entry.phase}\u0000${entry.decision.split(":")[0]}`;
@@ -501,9 +454,13 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   return {
     why,
     whatChanged,
-    blastRadius,
+    scope,
+    files,
+    agentFixes,
+    signals,
+    verified,
+    gaps,
     tradeoffs,
-    verification,
     attention,
     recommendedAction,
     generatedAt: new Date().toISOString(),

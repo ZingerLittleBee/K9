@@ -554,9 +554,8 @@ function refreshTaskDecisionBrief(
   } catch {}
 }
 
-export function refreshAllActiveDecisionBriefs(config: K9Config, db: K9Database): void {
-  const active = db.listTasks(false);
-  for (const task of active) {
+export function refreshDecisionBriefs(config: K9Config, db: K9Database, includeArchived = false): void {
+  for (const task of db.listTasks(includeArchived)) {
     refreshTaskDecisionBrief(config, db, task.id);
   }
 }
@@ -3976,7 +3975,7 @@ export async function runTick(
   await checkArmedAutoMerges(config, db, log);
   await runGC(config, db, log);
   await pollGitHubNewItems(config, db, log);
-  refreshAllActiveDecisionBriefs(config, db);
+  refreshDecisionBriefs(config, db);
   await dispatchQueuedTasks(config, db, log);
   db.setMeta("last_tick_at", new Date().toISOString());
 }

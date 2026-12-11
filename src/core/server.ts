@@ -31,7 +31,7 @@ import {
   killTaskSession,
   mergePRAction,
   reapCompletedAndStalledRuns,
-  refreshAllActiveDecisionBriefs,
+  refreshDecisionBriefs,
   refreshDecisionSummaryAction,
   refreshIssueBriefs,
   regenerateDraftAction,
@@ -825,7 +825,7 @@ export async function runServerDaemon(): Promise<void> {
             case "set_autonomy_config": {
               const patch = (req.payload || {}) as Partial<AutonomyConfig>;
               const autonomy = setAutonomyConfigAction(patch, log);
-              refreshAllActiveDecisionBriefs(loadConfig(), db);
+              refreshDecisionBriefs(loadConfig(), db);
               broadcastSnapshot();
               sendResp(true, { autonomy }, undefined, buildSnapshot());
               break;
@@ -1088,7 +1088,7 @@ export async function runServerDaemon(): Promise<void> {
     try {
       const bootCfg = loadConfig();
       await syncSimulatorPool(bootCfg, db);
-      refreshAllActiveDecisionBriefs(bootCfg, db);
+      refreshDecisionBriefs(bootCfg, db, true);
       await refreshRexSessions();
       broadcastSnapshot();
     } catch (err) {
