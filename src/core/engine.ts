@@ -2544,61 +2544,81 @@ async function reproduceInterrogateFindings(
   log: LogFn
 ): Promise<void> {
   const scratchPath = context.scratchPath;
-  if (!scratchPath || !existsSync(scratchPath)) {
-    applyInterrogationOutcome(config, db, taskId, context, {
-      reproduced: claimed,
-      dropped: [],
-      rerun: false,
-    });
-    log(`Interrogation findings for ${taskId} kept unverified: scratch worktree is unavailable`);
-    return;
+  let outcome: InterrogationOutcome = { reproduced: claimed, dropped: [], rerun: false };
+  if (scratchPath && existsSync(scratchPath)) {
+    scratchWorktreesInUse.add(scratchPath);
+    const rerun: InterrogationOutcome = { reproduced: [], dropped: [], rerun: true };
+    try {
+      const env = reproductionEnv(config);
+      for (const finding of claimed) {
+        const res = await runCommand(["bash", "-c", finding.command], {
+          cwd: scratchPath,
+          timeoutMs: REPRO_TIMEOUT_MS,
+          env,
+        });
+        const dropReason =
+          res.exitCode === 0
+            ? "command exited 0"
+            : res.exitCode === 124
+              ? "command timed out"
+              : res.exitCode === 126 || res.exitCode === 127
+                ? "command could not run"
+                : null;
+        if (dropReason) {
+          rerun.dropped.push({ title: finding.title, reason: dropReason });
+        } else {
+          rerun.reproduced.push({
+            ...finding,
+            output: `${res.stdout}\n${res.stderr}`.trim().slice(-2000),
+            exit_code: res.exitCode,
+          });
+        }
+      }
+      outcome = rerun;
+    } catch (err) {
+      log(
+        `Interrogation rerun failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`
+      );
+    } finally {
+      await releaseScratchWorktree(config, scratchPath);
+    }
   }
 
-  scratchWorktreesInUse.add(scratchPath);
-  const outcome: InterrogationOutcome = { reproduced: [], dropped: [], rerun: true };
-  try {
-    const env = reproductionEnv(config);
-    for (const finding of claimed) {
-      const res = await runCommand(["bash", "-c", finding.command], {
-        cwd: scratchPath,
-        timeoutMs: REPRO_TIMEOUT_MS,
-        env,
-      });
-      const dropReason =
-        res.exitCode === 0
-          ? "command exited 0"
-          : res.exitCode === 124
-            ? "command timed out"
-            : res.exitCode === 126 || res.exitCode === 127
-              ? "command could not run"
-              : null;
-      if (dropReason) {
-        outcome.dropped.push({ title: finding.title, reason: dropReason });
-      } else {
-        outcome.reproduced.push({
-          ...finding,
-          output: `${res.stdout}\n${res.stderr}`.trim().slice(-2000),
-          exit_code: res.exitCode,
-        });
-      }
-    }
-    const status = applyInterrogationOutcome(config, db, taskId, context, outcome);
-    log(
-      `Interrogation of ${taskId}: reproduced ${outcome.reproduced.length}/${claimed.length} finding(s) -> ${status}`
+  const status = applyInterrogationOutcome(config, db, taskId, context, outcome);
+  log(
+    outcome.rerun
+      ? `Interrogation of ${taskId}: reproduced ${outcome.reproduced.length}/${claimed.length} finding(s) -> ${status}`
+      : `Interrogation of ${taskId}: ${claimed.length} finding(s) could not be re-run and stay unverified -> ${status}`
+  );
+  const task = db.getTask(taskId);
+  if (task) {
+    await labelIssueForStatus(config, task, status);
+  }
+  if (config.notifications.macos_popup && outcome.reproduced.length > 0) {
+    notifyMacOS(
+      `K9 · ${taskId} interrogation`,
+      outcome.rerun
+        ? `${outcome.reproduced.length} of ${claimed.length} finding(s) reproduced`
+        : `${claimed.length} finding(s) could not be re-run and stay unverified`,
+      task?.title || taskId
     );
-    if (config.notifications.macos_popup && outcome.reproduced.length > 0) {
-      notifyMacOS(
-        `K9 · ${taskId} interrogation`,
-        `${outcome.reproduced.length} of ${claimed.length} finding(s) reproduced`,
-        db.getTask(taskId)?.title || taskId
-      );
-    }
-  } catch (err) {
-    log(
-      `Interrogation rerun failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`
-    );
-  } finally {
-    await releaseScratchWorktree(config, scratchPath);
+  }
+}
+
+async function labelIssueForStatus(
+  config: K9Config,
+  task: TaskRecord,
+  status: TaskStatus | undefined
+): Promise<void> {
+  if (task.kind === "pr") {
+    return;
+  }
+  if (status === "reproduced") {
+    await addIssueLabels(config.repo, task.number, ["reproduced"]);
+  } else if (status === "needs_info") {
+    await addIssueLabels(config.repo, task.number, ["needs-info"]);
+  } else if (status === "needs_review") {
+    await addIssueLabels(config.repo, task.number, ["needs-review"]);
   }
 }
 
@@ -2926,7 +2946,12 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
               status: "needs_review",
               progress_step: `Reproducing ${claimed.length} interrogation finding(s)`,
             });
-            void reproduceInterrogateFindings(config, db, task.id, interrogation, claimed, log);
+            void reproduceInterrogateFindings(config, db, task.id, interrogation, claimed, log).catch(
+              (err) =>
+                log(
+                  `Interrogation outcome for ${task.id} could not be recorded: ${err instanceof Error ? err.message : String(err)}`
+                )
+            );
           }
         }
         await syncVerdictCache(db, task.id);
@@ -2934,14 +2959,8 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
 
         await runPostRunAutonomy(config, db, task.id, runKind, result, log);
 
-        if (task.kind !== "pr") {
-          if (result.status === "reproduced") {
-            await addIssueLabels(config.repo, task.number, ["reproduced"]);
-          } else if (result.status === "needs_info") {
-            await addIssueLabels(config.repo, task.number, ["needs-info"]);
-          } else if (result.status === "needs_review") {
-            await addIssueLabels(config.repo, task.number, ["needs-review"]);
-          }
+        if (runKind !== "interrogate") {
+          await labelIssueForStatus(config, task, completionPatch.status);
         }
 
         if (result.draft_github_comment && result.draft_github_comment.trim()) {
