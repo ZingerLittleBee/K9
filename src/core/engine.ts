@@ -2875,6 +2875,9 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
         };
 
         const { headSha: runHeadSha, patchId: runPatchId } = await resolveTaskChange(task);
+        if (task.kind === "local" && runHeadSha) {
+          completionPatch.head_sha = runHeadSha;
+        }
         if (worktreePath) {
           try {
             const slop = await scanDiffForCommentSlop(worktreePath, baseRef);
