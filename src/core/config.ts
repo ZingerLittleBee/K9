@@ -8,7 +8,8 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   auto_fix_ci_and_conflicts: true,
   auto_triage_review_threads: true,
   auto_advance_reproduced_issue: false,
-  auto_verify_after_qa: false,
+  auto_verify_after_qa: true,
+  auto_interrogate_high_risk: true,
   require_independent_verifier: false,
   verifier_harness: "claude",
   auto_restack_children: true,
@@ -36,7 +37,8 @@ default_level = "babysit"
 auto_fix_ci_and_conflicts = true
 auto_triage_review_threads = true
 auto_advance_reproduced_issue = false
-auto_verify_after_qa = false
+auto_verify_after_qa = true
+auto_interrogate_high_risk = true
 require_independent_verifier = false
 verifier_harness = "claude"
 auto_restack_children = true
@@ -152,6 +154,10 @@ export function loadConfig(): K9Config {
       parsed.autonomy?.auto_verify_after_qa !== undefined
         ? parsed.autonomy.auto_verify_after_qa === true
         : DEFAULT_AUTONOMY_CONFIG.auto_verify_after_qa,
+    auto_interrogate_high_risk:
+      parsed.autonomy?.auto_interrogate_high_risk !== undefined
+        ? parsed.autonomy.auto_interrogate_high_risk === true
+        : DEFAULT_AUTONOMY_CONFIG.auto_interrogate_high_risk,
     require_independent_verifier:
       parsed.autonomy?.require_independent_verifier !== undefined
         ? parsed.autonomy.require_independent_verifier === true
@@ -323,6 +329,10 @@ export function updateAutonomyConfig(patch: Partial<AutonomyConfig>): AutonomyCo
       typeof patch.auto_verify_after_qa === "boolean"
         ? patch.auto_verify_after_qa
         : current.auto_verify_after_qa,
+    auto_interrogate_high_risk:
+      typeof patch.auto_interrogate_high_risk === "boolean"
+        ? patch.auto_interrogate_high_risk
+        : current.auto_interrogate_high_risk,
     require_independent_verifier:
       typeof patch.require_independent_verifier === "boolean"
         ? patch.require_independent_verifier
@@ -345,6 +355,7 @@ export function updateAutonomyConfig(patch: Partial<AutonomyConfig>): AutonomyCo
     ["auto_triage_review_threads", String(next.auto_triage_review_threads)],
     ["auto_advance_reproduced_issue", String(next.auto_advance_reproduced_issue)],
     ["auto_verify_after_qa", String(next.auto_verify_after_qa)],
+    ["auto_interrogate_high_risk", String(next.auto_interrogate_high_risk)],
     ["require_independent_verifier", String(next.require_independent_verifier)],
     ["verifier_harness", `"${next.verifier_harness.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`],
     ["auto_restack_children", String(next.auto_restack_children)],

@@ -35,6 +35,7 @@ export interface AutonomyConfig {
   auto_triage_review_threads: boolean;
   auto_advance_reproduced_issue: boolean;
   auto_verify_after_qa: boolean;
+  auto_interrogate_high_risk: boolean;
   require_independent_verifier: boolean;
   verifier_harness: string;
   auto_restack_children: boolean;
@@ -267,6 +268,7 @@ export interface RunResult {
   task_id: string;
   kind:
     | "pr_qa"
+    | "pr_fix_ci"
     | "issue_repro"
     | "issue_feature"
     | "issue_fix"
@@ -304,6 +306,7 @@ export interface RunResult {
   details_markdown?: string;
   draft_github_comment?: string;
   recommendation?: "accept" | "defer" | "reject";
+  risk?: DecisionRiskLevel | string;
   decision_card?: DecisionCard;
   verifier_verdict?: VerifierVerdict;
   interrogate_findings?: Array<{

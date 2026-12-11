@@ -196,6 +196,84 @@ function effectiveAutonomyLevel(config: K9Config, task: TaskRecord): AutonomyLev
   return task.autonomy_level || config.autonomy.default_level;
 }
 
+async function resolveTaskCurrentHeadSha(task: TaskRecord): Promise<string | null> {
+  if (task.worktree_path && existsSync(task.worktree_path)) {
+    const headRes = await runCommand(["git", "-C", task.worktree_path, "rev-parse", "HEAD"], {
+      timeoutMs: 10000,
+    });
+    if (headRes.exitCode === 0 && headRes.stdout.trim()) {
+      return headRes.stdout.trim();
+    }
+  }
+  return task.head_sha || null;
+}
+
+async function isDocsOnlyWorktreeDiff(
+  worktreePath: string | null,
+  baseRef: string
+): Promise<boolean> {
+  if (!worktreePath || !existsSync(worktreePath)) {
+    return false;
+  }
+  const diffRes = await runCommand(
+    ["git", "-C", worktreePath, "diff", "--name-only", `${baseRef}...HEAD`],
+    { timeoutMs: 10000 }
+  );
+  if (diffRes.exitCode !== 0) {
+    return false;
+  }
+  const files = diffRes.stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (files.length === 0) {
+    return false;
+  }
+  return files.every((file) => file.toLowerCase().endsWith(".md"));
+}
+
+function resolveEffectiveRiskLevel(
+  task: TaskRecord,
+  result?: RunResult | null
+): string | null {
+  const candidates: Array<unknown> = [
+    result?.decision_card?.risk_level,
+    result?.risk,
+    parseJsonSafe<{ riskLevel?: string } | null>(task.decision_brief_json, null)?.riskLevel,
+  ];
+  for (const raw of candidates) {
+    if (typeof raw === "string" && raw.trim()) {
+      return raw.trim().toLowerCase();
+    }
+  }
+  return null;
+}
+
+function isMediumOrHighRisk(task: TaskRecord, result?: RunResult | null): boolean {
+  const risk = resolveEffectiveRiskLevel(task, result);
+  return risk === "medium" || risk === "high";
+}
+
+function isAlreadyInterrogatedForHead(
+  task: TaskRecord,
+  currentHeadSha: string | null
+): boolean {
+  if (!task.interrogate_report_json) {
+    return false;
+  }
+  const report = parseJsonSafe<{ headSha?: string | null } | null>(
+    task.interrogate_report_json,
+    null
+  );
+  if (!report) {
+    return false;
+  }
+  if (!currentHeadSha) {
+    return true;
+  }
+  return Boolean(report.headSha && report.headSha === currentHeadSha);
+}
+
 function resolveBaseRef(task: Pick<TaskRecord, "base_branch">): string {
   const base = (task.base_branch || "main").trim() || "main";
   return base.startsWith("origin/") ? base : `origin/${base}`;
@@ -2186,10 +2264,12 @@ export async function reapCompletedAndStalledRuns(
           });
         } else if (result.kind === "pr_interrogate") {
           const findings = Array.isArray(result.interrogate_findings) ? result.interrogate_findings : [];
+          const interrogatedHeadSha = await resolveTaskCurrentHeadSha(task);
           completionPatch.interrogate_report_json = JSON.stringify({
             engine: result.engine || config.autonomy.verifier_harness,
             summary: result.summary,
             findings,
+            headSha: interrogatedHeadSha || task.head_sha || null,
             generatedAt: nowIso,
           });
           recordTaskDecision(task.id, {
@@ -2273,34 +2353,72 @@ export async function reapCompletedAndStalledRuns(
           });
           void implementIssueAction(config, db, task.id, { log });
         } else if (
+          result.kind === "pr_verify" &&
+          (refreshedAfterComplete.kind === "pr" || refreshedAfterComplete.kind === "local") &&
+          refreshedAfterComplete.ci_fix_loop_active !== 1 &&
+          postRunLevel !== "manual" &&
+          config.autonomy.auto_interrogate_high_risk &&
+          (refreshedAfterComplete.verifier_verdict === "PASS" ||
+            refreshedAfterComplete.verifier_verdict === "PASS+NOTES") &&
+          isMediumOrHighRisk(refreshedAfterComplete, result)
+        ) {
+          const currentHeadSha = await resolveTaskCurrentHeadSha(refreshedAfterComplete);
+          if (!isAlreadyInterrogatedForHead(refreshedAfterComplete, currentHeadSha)) {
+            const riskLabel = resolveEffectiveRiskLevel(refreshedAfterComplete, result) || "high";
+            log(
+              `Auto-triggering adversarial interrogation for ${task.id} after pr_verify (risk=${riskLabel})`
+            );
+            recordTaskDecision(task.id, {
+              phase: "autonomy",
+              decision: "auto-interrogate-high-risk",
+              why: `Triggered adversarial interrogation after pr_verify (risk=${riskLabel})`,
+              evidence: `autonomy=${postRunLevel} risk=${riskLabel}`,
+              result: "queued",
+            });
+            void runInterrogateAction(config, db, task.id, { log });
+          }
+        } else if (
           (result.kind === "pr_qa" ||
+            result.kind === "pr_fix_ci" ||
             result.kind === "pr_babysit_threads" ||
             result.kind === "local_qa") &&
           (refreshedAfterComplete.kind === "pr" || refreshedAfterComplete.kind === "local") &&
           refreshedAfterComplete.ci_fix_loop_active !== 1 &&
-          result.status !== "failed" &&
-          result.status !== "close_recommended" &&
-          result.status !== "security_blocked" &&
-          result.status !== "needs_decision" &&
-          postRunLevel !== "manual" &&
-          (config.autonomy.auto_verify_after_qa ||
-            (postRunLevel === "autopilot" && config.autonomy.require_independent_verifier))
+          (result.status === "ready_to_merge" ||
+            result.status === "took_over_and_fixed" ||
+            result.status === "fix_ready_for_pr" ||
+            result.status === "needs_review" ||
+            result.status === "needs_device") &&
+          postRunLevel !== "manual"
         ) {
-          let currentHeadSha = refreshedAfterComplete.head_sha;
-          if (refreshedAfterComplete.worktree_path && existsSync(refreshedAfterComplete.worktree_path)) {
-            const headRes = await runCommand(
-              ["git", "-C", refreshedAfterComplete.worktree_path, "rev-parse", "HEAD"],
-              { timeoutMs: 10000 }
-            );
-            if (headRes.exitCode === 0 && headRes.stdout.trim()) {
-              currentHeadSha = headRes.stdout.trim();
-            }
-          }
-          const alreadyVerified =
-            (refreshedAfterComplete.verifier_verdict === "PASS" ||
-              refreshedAfterComplete.verifier_verdict === "PASS+NOTES") &&
-            (!currentHeadSha || refreshedAfterComplete.verified_head_sha === currentHeadSha);
-          if (!alreadyVerified) {
+          const currentHeadSha = await resolveTaskCurrentHeadSha(refreshedAfterComplete);
+          const currentPatchId =
+            refreshedAfterComplete.worktree_path && existsSync(refreshedAfterComplete.worktree_path)
+              ? await computePatchId(refreshedAfterComplete.worktree_path, baseRef, "HEAD")
+              : null;
+          const docsOnly = await isDocsOnlyWorktreeDiff(
+            refreshedAfterComplete.worktree_path,
+            baseRef
+          );
+          const wantsAutoVerify =
+            config.autonomy.auto_verify_after_qa ||
+            (postRunLevel === "autopilot" && config.autonomy.require_independent_verifier);
+          const hasPassingVerdict =
+            refreshedAfterComplete.verifier_verdict === "PASS" ||
+            refreshedAfterComplete.verifier_verdict === "PASS+NOTES";
+          const patchMatches = Boolean(
+            currentPatchId &&
+              refreshedAfterComplete.verified_patch_id &&
+              refreshedAfterComplete.verified_patch_id === currentPatchId
+          );
+          const headMatches = Boolean(
+            currentHeadSha &&
+              refreshedAfterComplete.verified_head_sha &&
+              refreshedAfterComplete.verified_head_sha === currentHeadSha
+          );
+          const alreadyVerified = hasPassingVerdict && (patchMatches || headMatches);
+
+          if (wantsAutoVerify && !docsOnly && !alreadyVerified) {
             log(`Auto-triggering independent verification for ${task.id} after ${result.kind}`);
             recordTaskDecision(task.id, {
               phase: "autonomy",
@@ -2310,6 +2428,40 @@ export async function reapCompletedAndStalledRuns(
               result: "queued",
             });
             void runIndependentVerifyAction(config, db, task.id, { log });
+          } else {
+            if (wantsAutoVerify && docsOnly) {
+              log(`Skipped auto-verify for ${task.id}: docs-only Markdown diff`);
+              recordTaskDecision(task.id, {
+                phase: "autonomy",
+                decision: "auto-verify-skipped:docs-only",
+                why: "Skipped independent verification for Markdown docs-only diff",
+                evidence: `kind=${result.kind}`,
+                result: "skipped",
+              });
+            } else if (wantsAutoVerify && alreadyVerified) {
+              log(
+                `Skipped auto-verify for ${task.id}: already verified (${patchMatches ? "patch-id match" : "head-sha match"})`
+              );
+            }
+            if (
+              config.autonomy.auto_interrogate_high_risk &&
+              !docsOnly &&
+              isMediumOrHighRisk(refreshedAfterComplete, result) &&
+              !isAlreadyInterrogatedForHead(refreshedAfterComplete, currentHeadSha)
+            ) {
+              const riskLabel = resolveEffectiveRiskLevel(refreshedAfterComplete, result) || "high";
+              log(
+                `Auto-triggering adversarial interrogation for ${task.id} after ${result.kind} (risk=${riskLabel})`
+              );
+              recordTaskDecision(task.id, {
+                phase: "autonomy",
+                decision: "auto-interrogate-high-risk",
+                why: `Triggered adversarial interrogation after ${result.kind} (risk=${riskLabel})`,
+                evidence: `autonomy=${postRunLevel} risk=${riskLabel}`,
+                result: "queued",
+              });
+              void runInterrogateAction(config, db, task.id, { log });
+            }
           }
         }
 
