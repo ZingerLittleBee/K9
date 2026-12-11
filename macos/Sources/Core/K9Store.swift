@@ -13,6 +13,9 @@ public final class K9Store {
                 settledInProgressTaskId = nil
                 ensureValidSelection()
             }
+            if selectedTab == .workbench, let selectedWorkbenchSessionId {
+                unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
+            }
         }
     }
     public var filterMode: K9FilterMode = .active {
@@ -65,6 +68,29 @@ public final class K9Store {
     public private(set) var creatingPRTaskId: String?
     public private(set) var sendingFollowupTaskId: String?
     public private(set) var isSendingWorkbenchMessage = false
+    public var selectedWorkbenchSessionId: String? {
+        didSet {
+            if let selectedWorkbenchSessionId {
+                unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
+            }
+            if oldValue != selectedWorkbenchSessionId {
+                loadSelectedWorkbenchSessionIfNeeded()
+            }
+        }
+    }
+    public var showsArchivedWorkbenchSessions = false {
+        didSet {
+            if oldValue != showsArchivedWorkbenchSessions {
+                selectedWorkbenchSessionId = visibleWorkbenchSessions.first?.id
+            }
+        }
+    }
+    public private(set) var workbenchMessagesBySessionId: [String: [WorkbenchMessage]] = [:]
+    public private(set) var unreadWorkbenchSessionIds: Set<String> = []
+    public var renamingWorkbenchSessionId: String?
+    public private(set) var pendingWorkbenchMessage: String?
+    private var workbenchLoadedRevisions: [String: String] = [:]
+    private var workbenchLoadingIds: Set<String> = []
     public private(set) var fixingCITaskId: String?
     public private(set) var babysittingTaskId: String?
     public private(set) var triagingThreadsTaskId: String?
@@ -161,6 +187,23 @@ public final class K9Store {
 
     public var workbench: WorkbenchState {
         snapshot?.workbench ?? .empty
+    }
+
+    public var visibleWorkbenchSessions: [WorkbenchSessionSummary] {
+        workbench.sessions.filter { $0.isArchived == showsArchivedWorkbenchSessions }
+    }
+
+    public func workbenchSessionCount(archived: Bool) -> Int {
+        workbench.sessions.filter { $0.isArchived == archived }.count
+    }
+
+    public var selectedWorkbenchSession: WorkbenchSessionSummary? {
+        guard let selectedWorkbenchSessionId else { return nil }
+        return workbench.sessions.first { $0.id == selectedWorkbenchSessionId }
+    }
+
+    public var selectedWorkbenchMessages: [WorkbenchMessage]? {
+        selectedWorkbenchSessionId.flatMap { workbenchMessagesBySessionId[$0] }
     }
 
     public var inProgressCount: Int {
@@ -1157,19 +1200,42 @@ public final class K9Store {
     public func sendWorkbenchMessage(_ message: String) async -> Bool {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, connectionState.isConnected else { return false }
+        var payload: [String: JSONValue] = ["message": .string(trimmed)]
+        if let sessionId = selectedWorkbenchSessionId {
+            payload["session_id"] = .string(sessionId)
+        }
         errorMessage = nil
         isSendingWorkbenchMessage = true
-        defer { isSendingWorkbenchMessage = false }
+        pendingWorkbenchMessage = trimmed
+        defer {
+            isSendingWorkbenchMessage = false
+            pendingWorkbenchMessage = nil
+        }
         do {
-            let response = try await client.send(
-                action: .workbenchSend,
-                payload: ["message": .string(trimmed)],
-                timeoutSeconds: 15.0
-            )
+            let response = try await client.send(action: .workbenchSend, payload: payload, timeoutSeconds: 15.0)
             if response.ok == true {
+                if let sessionId = response.data?["session_id"]?.decoded(as: String.self) {
+                    let optimistic = WorkbenchMessage(
+                        id: "pending-\(UUID().uuidString)",
+                        role: "user",
+                        text: trimmed,
+                        toolName: nil,
+                        toolOk: nil,
+                        taskId: nil,
+                        detail: nil,
+                        durationMs: nil,
+                        code: nil,
+                        createdAt: ISO8601DateFormatter().string(from: Date())
+                    )
+                    workbenchMessagesBySessionId[sessionId, default: []].append(optimistic)
+                    workbenchLoadedRevisions[sessionId] = nil
+                    showsArchivedWorkbenchSessions = false
+                    selectedWorkbenchSessionId = sessionId
+                }
                 if let updated = response.snapshot {
                     applySnapshot(updated)
                 }
+                loadSelectedWorkbenchSessionIfNeeded()
                 return true
             }
             errorMessage = response.error ?? String(localized: "Action \(IpcAction.workbenchSend.rawValue) failed")
@@ -1181,9 +1247,13 @@ public final class K9Store {
     }
 
     public func stopWorkbench() async {
-        guard connectionState.isConnected else { return }
+        guard connectionState.isConnected, let sessionId = selectedWorkbenchSessionId else { return }
         do {
-            let response = try await client.send(action: .workbenchStop, payload: nil, timeoutSeconds: 10.0)
+            let response = try await client.send(
+                action: .workbenchStop,
+                payload: ["session_id": .string(sessionId)],
+                timeoutSeconds: 10.0
+            )
             if response.ok != true {
                 errorMessage = response.error ?? String(localized: "Action \(IpcAction.workbenchStop.rawValue) failed")
             }
@@ -1192,20 +1262,100 @@ public final class K9Store {
         }
     }
 
-    public func resetWorkbench() async {
+    public func setWorkbenchSessionArchived(_ sessionId: String, archived: Bool) async {
         guard connectionState.isConnected else { return }
+        let action: IpcAction = archived ? .workbenchArchive : .workbenchUnarchive
         do {
-            let response = try await client.send(action: .workbenchReset, payload: nil, timeoutSeconds: 10.0)
-            if response.ok == true {
-                if let updated = response.snapshot {
-                    applySnapshot(updated)
+            let response = try await client.send(
+                action: action,
+                payload: ["session_id": .string(sessionId)],
+                timeoutSeconds: 10.0
+            )
+            guard response.ok == true else {
+                errorMessage = response.error ?? String(localized: "Action \(action.rawValue) failed")
+                return
+            }
+            if let updated = response.snapshot {
+                applySnapshot(updated)
+            }
+            if archived {
+                if selectedWorkbenchSessionId == sessionId {
+                    selectedWorkbenchSessionId = nil
                 }
             } else {
-                errorMessage = response.error ?? String(localized: "Action \(IpcAction.workbenchReset.rawValue) failed")
+                showsArchivedWorkbenchSessions = false
+                selectedWorkbenchSessionId = sessionId
             }
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    public func startWorkbenchConversation() {
+        selectedTab = .workbench
+        showsArchivedWorkbenchSessions = false
+        selectedWorkbenchSessionId = nil
+        renamingWorkbenchSessionId = nil
+    }
+
+    public func renameWorkbenchSession(_ sessionId: String, title: String) async {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard connectionState.isConnected, !trimmed.isEmpty else { return }
+        do {
+            let response = try await client.send(
+                action: .workbenchRename,
+                payload: ["session_id": .string(sessionId), "title": .string(trimmed)],
+                timeoutSeconds: 10.0
+            )
+            guard response.ok == true else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.workbenchRename.rawValue) failed")
+                return
+            }
+            if let updated = response.snapshot {
+                applySnapshot(updated)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func trackFinishedWorkbenchTurns(_ incoming: ServerSnapshot) {
+        guard let previous = snapshot?.workbench.sessions else { return }
+        let wasBusy = Set(previous.filter(\.busy).map(\.id))
+        let watching = selectedTab == .workbench ? selectedWorkbenchSessionId : nil
+        for session in incoming.workbench.sessions where wasBusy.contains(session.id) && !session.busy {
+            if session.id != watching {
+                unreadWorkbenchSessionIds.insert(session.id)
+            }
+        }
+        let known = Set(incoming.workbench.sessions.map(\.id))
+        unreadWorkbenchSessionIds.formIntersection(known)
+    }
+
+    private func loadSelectedWorkbenchSessionIfNeeded() {
+        guard let session = selectedWorkbenchSession else { return }
+        let revision = session.revision
+        guard workbenchLoadedRevisions[session.id] != revision, !workbenchLoadingIds.contains(session.id) else {
+            return
+        }
+        workbenchLoadingIds.insert(session.id)
+        Task { await fetchWorkbenchSession(session.id, revision: revision) }
+    }
+
+    private func fetchWorkbenchSession(_ sessionId: String, revision: String) async {
+        do {
+            let response = try await client.send(
+                action: .workbenchGetSession,
+                payload: ["session_id": .string(sessionId)],
+                timeoutSeconds: 10.0
+            )
+            if response.ok == true, let session = response.data?["session"]?.decoded(as: WorkbenchSession.self) {
+                workbenchMessagesBySessionId[sessionId] = session.messages
+            }
+        } catch {}
+        workbenchLoadedRevisions[sessionId] = revision
+        workbenchLoadingIds.remove(sessionId)
+        loadSelectedWorkbenchSessionIfNeeded()
     }
 
     public func cycleProvider() async {
@@ -2222,6 +2372,7 @@ public final class K9Store {
            !K9FilterMode.running.matches(updated) {
             settledInProgressTaskId = current.id
         }
+        trackFinishedWorkbenchTurns(incoming)
         snapshot = incoming
         if liveLogs.isEmpty {
             liveLogs = incoming.recentLogs
@@ -2234,6 +2385,7 @@ public final class K9Store {
             }
         }
         ensureValidSelection()
+        loadSelectedWorkbenchSessionIfNeeded()
         if let task = selectedTask {
             let sig = artifactSignature(for: task)
             if lastLoadedSignatureByTaskId[task.id] != sig || artifactsByTaskId[task.id] == nil {

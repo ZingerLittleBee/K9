@@ -2029,6 +2029,8 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
     public let toolName: String?
     public let toolOk: Bool?
     public let taskId: String?
+    public let detail: String?
+    public let durationMs: Int?
     public let code: String?
     public let createdAt: String
 
@@ -2039,23 +2041,80 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
         case toolName = "tool_name"
         case toolOk = "tool_ok"
         case taskId = "task_id"
+        case detail
+        case durationMs = "duration_ms"
         case code
         case createdAt = "created_at"
     }
 }
 
-public struct WorkbenchState: Codable, Hashable, Sendable {
-    public let busy: Bool
-    public let provider: String?
-    public let messages: [WorkbenchMessage]
+public struct WorkbenchActivity: Codable, Hashable, Sendable {
+    public let phase: String
+    public let toolName: String?
+    public let detail: String?
+    public let step: Int
+    public let startedAt: String
+    public let turnStartedAt: String
 
-    public init(busy: Bool, provider: String?, messages: [WorkbenchMessage]) {
-        self.busy = busy
-        self.provider = provider
-        self.messages = messages
+    enum CodingKeys: String, CodingKey {
+        case phase
+        case toolName = "tool_name"
+        case detail
+        case step
+        case startedAt = "started_at"
+        case turnStartedAt = "turn_started_at"
+    }
+}
+
+public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let status: String
+    public let busy: Bool
+    public let activity: WorkbenchActivity?
+    public let preview: String?
+    public let messageCount: Int
+    public let createdAt: String
+    public let updatedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case status
+        case busy
+        case activity
+        case preview
+        case messageCount = "message_count"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
     }
 
-    public static let empty = WorkbenchState(busy: false, provider: nil, messages: [])
+    public var isArchived: Bool {
+        status == "archived"
+    }
+
+    public var revision: String {
+        "\(updatedAt)|\(String(messageCount))"
+    }
+}
+
+public struct WorkbenchSession: Codable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let status: String
+    public let messages: [WorkbenchMessage]
+}
+
+public struct WorkbenchState: Codable, Hashable, Sendable {
+    public let provider: String?
+    public let sessions: [WorkbenchSessionSummary]
+
+    public init(provider: String?, sessions: [WorkbenchSessionSummary]) {
+        self.provider = provider
+        self.sessions = sessions
+    }
+
+    public static let empty = WorkbenchState(provider: nil, sessions: [])
 }
 
 public struct ServerSnapshot: Codable, Hashable, Sendable {
@@ -2213,8 +2272,11 @@ public enum IpcAction: String, Codable, Sendable {
     case getReflectLessons = "get_reflect_lessons"
     case runReflect = "run_reflect"
     case workbenchSend = "workbench_send"
+    case workbenchGetSession = "workbench_get_session"
     case workbenchStop = "workbench_stop"
-    case workbenchReset = "workbench_reset"
+    case workbenchArchive = "workbench_archive"
+    case workbenchUnarchive = "workbench_unarchive"
+    case workbenchRename = "workbench_rename"
     case shutdown = "shutdown"
 }
 

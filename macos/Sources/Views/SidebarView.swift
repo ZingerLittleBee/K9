@@ -478,7 +478,7 @@ struct SidebarView: View {
     private func count(for tab: K9Tab) -> Int {
         switch tab {
         case .workbench:
-            return 0
+            return store.unreadWorkbenchSessionIds.count
         case .inProgress:
             return store.inProgressCount
         case .prs:
@@ -499,7 +499,7 @@ struct SidebarView: View {
     private func statusDotColor(for tab: K9Tab) -> Color? {
         switch tab {
         case .workbench:
-            return store.workbench.busy ? K9Hue.purple.symbolColor : nil
+            return store.workbench.sessions.contains(where: \.busy) ? K9Hue.purple.symbolColor : nil
         case .inProgress:
             return store.awaitingInputCount > 0 ? K9Hue.amber.symbolColor : nil
         case .inbox:

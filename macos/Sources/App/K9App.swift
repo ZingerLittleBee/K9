@@ -33,6 +33,11 @@ struct K9App: App {
                     isEnqueueSheetPresented = true
                 }
                 .keyboardShortcut("n", modifiers: [.command])
+
+                Button("New Conversation") {
+                    store.startWorkbenchConversation()
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
             }
 
             CommandGroup(replacing: .sidebar) {
