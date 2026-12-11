@@ -376,6 +376,12 @@ export interface RexSessionInfo {
   windows?: RexWindowInfo[];
 }
 
+export interface OpenRunSummary {
+  task_id: string;
+  kind: RunKind;
+  status: "pending" | "running";
+}
+
 export interface ServerSnapshot {
   pid: number;
   started_at: string;
@@ -395,6 +401,7 @@ export interface ServerSnapshot {
   worktree_root: string;
   autonomy: AutonomyConfig;
   tasks: TaskRecord[];
+  open_runs: OpenRunSummary[];
   archived_count: number;
   drafts: DraftRecord[];
   simulators: SimulatorLease[];

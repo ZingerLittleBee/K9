@@ -7,6 +7,7 @@ import type {
   DraftRecord,
   DraftStatus,
   MergeableStatus,
+  OpenRunSummary,
   RunKind,
   RunRecord,
   RunRequester,
@@ -457,6 +458,12 @@ export class K9Database {
     return this.db
       .query("SELECT * FROM runs WHERE task_id = ? AND status = 'running' ORDER BY id DESC LIMIT 1")
       .get(taskId) as RunRecord | null;
+  }
+
+  listOpenRuns(): OpenRunSummary[] {
+    return this.db
+      .query("SELECT task_id, kind, status FROM runs WHERE status IN ('pending', 'running') ORDER BY id")
+      .all() as OpenRunSummary[];
   }
 
   listRuns(taskId: string, filter: { kind?: RunKind; status?: RunStatus } = {}): RunRecord[] {

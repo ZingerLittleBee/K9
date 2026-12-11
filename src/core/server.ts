@@ -151,6 +151,7 @@ export async function runServerDaemon(): Promise<void> {
       worktree_root: cfg.worktree_root,
       autonomy: cfg.autonomy,
       tasks: allTasks,
+      open_runs: db.listOpenRuns(),
       archived_count: archivedCount,
       drafts: db.listDrafts("pending"),
       simulators: db.listSimulators(),
