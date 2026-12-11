@@ -2819,6 +2819,9 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
 
     if (existsSync(resultPath)) {
       try {
+        const result = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
+        const run = db.getRunningRun(task.id);
+        const runKind: RunKind = run?.kind || "default";
         const baseRef = resolveBaseRef(task);
         const worktreePath =
           task.worktree_path && existsSync(task.worktree_path) ? task.worktree_path : null;
@@ -2827,9 +2830,6 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
           writeFileSync(`${resultPath}.tmp`, JSON.stringify(result, null, 2), "utf8");
           renameSync(`${resultPath}.tmp`, resultPath);
         }
-        const result = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
-        const run = db.getRunningRun(task.id);
-        const runKind: RunKind = run?.kind || "default";
         const reportPath = renderHtmlReport(task, result);
 
         try {
