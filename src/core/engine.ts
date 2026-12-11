@@ -2821,6 +2821,77 @@ export async function runGC(
   return cleaned;
 }
 
+async function runAutoBabysitIfEligible(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  log: LogFn
+): Promise<void> {
+  const latest = db.getTask(taskId);
+  if (
+    !latest ||
+    latest.ci_fix_loop_active === 1 ||
+    latest.status === "archived" ||
+    latest.status === "queued" ||
+    latest.status === "running" ||
+    latest.status === "awaiting_input" ||
+    latest.status === "needs_decision" ||
+    latest.status === "close_recommended" ||
+    latest.status === "security_blocked" ||
+    latest.status === "tracking" ||
+    latest.status === "on_hold"
+  ) {
+    return;
+  }
+
+  const level = effectiveAutonomyLevel(config, latest);
+  if (level === "manual") {
+    return;
+  }
+
+  const allowAutoCI =
+    level === "autopilot" ||
+    (level === "babysit" && config.autonomy.auto_fix_ci_and_conflicts);
+  const allowAutoThreads =
+    level === "autopilot" ||
+    (level === "babysit" && config.autonomy.auto_triage_review_threads);
+  const remoteConflictAlreadyResolvedLocally =
+    latest.blocker_tier === "merge-conflicts" &&
+    latest.local_merge_clean === 1 &&
+    latest.ci_status !== "failing";
+
+  if (
+    allowAutoCI &&
+    !remoteConflictAlreadyResolvedLocally &&
+    (latest.ci_fix_attempt || 0) < 5 &&
+    (latest.blocker_tier === "merge-conflicts" || latest.blocker_tier === "failing-checks")
+  ) {
+    log(`Auto-babysit ${taskId}: tier=${latest.blocker_tier} -> dispatching fix_ci (level=${level})`);
+    try {
+      await fixPRCIAction(config, db, taskId, { log });
+    } catch (err) {
+      log(
+        `Auto-babysit fix_ci failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  } else if (allowAutoThreads && latest.blocker_tier === "review-threads") {
+    const threads = parseJsonSafe<ReviewThreadSummary[]>(latest.review_threads_json, []);
+    const fingerprint = computeThreadFingerprint(latest, threads);
+    if (threads.length > 0 && lastTriagedThreadFingerprint.get(taskId) !== fingerprint) {
+      log(
+        `Auto-babysit ${taskId}: tier=review-threads (${threads.length} unresolved) -> dispatching triage (level=${level})`
+      );
+      try {
+        await triageReviewThreadsAction(config, db, taskId, { log });
+      } catch (err) {
+        log(
+          `Auto-babysit triage_review_threads failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+  }
+}
+
 export async function pollGitHubNewItems(
   config: K9Config,
   db: K9Database,
@@ -2864,6 +2935,9 @@ export async function pollGitHubNewItems(
           if (Object.keys(patch).length > 0) {
             db.updateTask(taskId, patch);
           }
+          if (existing.status !== "tracking") {
+            await runAutoBabysitIfEligible(config, db, taskId, log);
+          }
         }
         continue;
       }
@@ -2901,6 +2975,9 @@ export async function pollGitHubNewItems(
           }
           if (Object.keys(patch).length > 0) {
             db.updateTask(taskId, patch);
+          }
+          if (existing.status !== "tracking") {
+            await runAutoBabysitIfEligible(config, db, taskId, log);
           }
         }
         continue;
@@ -2957,52 +3034,7 @@ export async function pollGitHubNewItems(
         await enqueuePR(config, db, pr.number, { fromPoll: true, log });
         continue;
       }
-      const latest = db.getTask(taskId);
-      if (
-        latest &&
-        latest.ci_fix_loop_active !== 1 &&
-        latest.status !== "archived" &&
-        latest.status !== "queued" &&
-        latest.status !== "running" &&
-        latest.status !== "awaiting_input" &&
-        latest.status !== "needs_decision" &&
-        latest.status !== "close_recommended" &&
-        latest.status !== "security_blocked" &&
-        latest.status !== "tracking" &&
-        latest.status !== "on_hold"
-      ) {
-        const level = effectiveAutonomyLevel(config, latest);
-        if (level !== "manual") {
-          const allowAutoCI =
-            level === "autopilot" ||
-            (level === "babysit" && config.autonomy.auto_fix_ci_and_conflicts);
-          const allowAutoThreads =
-            level === "autopilot" ||
-            (level === "babysit" && config.autonomy.auto_triage_review_threads);
-          const remoteConflictAlreadyResolvedLocally =
-            latest.blocker_tier === "merge-conflicts" &&
-            latest.local_merge_clean === 1 &&
-            latest.ci_status !== "failing";
-          if (
-            allowAutoCI &&
-            !remoteConflictAlreadyResolvedLocally &&
-            (latest.ci_fix_attempt || 0) < 5 &&
-            (latest.blocker_tier === "merge-conflicts" || latest.blocker_tier === "failing-checks")
-          ) {
-            try {
-              await fixPRCIAction(config, db, taskId, { log });
-            } catch {}
-          } else if (allowAutoThreads && latest.blocker_tier === "review-threads") {
-            const threads = parseJsonSafe<ReviewThreadSummary[]>(latest.review_threads_json, []);
-            const fingerprint = computeThreadFingerprint(latest, threads);
-            if (threads.length > 0 && lastTriagedThreadFingerprint.get(taskId) !== fingerprint) {
-              try {
-                await triageReviewThreadsAction(config, db, taskId, { log });
-              } catch {}
-            }
-          }
-        }
-      }
+      await runAutoBabysitIfEligible(config, db, taskId, log);
     }
     syncAllPRStacks(db);
   } catch (err) {
