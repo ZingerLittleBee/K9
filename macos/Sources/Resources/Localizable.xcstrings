@@ -14351,6 +14351,38 @@
         }
       }
     },
+    "Verifying": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifying"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验证中"
+          }
+        }
+      }
+    },
+    "Interrogating": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interrogating"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "审查中"
+          }
+        }
+      }
+    },
     "%@ to clean": {
       "localizations": {
         "en": {

@@ -1906,6 +1906,22 @@ public struct TaskArtifacts: Hashable, Sendable {
     }
 }
 
+public struct OpenRun: Codable, Hashable, Sendable {
+    public let taskId: String
+    public let kind: String
+    public let status: String
+
+    enum CodingKeys: String, CodingKey {
+        case taskId = "task_id"
+        case kind
+        case status
+    }
+
+    public var isRunning: Bool {
+        status == "running"
+    }
+}
+
 public struct ServerSnapshot: Codable, Hashable, Sendable {
     public let pid: Int
     public let startedAt: String
@@ -1925,6 +1941,7 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
     public let worktreeRoot: String?
     public let autonomy: AutonomyConfig
     public let tasks: [TaskRecord]
+    public let openRuns: [OpenRun]
     public let archivedCount: Int
     public let drafts: [DraftRecord]
     public let simulators: [SimulatorLease]
@@ -1951,6 +1968,7 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
         case worktreeRoot = "worktree_root"
         case autonomy
         case tasks
+        case openRuns = "open_runs"
         case archivedCount = "archived_count"
         case drafts
         case simulators
@@ -1979,6 +1997,7 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
         worktreeRoot = try container.decodeIfPresent(String.self, forKey: .worktreeRoot)
         autonomy = (try? container.decodeIfPresent(AutonomyConfig.self, forKey: .autonomy)) ?? .default
         tasks = try container.decode([TaskRecord].self, forKey: .tasks)
+        openRuns = (try? container.decodeIfPresent([OpenRun].self, forKey: .openRuns)) ?? []
         archivedCount = (try? container.decodeIfPresent(Int.self, forKey: .archivedCount)) ?? 0
         drafts = try container.decode([DraftRecord].self, forKey: .drafts)
         simulators = try container.decode([SimulatorLease].self, forKey: .simulators)

@@ -549,6 +549,10 @@ public final class K9Store {
         noticeMessage = nil
     }
 
+    public func openRuns(for taskId: String) -> [OpenRun] {
+        snapshot?.openRuns.filter { $0.taskId == taskId } ?? []
+    }
+
     public func artifacts(for taskId: String) -> TaskArtifacts {
         if let cached = artifactsByTaskId[taskId] {
             if let task = task(for: taskId) {

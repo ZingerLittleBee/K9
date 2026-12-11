@@ -668,6 +668,23 @@ struct QualityGatesCardView: View {
         store.scanningSlopTaskId == task.id
     }
 
+    private enum GateRunState {
+        case running
+        case queued
+    }
+
+    private func gateRunState(_ kind: String) -> GateRunState? {
+        let runs = store.openRuns(for: task.id).filter { $0.kind == kind }
+        if runs.contains(where: \.isRunning) {
+            return .running
+        }
+        return runs.isEmpty ? nil : .queued
+    }
+
+    private var hasOpenAuthoringRun: Bool {
+        store.openRuns(for: task.id).contains { ["default", "followup", "threads"].contains($0.kind) }
+    }
+
     private var headerSummaryBadge: (text: String, tone: K9StatusTone, symbol: String) {
         let slop = task.commentSlopReport
         let verdict = task.verifierVerdictEnum
@@ -816,8 +833,12 @@ struct QualityGatesCardView: View {
         let verdict = task.verifierVerdictEnum
         let summaryText = (task.verifierSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let hasSummary = !summaryText.isEmpty
-        let isAutoAfterQA = effectiveLevel != .manual && store.autonomyConfig.autoVerifyAfterQA
+        let verifyRun = gateRunState("verify")
+        let isAutoAfterQA = effectiveLevel != .manual && store.autonomyConfig.autoVerifyAfterQA && hasOpenAuthoringRun
         let iconColor: Color = {
+            if verifyRun != nil {
+                return K9Hue.blue.symbolColor
+            }
             guard let verdict else {
                 return isAutoAfterQA ? K9Hue.blue.symbolColor : K9TextColor.secondary
             }
@@ -844,7 +865,12 @@ struct QualityGatesCardView: View {
                             .foregroundStyle(.primary)
                             .lineLimit(1)
 
-                        if let verdict {
+                        if let verifyRun {
+                            K9StatusBadge(
+                                text: verifyRun == .running ? String(localized: "Verifying") : String(localized: "Queued"),
+                                tone: .blue
+                            )
+                        } else if let verdict {
                             if verdict == .fail {
                                 K9StatusBadge(text: String(localized: "Failed"), tone: .red)
                             } else if let engine = task.verifierEngine, !engine.isEmpty {
@@ -886,8 +912,8 @@ struct QualityGatesCardView: View {
                     id: "verify",
                     title: verdict != nil ? String(localized: "Re-verify") : String(localized: "Verify"),
                     symbolName: "checkmark.shield",
-                    isLoading: isVerifying,
-                    disabled: isVerifying || store.isPerformingAction || !store.connectionState.isConnected
+                    isLoading: isVerifying || verifyRun != nil,
+                    disabled: isVerifying || verifyRun != nil || store.isPerformingAction || !store.connectionState.isConnected
                 ) {
                     Task { await store.runIndependentVerify(task) }
                 }
@@ -924,8 +950,15 @@ struct QualityGatesCardView: View {
     private var interrogateRow: some View {
         let report = task.interrogateReport
         let hasExpandable = report != nil && (!(report?.findings.isEmpty ?? true) || !(report?.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true))
-        let isAutoRiskGated = effectiveLevel != .manual && store.autonomyConfig.autoInterrogateHighRisk && isMediumOrHighRisk
+        let interrogateRun = gateRunState("interrogate")
+        let isAutoRiskGated = effectiveLevel != .manual
+            && store.autonomyConfig.autoInterrogateHighRisk
+            && isMediumOrHighRisk
+            && (hasOpenAuthoringRun || gateRunState("verify") != nil)
         let iconColor: Color = {
+            if interrogateRun != nil {
+                return K9Hue.blue.symbolColor
+            }
             if let report {
                 return report.findings.isEmpty ? K9Hue.green.symbolColor : K9Hue.amber.symbolColor
             }
@@ -952,7 +985,12 @@ struct QualityGatesCardView: View {
                             .foregroundStyle(.primary)
                             .lineLimit(1)
 
-                        if let report {
+                        if let interrogateRun {
+                            K9StatusBadge(
+                                text: interrogateRun == .running ? String(localized: "Interrogating") : String(localized: "Queued"),
+                                tone: .blue
+                            )
+                        } else if let report {
                             if report.findings.isEmpty {
                                 K9StatusBadge(text: String(localized: "No Issues"), tone: .green)
                             } else {
@@ -989,8 +1027,8 @@ struct QualityGatesCardView: View {
                     id: "interrogate",
                     title: report != nil ? String(localized: "Re-audit") : String(localized: "Audit"),
                     symbolName: "magnifyingglass",
-                    isLoading: isInterrogating,
-                    disabled: isInterrogating || store.isPerformingAction || !store.connectionState.isConnected
+                    isLoading: isInterrogating || interrogateRun != nil,
+                    disabled: isInterrogating || interrogateRun != nil || store.isPerformingAction || !store.connectionState.isConnected
                 ) {
                     Task { await store.runInterrogate(task) }
                 }
