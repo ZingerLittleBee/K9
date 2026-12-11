@@ -32,14 +32,9 @@ export interface KetchupBriefingInput {
   task: {
     id: string;
     kind: string;
-    number?: number | null;
-    title: string;
     status: string;
     url?: string | null;
     author?: string | null;
-    summary?: string | null;
-    branch_name?: string | null;
-    base_branch?: string | null;
     ci_status?: CIStatus | string | null;
     mergeable?: string | null;
     merge_state_status?: string | null;
@@ -213,9 +208,6 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     whyParts.push(card.problem_solved.trim());
   } else if (card?.problem_and_impact) {
     whyParts.push(card.problem_and_impact.trim());
-  } else {
-    const label = task.number ? `#${task.number} ${task.title}` : task.title;
-    whyParts.push(label.trim());
   }
   if (task.existing_fix_ref) {
     whyParts.push(
@@ -231,10 +223,6 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     whatChangedParts.push(card.solution_summary.trim());
   } else if (result?.summary) {
     whatChangedParts.push(result.summary.trim());
-  } else if (task.summary) {
-    whatChangedParts.push(task.summary.trim());
-  } else {
-    whatChangedParts.push(isZh ? `当前任务状态为 ${task.status}。` : `Task status is ${task.status}.`);
   }
   if (result?.fixes_applied_by_agent && result.fixes_applied_by_agent.length > 0) {
     whatChangedParts.push(
@@ -260,16 +248,8 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
         ? `涉及 ${card.files_changed.length} 个文件: ${formatListPreview(card.files_changed, 5, true)}。`
         : `${card.files_changed.length} file(s): ${formatListPreview(card.files_changed, 5, false)}.`
     );
-  } else if (task.branch_name) {
-    const target = task.base_branch ? ` -> ${task.base_branch}` : "";
-    blastParts.push(isZh ? `分支 ${task.branch_name}${target}。` : `Branch ${task.branch_name}${target}.`);
   }
-  const blastRadius =
-    blastParts.length > 0
-      ? blastParts.join(" ")
-      : isZh
-        ? "暂未上报影响范围。"
-        : "Scope not yet reported.";
+  const blastRadius = blastParts.join(" ");
 
   const tradeoffItems: string[] = [];
   if (card?.review_caveats && card.review_caveats.length > 0) {
@@ -285,9 +265,11 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   const tradeoffs =
     tradeoffItems.length > 0
       ? tradeoffItems.join(isZh ? "；" : " | ")
-      : isZh
-        ? "暂无明显取舍或审查盲点。"
-        : "No tradeoffs or review caveats recorded.";
+      : !card
+        ? ""
+        : isZh
+          ? "暂无明显取舍或审查盲点。"
+          : "No tradeoffs or review caveats recorded.";
 
   const verificationParts: string[] = [];
   if (checkSummary.total > 0) {

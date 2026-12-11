@@ -484,6 +484,36 @@ function computeThreadFingerprint(
   return `${task.head_sha || ""}::${ids}`;
 }
 
+function readRunResultFile(path: string): RunResult | null {
+  if (!existsSync(path)) {
+    return null;
+  }
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as RunResult;
+  } catch {
+    return null;
+  }
+}
+
+function latestRecordedResult(taskId: string): RunResult | null {
+  const current = readRunResultFile(getResultPath(taskId));
+  if (current) {
+    return current;
+  }
+  const runDir = getRunDir(taskId);
+  const historyDir = join(runDir, "history");
+  if (existsSync(historyDir)) {
+    const entries = readdirSync(historyDir).sort().reverse();
+    for (const entry of entries) {
+      const archived = readRunResultFile(join(historyDir, entry, "result.json"));
+      if (archived) {
+        return archived;
+      }
+    }
+  }
+  return readRunResultFile(join(runDir, "result-prior.json"));
+}
+
 function refreshTaskDecisionBrief(
   config: K9Config,
   db: K9Database,
@@ -495,15 +525,7 @@ function refreshTaskDecisionBrief(
     return;
   }
   const runDir = getRunDir(taskId);
-  let runResult: RunResult | null = explicitResult ?? null;
-  if (!runResult) {
-    const resultPath = getResultPath(taskId);
-    if (existsSync(resultPath)) {
-      try {
-        runResult = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
-      } catch {}
-    }
-  }
+  const runResult = explicitResult ?? latestRecordedResult(taskId);
   const reviewThreads = parseJsonSafe<ReviewThreadSummary[]>(task.review_threads_json, []);
   const ciChecks = parseJsonSafe<CICheckItem[]>(task.ci_checks_json, []);
   const slopReport = parseJsonSafe<CommentSlopReport | null>(task.comment_slop_json, null);
