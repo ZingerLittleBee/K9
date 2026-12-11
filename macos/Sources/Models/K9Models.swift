@@ -105,6 +105,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
     public var autoTriageReviewThreads: Bool
     public var autoAdvanceReproducedIssue: Bool
     public var autoVerifyAfterQA: Bool
+    public var autoInterrogateHighRisk: Bool
     public var requireIndependentVerifier: Bool
     public var verifierHarness: String
     public var autoRestackChildren: Bool
@@ -115,6 +116,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         case autoTriageReviewThreads = "auto_triage_review_threads"
         case autoAdvanceReproducedIssue = "auto_advance_reproduced_issue"
         case autoVerifyAfterQA = "auto_verify_after_qa"
+        case autoInterrogateHighRisk = "auto_interrogate_high_risk"
         case requireIndependentVerifier = "require_independent_verifier"
         case verifierHarness = "verifier_harness"
         case autoRestackChildren = "auto_restack_children"
@@ -125,7 +127,8 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         autoFixCiAndConflicts: true,
         autoTriageReviewThreads: true,
         autoAdvanceReproducedIssue: false,
-        autoVerifyAfterQA: false,
+        autoVerifyAfterQA: true,
+        autoInterrogateHighRisk: true,
         requireIndependentVerifier: false,
         verifierHarness: "claude",
         autoRestackChildren: true
@@ -137,6 +140,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         autoTriageReviewThreads: Bool,
         autoAdvanceReproducedIssue: Bool,
         autoVerifyAfterQA: Bool,
+        autoInterrogateHighRisk: Bool,
         requireIndependentVerifier: Bool,
         verifierHarness: String,
         autoRestackChildren: Bool
@@ -146,6 +150,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         self.autoTriageReviewThreads = autoTriageReviewThreads
         self.autoAdvanceReproducedIssue = autoAdvanceReproducedIssue
         self.autoVerifyAfterQA = autoVerifyAfterQA
+        self.autoInterrogateHighRisk = autoInterrogateHighRisk
         self.requireIndependentVerifier = requireIndependentVerifier
         self.verifierHarness = verifierHarness
         self.autoRestackChildren = autoRestackChildren
@@ -157,7 +162,8 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         autoFixCiAndConflicts = (try? container.decodeIfPresent(Bool.self, forKey: .autoFixCiAndConflicts)) ?? true
         autoTriageReviewThreads = (try? container.decodeIfPresent(Bool.self, forKey: .autoTriageReviewThreads)) ?? true
         autoAdvanceReproducedIssue = (try? container.decodeIfPresent(Bool.self, forKey: .autoAdvanceReproducedIssue)) ?? false
-        autoVerifyAfterQA = (try? container.decodeIfPresent(Bool.self, forKey: .autoVerifyAfterQA)) ?? false
+        autoVerifyAfterQA = (try? container.decodeIfPresent(Bool.self, forKey: .autoVerifyAfterQA)) ?? true
+        autoInterrogateHighRisk = (try? container.decodeIfPresent(Bool.self, forKey: .autoInterrogateHighRisk)) ?? true
         requireIndependentVerifier = (try? container.decodeIfPresent(Bool.self, forKey: .requireIndependentVerifier)) ?? false
         verifierHarness = (try? container.decodeIfPresent(String.self, forKey: .verifierHarness)) ?? "claude"
         autoRestackChildren = (try? container.decodeIfPresent(Bool.self, forKey: .autoRestackChildren)) ?? true
@@ -337,12 +343,14 @@ public struct InterrogateReport: Codable, Hashable, Sendable {
     public let summary: String
     public let findings: [InterrogateFinding]
     public let generatedAt: String?
+    public let headSha: String?
 
     enum CodingKeys: String, CodingKey {
         case engine
         case summary
         case findings
         case generatedAt
+        case headSha
     }
 
     public init(from decoder: Decoder) throws {
@@ -351,6 +359,7 @@ public struct InterrogateReport: Codable, Hashable, Sendable {
         summary = (try? container.decodeIfPresent(String.self, forKey: .summary)) ?? ""
         findings = (try? container.decodeIfPresent([InterrogateFinding].self, forKey: .findings)) ?? []
         generatedAt = try? container.decodeIfPresent(String.self, forKey: .generatedAt)
+        headSha = try? container.decodeIfPresent(String.self, forKey: .headSha)
     }
 }
 

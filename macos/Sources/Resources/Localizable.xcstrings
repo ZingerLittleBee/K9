@@ -14063,6 +14063,38 @@
           }
         }
       }
+    },
+    "Auto-Interrogate Medium/High Risk": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Interrogate Medium/High Risk"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中高风险自动对抗审查"
+          }
+        }
+      }
+    },
+    "Automatically run adversarial interrogate on medium or high risk PRs after verification passes; low risk stays manual.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically run adversarial interrogate on medium or high risk PRs after verification passes; low risk stays manual."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在验证通过后，自动对中/高风险 PR 执行对抗审查；低风险仍保持按需手动触发。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

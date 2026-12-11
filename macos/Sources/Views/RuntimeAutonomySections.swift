@@ -101,6 +101,18 @@ struct AutonomyPolicyCardView: View {
                 )
                 Divider().padding(.leading, 14)
 
+                policyToggleRow(
+                    title: String(localized: "Auto-Interrogate Medium/High Risk"),
+                    subtitle: String(localized: "Automatically run adversarial interrogate on medium or high risk PRs after verification passes; low risk stays manual."),
+                    isOn: Binding(
+                        get: { config.autoInterrogateHighRisk },
+                        set: { value in
+                            Task { await store.updateAutonomyConfig(["auto_interrogate_high_risk": .bool(value)]) }
+                        }
+                    )
+                )
+                Divider().padding(.leading, 14)
+
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(String(localized: "Require Independent Verifier"))
