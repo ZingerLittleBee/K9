@@ -14015,6 +14015,54 @@
           }
         }
       }
+    },
+    "Non-Visual Change": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non-Visual Change"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "非视觉变更"
+          }
+        }
+      }
+    },
+    "Screenshots Skipped": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screenshots Skipped"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无需截图"
+          }
+        }
+      }
+    },
+    "This change has no observable UI diff. Verified through non-visual build and runtime checks instead of Simulator screenshots.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This change has no observable UI diff. Verified through non-visual build and runtime checks instead of Simulator screenshots."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该改动无可见界面变化，已通过非视觉构建与运行态检查完成验证，跳过模拟器截图。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

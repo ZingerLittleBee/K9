@@ -156,12 +156,15 @@ struct InspectorView: View {
                         draftCard(draft: draft, task: task, highlighted: focusedDraft?.id == draft.id)
                     }
 
-                    if !artifacts.screenshots.isEmpty {
+                    if runResult?.visualChange == false {
+                        NonVisualVerificationCardView(reason: nonEmpty(runResult?.visualSkipReason))
+                    } else if !artifacts.screenshots.isEmpty {
                         screenshotGalleryCard(
                             task: task,
                             screenshots: artifacts.screenshots,
                             checks: artifacts.screenshotChecks.isEmpty ? checks : artifacts.screenshotChecks,
-                            simulatorName: simulator?.name
+                            simulatorName: simulator?.name,
+                            explicitPairs: runResult?.screenshotPairs
                         )
                     }
 
@@ -180,7 +183,8 @@ struct InspectorView: View {
                                         screenshots: shots,
                                         checks: artifacts.screenshotChecks.isEmpty ? checks : artifacts.screenshotChecks,
                                         simulatorName: simulator?.name,
-                                        initialIndex: idx
+                                        initialIndex: idx,
+                                        explicitPairs: runResult?.screenshotPairs
                                     )
                                 )
                             }
@@ -1938,14 +1942,21 @@ struct InspectorView: View {
         task: TaskRecord,
         screenshots: [TaskScreenshot],
         checks: [RunCheckItem],
-        simulatorName: String?
+        simulatorName: String?,
+        explicitPairs: [ScreenshotPairSpec]?
     ) -> some View {
         let beforeCount = screenshots.filter { $0.phase == .before }.count
         let afterCount = screenshots.filter { $0.phase == .after }.count
-        let hasBeforeAndAfter = beforeCount > 0 && afterCount > 0
+        let pairs = buildComparePairs(from: screenshots, explicitPairs: explicitPairs)
+        let hasPairedCompare: Bool = {
+            if explicitPairs != nil {
+                return pairs.contains { $0.before != nil && $0.after != nil }
+            }
+            return beforeCount > 0 && afterCount > 0
+        }()
+        let hasBeforeAndAfter = hasPairedCompare
         let useStripMode = screenshotStripModeByTaskId[task.id] ?? false
         let showPairedLayout = hasBeforeAndAfter && !useStripMode
-        let pairs = hasBeforeAndAfter ? buildComparePairs(from: screenshots) : []
         let firstAfterIndex = screenshots.firstIndex { $0.phase == .after }
 
         return K9SectionCard(title: String(localized: "Simulator Screenshot Gallery"), symbolName: "iphone") {
@@ -2003,7 +2014,8 @@ struct InspectorView: View {
                                 checks: checks,
                                 simulatorName: simulatorName,
                                 initialIndex: 0,
-                                initialCompareMode: true
+                                initialCompareMode: true,
+                                explicitPairs: explicitPairs
                             )
                         )
                     } label: {
@@ -2042,7 +2054,8 @@ struct InspectorView: View {
                                                 initialIndex: idx,
                                                 initialCompareMode: false,
                                                 initialCompareLeftIndex: pair.before?.index,
-                                                initialCompareRightIndex: pair.after?.index
+                                                initialCompareRightIndex: pair.after?.index,
+                                                explicitPairs: explicitPairs
                                             )
                                         )
                                     },
@@ -2056,7 +2069,8 @@ struct InspectorView: View {
                                                 initialIndex: pair.before?.index ?? pair.after?.index ?? 0,
                                                 initialCompareMode: pair.before != nil && pair.after != nil,
                                                 initialCompareLeftIndex: pair.before?.index,
-                                                initialCompareRightIndex: pair.after?.index
+                                                initialCompareRightIndex: pair.after?.index,
+                                                explicitPairs: explicitPairs
                                             )
                                         )
                                     }
@@ -2090,7 +2104,8 @@ struct InspectorView: View {
                                             checks: checks,
                                             simulatorName: simulatorName,
                                             initialIndex: index,
-                                            initialCompareMode: false
+                                            initialCompareMode: false,
+                                            explicitPairs: explicitPairs
                                         )
                                     )
                                 }
@@ -2136,7 +2151,50 @@ struct InspectorView: View {
         .buttonStyle(.plain)
     }
 
-    private func buildComparePairs(from screenshots: [TaskScreenshot]) -> [ScreenshotComparePair] {
+    private func buildComparePairs(
+        from screenshots: [TaskScreenshot],
+        explicitPairs: [ScreenshotPairSpec]?
+    ) -> [ScreenshotComparePair] {
+        if let explicitPairs {
+            var entryByFilename: [String: (index: Int, shot: TaskScreenshot)] = [:]
+            for (index, shot) in screenshots.enumerated() {
+                entryByFilename[shot.filename] = (index, shot)
+            }
+            var usedIndices = Set<Int>()
+            var resolved: [ScreenshotComparePair] = []
+            for spec in explicitPairs {
+                let bName = URL(fileURLWithPath: spec.before).lastPathComponent
+                let aName = URL(fileURLWithPath: spec.after).lastPathComponent
+                guard let bEntry = entryByFilename[bName],
+                      let aEntry = entryByFilename[aName],
+                      bEntry.index != aEntry.index
+                else {
+                    continue
+                }
+                usedIndices.insert(bEntry.index)
+                usedIndices.insert(aEntry.index)
+                let cleanLabel = spec.label?.trimmingCharacters(in: .whitespacesAndNewlines)
+                resolved.append(
+                    ScreenshotComparePair(
+                        before: bEntry,
+                        after: aEntry,
+                        label: (cleanLabel?.isEmpty == false) ? cleanLabel : nil
+                    )
+                )
+            }
+            if resolved.isEmpty {
+                return []
+            }
+            for (index, shot) in screenshots.enumerated() where !usedIndices.contains(index) {
+                if shot.phase == .before {
+                    resolved.append(ScreenshotComparePair(before: (index, shot), after: nil, label: nil))
+                } else {
+                    resolved.append(ScreenshotComparePair(before: nil, after: (index, shot), label: nil))
+                }
+            }
+            return resolved
+        }
+
         var beforeEntries: [(index: Int, shot: TaskScreenshot)] = []
         var afterEntries: [(index: Int, shot: TaskScreenshot)] = []
         var neutralEntries: [(index: Int, shot: TaskScreenshot)] = []
@@ -2176,15 +2234,15 @@ struct InspectorView: View {
                 matchedAfter = firstUnused
                 usedAfterIndices.insert(firstUnused.index)
             }
-            pairs.append(ScreenshotComparePair(before: bEntry, after: matchedAfter))
+            pairs.append(ScreenshotComparePair(before: bEntry, after: matchedAfter, label: nil))
         }
 
         for aEntry in afterEntries where !usedAfterIndices.contains(aEntry.index) {
-            pairs.append(ScreenshotComparePair(before: nil, after: aEntry))
+            pairs.append(ScreenshotComparePair(before: nil, after: aEntry, label: nil))
         }
 
         for nEntry in neutralEntries {
-            pairs.append(ScreenshotComparePair(before: nil, after: nEntry))
+            pairs.append(ScreenshotComparePair(before: nil, after: nEntry, label: nil))
         }
 
         return pairs
@@ -3279,6 +3337,7 @@ private struct DraftReviewCard: View {
 private struct ScreenshotComparePair: Identifiable {
     let before: (index: Int, shot: TaskScreenshot)?
     let after: (index: Int, shot: TaskScreenshot)?
+    let label: String?
 
     var id: String {
         "\(before?.shot.id ?? "none")::\(after?.shot.id ?? "none")"
@@ -3299,9 +3358,11 @@ private struct ScreenshotComparePairCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
-                Text(String(localized: "Pair \(String(pairNumber))"))
+                Text(pair.label ?? String(localized: "Pair \(String(pairNumber))"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
 
                 if let bName = pair.before?.shot.filename, let aName = pair.after?.shot.filename {
                     Text("\(bName) → \(aName)")

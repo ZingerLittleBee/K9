@@ -2474,6 +2474,22 @@ struct ScreenshotLightboxSheet: View {
     }
 
     private var orderedComparePairs: [(before: Int, after: Int)] {
+        if let explicitPairs = context.explicitPairs {
+            var indexByFilename: [String: Int] = [:]
+            for (index, shot) in context.screenshots.enumerated() {
+                indexByFilename[shot.filename] = index
+            }
+            var resolved: [(before: Int, after: Int)] = []
+            for spec in explicitPairs {
+                let bName = URL(fileURLWithPath: spec.before).lastPathComponent
+                let aName = URL(fileURLWithPath: spec.after).lastPathComponent
+                if let bIdx = indexByFilename[bName], let aIdx = indexByFilename[aName], bIdx != aIdx {
+                    resolved.append((before: bIdx, after: aIdx))
+                }
+            }
+            return resolved
+        }
+
         var beforeEntries: [(index: Int, shot: TaskScreenshot)] = []
         var afterEntries: [(index: Int, shot: TaskScreenshot)] = []
         for (index, shot) in context.screenshots.enumerated() {

@@ -62,6 +62,50 @@ struct InspectorAutonomyMenu: View {
     }
 }
 
+struct NonVisualVerificationCardView: View {
+    let reason: String?
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 11) {
+            K9SheetHeaderIcon(
+                symbolName: "checkmark.seal.fill",
+                color: Color(nsColor: .systemGreen),
+                size: 30
+            )
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(String(localized: "Non-Visual Change"))
+                        .font(.system(size: 12.5, weight: .bold))
+                    K9MetaTag(
+                        text: String(localized: "Screenshots Skipped"),
+                        symbolName: "eye.slash",
+                        tint: Color(nsColor: .secondaryLabelColor)
+                    )
+                }
+                Text(
+                    reason
+                        ?? String(localized: "This change has no observable UI diff. Verified through non-visual build and runtime checks instead of Simulator screenshots.")
+                )
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(K9Surface.cardFill(colorScheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.75)
+        )
+    }
+}
+
 struct ExistingFixBannerView: View {
     let fixRef: String
     @Environment(\.colorScheme) private var colorScheme

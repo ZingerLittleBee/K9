@@ -2295,7 +2295,8 @@ public final class K9Store {
         }
 
         var screenshots: [TaskScreenshot] = []
-        if let entries = try? fm.contentsOfDirectory(
+        if parsedResult?.visualChange != false,
+           let entries = try? fm.contentsOfDirectory(
             at: runDir,
             includingPropertiesForKeys: [.isRegularFileKey],
             options: [.skipsHiddenFiles]
@@ -2313,16 +2314,30 @@ public final class K9Store {
 
             var currentResultAfterOrder: [String] = []
             var seenCurrentAfter = Set<String>()
+            func recordCurrentAfter(_ rawName: String) {
+                let safeName = URL(fileURLWithPath: rawName).lastPathComponent
+                guard urlByFilename[safeName] != nil else { return }
+                let phase = inferPhase(for: safeName)
+                if phase != .before && !seenCurrentAfter.contains(safeName) {
+                    seenCurrentAfter.insert(safeName)
+                    currentResultAfterOrder.append(safeName)
+                }
+            }
+
+            if let explicitScreenshots = parsedResult?.screenshots {
+                for shot in explicitScreenshots where !shot.isEmpty {
+                    recordCurrentAfter(shot)
+                }
+            }
+            if let explicitPairs = parsedResult?.screenshotPairs {
+                for pair in explicitPairs where !pair.after.isEmpty {
+                    recordCurrentAfter(pair.after)
+                }
+            }
             if let currentChecks = parsedResult?.checks {
                 for check in currentChecks {
                     guard let shot = check.screenshot, !shot.isEmpty else { continue }
-                    let safeName = URL(fileURLWithPath: shot).lastPathComponent
-                    guard urlByFilename[safeName] != nil else { continue }
-                    let phase = inferPhase(for: safeName)
-                    if phase != .before && !seenCurrentAfter.contains(safeName) {
-                        seenCurrentAfter.insert(safeName)
-                        currentResultAfterOrder.append(safeName)
-                    }
+                    recordCurrentAfter(shot)
                 }
             }
 
@@ -2380,6 +2395,9 @@ public final class K9Store {
         let includedFilenames = Set(screenshots.map(\.filename))
         let filteredMergedChecks = mergedChecks.filter { check in
             guard let shot = check.screenshot, !shot.isEmpty else { return true }
+            if parsedResult?.visualChange == false {
+                return true
+            }
             return includedFilenames.contains(URL(fileURLWithPath: shot).lastPathComponent)
         }
 

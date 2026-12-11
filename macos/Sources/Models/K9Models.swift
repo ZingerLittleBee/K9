@@ -1785,6 +1785,18 @@ public struct WorktreeDiffSummary: Hashable, Sendable {
     }
 }
 
+public struct ScreenshotPairSpec: Codable, Hashable, Sendable {
+    public let before: String
+    public let after: String
+    public let label: String?
+
+    public init(before: String, after: String, label: String? = nil) {
+        self.before = before
+        self.after = after
+        self.label = label
+    }
+}
+
 public struct RunResult: Codable, Hashable, Sendable {
     public let taskId: String
     public let kind: String
@@ -1801,6 +1813,10 @@ public struct RunResult: Codable, Hashable, Sendable {
     public let draftGithubComment: String?
     public let recommendation: String?
     public let decisionCard: DecisionCard?
+    public let visualChange: Bool?
+    public let visualSkipReason: String?
+    public let screenshots: [String]?
+    public let screenshotPairs: [ScreenshotPairSpec]?
 
     enum CodingKeys: String, CodingKey {
         case taskId = "task_id"
@@ -1818,6 +1834,10 @@ public struct RunResult: Codable, Hashable, Sendable {
         case draftGithubComment = "draft_github_comment"
         case recommendation
         case decisionCard = "decision_card"
+        case visualChange = "visual_change"
+        case visualSkipReason = "visual_skip_reason"
+        case screenshots
+        case screenshotPairs = "screenshot_pairs"
     }
 }
 

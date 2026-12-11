@@ -843,6 +843,7 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
     let initialCompareMode: Bool
     let initialCompareLeftIndex: Int?
     let initialCompareRightIndex: Int?
+    let explicitPairs: [ScreenshotPairSpec]?
 
     init(
         task: TaskRecord,
@@ -852,7 +853,8 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
         initialIndex: Int,
         initialCompareMode: Bool = false,
         initialCompareLeftIndex: Int? = nil,
-        initialCompareRightIndex: Int? = nil
+        initialCompareRightIndex: Int? = nil,
+        explicitPairs: [ScreenshotPairSpec]? = nil
     ) {
         self.task = task
         self.screenshots = screenshots
@@ -862,6 +864,7 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
         self.initialCompareMode = initialCompareMode
         self.initialCompareLeftIndex = initialCompareLeftIndex
         self.initialCompareRightIndex = initialCompareRightIndex
+        self.explicitPairs = explicitPairs
     }
 }
 
