@@ -4,6 +4,7 @@ import type {
   DecisionCard,
   DraftRecord,
   EffortLevel,
+  IssueBrief,
   K9Config,
   ProviderConfig,
   RunResult,
@@ -20,6 +21,11 @@ export interface IssueTriageDecision {
   summary: string;
   draft_followup: string;
 }
+
+export type IssueBriefContent = Pick<
+  IssueBrief,
+  "headline" | "request" | "motivation" | "key_points" | "open_questions"
+>;
 
 export interface PRScreenDecision {
   decision: "proceed" | "needs_decision" | "close_recommended" | "security_blocked" | "on_hold";
@@ -227,15 +233,19 @@ export async function dispatchStructured<T>(
   throw new Error(`All dispatcher providers failed (${errors.join(" | ")})`);
 }
 
+function describeReportLanguage(reportLanguage: string): string {
+  const normalized = (reportLanguage || "zh-CN").trim() || "zh-CN";
+  return normalized.toLowerCase().startsWith("zh")
+    ? "concise, natural Simplified Chinese (zh-CN)"
+    : normalized;
+}
+
 function buildReportLanguageDirective(
   reportLanguage: string,
   maintainerFields: string[],
   githubDraftField: string
 ): string {
-  const normalized = (reportLanguage || "zh-CN").trim() || "zh-CN";
-  const targetDescription = normalized.toLowerCase().startsWith("zh")
-    ? "concise, natural Simplified Chinese (zh-CN)"
-    : normalized;
+  const targetDescription = describeReportLanguage(reportLanguage);
   return [
     "Language & Style Requirements:",
     `- Write maintainer-facing fields (${maintainerFields.join(", ")}) in ${targetDescription}.`,
@@ -288,6 +298,52 @@ export async function triageIssueMetadata(
   ].join("\n");
 
   return dispatchStructured<IssueTriageDecision>(config, systemPrompt, userPrompt);
+}
+
+const ISSUE_BRIEF_SYSTEM_PROMPT = `You brief the maintainer of Heeler, a native iOS (SwiftUI) companion app for herdr, herdr-core, tmux, and Rex over SSH, on a GitHub issue they have not opened yet.
+You ONLY read the issue title and body. You do NOT access local source code.
+Report what the reporter wrote. Never invent facts, versions, root causes, or plans that the issue does not state.
+
+Return a single JSON object with exact keys:
+{
+  "headline": string,
+  "request": string,
+  "motivation": string,
+  "key_points": string[],
+  "open_questions": string[]
+}
+
+Content Rules:
+1. headline: one plain sentence under 60 characters saying what this issue is about. Do not open with "Feature request", "Bug", or the issue number.
+2. request: at most 2 sentences. For a feature request, what the reporter wants added or changed. For a bug, what goes wrong, where, and what they expected instead.
+3. motivation: 1 sentence, 2 at most, on why the reporter cares: the use case, pain point, or impact. Use "" when the issue gives no reason.
+4. key_points: 0-4 items, each a single short sentence (about 20 words or 45 CJK characters at most). Keep only specifics that change how a maintainer would act: proposed behavior or UI, reproduction conditions, the reporter's own findings, alternatives or related issues they mention. Leave out device, OS, and version details unless they are needed to reproduce a bug.
+5. open_questions: 0-3 items, each a single short question or task naming what the maintainer has to decide or find out before acting. Use [] when the issue is directly actionable.
+6. Plain text only. Backticks around code identifiers are the only allowed markup.`;
+
+export const ISSUE_BRIEF_PROMPT_VERSION = 2;
+
+export async function summarizeIssueBrief(
+  config: K9Config,
+  issue: { number: number; title: string; author: string; body: string }
+): Promise<DispatchOutcome<IssueBriefContent>> {
+  const systemPrompt = [
+    ISSUE_BRIEF_SYSTEM_PROMPT,
+    "",
+    "Language Requirements:",
+    `- Write headline, request, motivation, key_points, and open_questions in ${describeReportLanguage(config.report_language)}.`,
+    "- Keep code identifiers, issue and PR references, and product names (Heeler, Herdr, Rex, Oh My Pi, Tailscale, Simulator, iPhone) natural and untouched.",
+  ].join("\n");
+  const userPrompt = [
+    `Issue #${issue.number}`,
+    `Title: ${issue.title}`,
+    `Author: ${issue.author || "unknown"}`,
+    "",
+    "Body:",
+    issue.body.trim() || "(empty)",
+  ].join("\n");
+
+  return dispatchStructured<IssueBriefContent>(config, systemPrompt, userPrompt);
 }
 
 const SENSITIVE_PATH_PATTERNS = [
@@ -470,10 +526,7 @@ export async function summarizeDecisionCard(
     runResult: RunResult;
   }
 ): Promise<DispatchOutcome<DecisionCard>> {
-  const reportLanguage = (config.report_language || "zh-CN").trim() || "zh-CN";
-  const targetLang = reportLanguage.toLowerCase().startsWith("zh")
-    ? "concise, natural Simplified Chinese (zh-CN)"
-    : reportLanguage;
+  const targetLang = describeReportLanguage(config.report_language);
   const systemPrompt = [
     SUMMARIZE_DECISION_CARD_SYSTEM_PROMPT,
     "",

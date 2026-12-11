@@ -33,6 +33,7 @@ import {
   reapCompletedAndStalledRuns,
   refreshAllActiveDecisionBriefs,
   refreshDecisionSummaryAction,
+  refreshIssueBriefs,
   regenerateDraftAction,
   replyReviewThreadAction,
   reportTaskProgress,
@@ -84,6 +85,7 @@ export async function runServerDaemon(): Promise<void> {
   let ticking = false;
   let monitoring = false;
   let checkingAutoMerge = false;
+  let briefingIssues = false;
   let lastError: string | null = null;
   let shuttingDown = false;
   let intervalTimer: ReturnType<typeof setInterval> | null = null;
@@ -186,6 +188,22 @@ export async function runServerDaemon(): Promise<void> {
     } finally {
       ticking = false;
       broadcastSnapshot();
+    }
+    void executeIssueBriefs();
+  };
+
+  const executeIssueBriefs = async () => {
+    if (briefingIssues || shuttingDown) return;
+    briefingIssues = true;
+    try {
+      const written = await refreshIssueBriefs(loadConfig(), db, log);
+      if (written > 0) {
+        broadcastSnapshot();
+      }
+    } catch (err) {
+      log(`Issue summary error: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      briefingIssues = false;
     }
   };
 

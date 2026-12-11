@@ -184,6 +184,8 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN comment_slop_json TEXT",
       "ALTER TABLE tasks ADD COLUMN followup_messages_json TEXT",
       "ALTER TABLE tasks ADD COLUMN risk_floor TEXT",
+      "ALTER TABLE tasks ADD COLUMN issue_body TEXT",
+      "ALTER TABLE tasks ADD COLUMN issue_brief_json TEXT",
     ];
     for (const sql of additions) {
       try {
@@ -312,6 +314,14 @@ export class K9Database {
     const values = [...keys.map((k) => patch[k] ?? null), now, id];
     this.db.query(`UPDATE tasks SET ${sets.join(", ")} WHERE id = ?`).run(...values);
     return this.getTask(id);
+  }
+
+  setIssueBody(id: string, body: string): void {
+    this.db.query("UPDATE tasks SET issue_body = ? WHERE id = ?").run(body, id);
+  }
+
+  setIssueBrief(id: string, briefJson: string): void {
+    this.db.query("UPDATE tasks SET issue_brief_json = ? WHERE id = ?").run(briefJson, id);
   }
 
   updateTaskCI(id: string, ciStatus: CIStatus, ciChecksJson: string): void {

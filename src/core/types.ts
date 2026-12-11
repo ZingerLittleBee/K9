@@ -134,6 +134,17 @@ export interface FollowupMessage {
   engine?: string | null;
 }
 
+export interface IssueBrief {
+  headline: string;
+  request: string;
+  motivation: string;
+  key_points: string[];
+  open_questions: string[];
+  source_hash: string;
+  provider: string;
+  generated_at: string;
+}
+
 export interface TaskRecord {
   id: string;
   kind: TaskKind;
@@ -204,6 +215,8 @@ export interface TaskRecord {
   decision_brief_json: string | null;
   comment_slop_json: string | null;
   followup_messages_json: string | null;
+  issue_body: string | null;
+  issue_brief_json: string | null;
   last_activity_at: string | null;
   created_at: string;
   updated_at: string;

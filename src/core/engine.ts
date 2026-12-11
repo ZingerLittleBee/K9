@@ -21,9 +21,11 @@ import {
 } from "./disk-audit";
 import {
   hasSensitiveBuildFiles,
+  ISSUE_BRIEF_PROMPT_VERSION,
   regenerateDraftComment,
   screenPRDiff,
   summarizeDecisionCard,
+  summarizeIssueBrief,
   triageIssueMetadata,
 } from "./dispatcher";
 import { runCommand } from "./exec";
@@ -98,6 +100,7 @@ import type {
   DraftRecord,
   FollowupMessage,
   InterrogateFinding,
+  IssueBrief,
   K9Config,
   MergeableStatus,
   RunKind,
@@ -3806,9 +3809,87 @@ export async function pollGitHubNewItems(
         await enqueueIssue(config, db, issue.number, { log });
       }
     }
+    for (const issue of issues) {
+      const task = db.getTask(`issue-${issue.number}`);
+      const body = (issue.body || "").slice(0, ISSUE_BODY_LIMIT);
+      if (task && task.status !== "archived" && task.issue_body !== body) {
+        db.setIssueBody(task.id, body);
+      }
+    }
   } catch (err) {
     log(`Issue poll error: ${err instanceof Error ? err.message : String(err)}`);
   }
+}
+
+const ISSUE_BODY_LIMIT = 12000;
+const ISSUE_BRIEF_CONCURRENCY = 4;
+const ISSUE_BRIEF_RETRY_MS = 30 * 60 * 1000;
+const issueBriefRetryAt = new Map<string, number>();
+
+function issueSourceHash(task: TaskRecord): string {
+  return String(Bun.hash(`${ISSUE_BRIEF_PROMPT_VERSION}\n${task.title}\n${task.issue_body || ""}`));
+}
+
+function issueBriefSourceHash(task: TaskRecord): string | null {
+  try {
+    return (JSON.parse(task.issue_brief_json || "null") as IssueBrief | null)?.source_hash || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshIssueBriefs(
+  config: K9Config,
+  db: K9Database,
+  log: LogFn = () => {}
+): Promise<number> {
+  const now = Date.now();
+  const queue = db.listTasks().filter(
+    (task) =>
+      task.kind.startsWith("issue_") &&
+      task.issue_body !== null &&
+      (issueBriefRetryAt.get(task.id) || 0) <= now &&
+      issueBriefSourceHash(task) !== issueSourceHash(task)
+  );
+  let written = 0;
+  const failures: string[] = [];
+  const worker = async () => {
+    for (let task = queue.shift(); task; task = queue.shift()) {
+      try {
+        const outcome = await summarizeIssueBrief(config, {
+          number: task.number,
+          title: task.title,
+          author: task.author,
+          body: task.issue_body || "",
+        });
+        const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+        const brief: IssueBrief = {
+          headline: text(outcome.result.headline),
+          request: text(outcome.result.request),
+          motivation: text(outcome.result.motivation),
+          key_points: normalizeStringList(outcome.result.key_points),
+          open_questions: normalizeStringList(outcome.result.open_questions),
+          source_hash: issueSourceHash(task),
+          provider: outcome.provider,
+          generated_at: new Date().toISOString(),
+        };
+        db.setIssueBrief(task.id, JSON.stringify(brief));
+        issueBriefRetryAt.delete(task.id);
+        written += 1;
+      } catch (err) {
+        issueBriefRetryAt.set(task.id, Date.now() + ISSUE_BRIEF_RETRY_MS);
+        failures.push(`${task.id}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(ISSUE_BRIEF_CONCURRENCY, queue.length) }, worker));
+  if (written > 0) {
+    log(`Summarized ${written} issue(s) for the inspector`);
+  }
+  if (failures.length > 0) {
+    log(`Issue summary failed for ${failures.length} issue(s): ${failures[0].slice(0, 220)}`);
+  }
+  return written;
 }
 
 export async function runTick(
