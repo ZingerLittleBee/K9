@@ -14542,6 +14542,134 @@
           }
         }
       }
+    },
+    "Clean Up": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clean Up"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清理"
+          }
+        }
+      }
+    },
+    "Fix": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修复"
+          }
+        }
+      }
+    },
+    "Ask the agent to remove the flagged items in a follow-up run": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask the agent to remove the flagged items in a follow-up run"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让 Agent 在一次跟进运行中清理这些标出的内容"
+          }
+        }
+      }
+    },
+    "Ask the agent to fix what the verifier reported in a follow-up run": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask the agent to fix what the verifier reported in a follow-up run"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让 Agent 在一次跟进运行中修复验证报告的问题"
+          }
+        }
+      }
+    },
+    "Ask the agent to fix these findings in a follow-up run": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask the agent to fix these findings in a follow-up run"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让 Agent 在一次跟进运行中修复这些发现"
+          }
+        }
+      }
+    },
+    "Clean up the %@ items flagged by the comment hygiene scan so it passes: remove the added comments, lint suppressions and TODO markers listed below without changing behavior. If removing a suppression needs a code fix, make that fix. Commit locally when done.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clean up the %@ items flagged by the comment hygiene scan so it passes: remove the added comments, lint suppressions and TODO markers listed below without changing behavior. If removing a suppression needs a code fix, make that fix. Commit locally when done."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清理注释规范扫描标出的 %@ 处问题，让扫描通过：删除下面列出的新增注释、lint 豁免和 TODO 标记，不改变任何行为。如果去掉某条豁免后需要修正代码，就修正代码。完成后本地提交。"
+          }
+        }
+      }
+    },
+    "The independent verifier failed this change. Fix what it reported below, then commit locally. If a point is wrong, say why instead of changing code.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The independent verifier failed this change. Fix what it reported below, then commit locally. If a point is wrong, say why instead of changing code."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独立验证没有通过这次改动。修复它在下面报告的问题，然后本地提交。如果某一条不成立，说明原因，不要为它改代码。"
+          }
+        }
+      }
+    },
+    "Fix the %@ findings from the adversarial review below with the smallest change that resolves each, then commit locally. If a finding is wrong, say why instead of changing code.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix the %@ findings from the adversarial review below with the smallest change that resolves each, then commit locally. If a finding is wrong, say why instead of changing code."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修复下面对抗审查的 %@ 条发现，每条用能解决问题的最小改动，然后本地提交。如果某条发现不成立，说明原因，不要为它改代码。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

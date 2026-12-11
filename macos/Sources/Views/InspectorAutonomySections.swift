@@ -685,6 +685,66 @@ struct QualityGatesCardView: View {
         store.openRuns(for: task.id).contains { ["default", "followup", "threads"].contains($0.kind) }
     }
 
+    private var isRequestingFix: Bool {
+        store.sendingFollowupTaskId == task.id
+    }
+
+    private var isFixUnavailable: Bool {
+        isRequestingFix
+            || store.isPerformingAction
+            || !store.connectionState.isConnected
+            || !store.openRuns(for: task.id).isEmpty
+            || task.status == .running
+            || task.status == .awaitingInput
+    }
+
+    private func requestFix(_ request: String) {
+        Task { await store.followupTask(task, message: request, screenshots: []) }
+    }
+
+    private func commentCleanupRequest(_ slop: CommentSlopReport) -> String {
+        let limit = 40
+        var lines = [
+            String(localized: "Clean up the \(String(slop.totalFindings)) items flagged by the comment hygiene scan so it passes: remove the added comments, lint suppressions and TODO markers listed below without changing behavior. If removing a suppression needs a code fix, make that fix. Commit locally when done."),
+            ""
+        ]
+        lines += slop.findings.prefix(limit).map { "- \($0.file):\(String($0.line)) [\($0.rule)] \($0.snippet)" }
+        if slop.findings.count > limit {
+            lines.append("- … +\(String(slop.findings.count - limit))")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func verifierFixRequest(_ summary: String) -> String {
+        [
+            String(localized: "The independent verifier failed this change. Fix what it reported below, then commit locally. If a point is wrong, say why instead of changing code."),
+            "",
+            summary
+        ].joined(separator: "\n")
+    }
+
+    private func interrogateFixRequest(_ report: InterrogateReport) -> String {
+        var lines = [
+            String(localized: "Fix the \(String(report.findings.count)) findings from the adversarial review below with the smallest change that resolves each, then commit locally. If a finding is wrong, say why instead of changing code."),
+            ""
+        ]
+        for finding in report.findings {
+            var entry = "- "
+            if let severity = finding.severity, !severity.isEmpty {
+                entry += "[\(severity.uppercased())] "
+            }
+            entry += finding.title
+            if let file = finding.file, !file.isEmpty {
+                entry += " (\(file)\(finding.line.map { ":\(String($0))" } ?? ""))"
+            }
+            lines.append(entry)
+            if let recommendation = finding.recommendation, !recommendation.isEmpty {
+                lines.append("  \(recommendation)")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
     private var headerSummaryBadge: (text: String, tone: K9StatusTone, symbol: String) {
         let slop = task.commentSlopReport
         let verdict = task.verifierVerdictEnum
@@ -779,6 +839,19 @@ struct QualityGatesCardView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+
+                if let slop, !slop.passed {
+                    gateMicroButton(
+                        id: "slop-fix",
+                        title: String(localized: "Clean Up"),
+                        symbolName: "wand.and.stars",
+                        isLoading: isRequestingFix,
+                        disabled: isFixUnavailable
+                    ) {
+                        requestFix(commentCleanupRequest(slop))
+                    }
+                    .help(String(localized: "Ask the agent to remove the flagged items in a follow-up run"))
+                }
 
                 gateMicroButton(
                     id: "slop",
@@ -908,6 +981,19 @@ struct QualityGatesCardView: View {
                 }
                 .buttonStyle(.plain)
 
+                if verdict == .fail, hasSummary, verifyRun == nil {
+                    gateMicroButton(
+                        id: "verify-fix",
+                        title: String(localized: "Fix"),
+                        symbolName: "wand.and.stars",
+                        isLoading: isRequestingFix,
+                        disabled: isFixUnavailable
+                    ) {
+                        requestFix(verifierFixRequest(summaryText))
+                    }
+                    .help(String(localized: "Ask the agent to fix what the verifier reported in a follow-up run"))
+                }
+
                 gateMicroButton(
                     id: "verify",
                     title: verdict != nil ? String(localized: "Re-verify") : String(localized: "Verify"),
@@ -1022,6 +1108,19 @@ struct QualityGatesCardView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+
+                if let report, !report.findings.isEmpty, interrogateRun == nil {
+                    gateMicroButton(
+                        id: "interrogate-fix",
+                        title: String(localized: "Fix"),
+                        symbolName: "wand.and.stars",
+                        isLoading: isRequestingFix,
+                        disabled: isFixUnavailable
+                    ) {
+                        requestFix(interrogateFixRequest(report))
+                    }
+                    .help(String(localized: "Ask the agent to fix these findings in a follow-up run"))
+                }
 
                 gateMicroButton(
                     id: "interrogate",
