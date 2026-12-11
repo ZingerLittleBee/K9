@@ -95,6 +95,7 @@ import type {
   DecisionVerdict,
   DraftRecord,
   FollowupMessage,
+  InterrogateFinding,
   K9Config,
   MergeableStatus,
   RunKind,
@@ -124,6 +125,7 @@ import {
   isPathInsideWorktreeRoot,
   prepareIssueWorktree,
   preparePRWorktree,
+  prepareScratchWorktree,
   pushWorktreeWithLease,
   rebaseWorktreeOnto,
   removeWorktree,
@@ -865,6 +867,11 @@ export async function enqueuePR(
     engine: options.preferredEngine || existing?.engine || null,
     summary: screenSummary,
   });
+  db.createRun({
+    task_id: taskId,
+    kind: "default",
+    requested_by: options.fromPoll ? "system" : "operator",
+  });
   db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
   await fetchOriginMain(config.repo_path);
   await syncPRMergeState(config, db, taskId, pr);
@@ -1054,6 +1061,7 @@ export async function enqueueIssue(
   }
 
   db.closeOpenRuns(taskId);
+  db.createRun({ task_id: taskId, kind: "default", requested_by: "system" });
   const task = db.upsertTask({
     id: taskId,
     kind,
@@ -1100,6 +1108,7 @@ export async function approveTaskForExecution(
   lastTailHash.delete(taskId);
   transientErrorSeenAt.delete(taskId);
   db.closeOpenRuns(taskId);
+  db.createRun({ task_id: taskId, kind: "default", requested_by: "operator" });
   db.updateTask(taskId, {
     status: "queued",
     engine: options.preferredEngine || task.engine || null,
@@ -1454,15 +1463,17 @@ export async function rerunTaskAction(
   const nextEngine = options.preferredEngine || config.executor.active_engine;
   const interrupted = db.getRunningRun(taskId);
   db.closeOpenRuns(taskId);
-  if (interrupted && interrupted.kind !== "default" && interrupted.kind !== "followup") {
-    db.createRun({
-      task_id: taskId,
-      kind: interrupted.kind,
-      requested_by: "operator",
-      engine: isReviewRunKind(interrupted.kind) ? interrupted.engine : nextEngine,
-      request: parseJsonSafe<RunRequestPayload>(interrupted.request_json, {}),
-    });
-  }
+  const repeatsInterrupted =
+    interrupted && interrupted.kind !== "default" && interrupted.kind !== "followup";
+  db.createRun({
+    task_id: taskId,
+    kind: repeatsInterrupted ? interrupted.kind : "default",
+    requested_by: "operator",
+    engine: repeatsInterrupted && isReviewRunKind(interrupted.kind) ? interrupted.engine : nextEngine,
+    request: repeatsInterrupted
+      ? parseJsonSafe<RunRequestPayload>(interrupted.request_json, {})
+      : undefined,
+  });
   const failedFollowupJson = failPendingFollowupMessages(taskId, `Superseded by rerun with ${nextEngine}`);
   db.updateTask(taskId, {
     status: "queued",
@@ -1597,9 +1608,8 @@ async function dispatchQueuedTasksOnce(
           priorFindings =
             [request.conversation, prior === "(none)" ? "" : prior].filter(Boolean).join("\n\n") ||
             "(none)";
-          db.updateRun(run.id, {
-            request_json: JSON.stringify({ ...request, prior_findings: priorFindings }),
-          });
+          request.prior_findings = priorFindings;
+          db.updateRun(run.id, { request_json: JSON.stringify(request) });
         }
       }
 
@@ -1708,6 +1718,21 @@ async function dispatchQueuedTasksOnce(
           maintainerGuidance === "(none)" ? retryNote : `${retryNote}\n\n${maintainerGuidance}`;
       }
 
+      let agentWorktreePath = worktreePath;
+      if (isInterrogateMode) {
+        const target = await resolveTaskChange({ ...task, worktree_path: worktreePath });
+        if (!target.headSha) {
+          throw new Error(`No commit to interrogate for ${task.id}`);
+        }
+        agentWorktreePath = await prepareScratchWorktree(
+          config,
+          `${task.id}-interrogate-${run.id}`,
+          target.headSha
+        );
+        request.scratch_worktree = agentWorktreePath;
+        db.updateRun(run.id, { request_json: JSON.stringify(request) });
+      }
+
       const runDir = getRunDir(task.id);
       const resultPath = getResultPath(task.id);
       preservePriorResult(task.id, run);
@@ -1756,7 +1781,7 @@ async function dispatchQueuedTasksOnce(
         AUTHOR: task.author,
         URL: task.url,
         BODY: body.slice(0, 8000),
-        WORKTREE_PATH: worktreePath,
+        WORKTREE_PATH: agentWorktreePath,
         BRANCH_NAME:
           branchName || (task.kind === "pr" ? `k9/pr-${task.number}` : `k9/issue-${task.number}`),
         BASE_REF: baseRef,
@@ -1782,7 +1807,7 @@ async function dispatchQueuedTasksOnce(
       const rex = await launchRexAgent({
         config,
         label: tabLabel,
-        cwd: worktreePath,
+        cwd: agentWorktreePath,
         promptPath,
         resultPath,
         preferredEngine: preferredRunEngine,
@@ -2041,8 +2066,10 @@ interface RunRequestPayload {
   guidance?: string;
   failed_ci_summary?: string;
   merge_conflict_summary?: string;
+  prior_status?: TaskStatus;
   prior_summary?: string | null;
   prior_findings?: string;
+  scratch_worktree?: string;
 }
 
 function isReviewRunKind(kind: RunKind): boolean {
@@ -2057,6 +2084,17 @@ async function queueTaskForNextRun(
   taskPatch: Partial<TaskRecord>,
   log: LogFn
 ): Promise<void> {
+  const next = db.nextPendingRun(task.id);
+  const nextRequest = parseJsonSafe<RunRequestPayload>(next?.request_json, {});
+  if (next && nextRequest.prior_status === undefined) {
+    db.updateRun(next.id, {
+      request_json: JSON.stringify({
+        ...nextRequest,
+        prior_status: task.status,
+        prior_summary: task.summary,
+      }),
+    });
+  }
   await stopOwnedRexSession(task);
   db.releaseSimulator(task.id);
   notifiedInputForTask.delete(task.id);
@@ -2101,15 +2139,16 @@ async function requestRun(
   }
 ): Promise<TaskRecord> {
   const busy = task.status === "running" || task.status === "awaiting_input";
-  const request: RunRequestPayload = {
-    ...spec.request,
-    prior_summary: busy ? null : task.summary,
-  };
   const pending = db.findPendingRun(task.id, spec.kind);
   if (pending) {
+    const stamped = parseJsonSafe<RunRequestPayload>(pending.request_json, {});
     db.updateRun(pending.id, {
       engine: spec.runEngine ?? null,
-      request_json: JSON.stringify(request),
+      request_json: JSON.stringify({
+        ...spec.request,
+        prior_status: stamped.prior_status,
+        prior_summary: stamped.prior_summary,
+      }),
     });
   } else {
     db.createRun({
@@ -2117,7 +2156,7 @@ async function requestRun(
       kind: spec.kind,
       requested_by: spec.requestedBy,
       engine: spec.runEngine,
-      request,
+      request: spec.request || {},
     });
   }
   if (busy) {
@@ -2306,6 +2345,214 @@ export function reportTaskProgress(
     notifiedInputForTask.delete(taskId);
   }
   return db.updateTask(taskId, patch);
+}
+
+const REPRO_TIMEOUT_MS = 5 * 60 * 1000;
+const REPRO_MAX_FINDINGS = 12;
+const BLOCKING_SEVERITIES = new Set(["high", "critical"]);
+const scratchWorktreesInUse = new Set<string>();
+
+interface InterrogationContext {
+  run: RunRecord | null;
+  result: RunResult;
+  headSha: string | null;
+  priorStatus: TaskStatus | null;
+  scratchPath: string | null;
+}
+
+interface InterrogationOutcome {
+  reproduced: InterrogateFinding[];
+  dropped: Array<{ title: string; reason: string }>;
+  rerun: boolean;
+}
+
+function normalizeInterrogateFindings(raw: unknown): InterrogateFinding[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw
+    .filter(
+      (item): item is InterrogateFinding =>
+        Boolean(item) &&
+        typeof item.title === "string" &&
+        typeof item.command === "string" &&
+        item.command.trim().length > 0
+    )
+    .slice(0, REPRO_MAX_FINDINGS);
+}
+
+function reproductionEnv(config: K9Config): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const provider of Object.values(config.dispatcher.providers)) {
+    delete env[provider.api_key_env];
+  }
+  delete env.GH_TOKEN;
+  delete env.GITHUB_TOKEN;
+  return env;
+}
+
+async function releaseScratchWorktree(config: K9Config, scratchPath: string | null): Promise<void> {
+  if (!scratchPath || !isPathInsideWorktreeRoot(config.worktree_root, scratchPath)) {
+    return;
+  }
+  scratchWorktreesInUse.delete(scratchPath);
+  try {
+    await removeWorktree(config.repo_path, scratchPath, null);
+  } catch {}
+}
+
+async function sweepScratchWorktrees(config: K9Config, db: K9Database): Promise<void> {
+  if (!existsSync(config.worktree_root)) {
+    return;
+  }
+  for (const name of readdirSync(config.worktree_root)) {
+    const match = /-interrogate-(\d+)$/.exec(name);
+    if (!match) {
+      continue;
+    }
+    const scratchPath = join(config.worktree_root, name);
+    const run = db.getRun(Number(match[1]));
+    if (
+      scratchWorktreesInUse.has(scratchPath) ||
+      run?.status === "running" ||
+      run?.status === "pending"
+    ) {
+      continue;
+    }
+    await releaseScratchWorktree(config, scratchPath);
+  }
+}
+
+function applyInterrogationOutcome(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  context: InterrogationContext,
+  outcome: InterrogationOutcome
+): TaskStatus {
+  const { result, run } = context;
+  const engine = result.engine || run?.engine || config.autonomy.verifier_harness;
+  const claimedCount = outcome.reproduced.length + outcome.dropped.length;
+  const blocking = outcome.rerun
+    ? outcome.reproduced.some((f) => BLOCKING_SEVERITIES.has((f.severity || "").toLowerCase()))
+    : outcome.reproduced.length > 0;
+  const agentStopped =
+    result.status === "failed" ||
+    result.status === "security_blocked" ||
+    result.status === "close_recommended";
+  const settledStatus: TaskStatus =
+    context.priorStatus && REVIEWABLE_STATUSES.includes(context.priorStatus)
+      ? context.priorStatus
+      : result.status === "needs_review"
+        ? "ready_to_merge"
+        : result.status;
+  const status: TaskStatus = agentStopped ? result.status : blocking ? "needs_review" : settledStatus;
+  const rerunNote = !outcome.rerun
+    ? "[K9 could not re-run the findings; they are unverified]"
+    : claimedCount > 0
+      ? `[K9 reproduced ${outcome.reproduced.length}/${claimedCount} claimed finding(s)]`
+      : "";
+
+  const current = db.getTask(taskId);
+  const settled =
+    current !== null &&
+    current.status !== "queued" &&
+    current.status !== "running" &&
+    current.status !== "awaiting_input" &&
+    current.status !== "archived" &&
+    current.status !== "on_hold";
+  db.updateTask(taskId, {
+    interrogate_report_json: JSON.stringify({
+      engine,
+      summary: [rerunNote, result.summary].filter(Boolean).join(" "),
+      findings: outcome.reproduced,
+      dropped: outcome.dropped,
+      headSha: context.headSha,
+      generatedAt: new Date().toISOString(),
+    }),
+    ...(settled ? { status, progress_step: `Finished (${status})` } : {}),
+  });
+  if (run) {
+    db.updateRun(run.id, {
+      result_json: JSON.stringify({ ...result, status, interrogate_findings: outcome.reproduced }),
+    });
+  }
+  recordTaskDecision(taskId, {
+    phase: "interrogate",
+    decision: `findings:${outcome.reproduced.length}`,
+    why: result.summary,
+    evidence: `engine=${engine} claimed=${claimedCount} reproduced=${outcome.reproduced.length} dropped=${outcome.dropped.length}${outcome.rerun ? "" : " rerun=unavailable"}`,
+    result: outcome.reproduced.length === 0 ? "clean" : blocking ? "blocking" : "findings",
+  });
+  refreshTaskDecisionBrief(config, db, taskId);
+  return status;
+}
+
+async function reproduceInterrogateFindings(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  context: InterrogationContext,
+  claimed: InterrogateFinding[],
+  log: LogFn
+): Promise<void> {
+  const scratchPath = context.scratchPath;
+  if (!scratchPath || !existsSync(scratchPath)) {
+    applyInterrogationOutcome(config, db, taskId, context, {
+      reproduced: claimed,
+      dropped: [],
+      rerun: false,
+    });
+    log(`Interrogation findings for ${taskId} kept unverified: scratch worktree is unavailable`);
+    return;
+  }
+
+  scratchWorktreesInUse.add(scratchPath);
+  const outcome: InterrogationOutcome = { reproduced: [], dropped: [], rerun: true };
+  try {
+    const env = reproductionEnv(config);
+    for (const finding of claimed) {
+      const res = await runCommand(["bash", "-c", finding.command], {
+        cwd: scratchPath,
+        timeoutMs: REPRO_TIMEOUT_MS,
+        env,
+      });
+      const dropReason =
+        res.exitCode === 0
+          ? "command exited 0"
+          : res.exitCode === 124
+            ? "command timed out"
+            : res.exitCode === 126 || res.exitCode === 127
+              ? "command could not run"
+              : null;
+      if (dropReason) {
+        outcome.dropped.push({ title: finding.title, reason: dropReason });
+      } else {
+        outcome.reproduced.push({
+          ...finding,
+          output: `${res.stdout}\n${res.stderr}`.trim().slice(-2000),
+          exit_code: res.exitCode,
+        });
+      }
+    }
+    const status = applyInterrogationOutcome(config, db, taskId, context, outcome);
+    log(
+      `Interrogation of ${taskId}: reproduced ${outcome.reproduced.length}/${claimed.length} finding(s) -> ${status}`
+    );
+    if (config.notifications.macos_popup && outcome.reproduced.length > 0) {
+      notifyMacOS(
+        `K9 · ${taskId} interrogation`,
+        `${outcome.reproduced.length} of ${claimed.length} finding(s) reproduced`,
+        db.getTask(taskId)?.title || taskId
+      );
+    }
+  } catch (err) {
+    log(
+      `Interrogation rerun failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`
+    );
+  } finally {
+    await releaseScratchWorktree(config, scratchPath);
+  }
 }
 
 const REVIEWABLE_STATUSES: TaskStatus[] = [
@@ -2552,22 +2799,6 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
             evidence: `engine=${result.engine || run?.engine || config.autonomy.verifier_harness} head=${(runHeadSha || "").slice(0, 7)} patchId=${(runPatchId || "").slice(0, 12)}`,
             result: runVerdict || "unverified",
           });
-        } else if (runKind === "interrogate") {
-          const findings = Array.isArray(result.interrogate_findings) ? result.interrogate_findings : [];
-          completionPatch.interrogate_report_json = JSON.stringify({
-            engine: result.engine || config.autonomy.verifier_harness,
-            summary: result.summary,
-            findings,
-            headSha: runHeadSha,
-            generatedAt: nowIso,
-          });
-          recordTaskDecision(task.id, {
-            phase: "interrogate",
-            decision: `findings:${findings.length}`,
-            why: result.summary,
-            evidence: `engine=${result.engine || config.autonomy.verifier_harness}`,
-            result: findings.length === 0 ? "clean" : "findings",
-          });
         } else if (runKind === "threads") {
           const actions = Array.isArray(result.thread_actions) ? result.thread_actions : [];
           const taskLevel = effectiveAutonomyLevel(config, task);
@@ -2588,7 +2819,7 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
             }`,
             result: result.status,
           });
-        } else {
+        } else if (runKind !== "interrogate") {
           recordTaskDecision(task.id, {
             phase: "complete",
             decision: result.status,
@@ -2621,6 +2852,31 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
             finished_at: nowIso,
           });
           archiveRunArtifacts(task.id, run);
+        }
+        if (runKind === "interrogate") {
+          const request = parseJsonSafe<RunRequestPayload>(run?.request_json, {});
+          const claimed = normalizeInterrogateFindings(result.interrogate_findings);
+          const interrogation: InterrogationContext = {
+            run,
+            result,
+            headSha: runHeadSha,
+            priorStatus: request.prior_status || null,
+            scratchPath: request.scratch_worktree || null,
+          };
+          if (claimed.length === 0) {
+            applyInterrogationOutcome(config, db, task.id, interrogation, {
+              reproduced: [],
+              dropped: [],
+              rerun: true,
+            });
+            void releaseScratchWorktree(config, interrogation.scratchPath);
+          } else {
+            db.updateTask(task.id, {
+              status: "needs_review",
+              progress_step: `Reproducing ${claimed.length} interrogation finding(s)`,
+            });
+            void reproduceInterrogateFindings(config, db, task.id, interrogation, claimed, log);
+          }
         }
         await syncVerdictCache(db, task.id);
         refreshTaskDecisionBrief(config, db, task.id, result);
@@ -3393,6 +3649,7 @@ export async function runTick(
 ): Promise<void> {
   await syncSimulatorPool(config, db);
   await reapCompletedAndStalledRuns(config, db, log);
+  await sweepScratchWorktrees(config, db);
   await checkActiveCIFixLoops(config, db, log);
   await checkArmedAutoMerges(config, db, log);
   await runGC(config, db, log);
@@ -5755,9 +6012,19 @@ export async function auditDiskAction(
   const activeTasks = db.listTasks(false);
   const activeWorktreePaths = new Set<string>();
   const openPrBranches = new Set<string>();
+  for (const scratchPath of scratchWorktreesInUse) {
+    activeWorktreePaths.add(resolve(scratchPath));
+  }
   for (const task of activeTasks) {
     if (task.worktree_path) {
       activeWorktreePaths.add(resolve(task.worktree_path));
+    }
+    const scratchPath = parseJsonSafe<RunRequestPayload>(
+      db.getRunningRun(task.id)?.request_json,
+      {}
+    ).scratch_worktree;
+    if (scratchPath) {
+      activeWorktreePaths.add(resolve(scratchPath));
     }
     if (task.kind === "pr") {
       if (task.head_ref_name) {
@@ -5813,6 +6080,7 @@ export async function enqueueLocalBranchAction(
   const taskId = `local-${inspected.slug}`;
 
   db.closeOpenRuns(taskId);
+  db.createRun({ task_id: taskId, kind: "default", requested_by: "operator" });
   const task = db.upsertTask({
     id: taskId,
     kind: "local",

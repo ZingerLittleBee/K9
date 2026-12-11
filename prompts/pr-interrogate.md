@@ -1,12 +1,12 @@
 # K9 Adversarial Cross-Model Interrogation Task
 
-You are conducting a strict **read-only adversarial review** of {{TARGET_LABEL}} in `{{REPO}}` inside its isolated worktree.
+You are conducting a strict **adversarial review** of {{TARGET_LABEL}} in `{{REPO}}` inside a disposable scratch checkout of its head commit.
 
 - **Title:** {{TITLE}}
 - **Author:** {{AUTHOR}}
 - **URL:** {{URL}}
-- **Worktree:** `{{WORKTREE_PATH}}`
-- **Branch:** `{{BRANCH_NAME}}`
+- **Scratch Checkout (detached HEAD, deleted after this run):** `{{WORKTREE_PATH}}`
+- **Branch Under Review:** `{{BRANCH_NAME}}`
 - **Base Ref:** `{{BASE_REF}}`
 - **Run Artifact Directory:** `{{RUN_DIR}}`
 - **Report Language:** {{REPORT_LANGUAGE}}
@@ -15,18 +15,24 @@ You are conducting a strict **read-only adversarial review** of {{TARGET_LABEL}}
 
 {{PRIOR_FINDINGS}}
 
-## Strict Evidence Rule (ONLY Executed Repros Survive)
+## Strict Evidence Rule (K9 Re-Runs Every Finding)
 
 You MUST NOT report speculative, hypothetical, or style-only nitpicks.
-Every finding you include in `interrogate_findings` MUST be backed by an **executable command or repro you actually ran** inside `{{WORKTREE_PATH}}` (e.g., `rg`, `swift`, `python3`, `git`, `xcodebuild`, `sim-driver.py`, invariant scripts) whose concrete output proves the defect, race condition, edge-case crash, security risk, or broken assumption.
+K9 does not trust the `output` you paste. After you finish, K9 itself runs each finding's `command` with `bash -c` from the root of `{{WORKTREE_PATH}}` and keeps the finding ONLY if that command reproduces the defect. Every `command` therefore MUST:
+
+- exit **non-zero while the defect exists** and exit `0` once it is fixed. A failing test invocation already behaves this way. Invert search commands that succeed when they match, e.g. `! rg -q 'try!' Sources/Example.swift`.
+- be one self-contained, deterministic shell command that finishes within 5 minutes without network access, a simulator, credentials, or interactive input.
+- depend only on files that exist in `{{WORKTREE_PATH}}` when you finish. You MAY add repro scripts or failing tests there (for example `k9-repro/case-1.sh`), because the checkout is thrown away afterwards.
+
+A finding whose command exits `0`, times out, or cannot run is discarded, and K9 decides the final status from the surviving findings. At most 12 findings are re-run, so list the most severe first.
 
 ## Workflow
 
 1. Inspect `git diff {{BASE_REF}}...HEAD` and surrounding callers/callees in `{{WORKTREE_PATH}}`.
 2. Hunt for concrete, high-signal defects:
-   - Broken edge cases, nil/force-unwrap crashes, concurrency/actor isolation bugs, state desyncs, missing localization keys, leaked resources, security flaws, or comment/suppression slop.
-3. For every suspected defect, run a concrete command or reproduction to PROVE it. Drop any suspicion you cannot prove with real command output.
-4. Do NOT edit files, do NOT commit, and do NOT push.
+   - Broken edge cases, nil/force-unwrap crashes, concurrency/actor isolation bugs, state desyncs, missing localization keys, leaked resources, or security flaws. Comment and lint-suppression hygiene is scanned by K9 separately; do not report it.
+3. For every suspected defect, write and run a command that follows the evidence rule above. Drop any suspicion you cannot turn into such a command.
+4. Never modify the files under review to manufacture a failure, never commit, and never push.
 
 ## Output Contract
 
@@ -43,8 +49,8 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
     {
       "severity": "high",
       "title": "Short defect title in {{REPORT_LANGUAGE}}",
-      "command": "Exact command executed to prove the finding",
-      "output": "Concise command output excerpt proving the issue",
+      "command": "Command that exits non-zero while the defect exists, runnable from the scratch checkout root",
+      "output": "Concise excerpt of what you observed (K9 replaces it with its own captured output)",
       "file": "Sources/Example.swift",
       "line": 42,
       "recommendation": "Concrete minimal fix in {{REPORT_LANGUAGE}}"
@@ -71,5 +77,5 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 }
 ```
 
-Set `status: "needs_review"` if any high/critical proven finding exists; otherwise `"ready_to_merge"`.
-Do NOT edit files, do NOT commit, do NOT push, and do NOT merge.
+Set `status: "needs_review"` if you report any high/critical finding; otherwise `"ready_to_merge"`. K9 overrides it after re-running the commands.
+Do NOT commit, do NOT push, and do NOT merge.

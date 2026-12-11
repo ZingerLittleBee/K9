@@ -124,6 +124,25 @@ export async function prepareIssueWorktree(
   return { worktreePath, branchName };
 }
 
+export async function prepareScratchWorktree(
+  config: K9Config,
+  name: string,
+  commit: string
+): Promise<string> {
+  mkdirSync(config.worktree_root, { recursive: true });
+  const worktreePath = join(config.worktree_root, name);
+  await removeWorktree(config.repo_path, worktreePath, null);
+  const addRes = await runCommand(
+    ["git", "-C", config.repo_path, "worktree", "add", "--force", "--detach", worktreePath, commit],
+    { timeoutMs: 60000 }
+  );
+  if (addRes.exitCode !== 0) {
+    throw new Error(`Failed to create scratch worktree ${worktreePath}: ${addRes.stderr.trim()}`);
+  }
+  linkSourcePackagesCache(config.repo_path, worktreePath);
+  return worktreePath;
+}
+
 export async function removeWorktree(
   repoPath: string,
   worktreePath: string | null,

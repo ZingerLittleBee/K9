@@ -264,6 +264,17 @@ export interface RunThreadAction {
   resolve?: boolean;
 }
 
+export interface InterrogateFinding {
+  severity?: string;
+  title: string;
+  command: string;
+  output?: string;
+  file?: string;
+  line?: number;
+  recommendation?: string;
+  exit_code?: number;
+}
+
 export interface RunResult {
   task_id: string;
   kind:
@@ -309,15 +320,7 @@ export interface RunResult {
   risk?: DecisionRiskLevel | string;
   decision_card?: DecisionCard;
   verifier_verdict?: VerifierVerdict;
-  interrogate_findings?: Array<{
-    severity?: string;
-    title: string;
-    command: string;
-    output?: string;
-    file?: string;
-    line?: number;
-    recommendation?: string;
-  }>;
+  interrogate_findings?: InterrogateFinding[];
   thread_actions?: RunThreadAction[];
   existing_fix_verified?: boolean;
 }
