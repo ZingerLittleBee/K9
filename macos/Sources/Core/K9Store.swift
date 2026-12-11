@@ -12,6 +12,7 @@ public final class K9Store {
             if oldValue != selectedTab {
                 settledInProgressTaskId = nil
                 ensureValidSelection()
+                noteNavigationChange()
             }
             if selectedTab == .workbench, let selectedWorkbenchSessionId {
                 unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
@@ -21,14 +22,14 @@ public final class K9Store {
     public var filterMode: K9FilterMode = .active {
         didSet {
             if oldValue != filterMode {
-                ensureValidSelection()
+                adjustSelectionQuietly { ensureValidSelection() }
             }
         }
     }
     public var searchQuery: String = "" {
         didSet {
             if oldValue != searchQuery {
-                ensureValidSelection()
+                adjustSelectionQuietly { ensureValidSelection() }
             }
         }
     }
@@ -37,6 +38,7 @@ public final class K9Store {
             if oldValue != selectedTaskId {
                 settledInProgressTaskId = nil
                 handleSelectedTaskChanged()
+                noteNavigationChange()
             }
         }
     }
@@ -44,6 +46,7 @@ public final class K9Store {
     public var selectedDraftId: Int? {
         didSet {
             if oldValue != selectedDraftId {
+                noteNavigationChange()
                 if let draft = selectedDraft {
                     if selectedTaskId != draft.taskId {
                         selectedTaskId = draft.taskId
@@ -57,6 +60,12 @@ public final class K9Store {
     public var noticeMessage: String?
     public var errorMessage: String?
     public var isSidebarCollapsed: Bool = false
+    public private(set) var navigationBackStack: [K9NavigationLocation] = []
+    public private(set) var navigationForwardStack: [K9NavigationLocation] = []
+    private var committedNavigationLocation: K9NavigationLocation?
+    private var isNavigationCommitScheduled = false
+    private var isAdjustingSelectionQuietly = false
+    private static let navigationHistoryLimit = 50
     public var activeSimulatorUdid: String? = nil
     public var searchFocusRequestId: Int = 0
     public var isPerformingAction: Bool = false
@@ -75,6 +84,7 @@ public final class K9Store {
             }
             if oldValue != selectedWorkbenchSessionId {
                 loadSelectedWorkbenchSessionIfNeeded()
+                noteNavigationChange()
             }
         }
     }
@@ -468,6 +478,132 @@ public final class K9Store {
 
     public func toggleSidebar() {
         isSidebarCollapsed.toggle()
+    }
+
+    public var canGoBack: Bool {
+        !navigationBackStack.isEmpty
+    }
+
+    public var canGoForward: Bool {
+        !navigationForwardStack.isEmpty
+    }
+
+    public func goBack() {
+        flushNavigationCommit()
+        let current = currentNavigationLocation
+        while let target = navigationBackStack.popLast() {
+            if target != current, isReachable(target) {
+                navigationForwardStack.append(current)
+                restoreNavigation(target)
+                return
+            }
+        }
+    }
+
+    public func goForward() {
+        flushNavigationCommit()
+        let current = currentNavigationLocation
+        while let target = navigationForwardStack.popLast() {
+            if target != current, isReachable(target) {
+                navigationBackStack.append(current)
+                restoreNavigation(target)
+                return
+            }
+        }
+    }
+
+    private var currentNavigationLocation: K9NavigationLocation {
+        K9NavigationLocation(
+            tab: selectedTab,
+            taskId: selectedTab.showsTaskList ? selectedTaskId : nil,
+            draftId: selectedTab == .inbox ? selectedDraftId : nil,
+            workbenchSessionId: selectedTab == .workbench ? selectedWorkbenchSessionId : nil
+        )
+    }
+
+    private func noteNavigationChange() {
+        guard !isAdjustingSelectionQuietly, !isNavigationCommitScheduled else { return }
+        isNavigationCommitScheduled = true
+        Task { @MainActor [weak self] in
+            self?.flushNavigationCommit()
+        }
+    }
+
+    private func flushNavigationCommit() {
+        guard isNavigationCommitScheduled else { return }
+        isNavigationCommitScheduled = false
+        let current = currentNavigationLocation
+        defer { committedNavigationLocation = current }
+        guard let previous = committedNavigationLocation, previous != current else { return }
+        navigationBackStack.append(previous)
+        if navigationBackStack.count > Self.navigationHistoryLimit {
+            navigationBackStack.removeFirst(navigationBackStack.count - Self.navigationHistoryLimit)
+        }
+        navigationForwardStack.removeAll()
+    }
+
+    private func adjustSelectionQuietly(_ body: () -> Void) {
+        let wasQuiet = isAdjustingSelectionQuietly
+        isAdjustingSelectionQuietly = true
+        body()
+        isAdjustingSelectionQuietly = wasQuiet
+        if !wasQuiet, !isNavigationCommitScheduled {
+            committedNavigationLocation = currentNavigationLocation
+        }
+    }
+
+    private func restoreNavigation(_ location: K9NavigationLocation) {
+        adjustSelectionQuietly {
+            selectedTab = location.tab
+            switch location.tab {
+            case .workbench:
+                let session = location.workbenchSessionId.flatMap { id in
+                    workbench.sessions.first { $0.id == id }
+                }
+                showsArchivedWorkbenchSessions = session?.isArchived ?? false
+                selectedWorkbenchSessionId = location.workbenchSessionId
+            case .inbox:
+                if let draftId = location.draftId {
+                    selectedDraftId = draftId
+                } else {
+                    selectedDraftId = nil
+                    selectedTaskId = location.taskId
+                }
+            case .inProgress, .prs, .issues, .local:
+                selectedDraftId = nil
+                selectedTaskId = location.taskId
+            case .liveRex, .runtime:
+                break
+            }
+        }
+    }
+
+    private func isReachable(_ location: K9NavigationLocation) -> Bool {
+        func listed(_ tasks: [TaskRecord]) -> Bool {
+            guard let taskId = location.taskId else { return true }
+            return tasks.contains { $0.id == taskId }
+        }
+        switch location.tab {
+        case .workbench:
+            guard let sessionId = location.workbenchSessionId else { return true }
+            return workbench.sessions.contains { $0.id == sessionId }
+        case .inbox:
+            if let draftId = location.draftId {
+                return inboxItems.contains { $0.draft?.id == draftId }
+            }
+            guard let taskId = location.taskId else { return true }
+            return inboxItems.contains { $0.draft == nil && $0.task?.id == taskId }
+        case .inProgress:
+            return listed(inProgressTasks)
+        case .prs:
+            return listed(filteredPRTasks)
+        case .issues:
+            return listed(filteredIssueTasks)
+        case .local:
+            return listed(filteredLocalTasks)
+        case .liveRex, .runtime:
+            return true
+        }
     }
 
     public func openSimulator(_ udid: String) {
@@ -1246,8 +1382,10 @@ public final class K9Store {
                     workbenchMessagesBySessionId[targetId, default: []].append(optimistic)
                     workbenchLoadedRevisions[targetId] = nil
                     if isForeground {
-                        showsArchivedWorkbenchSessions = false
-                        selectedWorkbenchSessionId = targetId
+                        adjustSelectionQuietly {
+                            showsArchivedWorkbenchSessions = false
+                            selectedWorkbenchSessionId = targetId
+                        }
                     }
                 }
                 if let updated = response.snapshot {
@@ -1317,13 +1455,15 @@ public final class K9Store {
             if let updated = response.snapshot {
                 applySnapshot(updated)
             }
-            if archived {
-                if selectedWorkbenchSessionId == sessionId {
-                    selectedWorkbenchSessionId = nil
+            adjustSelectionQuietly {
+                if archived {
+                    if selectedWorkbenchSessionId == sessionId {
+                        selectedWorkbenchSessionId = nil
+                    }
+                } else {
+                    showsArchivedWorkbenchSessions = false
+                    selectedWorkbenchSessionId = sessionId
                 }
-            } else {
-                showsArchivedWorkbenchSessions = false
-                selectedWorkbenchSessionId = sessionId
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -2388,7 +2528,7 @@ public final class K9Store {
                 liveLogs.removeFirst(liveLogs.count - 200)
             }
         }
-        ensureValidSelection()
+        adjustSelectionQuietly { ensureValidSelection() }
         loadSelectedWorkbenchSessionIfNeeded()
         if let task = selectedTask {
             let sig = artifactSignature(for: task)

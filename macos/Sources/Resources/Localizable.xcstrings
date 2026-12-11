@@ -1831,6 +1831,28 @@
         }
       }
     },
+    "Back": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后退"
+          }
+        }
+      }
+    },
+    "Back (⌘[)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后退 (⌘[)"
+          }
+        }
+      }
+    },
     "Before": {
       "extractionState": "manual",
       "localizations": {
@@ -4823,6 +4845,28 @@
         }
       }
     },
+    "Forward": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前进"
+          }
+        }
+      }
+    },
+    "Forward (⌘])": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前进 (⌘])"
+          }
+        }
+      }
+    },
     "GC completed": {
       "extractionState": "manual",
       "localizations": {
@@ -5081,12 +5125,13 @@
         }
       }
     },
-    "Hide Sidebar (⌘⌥S)": {
+    "Hide Sidebar (⌘/)": {
+      "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "隐藏侧边栏 (⌘⌥S)"
+            "value": "隐藏侧边栏 (⌘/)"
           }
         }
       }
@@ -10256,12 +10301,13 @@
         }
       }
     },
-    "Show Sidebar (⌘⌥S)": {
+    "Show Sidebar (⌘/)": {
+      "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "显示侧边栏 (⌘⌥S)"
+            "value": "显示侧边栏 (⌘/)"
           }
         }
       }

@@ -2491,6 +2491,13 @@ public struct IpcEvent: Decodable, Sendable {
     public let message: String?
 }
 
+public struct K9NavigationLocation: Hashable, Sendable {
+    public let tab: K9Tab
+    public let taskId: String?
+    public let draftId: Int?
+    public let workbenchSessionId: String?
+}
+
 public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     case workbench
     case inProgress

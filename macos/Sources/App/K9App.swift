@@ -50,7 +50,21 @@ struct K9App: App {
                         store.toggleSidebar()
                     }
                 }
-                .keyboardShortcut("s", modifiers: [.command, .option])
+                .keyboardShortcut("/", modifiers: [.command])
+
+                Divider()
+
+                Button("Back") {
+                    store.goBack()
+                }
+                .keyboardShortcut("[", modifiers: [.command])
+                .disabled(!store.canGoBack)
+
+                Button("Forward") {
+                    store.goForward()
+                }
+                .keyboardShortcut("]", modifiers: [.command])
+                .disabled(!store.canGoForward)
 
                 Divider()
 

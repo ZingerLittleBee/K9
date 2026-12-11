@@ -92,7 +92,7 @@ struct ContentView: View {
                 HStack(spacing: 0) {
                     if !store.isSidebarCollapsed {
                         SidebarView(store: store)
-                            .frame(width: 228)
+                            .frame(width: Self.sidebarWidth)
                             .transition(.move(edge: .leading).combined(with: .opacity))
 
                         Rectangle()
@@ -117,6 +117,8 @@ struct ContentView: View {
                 .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.activeSimulatorUdid)
 
                 sidebarToggleControl
+
+                navigationControls
             }
             .ignoresSafeArea(.all, edges: .top)
 
@@ -200,10 +202,47 @@ struct ContentView: View {
                 ? String(localized: "Show Sidebar")
                 : String(localized: "Hide Sidebar")
         )
-        .help(store.isSidebarCollapsed ? String(localized: "Show Sidebar (⌘⌥S)") : String(localized: "Hide Sidebar (⌘⌥S)"))
+        .help(store.isSidebarCollapsed ? String(localized: "Show Sidebar (⌘/)") : String(localized: "Hide Sidebar (⌘/)"))
         .frame(height: K9Surface.topChromeHeight, alignment: .center)
-        .padding(.leading, 78)
+        .padding(.leading, Self.sidebarToggleLeading)
     }
+
+    private var navigationControls: some View {
+        HStack(spacing: Self.navigationButtonSpacing) {
+            topIconButton(
+                id: "navBack",
+                symbol: "chevron.left",
+                disabled: !store.canGoBack,
+                label: String(localized: "Back"),
+                help: String(localized: "Back (⌘[)")
+            ) {
+                store.goBack()
+            }
+            topIconButton(
+                id: "navForward",
+                symbol: "chevron.right",
+                disabled: !store.canGoForward,
+                label: String(localized: "Forward"),
+                help: String(localized: "Forward (⌘])")
+            ) {
+                store.goForward()
+            }
+        }
+        .frame(height: K9Surface.topChromeHeight, alignment: .center)
+        .padding(
+            .leading,
+            store.isSidebarCollapsed ? Self.collapsedNavigationLeading : Self.expandedNavigationLeading
+        )
+    }
+
+    private static let sidebarWidth: CGFloat = 228
+    private static let sidebarToggleLeading: CGFloat = 78
+    private static let chromeButtonWidth: CGFloat = 26
+    private static let navigationButtonSpacing: CGFloat = 2
+    private static let navigationWidth = chromeButtonWidth * 2 + navigationButtonSpacing
+    private static let expandedNavigationLeading = sidebarWidth - 10 - navigationWidth
+    private static let collapsedNavigationLeading = sidebarToggleLeading + chromeButtonWidth + 6
+    private static let collapsedTitleLeading = collapsedNavigationLeading + navigationWidth + 12
 
     private var rightPane: some View {
         VStack(spacing: 0) {
@@ -315,7 +354,7 @@ struct ContentView: View {
                     .frame(width: 14, height: 14, alignment: .center)
                     .opacity(store.isPerformingAction ? 1 : 0)
             }
-            .padding(.leading, store.isSidebarCollapsed ? 112 : 14)
+            .padding(.leading, store.isSidebarCollapsed ? Self.collapsedTitleLeading : 14)
 
             Spacer(minLength: 12)
 
