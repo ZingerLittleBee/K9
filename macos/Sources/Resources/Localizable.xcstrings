@@ -9407,6 +9407,17 @@
         }
       }
     },
+    "Review Threads": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "评审评论"
+          }
+        }
+      }
+    },
     "Rex": {
       "extractionState": "manual",
       "localizations": {
@@ -13221,54 +13232,6 @@
         }
       }
     },
-    "Babysit failed for %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Babysit failed for %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 自动看护执行失败"
-          }
-        }
-      }
-    },
-    "Babysit: %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Babysit: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动看护: %@"
-          }
-        }
-      }
-    },
-    "Babysitting %@...": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Babysitting %@..."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在看护 %@..."
-          }
-        }
-      }
-    },
     "Base branch: %@": {
       "localizations": {
         "en": {
@@ -14821,22 +14784,6 @@
         }
       }
     },
-    "Review Threads & Babysit": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Review Threads & Babysit"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "评审评论与自动看护"
-          }
-        }
-      }
-    },
     "Run K9's pre-PR Simulator QA and quality gates on a local Git branch.": {
       "localizations": {
         "en": {
@@ -15265,22 +15212,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已更新自治策略"
-          }
-        }
-      }
-    },
-    "Updated babysit status for %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Updated babysit status for %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已刷新 %@ 的自动看护状态"
           }
         }
       }

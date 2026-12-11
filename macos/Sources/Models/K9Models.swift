@@ -2353,7 +2353,6 @@ public enum IpcAction: String, Codable, Sendable {
     case cancelAutoMerge = "cancel_auto_merge"
     case closeTask = "close_task"
     case installOnDevice = "install_on_device"
-    case babysitPr = "babysit_pr"
     case replyReviewThread = "reply_review_thread"
     case triageReviewThreads = "triage_review_threads"
     case setAutonomyConfig = "set_autonomy_config"

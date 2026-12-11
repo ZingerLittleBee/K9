@@ -94,7 +94,6 @@ public final class K9Store {
     private var workbenchLoadedRevisions: [String: String] = [:]
     private var workbenchLoadingIds: Set<String> = []
     public private(set) var fixingCITaskId: String?
-    public private(set) var babysittingTaskId: String?
     public private(set) var triagingThreadsTaskId: String?
     public private(set) var replyingThreadId: String?
     public private(set) var verifyingTaskId: String?
@@ -1635,45 +1634,6 @@ public final class K9Store {
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Failed to install \(task.id) on iPhone")
-                return false
-            }
-        } catch {
-            errorMessage = error.localizedDescription
-            return false
-        }
-    }
-
-    @discardableResult
-    public func babysitPR(_ task: TaskRecord) async -> Bool {
-        errorMessage = nil
-        babysittingTaskId = task.id
-        isPerformingAction = true
-        activeActionLabel = String(localized: "Babysitting \(task.displayBadgeTag)...")
-        defer {
-            babysittingTaskId = nil
-            isPerformingAction = false
-            activeActionLabel = nil
-        }
-
-        do {
-            let response = try await client.send(
-                action: .babysitPr,
-                payload: ["task_id": .string(task.id)],
-                timeoutSeconds: 60.0
-            )
-            if response.ok == true {
-                if let updated = response.snapshot {
-                    applySnapshot(updated)
-                }
-                let actionTaken = response.data?["actionTaken"]?.stringValue
-                if let actionTaken, !actionTaken.isEmpty {
-                    noticeMessage = String(localized: "Babysit: \(actionTaken)")
-                } else {
-                    noticeMessage = String(localized: "Updated babysit status for \(task.displayBadgeTag)")
-                }
-                return true
-            } else {
-                errorMessage = response.error ?? String(localized: "Babysit failed for \(task.displayBadgeTag)")
                 return false
             }
         } catch {

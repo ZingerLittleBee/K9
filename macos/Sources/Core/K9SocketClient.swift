@@ -86,7 +86,6 @@ public final class K9SocketClient: @unchecked Sendable {
         .followupTask,
         .mergePr,
         .closeTask,
-        .babysitPr,
         .triageReviewThreads,
         .runIndependentVerify,
         .runInterrogate,

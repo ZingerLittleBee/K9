@@ -617,16 +617,12 @@ struct ReviewThreadsBabysitCardView: View {
         task.reviewThreads.filter { !$0.isResolved }
     }
 
-    private var isBabysitting: Bool {
-        store.babysittingTaskId == task.id
-    }
-
     private var isTriaging: Bool {
         store.triagingThreadsTaskId == task.id
     }
 
     var body: some View {
-        K9SectionCard(title: String(localized: "Review Threads & Babysit"), symbolName: "text.bubble") {
+        K9SectionCard(title: String(localized: "Review Threads"), symbolName: "text.bubble") {
             HStack(alignment: .center, spacing: 6) {
                 if let tier = task.blockerTierEnum {
                     K9StatusBadge(
@@ -658,24 +654,7 @@ struct ReviewThreadsBabysitCardView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .fixedSize(horizontal: true, vertical: false)
-                .disabled(isTriaging || isBabysitting || store.isPerformingAction || !store.connectionState.isConnected)
-
-                Button {
-                    Task { await store.babysitPR(task) }
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Babysit"),
-                        symbolName: "eyes",
-                        iconSize: 10.5,
-                        fontSize: 11,
-                        weight: .semibold,
-                        isLoading: isBabysitting
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(isTriaging || isBabysitting || store.isPerformingAction || !store.connectionState.isConnected)
+                .disabled(isTriaging || store.isPerformingAction || !store.connectionState.isConnected)
             }
         } content: {
             VStack(alignment: .leading, spacing: 10) {
