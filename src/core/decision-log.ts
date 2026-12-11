@@ -491,6 +491,8 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     recommendedAction = isZh ? "建议关闭" : "Close Item";
   } else if (checkSummary.pending.length > 0 || task.ci_status === "pending") {
     recommendedAction = isZh ? "等待 CI" : "Wait for CI";
+  } else if (task.status === "needs_review") {
+    recommendedAction = isZh ? "待复核" : "Needs Review";
   } else if (
     task.status === "ready_to_merge" ||
     task.status === "took_over_and_fixed" ||

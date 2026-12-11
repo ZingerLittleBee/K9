@@ -2554,6 +2554,7 @@ function applyInterrogationOutcome(
   if (run) {
     db.updateRun(run.id, {
       result_json: JSON.stringify({ ...result, status, interrogate_findings: outcome.reproduced }),
+      verdict: blocking ? "FAIL" : outcome.reproduced.length > 0 ? "PASS+NOTES" : "PASS",
     });
   }
   recordTaskDecision(taskId, {
@@ -2654,13 +2655,9 @@ async function labelIssueForStatus(
   }
 }
 
-const REVIEWABLE_STATUSES: TaskStatus[] = [
-  "ready_to_merge",
-  "took_over_and_fixed",
-  "fix_ready_for_pr",
-  "needs_review",
-  "needs_device",
-];
+const READY_STATUSES: TaskStatus[] = ["ready_to_merge", "took_over_and_fixed", "fix_ready_for_pr"];
+
+const REVIEWABLE_STATUSES: TaskStatus[] = [...READY_STATUSES, "needs_review", "needs_device"];
 
 async function runPostRunAutonomy(
   config: K9Config,
@@ -2949,6 +2946,33 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
           );
           if (completedFollowupJson !== undefined) {
             completionPatch.followup_messages_json = completedFollowupJson;
+          }
+        }
+
+        if (
+          runKind !== "interrogate" &&
+          completionPatch.status &&
+          READY_STATUSES.includes(completionPatch.status)
+        ) {
+          const change: ChangeIdentity = { headSha: runHeadSha, patchId: runPatchId };
+          const reviewKinds: Array<"verify" | "interrogate"> =
+            runKind === "verify" ? ["interrogate"] : ["verify", "interrogate"];
+          const failedReview = reviewKinds.find(
+            (kind) => findCoveringRun(db, task.id, kind, change)?.verdict === "FAIL"
+          );
+          if (failedReview) {
+            completionPatch.status = "needs_review";
+            completionPatch.progress_step = "Finished (needs_review)";
+            recordTaskDecision(task.id, {
+              phase: "quality-gate",
+              decision: `review-hold:${failedReview}`,
+              why: `The ${failedReview} run covering this patch failed, so the agent-reported ${result.status} was not accepted`,
+              evidence: `run=${runKind} head=${(runHeadSha || "").slice(0, 7)}`,
+              result: "needs_review",
+            });
+            log(
+              `Kept ${task.id} at needs_review: the ${failedReview} run covering ${(runHeadSha || "this patch").slice(0, 7)} failed`
+            );
           }
         }
 
