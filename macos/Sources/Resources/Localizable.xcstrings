@@ -6917,6 +6917,17 @@
         }
       }
     },
+    "Not analyzed yet. Once the first run finishes, this explains why the change exists, what it changes and what it touches.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未分析。首轮运行结束后，这里会说明为什么改、改了什么、影响到哪里。"
+          }
+        }
+      }
+    },
     "Not connected": {
       "extractionState": "manual",
       "localizations": {

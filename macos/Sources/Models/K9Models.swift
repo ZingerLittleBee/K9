@@ -428,6 +428,12 @@ public struct DecisionBriefing: Codable, Hashable, Sendable {
         riskLevel = try? container.decodeIfPresent(String.self, forKey: .riskLevel)
     }
 
+    public var hasAnalysis: Bool {
+        [why, whatChanged, blastRadius, tradeoffs].contains {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
     public var riskTone: K9StatusTone {
         switch (riskLevel ?? "").lowercased() {
         case "high": return .red

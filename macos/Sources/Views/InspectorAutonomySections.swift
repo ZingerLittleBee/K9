@@ -182,29 +182,52 @@ struct DecisionBriefingCardView: View {
             }
         } content: {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 10) {
-                    briefingCell(
-                        title: String(localized: "Why"),
-                        symbolName: "questionmark.circle",
-                        text: briefing.why
-                    )
-                    briefingCell(
-                        title: String(localized: "What Changed"),
-                        symbolName: "slider.horizontal.3",
-                        text: briefing.whatChanged
-                    )
-                }
+                if briefing.hasAnalysis {
+                    HStack(alignment: .top, spacing: 10) {
+                        briefingCell(
+                            title: String(localized: "Why"),
+                            symbolName: "questionmark.circle",
+                            text: briefing.why
+                        )
+                        briefingCell(
+                            title: String(localized: "What Changed"),
+                            symbolName: "slider.horizontal.3",
+                            text: briefing.whatChanged
+                        )
+                    }
 
-                HStack(alignment: .top, spacing: 10) {
-                    briefingCell(
-                        title: String(localized: "Blast Radius"),
-                        symbolName: "dot.radiowaves.left.and.right",
-                        text: briefing.blastRadius
+                    HStack(alignment: .top, spacing: 10) {
+                        briefingCell(
+                            title: String(localized: "Blast Radius"),
+                            symbolName: "dot.radiowaves.left.and.right",
+                            text: briefing.blastRadius
+                        )
+                        briefingCell(
+                            title: String(localized: "Tradeoffs"),
+                            symbolName: "scalemass",
+                            text: briefing.tradeoffs
+                        )
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "hourglass")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(K9TextColor.tertiary)
+                        Text(String(localized: "Not analyzed yet. Once the first run finishes, this explains why the change exists, what it changes and what it touches."))
+                            .font(.system(size: 12))
+                            .lineSpacing(2)
+                            .foregroundStyle(K9TextColor.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(K9Surface.subtleFill(colorScheme))
                     )
-                    briefingCell(
-                        title: String(localized: "Tradeoffs"),
-                        symbolName: "scalemass",
-                        text: briefing.tradeoffs
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
                     )
                 }
 
