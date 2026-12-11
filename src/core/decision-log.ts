@@ -452,9 +452,16 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     }
   }
 
-  const recentAlertDecisions = decisions
-    .slice(-8)
-    .filter((entry) => /fail|error|block|halt|reject|conflict/i.test(`${entry.result} ${entry.decision}`));
+  const recentDecisions = decisions.slice(-8);
+  const decisionFamily = (entry: { phase: string; decision: string }): string =>
+    `${entry.phase}\u0000${entry.decision.split(":")[0]}`;
+  const recentAlertDecisions = recentDecisions.filter(
+    (entry, index) =>
+      /fail|error|block|halt|reject|conflict/i.test(`${entry.result} ${entry.decision}`) &&
+      !recentDecisions
+        .slice(index + 1)
+        .some((later) => decisionFamily(later) === decisionFamily(entry))
+  );
   for (const entry of recentAlertDecisions.slice(-2)) {
     attention.push(`[${entry.phase}] ${entry.decision}: ${entry.result || entry.why}`);
   }

@@ -4913,7 +4913,7 @@ function holdPushForGateLoosening(
     decision: "push-held:gate-loosening",
     why: message,
     evidence: `findings=${held.length}`,
-    result: "blocked",
+    result: "held",
   });
   if (config.notifications.macos_popup) {
     notifyMacOS(`K9 · Push Held (${task.id})`, message.slice(0, 200), task.title);
