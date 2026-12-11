@@ -958,7 +958,15 @@ export async function runServerDaemon(): Promise<void> {
               if (requestedId && workbenchTurns.has(requestedId)) {
                 throw new Error("The agent is still working on the previous message in this conversation");
               }
-              const conversation = beginWorkbenchTurn(workbenchHost, requestedId, message);
+              const rawTaskIds = req.payload?.task_ids;
+              const taskIds = Array.isArray(rawTaskIds)
+                ? rawTaskIds.filter((id: unknown): id is string => typeof id === "string")
+                : [];
+              const conversation = beginWorkbenchTurn(workbenchHost, requestedId, {
+                text: message,
+                taskIds,
+                mode: req.payload?.mode === "ask" ? "ask" : "act",
+              });
               const abort = new AbortController();
               workbenchTurns.set(conversation.id, abort);
               void runWorkbenchTurn(workbenchHost, conversation, abort.signal).finally(() => {

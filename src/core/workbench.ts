@@ -34,6 +34,7 @@ import type {
   TaskStatus,
   WorkbenchActivity,
   WorkbenchMessage,
+  WorkbenchMode,
   WorkbenchNoticeCode,
   WorkbenchRole,
   WorkbenchSessionRecord,
@@ -51,8 +52,15 @@ export interface WorkbenchHost {
 
 export interface WorkbenchConversation {
   id: string;
+  mode: WorkbenchMode;
   messages: WorkbenchMessage[];
   history: AgentMessage[];
+}
+
+export interface WorkbenchTurnInput {
+  text: string;
+  taskIds: string[];
+  mode: WorkbenchMode;
 }
 
 export interface WorkbenchSessionView {
@@ -65,6 +73,7 @@ export interface WorkbenchSessionView {
 interface ToolContext {
   host: WorkbenchHost;
   config: K9Config;
+  readOnly: boolean;
 }
 
 interface ToolHandler {
@@ -81,6 +90,7 @@ const MAX_STEPS = 12;
 const TOOL_OUTPUT_LIMIT = 16000;
 const TOOL_DETAIL_LIMIT = 2400;
 const RENAME_LIMIT = 80;
+const ATTACH_LIMIT = 8;
 const CONTINUE_PROMPT = "Continue, and answer my last message using the tool results above.";
 
 const ALL_STATUSES: TaskStatus[] = [
@@ -799,6 +809,10 @@ async function runTool(
   if (!tool) {
     return { ok: false, output: `Unknown tool ${name}`, summary, taskId, mutated: false };
   }
+  if (tool.mutates && ctx.readOnly) {
+    const message = "Refused: this message was sent in read-only mode. Tell the maintainer what you would do and ask them to switch to Act mode.";
+    return { ok: false, output: message, summary: summary ? `${summary} · read-only` : "read-only", taskId, mutated: false };
+  }
   if (tool.mutates) {
     ctx.host.log(`Workbench agent: ${name}${summary ? ` ${summary}` : ""}`);
   }
@@ -821,7 +835,7 @@ async function runTool(
   }
 }
 
-function buildSystemPrompt(config: K9Config, paused: boolean): string {
+function buildSystemPrompt(config: K9Config, paused: boolean, mode: WorkbenchMode): string {
   return [
     `You are the K9 workbench agent. K9 is the maintainer's local orchestrator for the GitHub repo ${config.repo}: it polls issues and PRs, triages them through an API channel, runs coding agents in Rex terminal tabs inside git worktrees, verifies changes on iOS simulators and keeps the maintainer's decisions in an inbox. You talk to the maintainer from the Workbench page of the K9 Mac app.`,
     "",
@@ -841,6 +855,10 @@ function buildSystemPrompt(config: K9Config, paused: boolean): string {
     `- Tool timestamps are UTC. Show times in the maintainer's time zone, ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`,
     "",
     `Turn started at ${new Date().toISOString()} with polling ${paused ? "paused" : "running"}. Call get_overview for the current polling state.`,
+    mode === "ask"
+      ? "The maintainer sent this message in read-only mode: inspect and answer only. Action tools are refused in this turn, so describe the action instead and say it needs Act mode."
+      : "The maintainer sent this message in Act mode: you may take the actions they ask for.",
+    "Tasks the maintainer attached to a message follow it under [Attached tasks] as JSON, one per line.",
   ].join("\n");
 }
 
@@ -871,7 +889,12 @@ function settleHistory(history: AgentMessage[], note: string): void {
   }
 }
 
-export function beginWorkbenchTurn(host: WorkbenchHost, sessionId: string | null, text: string): WorkbenchConversation {
+export function beginWorkbenchTurn(
+  host: WorkbenchHost,
+  sessionId: string | null,
+  input: WorkbenchTurnInput
+): WorkbenchConversation {
+  const { text, mode } = input;
   let session: WorkbenchSessionRecord;
   if (sessionId) {
     session = requireSession(host.db, sessionId);
@@ -882,13 +905,27 @@ export function beginWorkbenchTurn(host: WorkbenchHost, sessionId: string | null
     const id = `wb-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     session = host.db.createWorkbenchSession(id, firstLine(text, TITLE_LIMIT) || "Conversation");
   }
+  const attached = [...new Set(input.taskIds)]
+    .map((id) => host.db.getTask(id))
+    .filter((task): task is TaskRecord => Boolean(task))
+    .slice(0, ATTACH_LIMIT);
   const state: WorkbenchConversation = {
     id: session.id,
+    mode,
     messages: parseArray<WorkbenchMessage>(session.messages_json),
     history: parseArray<AgentMessage>(session.history_json),
   };
-  state.messages.push(makeMessage("user", text));
-  state.history.push({ role: "user", content: text });
+  state.messages.push(
+    makeMessage("user", text, {
+      mode,
+      ...(attached.length > 0 ? { task_ids: attached.map((task) => task.id) } : {}),
+    })
+  );
+  const context = attached.map((task) => JSON.stringify(compactTask(task)));
+  state.history.push({
+    role: "user",
+    content: context.length > 0 ? `${text}\n\n[Attached tasks]\n${context.join("\n")}` : text,
+  });
   saveConversation(host.db, state);
   return state;
 }
@@ -923,8 +960,8 @@ export async function runWorkbenchTurn(
   try {
     const config = loadConfig();
     const agent = resolveAgentProvider(config);
-    const ctx: ToolContext = { host, config };
-    const system = buildSystemPrompt(config, host.isPaused());
+    const ctx: ToolContext = { host, config, readOnly: state.mode === "ask" };
+    const system = buildSystemPrompt(config, host.isPaused(), state.mode);
     const turnEntry = state.history[state.history.length - 1];
     let nudged = false;
     for (let step = 0; step < MAX_STEPS; step += 1) {
