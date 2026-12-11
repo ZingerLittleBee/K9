@@ -249,11 +249,17 @@ function resolveEffectiveRiskLevel(
 
 const RISK_SIZE_EXEMPT_REGEX = /(?:\.lock|\.pbxproj|\.snap|(?:^|\/)Package\.resolved)$/;
 
+interface RiskFloor {
+  level: DecisionRiskLevel;
+  sensitiveFiles: string[];
+  changedLines: number;
+}
+
 async function computeRiskFloor(
   config: K9Config,
   worktreePath: string,
   baseRef: string
-): Promise<DecisionRiskLevel | null> {
+): Promise<RiskFloor | null> {
   const statRes = await runCommand(
     ["git", "-C", worktreePath, "diff", "--numstat", "--no-renames", `${baseRef}...HEAD`],
     { timeoutMs: 15000 }
@@ -262,8 +268,8 @@ async function computeRiskFloor(
     return null;
   }
   const highGlobs = config.risk.high_paths.map((pattern) => new Bun.Glob(pattern));
+  const sensitiveFiles: string[] = [];
   let changedLines = 0;
-  let touchesHighPath = false;
   for (const line of statRes.stdout.split("\n")) {
     const [added, removed, ...pathParts] = line.split("\t");
     const file = pathParts.join("\t");
@@ -271,16 +277,42 @@ async function computeRiskFloor(
       continue;
     }
     if (highGlobs.some((glob) => glob.match(file))) {
-      touchesHighPath = true;
+      sensitiveFiles.push(file);
     }
     if (!RISK_SIZE_EXEMPT_REGEX.test(file)) {
       changedLines += (Number(added) || 0) + (Number(removed) || 0);
     }
   }
-  if (touchesHighPath || changedLines >= config.risk.high_changed_lines) {
-    return "high";
+  if (sensitiveFiles.length > 0 || changedLines >= config.risk.high_changed_lines) {
+    return { level: "high", sensitiveFiles, changedLines };
   }
-  return changedLines >= config.risk.medium_changed_lines ? "medium" : null;
+  return changedLines >= config.risk.medium_changed_lines
+    ? { level: "medium", sensitiveFiles, changedLines }
+    : null;
+}
+
+function raiseReportedRisk(config: K9Config, result: RunResult, floor: RiskFloor | null): boolean {
+  const card = result.decision_card;
+  if (!card || !floor || riskRank(floor.level) <= riskRank(card.risk_level)) {
+    return false;
+  }
+  const isZh = (config.report_language || "zh-CN").toLowerCase().startsWith("zh");
+  const reported = card.risk_level || (isZh ? "未填写" : "unset");
+  const [firstFile] = floor.sensitiveFiles;
+  const moreFiles = floor.sensitiveFiles.length - 1;
+  const cause = firstFile
+    ? isZh
+      ? `改动涉及 ${firstFile}${moreFiles > 0 ? ` 等 ${floor.sensitiveFiles.length} 个敏感路径文件` : ""}`
+      : `the change touches ${firstFile}${moreFiles > 0 ? ` and ${moreFiles} more sensitive path(s)` : ""}`
+    : isZh
+      ? `改动共 ${floor.changedLines} 行`
+      : `the change spans ${floor.changedLines} lines`;
+  const caveat = isZh
+    ? `K9 将风险等级从 ${reported} 上调为 ${floor.level}：${cause}`
+    : `K9 raised the risk level from ${reported} to ${floor.level}: ${cause}`;
+  card.review_caveats = [...(Array.isArray(card.review_caveats) ? card.review_caveats : []), caveat];
+  card.risk_level = floor.level;
+  return true;
 }
 
 function resolveBaseRef(task: Pick<TaskRecord, "base_branch">): string {
@@ -2787,6 +2819,14 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
 
     if (existsSync(resultPath)) {
       try {
+        const baseRef = resolveBaseRef(task);
+        const worktreePath =
+          task.worktree_path && existsSync(task.worktree_path) ? task.worktree_path : null;
+        const riskFloor = worktreePath ? await computeRiskFloor(config, worktreePath, baseRef) : null;
+        if (raiseReportedRisk(config, result, riskFloor)) {
+          writeFileSync(`${resultPath}.tmp`, JSON.stringify(result, null, 2), "utf8");
+          renameSync(`${resultPath}.tmp`, resultPath);
+        }
         const result = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
         const run = db.getRunningRun(task.id);
         const runKind: RunKind = run?.kind || "default";
@@ -2834,16 +2874,13 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
           last_error: null,
         };
 
-        const baseRef = resolveBaseRef(task);
-        const worktreePath =
-          task.worktree_path && existsSync(task.worktree_path) ? task.worktree_path : null;
         const { headSha: runHeadSha, patchId: runPatchId } = await resolveTaskChange(task);
         if (worktreePath) {
           try {
             const slop = await scanDiffForCommentSlop(worktreePath, baseRef);
             completionPatch.comment_slop_json = JSON.stringify(slop);
           } catch {}
-          completionPatch.risk_floor = await computeRiskFloor(config, worktreePath, baseRef);
+          completionPatch.risk_floor = riskFloor?.level ?? null;
         }
 
         let runVerdict: VerifierVerdict | null = null;
