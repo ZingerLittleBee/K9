@@ -69,7 +69,9 @@ import {
 import {
   distillLessons,
   scanDiffForCommentSlop,
+  scanDiffForGateLoosening,
   type CommentSlopReport,
+  type GateLooseningFinding,
   type ReflectReport,
 } from "./quality-gates";
 import { renderHtmlReport } from "./report";
@@ -2809,7 +2811,10 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
             (taskLevel === "autopilot" || config.autonomy.auto_triage_review_threads);
           const published = autoReply
             ? await publishThreadActions(config, db, task, actions, log)
-            : { replied: 0, held: actions.length, pushedSha: null };
+            : { replied: 0, held: actions.length, pushedSha: null, gateHold: null };
+          if (published.gateHold) {
+            Object.assign(completionPatch, published.gateHold);
+          }
           recordTaskDecision(task.id, {
             phase: "review-triage",
             decision: `threads:${actions.length}`,
@@ -2923,8 +2928,14 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
           } else {
             const refreshedTask = db.getTask(task.id) || task;
             try {
-              const pushRes = await pushPRWorktreeFixes(config, db, refreshedTask, log);
-              if (pushRes.pushed && pushRes.pushedSha) {
+              const pushRes = await pushAgentFixes(config, db, refreshedTask, log);
+              if (pushRes.held.length > 0) {
+                db.updateTask(
+                  task.id,
+                  holdPushForGateLoosening(config, db, refreshedTask, pushRes.held, log)
+                );
+                refreshTaskDecisionBrief(config, db, task.id);
+              } else if (pushRes.pushed && pushRes.pushedSha) {
                 const attempt = refreshedTask.ci_fix_attempt || 1;
                 const maxAttempts = refreshedTask.ci_fix_max_attempts || 5;
                 db.setTaskCIFixLoop(task.id, {
@@ -4711,13 +4722,90 @@ async function pushPRWorktreeFixes(
   return { pushed: true, aheadCount, pushedSha };
 }
 
+async function findNewGateLoosening(task: TaskRecord): Promise<GateLooseningFinding[]> {
+  if (!task.worktree_path || !existsSync(task.worktree_path)) {
+    return [];
+  }
+  const baseRef = resolveBaseRef(task);
+  const after = await scanDiffForGateLoosening(task.worktree_path, baseRef, "HEAD");
+  if (after.length === 0 || !task.head_sha) {
+    return after;
+  }
+  const keyOf = (f: GateLooseningFinding): string => `${f.kind}\u0000${f.file}\u0000${f.rule}\u0000${f.snippet}`;
+  const alreadyPushed = new Map<string, number>();
+  for (const finding of await scanDiffForGateLoosening(task.worktree_path, baseRef, task.head_sha)) {
+    alreadyPushed.set(keyOf(finding), (alreadyPushed.get(keyOf(finding)) || 0) + 1);
+  }
+  return after.filter((finding) => {
+    const remaining = alreadyPushed.get(keyOf(finding)) || 0;
+    if (remaining > 0) {
+      alreadyPushed.set(keyOf(finding), remaining - 1);
+      return false;
+    }
+    return true;
+  });
+}
+
+async function pushAgentFixes(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  log: LogFn
+): Promise<{ pushed: boolean; pushedSha: string | null; held: GateLooseningFinding[] }> {
+  const held = await findNewGateLoosening(task);
+  if (held.length > 0) {
+    return { pushed: false, pushedSha: null, held };
+  }
+  const pushRes = await pushPRWorktreeFixes(config, db, task, log);
+  return { pushed: pushRes.pushed, pushedSha: pushRes.pushedSha, held };
+}
+
+function holdPushForGateLoosening(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  held: GateLooseningFinding[],
+  log: LogFn
+): Partial<TaskRecord> {
+  const listed = held
+    .slice(0, 4)
+    .map((finding) => `${finding.kind} in ${finding.file} (${finding.rule})`)
+    .join("; ");
+  const message = `Push held: the agent's unpushed commits loosen a gate: ${listed}${
+    held.length > 4 ? ` (+${held.length - 4} more)` : ""
+  }`;
+  db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+  recordTaskDecision(task.id, {
+    phase: "quality-gate",
+    decision: "push-held:gate-loosening",
+    why: message,
+    evidence: `findings=${held.length}`,
+    result: "blocked",
+  });
+  if (config.notifications.macos_popup) {
+    notifyMacOS(`K9 · Push Held (${task.id})`, message.slice(0, 200), task.title);
+  }
+  log(`${task.id}: ${message}`);
+  return {
+    status: "needs_decision",
+    last_error: message.slice(0, 400),
+    progress_step: "Push held for maintainer decision",
+    summary: message.slice(0, 240),
+  };
+}
+
 async function publishThreadActions(
   config: K9Config,
   db: K9Database,
   task: TaskRecord,
   actions: RunThreadAction[],
   log: LogFn
-): Promise<{ replied: number; held: number; pushedSha: string | null }> {
+): Promise<{
+  replied: number;
+  held: number;
+  pushedSha: string | null;
+  gateHold: Partial<TaskRecord> | null;
+}> {
   const botThreadIds = new Set(
     parseJsonSafe<ReviewThreadSummary[]>(task.review_threads_json, [])
       .filter((thread) => thread.isBot)
@@ -4725,9 +4813,14 @@ async function publishThreadActions(
   );
 
   let pushedSha: string | null = null;
+  let gateHold: Partial<TaskRecord> | null = null;
   if (actions.some((act) => act.action === "fix")) {
     try {
-      const pushRes = await pushPRWorktreeFixes(config, db, db.getTask(task.id) || task, log);
+      const current = db.getTask(task.id) || task;
+      const pushRes = await pushAgentFixes(config, db, current, log);
+      if (pushRes.held.length > 0) {
+        gateHold = holdPushForGateLoosening(config, db, current, pushRes.held, log);
+      }
       pushedSha = pushRes.pushed ? pushRes.pushedSha : null;
     } catch (err) {
       log(
@@ -4764,7 +4857,7 @@ async function publishThreadActions(
     }
   }
 
-  return { replied, held: actions.length - replied, pushedSha };
+  return { replied, held: actions.length - replied, pushedSha, gateHold };
 }
 
 export async function checkActiveCIFixLoops(

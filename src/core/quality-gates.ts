@@ -339,6 +339,151 @@ export async function scanDiffForCommentSlop(
   };
 }
 
+export type GateLooseningKind =
+  | "suppression"
+  | "test_skipped"
+  | "test_removed"
+  | "ci_workflow"
+  | "lint_config";
+
+export interface GateLooseningFinding {
+  file: string;
+  kind: GateLooseningKind;
+  rule: string;
+  snippet: string;
+}
+
+const TEST_SKIP_RULES: Array<{ rule: string; pattern: RegExp }> = [
+  { rule: "XCTSkip", pattern: /\bXCTSkip(?:If|Unless)?\b/ },
+  { rule: "disabled test trait", pattern: /@(?:Test|Suite)\b.*\.disabled\s*\(/ },
+  { rule: "skipped test", pattern: /\b(?:it|test|describe)\.(?:skip|todo)\s*\(/ },
+  { rule: "x-prefixed test", pattern: /\b(?:xit|xtest|xdescribe)\s*\(/ },
+  { rule: "pytest skip", pattern: /@pytest\.mark\.(?:skip|skipif|xfail)\b/ },
+  { rule: "unittest skip", pattern: /@unittest\.skip/ },
+  { rule: "t.Skip", pattern: /\bt\.Skip(?:f|Now)?\s*\(/ },
+  { rule: "#[ignore]", pattern: /#\[ignore\b/ },
+];
+
+const TEST_DECLARATION_REGEX =
+  /\bfunc\s+[tT]est\w*\s*\(|@Test\b|\b(?:it|test)\s*\(\s*["'`]|\bdef\s+test_\w+\s*\(/;
+
+const CI_WORKFLOW_REGEX = /^\.github\/workflows\//;
+
+const LINT_CONFIG_REGEX =
+  /(?:^|\/)(?:\.swiftlint\.yml|\.swiftformat|\.eslintrc(?:\.\w+)?|eslint\.config\.\w+|biome\.jsonc?|lefthook\.yml|\.pre-commit-config\.yaml|\.flake8|ruff\.toml)$|(?:^|\/)\.husky\//;
+
+function stripDiffPath(raw: string): string | null {
+  const target = raw.trim();
+  if (target === "/dev/null") {
+    return null;
+  }
+  return target.startsWith("a/") || target.startsWith("b/") ? target.slice(2) : target;
+}
+
+export async function scanDiffForGateLoosening(
+  worktreePath: string,
+  baseRef: string,
+  headRef = "HEAD"
+): Promise<GateLooseningFinding[]> {
+  const diffRes = await runCommand(
+    ["git", "-C", worktreePath, "diff", "-U0", `${baseRef}...${headRef}`],
+    { timeoutMs: 25000 }
+  );
+  if (diffRes.exitCode !== 0) {
+    throw new Error(
+      `Could not diff ${baseRef}...${headRef} for the gate-loosening scan: ${diffRes.stderr.trim()}`
+    );
+  }
+
+  const findings: GateLooseningFinding[] = [];
+  const gateFileDeltas = new Map<string, string[]>();
+  const testDeclarationBalance = new Map<string, number>();
+  let oldFile: string | null = null;
+  let currentFile: string | null = null;
+  let inFileHeader = false;
+
+  for (const line of diffRes.stdout.split(/\r?\n/)) {
+    if (line.startsWith("diff --git ")) {
+      oldFile = null;
+      currentFile = null;
+      inFileHeader = true;
+      continue;
+    }
+    if (line.startsWith("@@")) {
+      inFileHeader = false;
+      continue;
+    }
+    if (inFileHeader) {
+      if (line.startsWith("--- ")) {
+        oldFile = stripDiffPath(line.slice(4));
+      } else if (line.startsWith("+++ ")) {
+        currentFile = stripDiffPath(line.slice(4)) || oldFile;
+      }
+      continue;
+    }
+    if (!currentFile) {
+      continue;
+    }
+    const added = line.startsWith("+");
+    if (!added && !line.startsWith("-")) {
+      continue;
+    }
+    const content = line.slice(1);
+
+    if (CI_WORKFLOW_REGEX.test(currentFile) || LINT_CONFIG_REGEX.test(currentFile)) {
+      const delta = gateFileDeltas.get(currentFile) || [];
+      delta.push(line);
+      gateFileDeltas.set(currentFile, delta);
+      continue;
+    }
+
+    const ext = extname(currentFile).toLowerCase();
+    if (!C_STYLE_EXTENSIONS.has(ext) && !HASH_STYLE_EXTENSIONS.has(ext)) {
+      continue;
+    }
+    if (TEST_DECLARATION_REGEX.test(content)) {
+      testDeclarationBalance.set(
+        currentFile,
+        (testDeclarationBalance.get(currentFile) || 0) + (added ? 1 : -1)
+      );
+    }
+    if (!added) {
+      continue;
+    }
+    const snippet = content.trim().slice(0, 160);
+    const suppression = SUPPRESSION_RULES.find(({ pattern }) => pattern.test(content));
+    if (suppression) {
+      findings.push({ file: currentFile, kind: "suppression", rule: suppression.rule, snippet });
+      continue;
+    }
+    const skip = TEST_SKIP_RULES.find(({ pattern }) => pattern.test(content));
+    if (skip) {
+      findings.push({ file: currentFile, kind: "test_skipped", rule: skip.rule, snippet });
+    }
+  }
+
+  for (const [file, delta] of gateFileDeltas) {
+    const isWorkflow = CI_WORKFLOW_REGEX.test(file);
+    findings.push({
+      file,
+      kind: isWorkflow ? "ci_workflow" : "lint_config",
+      rule: isWorkflow ? "workflow changed" : "lint config changed",
+      snippet: `delta:${Bun.hash(delta.join("\n")).toString(16)}`,
+    });
+  }
+  for (const [file, balance] of testDeclarationBalance) {
+    if (balance < 0) {
+      findings.push({
+        file,
+        kind: "test_removed",
+        rule: "net test removal",
+        snippet: `${-balance} test declaration(s) removed`,
+      });
+    }
+  }
+  return findings;
+}
+
 interface PatternSpec {
   patternKey: string;
   title: string;
