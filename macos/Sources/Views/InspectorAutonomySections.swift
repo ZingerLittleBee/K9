@@ -501,6 +501,9 @@ struct StackedPRCardView: View {
     @Bindable var store: K9Store
     let task: TaskRecord
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("k9.inspector.stackedPRExpanded") private var isExpanded = true
+
     private var stackKey: String {
         task.stackId ?? task.id
     }
@@ -519,7 +522,13 @@ struct StackedPRCardView: View {
     }
 
     var body: some View {
-        K9SectionCard(title: String(localized: "Stacked PR"), symbolName: "square.stack.3d.up") {
+        K9CollapsibleSectionCard(
+            title: String(localized: "Stacked PR"),
+            symbolName: "square.stack.3d.up",
+            isExpanded: isExpanded,
+            reduceMotion: reduceMotion,
+            onToggle: { isExpanded.toggle() }
+        ) {
             HStack(alignment: .center, spacing: 6) {
                 if let pos = task.stackPositionLabel {
                     K9StatusBadge(text: pos, tone: .purple, symbolName: "square.stack.3d.up")
