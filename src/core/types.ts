@@ -226,6 +226,12 @@ export interface SimulatorLease {
 
 export type ScreenshotPhase = "before" | "after";
 
+export interface ScreenshotPair {
+  before: string;
+  after: string;
+  label?: string;
+}
+
 export interface RunCheckItem {
   name: string;
   passed: boolean;
@@ -286,6 +292,9 @@ export interface RunResult {
   fixes_applied_by_agent?: string[];
   checks?: RunCheckItem[];
   needs_physical_device?: boolean;
+  visual_change?: boolean;
+  visual_skip_reason?: string;
+  screenshot_pairs?: ScreenshotPair[];
   reply?: string;
   summary: string;
   fix_summary?: string;

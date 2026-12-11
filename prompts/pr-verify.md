@@ -28,12 +28,18 @@ Report progress via:
 1. Read `.agents/skills/verify-heeler/SKILL.md` if present in `{{WORKTREE_PATH}}` and run `bash .agents/skills/verify-heeler/scripts/doctor.sh`.
 2. Inspect the exact diff (`git diff {{BASE_REF}}...HEAD`) to determine the real user-facing behavior and edge cases. Do NOT edit source code — you are strictly a read-only verifier!
 3. Run deterministic checks (`make check-invariants`, `make check-test-membership`, `python3 scripts/check-localizations.py`).
-4. Build, install, and launch on ONLY simulator `{{SIMULATOR_UDID}}`:
-   `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
-5. Independently drive the real affected user flows on `{{SIMULATOR_UDID}}` via `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` when backend state is involved).
-   - Capture fresh verifier screenshots as `verify-1.png`, `verify-2.png`, ... into `{{RUN_DIR}}/` without deleting existing `before-*.png` or `after-*.png`.
-   - Test at least one edge case / failure path in addition to the happy path.
-6. Issue your strict verdict:
+4. Evaluate whether this change has an **observable UI / visual change** (`visual_change: true | false`):
+   - **Non-visual changes (`visual_change: false`)** (pure backend, networking, SSH transport, scheduler/prefetch, cache, CLI, concurrency, protocol, build/script, or refactor with zero visible UI change):
+     - **DO NOT launch the Simulator just to take token screenshots and DO NOT fabricate before/after visual comparisons.**
+     - Independently verify via real non-visual checks (build, targeted runtime/daemon/log/`PerfTrace`/CLI checks) including at least one edge case / failure path, and record concrete output in `checks` and `details_markdown`.
+     - Set `"visual_change": false`, `"visual_skip_reason": "<1 concise sentence in {{REPORT_LANGUAGE}} explaining why no screenshot is needed and how it was verified instead>"`, `"screenshots": []`, and `"screenshot_pairs": []`.
+   - **Visual / UI changes (`visual_change: true`)**:
+     - Build, install, and launch on ONLY simulator `{{SIMULATOR_UDID}}`:
+       `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
+     - Independently drive the real affected user flows on `{{SIMULATOR_UDID}}` via `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` when backend state is involved), testing at least one edge case / failure path in addition to the happy path.
+     - Only capture screenshots that genuinely demonstrate the visual behavior or fix (`verify-1.png`, `verify-2.png`, ...) into `{{RUN_DIR}}/` without deleting existing `before-*.png` or `after-*.png`, and never save unrelated lobby/setup screens as `before-N.png`.
+     - List verifier screenshots in `"screenshots"` and populate `"screenshot_pairs": [{ "before": "before-1.png", "after": "verify-1.png", "label": "<short description in {{REPORT_LANGUAGE}}>" }]` ONLY for genuine 1:1 same-screen, same-state pairs.
+5. Issue your strict verdict:
    - `"PASS"`: All claims verified on the real artifact with zero regressions or unverified gaps.
    - `"PASS+NOTES"`: Core behavior verified cleanly, with minor non-blocking caveats or physical-device-only gaps explicitly listed.
    - `"FAIL"`: Concrete defect, broken check, crash, or unverified claim that blocks shipping.
@@ -55,6 +61,10 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
     { "name": "Independent Simulator verification", "passed": true, "screenshot": "verify-1.png", "phase": "after", "notes": "Verified independently" }
   ],
   "needs_physical_device": false,
+  "visual_change": true,
+  "visual_skip_reason": "",
+  "screenshots": ["verify-1.png"],
+  "screenshot_pairs": [],
   "summary": "Concise 1-2 sentence independent verification verdict in {{REPORT_LANGUAGE}}",
   "decision_card": {
     "verdict": "merge",

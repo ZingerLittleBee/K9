@@ -46,15 +46,21 @@ Example milestones: `15` (reading codebase & prior findings), `45` (implementing
    - `make check-test-membership`
    - `python3 scripts/check-localizations.py`
    - If JS/TS files under `plugin/`, `relay/`, or `adhoc-host/` changed, run the relevant lint/check target; for Swift/Python-only changes run `uvx ruff check scripts/`.
-5. Build, install, and launch on ONLY the assigned simulator (`DERIVED` is dedicated to this simulator slot; `COMPILATION_CACHE_CAS_PATH` inside `BUILD_FLAGS` is safely shared across worktrees):
-   `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
-6. Verify the fix or feature end to end on simulator `{{SIMULATOR_UDID}}` using `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` when backend connectivity is involved):
-   - NEVER delete or overwrite existing `before-*.png` or `repro-*.png` bug reproduction screenshots in `{{RUN_DIR}}/` so the maintainer can compare before vs after side-by-side.
-   - **Strict 1:1 Same-Screen Pairing**: For every `before-N.png`, capture `after-N.png` showing the EXACT SAME screen/state after the fix (never pair a setup/lobby screen with a detail screen). For non-visual fixes where UI does not change, skip forced before/after visual pairing and prove behavior via real execution evidence.
-   - Capture clear post-fix evidence screenshots named `after-1.png`, `after-2.png`, ... into `{{RUN_DIR}}/` via:
-     `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/after-1.png`
-   - Tag every post-fix screenshot check with `"phase": "after"` in `checks`.
-7. Commit all changes cleanly locally on `{{BRANCH_NAME}}` using Conventional Commits (imperative, lowercase subject under 72 characters; NO AI attribution trailers).
+5. Evaluate whether this fix or feature has an **observable UI / visual change** (`visual_change: true | false`):
+   - **Non-visual changes (`visual_change: false`)** (pure backend, networking, SSH transport, scheduler/prefetch, cache, CLI, concurrency, protocol, build/script, or refactor with zero visible UI change):
+     - **DO NOT launch the Simulator just to take token screenshots and DO NOT fabricate before/after visual comparisons.**
+     - Verify via real non-visual checks (build, targeted runtime/daemon/log/`PerfTrace`/CLI evidence) in `checks` and `details_markdown`.
+     - Set `"visual_change": false`, `"visual_skip_reason": "<1 concise sentence in {{REPORT_LANGUAGE}} explaining why no screenshot is needed and how it was verified instead>"`, `"screenshots": []`, and `"screenshot_pairs": []`.
+   - **Visual / UI changes (`visual_change: true`)**:
+     - Build, install, and launch on ONLY the assigned simulator (`DERIVED` is dedicated to this simulator slot; `COMPILATION_CACHE_CAS_PATH` inside `BUILD_FLAGS` is safely shared across worktrees):
+       `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
+     - Verify the fix or feature end to end on simulator `{{SIMULATOR_UDID}}` using `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` when backend connectivity is involved).
+     - NEVER delete or overwrite existing `before-*.png` or `repro-*.png` bug reproduction screenshots in `{{RUN_DIR}}/`.
+     - Only capture screenshots that genuinely demonstrate the visual behavior or fix, named `after-1.png`, `after-2.png`, ... into `{{RUN_DIR}}/` via:
+       `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/after-1.png`
+     - Tag every post-fix screenshot check with `"phase": "after"` in `checks` and list current-run filenames in `"screenshots"`.
+     - **Explicit 1:1 Same-Screen Pairing**: Populate `"screenshot_pairs": [{ "before": "before-1.png", "after": "after-1.png", "label": "<short description in {{REPORT_LANGUAGE}}>" }]` ONLY for genuine 1:1 same-screen, same-state pairs. NEVER pair an unrelated lobby/setup screen (such as an Agents list) with a Chat/detail screen; leave unrelated single screenshots out of `screenshot_pairs` (keep them in `screenshots` / `checks` only).
+6. Commit all changes cleanly locally on `{{BRANCH_NAME}}` using Conventional Commits (imperative, lowercase subject under 72 characters; NO AI attribution trailers).
    - NEVER push to GitHub.
    - NEVER run `gh pr create` or post comments to GitHub.
 
@@ -85,6 +91,10 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
     { "name": "End-to-end Simulator verification", "passed": true, "screenshot": "after-1.png", "phase": "after", "notes": "Verified cleanly" }
   ],
   "needs_physical_device": false,
+  "visual_change": true,
+  "visual_skip_reason": "",
+  "screenshots": ["after-1.png"],
+  "screenshot_pairs": [],
   "summary": "Concise 1-2 sentence outcome in {{REPORT_LANGUAGE}}",
   "decision_card": {
     "verdict": "merge",

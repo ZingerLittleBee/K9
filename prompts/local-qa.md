@@ -33,10 +33,17 @@ Report progress at each milestone via:
    - Lint checks relevant to changed files (`uvx ruff check scripts/` or `make check-lint`).
    - Verify ZERO newly added code comments (`//`, `/* */`, doc comments, TODOs) and ZERO lint/type suppressions.
    - Verify `Heeler.xcodeproj` is up to date (`make generate` if needed) and `CHANGELOG.md` `[Unreleased]` has an entry if user-visible.
-4. Build, install, and launch on ONLY simulator `{{SIMULATOR_UDID}}`:
-   `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
-5. Exercise the affected user flows end to end via `scripts/sim-driver.py` and capture verification screenshots (`after-1.png`, `after-2.png`, ...) into `{{RUN_DIR}}/`.
-6. If you fix any check failures or bugs, commit them cleanly locally on `{{BRANCH_NAME}}` using Conventional Commits (NO AI attribution trailers). NEVER push to GitHub and NEVER open a PR directly.
+4. Evaluate whether this branch has an **observable UI / visual change** (`visual_change: true | false`):
+   - **Non-visual changes (`visual_change: false`)** (pure backend, networking, SSH transport, scheduler/prefetch, cache, CLI, concurrency, protocol, build/script, or refactor with zero visible UI change):
+     - **DO NOT launch the Simulator just to take token screenshots and DO NOT fabricate before/after visual comparisons.**
+     - Verify via real non-visual checks (build, targeted runtime/daemon/log/`PerfTrace`/CLI evidence) in `checks` and `details_markdown`.
+     - Set `"visual_change": false`, `"visual_skip_reason": "<1 concise sentence in {{REPORT_LANGUAGE}} explaining why no screenshot is needed and how it was verified instead>"`, `"screenshots": []`, and `"screenshot_pairs": []`.
+   - **Visual / UI changes (`visual_change: true`)**:
+     - Build, install, and launch on ONLY simulator `{{SIMULATOR_UDID}}`:
+       `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
+     - Exercise the affected user flows end to end via `scripts/sim-driver.py` and capture only screenshots that genuinely demonstrate the visual behavior or fix (`after-1.png`, `after-2.png`, ...) into `{{RUN_DIR}}/`.
+     - Never save unrelated lobby/setup screens as `before-N.png`. Populate `"screenshot_pairs": [{ "before": "before-1.png", "after": "after-1.png", "label": "<short description in {{REPORT_LANGUAGE}}>" }]` ONLY for genuine 1:1 same-screen, same-state pairs, and keep unpaired shots in `"screenshots"` / `checks` only.
+5. If you fix any check failures or bugs, commit them cleanly locally on `{{BRANCH_NAME}}` using Conventional Commits (NO AI attribution trailers). NEVER push to GitHub and NEVER open a PR directly.
 
 ## Output Contract
 
@@ -58,6 +65,10 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
     { "name": "Simulator end-to-end verification", "passed": true, "screenshot": "after-1.png", "phase": "after", "notes": "Verified cleanly" }
   ],
   "needs_physical_device": false,
+  "visual_change": true,
+  "visual_skip_reason": "",
+  "screenshots": ["after-1.png"],
+  "screenshot_pairs": [],
   "summary": "Concise 1-2 sentence Pre-PR verification verdict in {{REPORT_LANGUAGE}}",
   "decision_card": {
     "verdict": "merge",

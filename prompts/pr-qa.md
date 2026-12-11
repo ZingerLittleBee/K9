@@ -41,17 +41,22 @@ Run these checks in the worktree (skip any target that does not exist on an olde
 - Build, install, and launch on ONLY the assigned simulator (`DERIVED` is dedicated to this simulator slot; `COMPILATION_CACHE_CAS_PATH` inside `BUILD_FLAGS` is safely shared across worktrees):
   `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
 
-### Step 3: End-to-End Simulator Acceptance & Screenshots
-1. If `.agents/skills/verify-heeler/SKILL.md` exists in the worktree, read it and run `bash .agents/skills/verify-heeler/scripts/doctor.sh` first.
-2. Derive a concrete user-flow verification checklist directly from the PR diff.
-3. Exercise the affected flows on simulator `{{SIMULATOR_UDID}}` using `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` when backend connectivity is affected).
-4. **Strict 1:1 Same-Screen Evidence Pairing**:
-   - For bug-fix PRs with visible UI impact where pre-fix behavior can be observed, capture pre-fix evidence as `before-1.png` (`"phase": "before"`) on the EXACT target screen (NEVER name host-setup/onboarding/lobby screens `before-N.png`), and NEVER delete existing `before-*.png` / `repro-*.png` files.
-   - Capture matching post-fix verification screenshots on the EXACT SAME screen/state as `after-1.png`, `after-2.png`, ... (`"phase": "after"`) via:
-     `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/after-1.png`
-   - For non-visual / backend-only PRs where UI appearance does not change, skip forced before/after visual pairing and capture concrete functional proof in `checks`.
-5. Inspect every screenshot and accessibility dump carefully for regressions, layout glitches, or crashes, and clean up temporary test hosts without deleting captured screenshot/log evidence.
-6. Flag `needs_physical_device: true` if the PR touches hardware-only capabilities (external keyboards, haptics, background SSH keepalive, physical device networking).
+### Step 3: End-to-End Acceptance & Visual Evidence Rules
+1. First evaluate whether this PR has an **observable UI / visual change** (`visual_change: true | false`):
+   - **Non-visual changes (`visual_change: false`)** (pure backend, networking, SSH transport, scheduler/prefetch, cache, CLI, concurrency, protocol, build/script, or internal refactor with zero visible UI change):
+     - **DO NOT launch the Simulator just to take token screenshots and DO NOT fabricate before/after visual comparisons.**
+     - Verify via real non-visual evidence (build, targeted runtime/daemon/log/`PerfTrace`/CLI checks) recorded in `checks` and `details_markdown`.
+     - Set `"visual_change": false`, `"visual_skip_reason": "<1 concise sentence in {{REPORT_LANGUAGE}} explaining why no screenshot is needed and how it was verified instead>"`, `"screenshots": []`, and `"screenshot_pairs": []`.
+   - **Visual / UI changes (`visual_change: true`)**:
+     - If `.agents/skills/verify-heeler/SKILL.md` exists in the worktree, read it and run `bash .agents/skills/verify-heeler/scripts/doctor.sh` first.
+     - Derive a concrete user-flow verification checklist directly from the PR diff and exercise the affected flows on simulator `{{SIMULATOR_UDID}}` using `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` when backend connectivity is affected).
+     - Only capture screenshots that genuinely demonstrate the visual behavior or fix.
+     - **Strict 1:1 Same-Screen Pairing**: NEVER save unrelated host-setup, onboarding, or lobby screens (such as an Agents list when the fix is inside a Chat screen) as `before-N.png`, and NEVER delete existing `before-*.png` / `repro-*.png` files.
+     - Capture matching post-fix verification screenshots on the EXACT SAME screen/state as `after-1.png`, `after-2.png`, ... (`"phase": "after"`) via:
+       `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/after-1.png`
+     - List current-run screenshot filenames in `"screenshots"` and explicitly populate `"screenshot_pairs": [{ "before": "before-1.png", "after": "after-1.png", "label": "<short description in {{REPORT_LANGUAGE}}>" }]` ONLY for genuine 1:1 same-screen, same-state pairs. Leave unrelated single screenshots out of `screenshot_pairs` (keep them in `screenshots` / `checks` only).
+     - Inspect every screenshot and accessibility dump carefully for regressions, layout glitches, or crashes, and clean up temporary test hosts without deleting captured screenshot/log evidence.
+2. Flag `needs_physical_device: true` if the PR touches hardware-only capabilities (external keyboards, haptics, background SSH keepalive, physical device networking).
 
 ### Step 4: Take Over and Fix (Do Not Bounce Back to Contributor)
 If the PR is valuable and has build errors, failing invariants, missing localizations, missing `CHANGELOG.md` `[Unreleased]` entry, merge conflicts, comment slop / lint suppressions, or UI/behavior bugs:
@@ -84,6 +89,10 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
     { "name": "Affected UI flow", "passed": true, "screenshot": "after-1.png", "phase": "after", "notes": "Verified cleanly" }
   ],
   "needs_physical_device": false,
+  "visual_change": true,
+  "visual_skip_reason": "",
+  "screenshots": ["after-1.png"],
+  "screenshot_pairs": [],
   "summary": "Concise 1-2 sentence verdict in {{REPORT_LANGUAGE}}",
   "decision_card": {
     "verdict": "merge",

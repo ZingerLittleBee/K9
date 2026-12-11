@@ -1075,6 +1075,9 @@ function extractFollowupReply(result: RunResult): string {
 }
 
 function extractFollowupScreenshots(taskId: string, result: RunResult): string[] {
+  if (result.visual_change === false) {
+    return [];
+  }
   const runDir = getRunDir(taskId);
   const seen = new Set<string>();
   const out: string[] = [];
@@ -2134,7 +2137,7 @@ export async function reapCompletedAndStalledRuns(
           progress_percent: 100,
           progress_step: `Finished (${result.status})`,
           live_activity: null,
-          screenshot_count: shotCount,
+          screenshot_count: result.visual_change === false ? 0 : shotCount,
           last_activity_at: nowIso,
           finished_at: nowIso,
           retry_count: 0,

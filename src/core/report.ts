@@ -37,21 +37,52 @@ export function renderHtmlReport(task: TaskRecord, result: RunResult): string {
   const fixes = result.fixes_applied_by_agent || [];
   const checks = result.checks || [];
 
+  const seenShots = new Set<string>();
   const screenshots: Array<{ label: string; src: string }> = [];
+  const pushShot = (raw: string | undefined, label: string) => {
+    if (!raw || !raw.trim()) {
+      return;
+    }
+    const candidate = isAbsolute(raw) ? raw : join(runDir, raw);
+    if (!existsSync(candidate)) {
+      return;
+    }
+    const name = basename(candidate);
+    if (seenShots.has(name)) {
+      return;
+    }
+    seenShots.add(name);
+    screenshots.push({ label, src: name });
+  };
   for (const check of checks) {
-    if (!check.screenshot) {
+    pushShot(check.screenshot, check.name);
+  }
+  for (const shot of result.screenshots || []) {
+    pushShot(shot, basename(shot));
+  }
+
+  const validPairs: Array<{ before: string; after: string; label: string }> = [];
+  const pairedNames = new Set<string>();
+  for (const pair of result.screenshot_pairs || []) {
+    if (!pair?.before || !pair?.after) {
       continue;
     }
-    const candidate = isAbsolute(check.screenshot)
-      ? check.screenshot
-      : join(runDir, check.screenshot);
-    if (existsSync(candidate)) {
-      screenshots.push({
-        label: check.name,
-        src: basename(candidate),
-      });
+    const beforePath = isAbsolute(pair.before) ? pair.before : join(runDir, pair.before);
+    const afterPath = isAbsolute(pair.after) ? pair.after : join(runDir, pair.after);
+    if (!existsSync(beforePath) || !existsSync(afterPath)) {
+      continue;
     }
+    const beforeName = basename(beforePath);
+    const afterName = basename(afterPath);
+    pairedNames.add(beforeName);
+    pairedNames.add(afterName);
+    validPairs.push({
+      before: beforeName,
+      after: afterName,
+      label: (pair.label || "").trim() || `${beforeName} -> ${afterName}`,
+    });
   }
+  const unpairedScreenshots = screenshots.filter((s) => !pairedNames.has(s.src));
 
   const fixesHtml =
     fixes.length > 0
@@ -83,21 +114,59 @@ export function renderHtmlReport(task: TaskRecord, result: RunResult): string {
       : "";
 
   const shotsHtml =
-    screenshots.length > 0
+    result.visual_change === false
       ? `<section class="card">
-          <h2>Simulator Screenshots</h2>
-          <div class="shots">
-            ${screenshots
-              .map(
-                (s) => `<figure>
-                  <a href="${escapeHtml(s.src)}" target="_blank"><img src="${escapeHtml(s.src)}" alt="${escapeHtml(s.label)}" /></a>
-                  <figcaption>${escapeHtml(s.label)}</figcaption>
-                </figure>`
-              )
-              .join("")}
+          <h2>Visual Verification</h2>
+          <div class="banner info">
+            <strong>Non-Visual Change (Simulator Screenshots Skipped)</strong>
+            <p>${escapeHtml(
+              (result.visual_skip_reason || "").trim() ||
+                "No observable UI change; verified via deterministic checks and runtime/log evidence."
+            )}</p>
           </div>
         </section>`
-      : "";
+      : validPairs.length > 0 || unpairedScreenshots.length > 0
+        ? `<section class="card">
+          <h2>Simulator Screenshots</h2>
+          ${
+            validPairs.length > 0
+              ? `<div class="pairs">
+                  ${validPairs
+                    .map(
+                      (p) => `<div class="pair">
+                        <div class="pair-label">${escapeHtml(p.label)}</div>
+                        <div class="pair-grid">
+                          <figure>
+                            <a href="${escapeHtml(p.before)}" target="_blank"><img src="${escapeHtml(p.before)}" alt="Before: ${escapeHtml(p.label)}" /></a>
+                            <figcaption>Before · ${escapeHtml(p.before)}</figcaption>
+                          </figure>
+                          <figure>
+                            <a href="${escapeHtml(p.after)}" target="_blank"><img src="${escapeHtml(p.after)}" alt="After: ${escapeHtml(p.label)}" /></a>
+                            <figcaption>After · ${escapeHtml(p.after)}</figcaption>
+                          </figure>
+                        </div>
+                      </div>`
+                    )
+                    .join("")}
+                </div>`
+              : ""
+          }
+          ${
+            unpairedScreenshots.length > 0
+              ? `<div class="shots">
+                  ${unpairedScreenshots
+                    .map(
+                      (s) => `<figure>
+                        <a href="${escapeHtml(s.src)}" target="_blank"><img src="${escapeHtml(s.src)}" alt="${escapeHtml(s.label)}" /></a>
+                        <figcaption>${escapeHtml(s.label)}</figcaption>
+                      </figure>`
+                    )
+                    .join("")}
+                </div>`
+              : ""
+          }
+        </section>`
+        : "";
 
   const deviceBanner = result.needs_physical_device
     ? `<div class="banner warn">
@@ -142,12 +211,17 @@ export function renderHtmlReport(task: TaskRecord, result: RunResult): string {
     .pill.pass { background: #ecfdf3; color: #0f7b4c; }
     .pill.fail { background: #fef3f2; color: #b42318; }
     .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+    .pairs { display: flex; flex-direction: column; gap: 16px; margin-bottom: 16px; }
+    .pair { background: #f8fafc; border: 1px solid #e2e6ec; border-radius: 10px; padding: 12px; }
+    .pair-label { font-size: 13px; font-weight: 600; margin-bottom: 10px; color: #161b22; }
+    .pair-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
     figure { margin: 0; background: #f8fafc; border: 1px solid #e2e6ec; border-radius: 10px; padding: 10px; }
     figure img { width: 100%; border-radius: 6px; display: block; }
     figcaption { margin-top: 8px; font-size: 12.5px; color: #4b5563; }
     pre { background: #111827; color: #e5e7eb; padding: 14px 16px; border-radius: 8px; overflow-x: auto; font-size: 13px; }
     pre.notes { background: #f8fafc; color: #161b22; border: 1px solid #e2e6ec; white-space: pre-wrap; font-family: inherit; }
     .banner { border-radius: 10px; padding: 16px 20px; border: 1px solid #f4d58d; background: #fff8e6; color: #734400; }
+    .banner.info { border-color: #c7d7fe; background: #eef4ff; color: #1d3a8a; }
     a { color: #0f62fe; text-decoration: none; }
     a:hover { text-decoration: underline; }
   </style>

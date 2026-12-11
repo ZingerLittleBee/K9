@@ -338,7 +338,18 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
         : `Verified: ${formatListPreview(card.verified_highlights, 3, false)}`
     );
   }
-  if ((task.screenshot_count ?? 0) > 0) {
+  if (result?.visual_change === false) {
+    const skipReason = (result.visual_skip_reason || "").trim();
+    verificationParts.push(
+      skipReason
+        ? isZh
+          ? `非视觉改动（已跳过截图）: ${skipReason}`
+          : `Non-visual change (screenshots skipped): ${skipReason}`
+        : isZh
+          ? "非视觉改动，已跳过模拟器截图"
+          : "Non-visual change; Simulator screenshots skipped"
+    );
+  } else if ((task.screenshot_count ?? 0) > 0) {
     verificationParts.push(
       isZh
         ? `已采集 ${task.screenshot_count} 张截图`
