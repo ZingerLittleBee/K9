@@ -965,7 +965,6 @@ export async function runServerDaemon(): Promise<void> {
               const conversation = beginWorkbenchTurn(workbenchHost, requestedId, {
                 text: message,
                 taskIds,
-                mode: req.payload?.mode === "ask" ? "ask" : "act",
               });
               const abort = new AbortController();
               workbenchTurns.set(conversation.id, abort);

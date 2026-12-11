@@ -34,7 +34,6 @@ import type {
   TaskStatus,
   WorkbenchActivity,
   WorkbenchMessage,
-  WorkbenchMode,
   WorkbenchNoticeCode,
   WorkbenchRole,
   WorkbenchSessionRecord,
@@ -52,7 +51,6 @@ export interface WorkbenchHost {
 
 export interface WorkbenchConversation {
   id: string;
-  mode: WorkbenchMode;
   messages: WorkbenchMessage[];
   history: AgentMessage[];
 }
@@ -60,7 +58,6 @@ export interface WorkbenchConversation {
 export interface WorkbenchTurnInput {
   text: string;
   taskIds: string[];
-  mode: WorkbenchMode;
 }
 
 export interface WorkbenchSessionView {
@@ -73,7 +70,6 @@ export interface WorkbenchSessionView {
 interface ToolContext {
   host: WorkbenchHost;
   config: K9Config;
-  readOnly: boolean;
 }
 
 interface ToolHandler {
@@ -809,10 +805,6 @@ async function runTool(
   if (!tool) {
     return { ok: false, output: `Unknown tool ${name}`, summary, taskId, mutated: false };
   }
-  if (tool.mutates && ctx.readOnly) {
-    const message = "Refused: this message was sent in read-only mode. Tell the maintainer what you would do and ask them to switch to Act mode.";
-    return { ok: false, output: message, summary: summary ? `${summary} · read-only` : "read-only", taskId, mutated: false };
-  }
   if (tool.mutates) {
     ctx.host.log(`Workbench agent: ${name}${summary ? ` ${summary}` : ""}`);
   }
@@ -835,7 +827,7 @@ async function runTool(
   }
 }
 
-function buildSystemPrompt(config: K9Config, paused: boolean, mode: WorkbenchMode): string {
+function buildSystemPrompt(config: K9Config, paused: boolean): string {
   return [
     `You are the K9 workbench agent. K9 is the maintainer's local orchestrator for the GitHub repo ${config.repo}: it polls issues and PRs, triages them through an API channel, runs coding agents in Rex terminal tabs inside git worktrees, verifies changes on iOS simulators and keeps the maintainer's decisions in an inbox. You talk to the maintainer from the Workbench page of the K9 Mac app.`,
     "",
@@ -855,9 +847,6 @@ function buildSystemPrompt(config: K9Config, paused: boolean, mode: WorkbenchMod
     `- Tool timestamps are UTC. Show times in the maintainer's time zone, ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`,
     "",
     `Turn started at ${new Date().toISOString()} with polling ${paused ? "paused" : "running"}. Call get_overview for the current polling state.`,
-    mode === "ask"
-      ? "The maintainer sent this message in read-only mode: inspect and answer only. Action tools are refused in this turn, so describe the action instead and say it needs Act mode."
-      : "The maintainer sent this message in Act mode: you may take the actions they ask for.",
     "Tasks the maintainer attached to a message follow it under [Attached tasks] as JSON, one per line.",
   ].join("\n");
 }
@@ -894,7 +883,7 @@ export function beginWorkbenchTurn(
   sessionId: string | null,
   input: WorkbenchTurnInput
 ): WorkbenchConversation {
-  const { text, mode } = input;
+  const { text } = input;
   let session: WorkbenchSessionRecord;
   if (sessionId) {
     session = requireSession(host.db, sessionId);
@@ -911,15 +900,11 @@ export function beginWorkbenchTurn(
     .slice(0, ATTACH_LIMIT);
   const state: WorkbenchConversation = {
     id: session.id,
-    mode,
     messages: parseArray<WorkbenchMessage>(session.messages_json),
     history: parseArray<AgentMessage>(session.history_json),
   };
   state.messages.push(
-    makeMessage("user", text, {
-      mode,
-      ...(attached.length > 0 ? { task_ids: attached.map((task) => task.id) } : {}),
-    })
+    makeMessage("user", text, attached.length > 0 ? { task_ids: attached.map((task) => task.id) } : {})
   );
   const context = attached.map((task) => JSON.stringify(compactTask(task)));
   state.history.push({
@@ -960,8 +945,8 @@ export async function runWorkbenchTurn(
   try {
     const config = loadConfig();
     const agent = resolveAgentProvider(config);
-    const ctx: ToolContext = { host, config, readOnly: state.mode === "ask" };
-    const system = buildSystemPrompt(config, host.isPaused(), state.mode);
+    const ctx: ToolContext = { host, config };
+    const system = buildSystemPrompt(config, host.isPaused());
     const turnEntry = state.history[state.history.length - 1];
     let nudged = false;
     for (let step = 0; step < MAX_STEPS; step += 1) {

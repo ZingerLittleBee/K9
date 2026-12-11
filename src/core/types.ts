@@ -397,8 +397,6 @@ export interface OpenRunSummary {
 
 export type WorkbenchRole = "user" | "assistant" | "tool" | "error";
 
-export type WorkbenchMode = "act" | "ask";
-
 export type WorkbenchNoticeCode = "stopped" | "failed" | "step_limit" | "truncated" | "empty" | "refused";
 
 export interface WorkbenchMessage {
@@ -409,7 +407,6 @@ export interface WorkbenchMessage {
   tool_ok?: boolean;
   task_id?: string;
   task_ids?: string[];
-  mode?: WorkbenchMode;
   detail?: string;
   duration_ms?: number;
   code?: WorkbenchNoticeCode;
