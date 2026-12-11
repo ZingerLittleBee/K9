@@ -748,13 +748,9 @@ struct QualityGatesCardView: View {
     private var headerSummaryBadge: (text: String, tone: K9StatusTone, symbol: String) {
         let slop = task.commentSlopReport
         let verdict = task.verifierVerdictEnum
-        let interrogate = task.interrogateReport
 
-        if verdict == .fail || (slop != nil && (slop?.mustKillCount ?? 0) > 0) {
-            return (String(localized: "Needs Attention"), .red, "exclamationmark.triangle.fill")
-        }
-        if (slop != nil && slop?.passed == false) || (interrogate != nil && !(interrogate?.findings.isEmpty ?? true)) {
-            return (String(localized: "Needs Attention"), .amber, "exclamationmark.circle.fill")
+        if let concern = task.qualityGateConcern {
+            return (String(localized: "Needs Attention"), concern.tone, concern.symbolName)
         }
         let verifierPassed = verdict == .pass || verdict == .passNotes
         if slop?.passed == true && verifierPassed {

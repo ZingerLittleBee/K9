@@ -432,10 +432,11 @@ struct MergePRSheet: View {
 
             HStack(alignment: .center, spacing: 6) {
                 if let card = context.decisionCard {
+                    let concern = card.verdict.recommendsMerge ? context.task.qualityGateConcern : nil
                     K9StatusBadge(
-                        text: card.verdict.displayLabel,
-                        tone: card.verdict.tone,
-                        symbolName: card.verdict.symbolName
+                        text: concern?.verdictLabel ?? card.verdict.displayLabel,
+                        tone: concern?.tone ?? card.verdict.tone,
+                        symbolName: concern?.symbolName ?? card.verdict.symbolName
                     )
                     K9StatusBadge(
                         text: card.riskLevel.displayLabel,

@@ -14670,6 +14670,54 @@
           }
         }
       }
+    },
+    "Verifier Failed · Fix Before Merge": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifier Failed · Fix Before Merge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独立验证未通过 · 暂缓合并"
+          }
+        }
+      }
+    },
+    "Clean Up Comments Before Merge": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clean Up Comments Before Merge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需先清理注释"
+          }
+        }
+      }
+    },
+    "Address Review Findings Before Merge": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Address Review Findings Before Merge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需先处理审查发现"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

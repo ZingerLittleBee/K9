@@ -166,7 +166,7 @@ struct InspectorView: View {
                         ReviewThreadsBabysitCardView(store: store, task: task)
                     }
 
-                    if (task.isPR || task.isLocal) && task.status != .archived {
+                    if task.showsQualityGates {
                         QualityGatesCardView(store: store, task: task)
                     }
 
@@ -855,14 +855,15 @@ struct InspectorView: View {
                     "exclamationmark.triangle.fill"
                 )
             }
-            if task.isPR && task.ciStatus == .failing
-                && (card.verdict == .merge || card.verdict == .mergeAfterDeviceCheck)
-            {
+            if task.isPR && task.ciStatus == .failing && card.verdict.recommendsMerge {
                 return (
                     String(localized: "CI Failing · Check Before Merge"),
                     .red,
                     "xmark.shield.fill"
                 )
+            }
+            if card.verdict.recommendsMerge, let concern = task.qualityGateConcern {
+                return (concern.verdictLabel, concern.tone, concern.symbolName)
             }
             return (card.verdict.displayLabel, card.verdict.tone, card.verdict.symbolName)
         }()

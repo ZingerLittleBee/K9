@@ -1370,6 +1370,24 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         return try? JSONDecoder().decode(CommentSlopReport.self, from: data)
     }
 
+    public var showsQualityGates: Bool {
+        (isPR || isLocal) && status != .archived
+    }
+
+    public var qualityGateConcern: QualityGateConcern? {
+        guard showsQualityGates else { return nil }
+        if verifierVerdictEnum == .fail {
+            return .verifierFailed
+        }
+        if let slop = commentSlopReport, !slop.passed || slop.mustKillCount > 0 {
+            return .commentCleanup
+        }
+        if let report = interrogateReport, !report.findings.isEmpty {
+            return .reviewFindings
+        }
+        return nil
+    }
+
     public var followupMessages: [FollowupMessage] {
         guard let followupMessagesJson, let data = followupMessagesJson.data(using: .utf8) else { return [] }
         return (try? JSONDecoder().decode([FollowupMessage].self, from: data)) ?? []
@@ -1702,6 +1720,38 @@ public enum DecisionVerdict: String, Codable, CaseIterable, Hashable, Sendable {
         case .mergeAfterDeviceCheck: return .amber
         case .needsReview: return .purple
         case .close: return .red
+        }
+    }
+
+    public var recommendsMerge: Bool {
+        self == .merge || self == .mergeAfterDeviceCheck
+    }
+}
+
+public enum QualityGateConcern: Hashable, Sendable {
+    case verifierFailed
+    case commentCleanup
+    case reviewFindings
+
+    public var verdictLabel: String {
+        switch self {
+        case .verifierFailed: return String(localized: "Verifier Failed · Fix Before Merge")
+        case .commentCleanup: return String(localized: "Clean Up Comments Before Merge")
+        case .reviewFindings: return String(localized: "Address Review Findings Before Merge")
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .verifierFailed, .commentCleanup: return .red
+        case .reviewFindings: return .amber
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .verifierFailed, .commentCleanup: return "exclamationmark.triangle.fill"
+        case .reviewFindings: return "exclamationmark.circle.fill"
         }
     }
 }
