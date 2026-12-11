@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { loadConfig } from "./config";
 import type { K9Database } from "./db";
 import { readDecisionLog } from "./decision-log";
@@ -26,15 +26,17 @@ import {
   scanCommentSlopAction,
   unholdTaskAction,
 } from "./engine";
-import { LOG_PATH, WORKBENCH_PATH } from "./paths";
+import { LOG_PATH } from "./paths";
 import { getRunDir } from "./prompts";
 import type {
   K9Config,
   TaskRecord,
   TaskStatus,
+  WorkbenchActivity,
   WorkbenchMessage,
   WorkbenchNoticeCode,
   WorkbenchRole,
+  WorkbenchSessionRecord,
   WorkbenchState,
 } from "./types";
 
@@ -47,9 +49,17 @@ export interface WorkbenchHost {
   changed: (refreshRex: boolean) => void;
 }
 
-interface WorkbenchFile {
+export interface WorkbenchConversation {
+  id: string;
   messages: WorkbenchMessage[];
   history: AgentMessage[];
+}
+
+export interface WorkbenchSessionView {
+  id: string;
+  title: string;
+  status: WorkbenchSessionRecord["status"];
+  messages: WorkbenchMessage[];
 }
 
 interface ToolContext {
@@ -63,11 +73,15 @@ interface ToolHandler {
   run: (input: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;
 }
 
-const MESSAGE_LIMIT = 200;
-const SNAPSHOT_MESSAGE_LIMIT = 80;
+const MESSAGE_LIMIT = 300;
+const TITLE_LIMIT = 60;
+const PREVIEW_LIMIT = 120;
 const HISTORY_LIMIT = 48;
 const MAX_STEPS = 12;
 const TOOL_OUTPUT_LIMIT = 16000;
+const TOOL_DETAIL_LIMIT = 2400;
+const RENAME_LIMIT = 80;
+const CONTINUE_PROMPT = "Continue, and answer my last message using the tool results above.";
 
 const ALL_STATUSES: TaskStatus[] = [
   "queued",
@@ -104,24 +118,16 @@ const WAITING_STATUSES = new Set<TaskStatus>([
 const READY_STATUSES = new Set<TaskStatus>(["ready_to_merge", "took_over_and_fixed"]);
 const BROKEN_STATUSES = new Set<TaskStatus>(["failed", "stalled", "security_blocked"]);
 
-let cached: WorkbenchFile | null = null;
 let messageCounter = 0;
+const activities = new Map<string, WorkbenchActivity>();
 
-function loadWorkbench(): WorkbenchFile {
-  if (cached) {
-    return cached;
+function parseArray<T>(raw: string | null | undefined): T[] {
+  try {
+    const parsed = JSON.parse(raw || "[]");
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
   }
-  cached = { messages: [], history: [] };
-  if (existsSync(WORKBENCH_PATH)) {
-    try {
-      const parsed = JSON.parse(readFileSync(WORKBENCH_PATH, "utf8")) as Partial<WorkbenchFile>;
-      cached = {
-        messages: Array.isArray(parsed.messages) ? parsed.messages : [],
-        history: Array.isArray(parsed.history) ? parsed.history : [],
-      };
-    } catch {}
-  }
-  return cached;
 }
 
 function trimHistory(history: AgentMessage[]): AgentMessage[] {
@@ -137,11 +143,75 @@ function trimHistory(history: AgentMessage[]): AgentMessage[] {
   return history;
 }
 
-function saveWorkbench(state: WorkbenchFile): void {
-  state.messages = state.messages.slice(-MESSAGE_LIMIT);
-  state.history = trimHistory(state.history);
-  cached = state;
-  writeFileSync(WORKBENCH_PATH, JSON.stringify(state), "utf8");
+function firstLine(text: string, max: number): string {
+  const line =
+    text
+      .split("\n")
+      .map((part) => part.replace(/[*`#>]/g, "").replace(/^\s*[-+]\s+/, "").trim())
+      .find(Boolean) ?? "";
+  return line.length > max ? `${line.slice(0, max)}…` : line;
+}
+
+function conversationPreview(messages: WorkbenchMessage[]): string | null {
+  const last =
+    [...messages].reverse().find((message) => message.role === "assistant") ??
+    [...messages].reverse().find((message) => message.role === "user");
+  return last ? firstLine(last.text, PREVIEW_LIMIT) || null : null;
+}
+
+function saveConversation(db: K9Database, conversation: WorkbenchConversation): void {
+  conversation.messages = conversation.messages.slice(-MESSAGE_LIMIT);
+  conversation.history = trimHistory(conversation.history);
+  db.saveWorkbenchSession(conversation.id, {
+    messages_json: JSON.stringify(conversation.messages),
+    history_json: JSON.stringify(conversation.history),
+    preview: conversationPreview(conversation.messages),
+    message_count: conversation.messages.length,
+  });
+}
+
+function requireSession(db: K9Database, sessionId: string): WorkbenchSessionRecord {
+  const session = db.getWorkbenchSession(sessionId);
+  if (!session) {
+    throw new Error(`Conversation ${sessionId} not found`);
+  }
+  return session;
+}
+
+export function workbenchSnapshot(config: K9Config, db: K9Database, busy: Set<string>): WorkbenchState {
+  const name = agentProviderName(config);
+  return {
+    provider: name ? `${name} · ${config.dispatcher.providers[name].model}` : null,
+    sessions: db.listWorkbenchSessions().map((row) => ({
+      ...row,
+      busy: busy.has(row.id),
+      activity: busy.has(row.id) ? (activities.get(row.id) ?? null) : null,
+    })),
+  };
+}
+
+export function getWorkbenchSession(db: K9Database, sessionId: string): WorkbenchSessionView {
+  const session = requireSession(db, sessionId);
+  return {
+    id: session.id,
+    title: session.title,
+    status: session.status,
+    messages: parseArray<WorkbenchMessage>(session.messages_json),
+  };
+}
+
+export function setWorkbenchSessionArchived(db: K9Database, sessionId: string, archived: boolean): void {
+  requireSession(db, sessionId);
+  db.setWorkbenchSessionStatus(sessionId, archived ? "archived" : "active");
+}
+
+export function renameWorkbenchSession(db: K9Database, sessionId: string, title: string): void {
+  requireSession(db, sessionId);
+  const next = title.replace(/\s+/g, " ").trim();
+  if (!next) {
+    throw new Error("A conversation needs a title");
+  }
+  db.renameWorkbenchSession(sessionId, next.length > RENAME_LIMIT ? next.slice(0, RENAME_LIMIT) : next);
 }
 
 function makeMessage(role: WorkbenchRole, text: string, extra: Partial<WorkbenchMessage> = {}): WorkbenchMessage {
@@ -157,19 +227,6 @@ function makeMessage(role: WorkbenchRole, text: string, extra: Partial<Workbench
 
 function notice(code: WorkbenchNoticeCode, text = ""): WorkbenchMessage {
   return makeMessage("error", text, { code });
-}
-
-export function workbenchSnapshot(config: K9Config, busy: boolean): WorkbenchState {
-  const name = agentProviderName(config);
-  return {
-    busy,
-    provider: name ? `${name} · ${config.dispatcher.providers[name].model}` : null,
-    messages: loadWorkbench().messages.slice(-SNAPSHOT_MESSAGE_LIMIT),
-  };
-}
-
-export function resetWorkbench(): void {
-  saveWorkbench({ messages: [], history: [] });
 }
 
 function clip(value: string | null | undefined, max: number): string | undefined {
@@ -285,7 +342,9 @@ async function overview({ host, config }: ToolContext): Promise<unknown> {
     const group = (counts[kindGroup(task)] ??= {});
     group[task.status] = (group[task.status] ?? 0) + 1;
   }
-  const recentErrors = (await tailLog(400)).filter((line) => /error|fail/i.test(line)).slice(-8);
+  const recentErrors = (await tailLog(400))
+    .filter((line) => /error|fail/i.test(line) && !line.includes("Workbench agent"))
+    .slice(-8);
   return prune({
     repo: config.repo,
     polling: host.isPaused() ? "paused" : "running",
@@ -733,7 +792,7 @@ async function runTool(
   ctx: ToolContext,
   name: string,
   input: Record<string, unknown>
-): Promise<{ ok: boolean; output: string; summary: string; taskId?: string; mutated: boolean }> {
+): Promise<{ ok: boolean; output: string; summary: string; detail?: string; taskId?: string; mutated: boolean }> {
   const tool = TOOLS_BY_NAME.get(name);
   const summary = describeInput(name, input);
   const taskId = referencedTaskId(name, input);
@@ -748,7 +807,8 @@ async function runTool(
     const encoded = JSON.stringify(result);
     const output =
       encoded.length > TOOL_OUTPUT_LIMIT ? `${encoded.slice(0, TOOL_OUTPUT_LIMIT)}… (truncated)` : encoded;
-    return { ok: true, output, summary, taskId, mutated: tool.mutates };
+    const detail = clip(JSON.stringify(result, null, 2), TOOL_DETAIL_LIMIT);
+    return { ok: true, output, summary, detail, taskId, mutated: tool.mutates };
   } catch (err) {
     const message = errorText(err);
     return {
@@ -778,9 +838,21 @@ function buildSystemPrompt(config: K9Config, paused: boolean): string {
     "- After an action, say in one line what changed. When a tool fails, say so with its error.",
     "- Keep replies short: the answer first, then a few bullets. Use plain Markdown without tables.",
     `- Write in ${describeReportLanguage(config.report_language)}. Keep ids, branch names, commands and code as they are.`,
+    `- Tool timestamps are UTC. Show times in the maintainer's time zone, ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`,
     "",
-    `Current time: ${new Date().toISOString()}. Polling is ${paused ? "paused" : "running"}.`,
+    `Turn started at ${new Date().toISOString()} with polling ${paused ? "paused" : "running"}. Call get_overview for the current polling state.`,
   ].join("\n");
+}
+
+function requestHistory(history: AgentMessage[], turnEntry: AgentMessage): AgentMessage[] {
+  const turnStart = history.indexOf(turnEntry);
+  return history.map((entry, index) => {
+    if (index >= turnStart || entry.role !== "assistant" || !Array.isArray(entry.content)) {
+      return entry;
+    }
+    const content = entry.content.filter((block) => block.type !== "thinking" && block.type !== "redacted_thinking");
+    return { role: "assistant", content: content.length > 0 ? content : "(no reply)" };
+  });
 }
 
 function settleHistory(history: AgentMessage[], note: string): void {
@@ -799,44 +871,102 @@ function settleHistory(history: AgentMessage[], note: string): void {
   }
 }
 
-export function beginWorkbenchTurn(host: WorkbenchHost, text: string): WorkbenchFile {
-  const state = loadWorkbench();
+export function beginWorkbenchTurn(host: WorkbenchHost, sessionId: string | null, text: string): WorkbenchConversation {
+  let session: WorkbenchSessionRecord;
+  if (sessionId) {
+    session = requireSession(host.db, sessionId);
+    if (session.status === "archived") {
+      throw new Error("This conversation is archived. Restore it before continuing");
+    }
+  } else {
+    const id = `wb-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    session = host.db.createWorkbenchSession(id, firstLine(text, TITLE_LIMIT) || "Conversation");
+  }
+  const state: WorkbenchConversation = {
+    id: session.id,
+    messages: parseArray<WorkbenchMessage>(session.messages_json),
+    history: parseArray<AgentMessage>(session.history_json),
+  };
   state.messages.push(makeMessage("user", text));
   state.history.push({ role: "user", content: text });
-  saveWorkbench(state);
-  host.changed(false);
+  saveConversation(host.db, state);
   return state;
 }
 
-export async function runWorkbenchTurn(host: WorkbenchHost, state: WorkbenchFile, signal: AbortSignal): Promise<void> {
+function setActivity(
+  host: WorkbenchHost,
+  sessionId: string,
+  turnStartedAt: string,
+  step: number,
+  phase: WorkbenchActivity["phase"],
+  toolName?: string,
+  detail?: string
+): void {
+  activities.set(sessionId, {
+    phase,
+    step,
+    started_at: new Date().toISOString(),
+    turn_started_at: turnStartedAt,
+    ...(toolName ? { tool_name: toolName } : {}),
+    ...(detail ? { detail } : {}),
+  });
+  host.changed(false);
+}
+
+export async function runWorkbenchTurn(
+  host: WorkbenchHost,
+  state: WorkbenchConversation,
+  signal: AbortSignal
+): Promise<void> {
+  const turnStartedAt = new Date().toISOString();
+  const turnStartedMs = Date.now();
   try {
     const config = loadConfig();
     const agent = resolveAgentProvider(config);
     const ctx: ToolContext = { host, config };
+    const system = buildSystemPrompt(config, host.isPaused());
+    const turnEntry = state.history[state.history.length - 1];
+    let nudged = false;
     for (let step = 0; step < MAX_STEPS; step += 1) {
-      const reply = await callAgentModel(
-        agent,
-        buildSystemPrompt(config, host.isPaused()),
-        TOOL_SPECS,
-        state.history,
-        signal
-      );
+      setActivity(host, state.id, turnStartedAt, step + 1, "thinking");
+      const reply = await callAgentModel(agent, system, TOOL_SPECS, requestHistory(state.history, turnEntry), signal);
       const uses = reply.content.filter((block) => block.type === "tool_use");
       const proceeding = reply.stopReason === "tool_use" && uses.length > 0;
       const kept = proceeding ? reply.content : reply.content.filter((block) => block.type !== "tool_use");
-      state.history.push({ role: "assistant", content: kept.length > 0 ? kept : "(no reply)" });
       const text = reply.content
         .filter((block) => block.type === "text")
         .map((block) => String(block.text ?? ""))
         .join("\n")
         .trim();
+      if (reply.stopReason === "refusal") {
+        const start = state.history.indexOf(turnEntry);
+        if (start >= 0) {
+          state.history.splice(start);
+        }
+        state.messages.push(notice("refused"));
+        host.log("Workbench agent: the model declined the request");
+        return;
+      }
+      if (!proceeding && !text) {
+        if (!nudged && reply.stopReason === "end_turn") {
+          nudged = true;
+          state.history.push({ role: "user", content: CONTINUE_PROMPT });
+          continue;
+        }
+        state.history.push({ role: "assistant", content: kept.length > 0 ? kept : "(no reply)" });
+        state.messages.push(notice("empty"));
+        return;
+      }
+      state.history.push({ role: "assistant", content: kept.length > 0 ? kept : "(no reply)" });
       if (text) {
-        state.messages.push(makeMessage("assistant", text));
+        state.messages.push(
+          makeMessage("assistant", text, proceeding ? {} : { duration_ms: Date.now() - turnStartedMs })
+        );
       }
       if (reply.stopReason === "max_tokens") {
         state.messages.push(notice("truncated"));
       }
-      saveWorkbench(state);
+      saveConversation(host.db, state);
       host.changed(false);
       if (!proceeding) {
         return;
@@ -850,12 +980,16 @@ export async function runWorkbenchTurn(host: WorkbenchHost, state: WorkbenchFile
         }
         const name = String(use.name ?? "");
         const input = (use.input && typeof use.input === "object" ? use.input : {}) as Record<string, unknown>;
+        setActivity(host, state.id, turnStartedAt, step + 1, "tool", name, describeInput(name, input) || undefined);
+        const toolStartedMs = Date.now();
         const outcome = await runTool(ctx, name, input);
         state.messages.push(
           makeMessage("tool", outcome.summary, {
             tool_name: name,
             tool_ok: outcome.ok,
+            duration_ms: Date.now() - toolStartedMs,
             ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
+            ...(outcome.detail ? { detail: outcome.detail } : {}),
           })
         );
         results.push({
@@ -864,11 +998,11 @@ export async function runWorkbenchTurn(host: WorkbenchHost, state: WorkbenchFile
           content: outcome.output,
           ...(outcome.ok ? {} : { is_error: true }),
         });
-        saveWorkbench(state);
+        saveConversation(host.db, state);
         host.changed(outcome.mutated);
       }
       state.history.push({ role: "user", content: results });
-      saveWorkbench(state);
+      saveConversation(host.db, state);
       if (signal.aborted) {
         throw new Error("Stopped by the maintainer");
       }
@@ -878,11 +1012,12 @@ export async function runWorkbenchTurn(host: WorkbenchHost, state: WorkbenchFile
   } catch (err) {
     const stopped = signal.aborted;
     const detail = stopped ? "Stopped by the maintainer" : errorText(err);
-    settleHistory(state.history, `Turn ended: ${detail}`);
+    settleHistory(state.history, stopped ? "Stopped by the maintainer." : "The turn ended with an error.");
     state.messages.push(stopped ? notice("stopped") : notice("failed", detail));
     host.log(`Workbench agent ${stopped ? "stopped" : `failed: ${detail}`}`);
   } finally {
-    saveWorkbench(state);
+    activities.delete(state.id);
+    saveConversation(host.db, state);
     host.changed(false);
   }
 }

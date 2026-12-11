@@ -261,7 +261,14 @@ export async function callAgentModel(
   });
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`Anthropic HTTP ${res.status}: ${errText.slice(0, 300)}`);
+    let detail = errText.slice(0, 300);
+    try {
+      const parsed = JSON.parse(errText) as { error?: { message?: string } };
+      if (parsed.error?.message) {
+        detail = parsed.error.message.slice(0, 600);
+      }
+    } catch {}
+    throw new Error(`Anthropic HTTP ${res.status}: ${detail}`);
   }
   const data = (await res.json()) as { content?: AgentContentBlock[]; stop_reason?: string };
   return { content: data.content ?? [], stopReason: data.stop_reason ?? "end_turn" };

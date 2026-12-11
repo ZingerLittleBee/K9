@@ -59,8 +59,10 @@ import { expandHome, LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
 import { getRexFinalLogPath } from "./prompts";
 import {
   beginWorkbenchTurn,
-  resetWorkbench,
+  getWorkbenchSession,
+  renameWorkbenchSession,
   runWorkbenchTurn,
+  setWorkbenchSessionArchived,
   workbenchSnapshot,
   type WorkbenchHost,
 } from "./workbench";
@@ -93,7 +95,7 @@ export async function runServerDaemon(): Promise<void> {
   let monitoring = false;
   let checkingAutoMerge = false;
   let briefingIssues = false;
-  let workbenchAbort: AbortController | null = null;
+  const workbenchTurns = new Map<string, AbortController>();
   let lastError: string | null = null;
   let shuttingDown = false;
   let intervalTimer: ReturnType<typeof setInterval> | null = null;
@@ -168,7 +170,7 @@ export async function runServerDaemon(): Promise<void> {
       rex_sessions: cachedRexSessions,
       recent_logs: recentLogs.slice(-30),
       last_error: lastError,
-      workbench: workbenchSnapshot(cfg, workbenchAbort !== null),
+      workbench: workbenchSnapshot(cfg, db, new Set(workbenchTurns.keys())),
     };
   };
 
@@ -948,32 +950,51 @@ export async function runServerDaemon(): Promise<void> {
             }
             case "workbench_send": {
               const message = String(req.payload?.message || "").trim();
+              const requestedId =
+                typeof req.payload?.session_id === "string" && req.payload.session_id ? req.payload.session_id : null;
               if (!message) {
                 throw new Error("Message cannot be empty");
               }
-              if (workbenchAbort) {
-                throw new Error("The workbench agent is still working on the previous message");
+              if (requestedId && workbenchTurns.has(requestedId)) {
+                throw new Error("The agent is still working on the previous message in this conversation");
               }
+              const conversation = beginWorkbenchTurn(workbenchHost, requestedId, message);
               const abort = new AbortController();
-              workbenchAbort = abort;
-              const state = beginWorkbenchTurn(workbenchHost, message);
-              void runWorkbenchTurn(workbenchHost, state, abort.signal).finally(() => {
-                workbenchAbort = null;
+              workbenchTurns.set(conversation.id, abort);
+              void runWorkbenchTurn(workbenchHost, conversation, abort.signal).finally(() => {
+                workbenchTurns.delete(conversation.id);
                 broadcastSnapshot();
               });
-              sendResp(true, undefined, undefined, buildSnapshot());
+              broadcastSnapshot();
+              sendResp(true, { session_id: conversation.id }, undefined, buildSnapshot());
+              break;
+            }
+            case "workbench_get_session": {
+              const sessionId = String(req.payload?.session_id || "");
+              sendResp(true, { session: getWorkbenchSession(db, sessionId) });
               break;
             }
             case "workbench_stop": {
-              workbenchAbort?.abort();
-              sendResp(true, { stopping: workbenchAbort !== null });
+              const sessionId = String(req.payload?.session_id || "");
+              const turn = workbenchTurns.get(sessionId);
+              turn?.abort();
+              sendResp(true, { stopping: Boolean(turn) });
               break;
             }
-            case "workbench_reset": {
-              if (workbenchAbort) {
-                throw new Error("Stop the workbench agent before starting a new conversation");
+            case "workbench_archive":
+            case "workbench_unarchive": {
+              const sessionId = String(req.payload?.session_id || "");
+              const archived = req.action === "workbench_archive";
+              if (archived && workbenchTurns.has(sessionId)) {
+                throw new Error("Stop the agent in this conversation before archiving it");
               }
-              resetWorkbench();
+              setWorkbenchSessionArchived(db, sessionId, archived);
+              broadcastSnapshot();
+              sendResp(true, undefined, undefined, buildSnapshot());
+              break;
+            }
+            case "workbench_rename": {
+              renameWorkbenchSession(db, String(req.payload?.session_id || ""), String(req.payload?.title || ""));
               broadcastSnapshot();
               sendResp(true, undefined, undefined, buildSnapshot());
               break;

@@ -16,6 +16,9 @@ import type {
   TaskKind,
   TaskRecord,
   TaskStatus,
+  WorkbenchSessionRecord,
+  WorkbenchSessionRow,
+  WorkbenchSessionStatus,
 } from "./types";
 
 const TASK_ORDER_SQL = `
@@ -129,6 +132,18 @@ export class K9Database {
       );
 
       CREATE INDEX IF NOT EXISTS runs_task_status ON runs (task_id, status);
+
+      CREATE TABLE IF NOT EXISTS workbench_sessions (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        preview TEXT,
+        message_count INTEGER NOT NULL DEFAULT 0,
+        messages_json TEXT NOT NULL DEFAULT '[]',
+        history_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `);
 
     const additions = [
@@ -213,6 +228,47 @@ export class K9Database {
     this.db
       .query("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(key, value);
+  }
+
+  listWorkbenchSessions(limit = 300): WorkbenchSessionRow[] {
+    return this.db
+      .query(
+        "SELECT id, title, status, preview, message_count, created_at, updated_at FROM workbench_sessions ORDER BY updated_at DESC LIMIT ?"
+      )
+      .all(limit) as WorkbenchSessionRow[];
+  }
+
+  getWorkbenchSession(id: string): WorkbenchSessionRecord | null {
+    return this.db.query("SELECT * FROM workbench_sessions WHERE id = ?").get(id) as WorkbenchSessionRecord | null;
+  }
+
+  createWorkbenchSession(id: string, title: string): WorkbenchSessionRecord {
+    const now = new Date().toISOString();
+    this.db
+      .query("INSERT INTO workbench_sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)")
+      .run(id, title, now, now);
+    return this.getWorkbenchSession(id)!;
+  }
+
+  saveWorkbenchSession(
+    id: string,
+    patch: { messages_json: string; history_json: string; preview: string | null; message_count: number }
+  ): void {
+    this.db
+      .query(
+        "UPDATE workbench_sessions SET messages_json = ?, history_json = ?, preview = ?, message_count = ?, updated_at = ? WHERE id = ?"
+      )
+      .run(patch.messages_json, patch.history_json, patch.preview, patch.message_count, new Date().toISOString(), id);
+  }
+
+  setWorkbenchSessionStatus(id: string, status: WorkbenchSessionStatus): WorkbenchSessionRecord | null {
+    this.db.query("UPDATE workbench_sessions SET status = ? WHERE id = ?").run(status, id);
+    return this.getWorkbenchSession(id);
+  }
+
+  renameWorkbenchSession(id: string, title: string): WorkbenchSessionRecord | null {
+    this.db.query("UPDATE workbench_sessions SET title = ? WHERE id = ?").run(title, id);
+    return this.getWorkbenchSession(id);
   }
 
   getMeta(key: string): string | null {

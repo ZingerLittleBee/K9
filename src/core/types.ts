@@ -397,7 +397,7 @@ export interface OpenRunSummary {
 
 export type WorkbenchRole = "user" | "assistant" | "tool" | "error";
 
-export type WorkbenchNoticeCode = "stopped" | "failed" | "step_limit" | "truncated";
+export type WorkbenchNoticeCode = "stopped" | "failed" | "step_limit" | "truncated" | "empty" | "refused";
 
 export interface WorkbenchMessage {
   id: string;
@@ -406,14 +406,45 @@ export interface WorkbenchMessage {
   tool_name?: string;
   tool_ok?: boolean;
   task_id?: string;
+  detail?: string;
+  duration_ms?: number;
   code?: WorkbenchNoticeCode;
   created_at: string;
 }
 
-export interface WorkbenchState {
+export type WorkbenchSessionStatus = "active" | "archived";
+
+export interface WorkbenchSessionRecord {
+  id: string;
+  title: string;
+  status: WorkbenchSessionStatus;
+  preview: string | null;
+  message_count: number;
+  messages_json: string;
+  history_json: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type WorkbenchSessionRow = Omit<WorkbenchSessionRecord, "messages_json" | "history_json">;
+
+export interface WorkbenchActivity {
+  phase: "thinking" | "tool";
+  tool_name?: string;
+  detail?: string;
+  step: number;
+  started_at: string;
+  turn_started_at: string;
+}
+
+export interface WorkbenchSessionSummary extends WorkbenchSessionRow {
   busy: boolean;
+  activity: WorkbenchActivity | null;
+}
+
+export interface WorkbenchState {
   provider: string | null;
-  messages: WorkbenchMessage[];
+  sessions: WorkbenchSessionSummary[];
 }
 
 export interface ServerSnapshot {
@@ -504,8 +535,11 @@ export interface IpcRequest {
     | "get_reflect_lessons"
     | "run_reflect"
     | "workbench_send"
+    | "workbench_get_session"
     | "workbench_stop"
-    | "workbench_reset"
+    | "workbench_archive"
+    | "workbench_unarchive"
+    | "workbench_rename"
     | "shutdown";
   payload?: Record<string, unknown>;
 }
