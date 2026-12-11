@@ -57,17 +57,13 @@ import {
 import { notifyMacOS } from "./notify";
 import { LESSONS_PATH, RUNS_DIR } from "./paths";
 import {
-  getFixCIRequestPath,
   getFollowupHistoryPath,
-  getFollowupRequestPath,
-  getImplementRequestPath,
-  getInterrogateRequestPath,
   getProgressPath,
+  getPromptPath,
   getResultPath,
   getRexFinalLogPath,
   getRunDir,
-  getThreadsRequestPath,
-  getVerifyRequestPath,
+  getRunHistoryDir,
   renderPromptFile,
 } from "./prompts";
 import {
@@ -101,6 +97,9 @@ import type {
   FollowupMessage,
   K9Config,
   MergeableStatus,
+  RunKind,
+  RunRecord,
+  RunRequester,
   RunResult,
   RunThreadAction,
   TaskKind,
@@ -628,6 +627,17 @@ export async function enqueuePR(
     });
   }
 
+  if (existing) {
+    db.closeOpenRuns(taskId);
+    const failedFollowupJson = failPendingFollowupMessages(
+      taskId,
+      "Superseded by a fresh verification of the pull request"
+    );
+    if (failedFollowupJson !== undefined) {
+      db.updateTask(taskId, { followup_messages_json: failedFollowupJson });
+    }
+  }
+
   if (pr.isDraft && !options.force) {
     const reason = draftPRHoldReason(config);
     const task = db.upsertTask({
@@ -986,6 +996,7 @@ export async function enqueueIssue(
     return db.getTask(taskId) || task;
   }
 
+  db.closeOpenRuns(taskId);
   const task = db.upsertTask({
     id: taskId,
     kind,
@@ -1031,6 +1042,7 @@ export async function approveTaskForExecution(
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
   transientErrorSeenAt.delete(taskId);
+  db.closeOpenRuns(taskId);
   db.updateTask(taskId, {
     status: "queued",
     engine: options.preferredEngine || task.engine || null,
@@ -1311,7 +1323,7 @@ export async function skipTaskAction(
   await stopOwnedRexSession(task);
   db.releaseSimulator(taskId);
   db.dismissPendingDraftsForTask(taskId);
-  clearPendingRequestFiles(taskId);
+  db.closeOpenRuns(taskId);
   const failedFollowupJson = failPendingFollowupMessages(taskId, "Skipped and archived by maintainer");
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
@@ -1343,7 +1355,7 @@ export async function killTaskSession(
   }
   await stopOwnedRexSession(task);
   db.releaseSimulator(taskId);
-  clearPendingRequestFiles(taskId);
+  db.closeOpenRuns(taskId);
   const failedFollowupJson = failPendingFollowupMessages(taskId, "Stopped by maintainer from K9 board");
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
@@ -1383,6 +1395,17 @@ export async function rerunTaskAction(
   lastTailHash.delete(taskId);
   transientErrorSeenAt.delete(taskId);
   const nextEngine = options.preferredEngine || config.executor.active_engine;
+  const interrupted = db.getRunningRun(taskId);
+  db.closeOpenRuns(taskId);
+  if (interrupted && interrupted.kind !== "default" && interrupted.kind !== "followup") {
+    db.createRun({
+      task_id: taskId,
+      kind: interrupted.kind,
+      requested_by: "operator",
+      engine: isReviewRunKind(interrupted.kind) ? interrupted.engine : nextEngine,
+      request: parseJsonSafe<RunRequestPayload>(interrupted.request_json, {}),
+    });
+  }
   const failedFollowupJson = failPendingFollowupMessages(taskId, `Superseded by rerun with ${nextEngine}`);
   db.updateTask(taskId, {
     status: "queued",
@@ -1415,10 +1438,33 @@ export async function rerunTaskAction(
   return db.getTask(taskId) || task;
 }
 
-export async function dispatchQueuedTasks(
+let dispatchChain: Promise<void> = Promise.resolve();
+
+export function dispatchQueuedTasks(
   config: K9Config,
   db: K9Database,
   log: LogFn = () => {}
+): Promise<void> {
+  const next = dispatchChain.then(() => dispatchQueuedTasksOnce(config, db, log));
+  dispatchChain = next.catch(() => {});
+  return next;
+}
+
+function claimNextRun(db: K9Database, taskId: string): RunRecord {
+  const stale = db.getRunningRun(taskId);
+  if (stale) {
+    db.updateRun(stale.id, { status: "cancelled", finished_at: new Date().toISOString() });
+  }
+  return (
+    db.nextPendingRun(taskId) ||
+    db.createRun({ task_id: taskId, kind: "default", requested_by: "system" })
+  );
+}
+
+async function dispatchQueuedTasksOnce(
+  config: K9Config,
+  db: K9Database,
+  log: LogFn
 ): Promise<void> {
   await syncSimulatorPool(config, db);
   const all = db.listTasks(false);
@@ -1439,35 +1485,15 @@ export async function dispatchQueuedTasks(
       break;
     }
 
-    const followupReqPath = getFollowupRequestPath(task.id);
-    const isFollowupMode = existsSync(followupReqPath);
-    const threadsReqPath = getThreadsRequestPath(task.id);
-    const isThreadsMode = !isFollowupMode && task.kind === "pr" && existsSync(threadsReqPath);
-    const verifyReqPath = getVerifyRequestPath(task.id);
-    const isVerifyMode = !isFollowupMode && !isThreadsMode && existsSync(verifyReqPath);
-    const interrogateReqPath = getInterrogateRequestPath(task.id);
-    const isInterrogateMode =
-      !isFollowupMode && !isThreadsMode && !isVerifyMode && existsSync(interrogateReqPath);
-    const fixCIReqPath = getFixCIRequestPath(task.id);
-    const isFixCIMode =
-      !isFollowupMode &&
-      !isThreadsMode &&
-      !isVerifyMode &&
-      !isInterrogateMode &&
-      task.kind === "pr" &&
-      existsSync(fixCIReqPath);
-    const implementReqPath = getImplementRequestPath(task.id);
-    const isImplementMode =
-      !isFollowupMode &&
-      !isThreadsMode &&
-      !isVerifyMode &&
-      !isInterrogateMode &&
-      !isFixCIMode &&
-      task.kind !== "pr" &&
-      task.kind !== "local" &&
-      existsSync(implementReqPath);
-    const isLocalMode =
-      !isFollowupMode && !isVerifyMode && !isInterrogateMode && task.kind === "local";
+    const run = claimNextRun(db, task.id);
+    const request = parseJsonSafe<RunRequestPayload>(run.request_json, {});
+    const isFollowupMode = run.kind === "followup";
+    const isThreadsMode = run.kind === "threads";
+    const isVerifyMode = run.kind === "verify";
+    const isInterrogateMode = run.kind === "interrogate";
+    const isFixCIMode = run.kind === "fix_ci";
+    const isImplementMode = run.kind === "implement";
+    const isLocalMode = run.kind === "default" && task.kind === "local";
     const needsSim =
       !isInterrogateMode &&
       (task.kind === "pr" ||
@@ -1494,15 +1520,31 @@ export async function dispatchQueuedTasks(
       const baseRef = resolveBaseRef(task);
       let body = "";
       let priorFindings = "(none)";
-      let maintainerGuidance = "(none)";
+      let maintainerGuidance = request.guidance?.trim() || "(none)";
       let attachedScreenshots = "(none)";
-      let followupMessage = "";
-      let failedCISummary = "(none)";
-      let mergeConflictSummary = `No merge conflicts with ${baseRef}.`;
-      let reviewThreadsSummary = "(none)";
-      let openInRexAfterLaunch = false;
-      let forceFreshRexTab = false;
-      let preferredRunEngine = task.engine;
+      const followupMessage = (request.message || "").trim();
+      const failedCISummary = request.failed_ci_summary?.trim() || "(none)";
+      const mergeConflictSummary =
+        request.merge_conflict_summary?.trim() || `No merge conflicts with ${baseRef}.`;
+      const reviewThreadsSummary = request.threads_summary?.trim() || "(none)";
+      const openInRexAfterLaunch = isFollowupMode && Boolean(request.open_in_rex);
+      const forceFreshRexTab = isReviewRunKind(run.kind);
+      const preferredRunEngine = run.engine || task.engine;
+      if (run.kind !== "default") {
+        if (request.prior_findings) {
+          priorFindings = request.prior_findings;
+        } else {
+          const prior = readPriorFindingsSummary(task.id, request.prior_summary, {
+            withDetails: !isReviewRunKind(run.kind),
+          });
+          priorFindings =
+            [request.conversation, prior === "(none)" ? "" : prior].filter(Boolean).join("\n\n") ||
+            "(none)";
+          db.updateRun(run.id, {
+            request_json: JSON.stringify({ ...request, prior_findings: priorFindings }),
+          });
+        }
+      }
 
       if (isFollowupMode) {
         if (task.worktree_path && existsSync(task.worktree_path)) {
@@ -1518,27 +1560,14 @@ export async function dispatchQueuedTasks(
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         }
-        try {
-          const reqData = JSON.parse(readFileSync(followupReqPath, "utf8")) as {
-            message?: string;
-            screenshots?: Array<{ filename: string; path: string; caption?: string | null }>;
-            prior_findings?: string;
-            open_in_rex?: boolean;
-          };
-          followupMessage = (reqData.message || "").trim();
-          if (reqData.prior_findings && reqData.prior_findings.trim()) {
-            priorFindings = reqData.prior_findings.trim();
-          }
-          if (Array.isArray(reqData.screenshots) && reqData.screenshots.length > 0) {
-            attachedScreenshots = reqData.screenshots
-              .map(
-                (shot, idx) =>
-                  `${idx + 1}. \`${shot.path}\` (${shot.filename})${shot.caption ? `: ${shot.caption}` : ""}`
-              )
-              .join("\n");
-          }
-          openInRexAfterLaunch = Boolean(reqData.open_in_rex);
-        } catch {}
+        if (Array.isArray(request.screenshots) && request.screenshots.length > 0) {
+          attachedScreenshots = request.screenshots
+            .map(
+              (shot, idx) =>
+                `${idx + 1}. \`${shot.path}\` (${shot.filename})${shot.caption ? `: ${shot.caption}` : ""}`
+            )
+            .join("\n");
+        }
       } else if (isThreadsMode) {
         if (task.worktree_path && existsSync(task.worktree_path)) {
           worktreePath = task.worktree_path;
@@ -1548,20 +1577,7 @@ export async function dispatchQueuedTasks(
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         }
-        try {
-          const reqData = JSON.parse(readFileSync(threadsReqPath, "utf8")) as {
-            threads_summary?: string;
-            guidance?: string;
-          };
-          if (reqData.threads_summary && reqData.threads_summary.trim()) {
-            reviewThreadsSummary = reqData.threads_summary.trim();
-          }
-          if (reqData.guidance && reqData.guidance.trim()) {
-            maintainerGuidance = reqData.guidance.trim();
-          }
-        } catch {}
-      } else if (isVerifyMode) {
-        forceFreshRexTab = true;
+      } else if (isVerifyMode || isInterrogateMode) {
         if (task.worktree_path && existsSync(task.worktree_path)) {
           worktreePath = task.worktree_path;
           branchName = task.branch_name || (task.kind === "pr" ? `k9/pr-${task.number}` : `k9/issue-${task.number}`);
@@ -1570,40 +1586,6 @@ export async function dispatchQueuedTasks(
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         }
-        try {
-          const reqData = JSON.parse(readFileSync(verifyReqPath, "utf8")) as {
-            verifier_engine?: string;
-            prior_findings?: string;
-          };
-          if (reqData.verifier_engine) {
-            preferredRunEngine = reqData.verifier_engine;
-          }
-          if (reqData.prior_findings && reqData.prior_findings.trim()) {
-            priorFindings = reqData.prior_findings.trim();
-          }
-        } catch {}
-      } else if (isInterrogateMode) {
-        forceFreshRexTab = true;
-        if (task.worktree_path && existsSync(task.worktree_path)) {
-          worktreePath = task.worktree_path;
-          branchName = task.branch_name || (task.kind === "pr" ? `k9/pr-${task.number}` : `k9/issue-${task.number}`);
-        } else if (task.kind === "pr") {
-          const wt = await preparePRWorktree(config, task.number);
-          worktreePath = wt.worktreePath;
-          branchName = wt.branchName;
-        }
-        try {
-          const reqData = JSON.parse(readFileSync(interrogateReqPath, "utf8")) as {
-            interrogate_engine?: string;
-            prior_findings?: string;
-          };
-          if (reqData.interrogate_engine) {
-            preferredRunEngine = reqData.interrogate_engine;
-          }
-          if (reqData.prior_findings && reqData.prior_findings.trim()) {
-            priorFindings = reqData.prior_findings.trim();
-          }
-        } catch {}
       } else if (isFixCIMode) {
         if (task.worktree_path && existsSync(task.worktree_path)) {
           worktreePath = task.worktree_path;
@@ -1613,26 +1595,6 @@ export async function dispatchQueuedTasks(
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         }
-        try {
-          const reqData = JSON.parse(readFileSync(fixCIReqPath, "utf8")) as {
-            failed_ci_summary?: string;
-            merge_conflict_summary?: string;
-            prior_findings?: string;
-            guidance?: string;
-          };
-          if (reqData.failed_ci_summary && reqData.failed_ci_summary.trim()) {
-            failedCISummary = reqData.failed_ci_summary.trim();
-          }
-          if (reqData.merge_conflict_summary && reqData.merge_conflict_summary.trim()) {
-            mergeConflictSummary = reqData.merge_conflict_summary.trim();
-          }
-          if (reqData.prior_findings && reqData.prior_findings.trim()) {
-            priorFindings = reqData.prior_findings.trim();
-          }
-          if (reqData.guidance && reqData.guidance.trim()) {
-            maintainerGuidance = reqData.guidance.trim();
-          }
-        } catch {}
       } else if (isLocalMode) {
         if (task.worktree_path && existsSync(task.worktree_path)) {
           worktreePath = task.worktree_path;
@@ -1667,18 +1629,6 @@ export async function dispatchQueuedTasks(
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         }
-        try {
-          const reqData = JSON.parse(readFileSync(implementReqPath, "utf8")) as {
-            guidance?: string;
-            prior_findings?: string;
-          };
-          if (reqData.prior_findings && reqData.prior_findings.trim()) {
-            priorFindings = reqData.prior_findings.trim();
-          }
-          if (reqData.guidance && reqData.guidance.trim()) {
-            maintainerGuidance = reqData.guidance.trim();
-          }
-        } catch {}
       } else if (task.kind === "issue_bug") {
         const issue = await getIssue(config.repo, task.number);
         body = issue.body || "(no description)";
@@ -1703,13 +1653,7 @@ export async function dispatchQueuedTasks(
 
       const runDir = getRunDir(task.id);
       const resultPath = getResultPath(task.id);
-      const progressPath = getProgressPath(task.id);
-      if (existsSync(resultPath)) {
-        unlinkSync(resultPath);
-      }
-      if (existsSync(progressPath)) {
-        unlinkSync(progressPath);
-      }
+      preservePriorResult(task.id, run);
 
       const templateName = isFollowupMode
         ? "task-followup.md"
@@ -1803,6 +1747,7 @@ export async function dispatchQueuedTasks(
       const updatedFollowupEngineJson = isFollowupMode
         ? updateRunningFollowupEngine(task.id, rex.engine)
         : undefined;
+      db.updateRun(run.id, { status: "running", engine: rex.engine, started_at: nowIso });
       db.updateTask(task.id, {
         status: "running",
         engine: isVerifyMode || isInterrogateMode ? task.engine : rex.engine,
@@ -1828,7 +1773,7 @@ export async function dispatchQueuedTasks(
         phase: "start",
         decision: `dispatch:${templateName}`,
         why: stepLabel,
-        evidence: `engine=${rex.engine} tab=${rex.label} base=${baseRef}`,
+        evidence: `run=${run.id}:${run.kind} by=${run.requested_by} engine=${rex.engine} tab=${rex.label} base=${baseRef}`,
         result: "running",
       });
 
@@ -1846,7 +1791,8 @@ export async function dispatchQueuedTasks(
       if (needsSim) {
         db.releaseSimulator(task.id);
       }
-      clearPendingRequestFiles(task.id);
+      db.updateRun(run.id, { status: "failed", finished_at: new Date().toISOString() });
+      db.closeOpenRuns(task.id);
       const message = err instanceof Error ? err.message : String(err);
       const failedFollowupJson = failPendingFollowupMessages(task.id, `Launch failed: ${message.slice(0, 180)}`);
       db.updateTask(task.id, {
@@ -1985,10 +1931,17 @@ async function requeueTaskForAutoRetry(
   lastTailHash.delete(task.id);
   transientErrorSeenAt.delete(task.id);
   const nowIso = new Date().toISOString();
-  const updatedFollowupEngineJson = updateRunningFollowupEngine(task.id, nextEngine);
+  const interrupted = db.getRunningRun(task.id);
+  const keepsOwnEngine = Boolean(interrupted && isReviewRunKind(interrupted.kind));
+  const retryEngine = keepsOwnEngine ? interrupted?.engine || nextEngine : nextEngine;
+  if (interrupted) {
+    db.updateRun(interrupted.id, { status: "pending", started_at: null, engine: retryEngine });
+  }
+  const updatedFollowupEngineJson =
+    interrupted?.kind === "followup" ? updateRunningFollowupEngine(task.id, retryEngine) : undefined;
   db.updateTask(task.id, {
     status: "queued",
-    engine: nextEngine,
+    engine: keepsOwnEngine ? task.engine : retryEngine,
     rex_session_id: null,
     rex_window_id: null,
     rex_session_label: null,
@@ -2002,17 +1955,17 @@ async function requeueTaskForAutoRetry(
     ...(updatedFollowupEngineJson !== undefined
       ? { followup_messages_json: updatedFollowupEngineJson }
       : {}),
-    progress_step: `Auto-retrying (${nextRetry}/${maxRetries}) with ${nextEngine}`,
-    summary: `Auto-retrying (${nextRetry}/${maxRetries}) with ${nextEngine}: ${reason.slice(0, 120)}`,
+    progress_step: `Auto-retrying (${nextRetry}/${maxRetries}) with ${retryEngine}`,
+    summary: `Auto-retrying (${nextRetry}/${maxRetries}) with ${retryEngine}: ${reason.slice(0, 120)}`,
   });
   recordTaskDecision(task.id, {
     phase: "retry",
     decision: `auto-retry:${nextRetry}/${maxRetries}`,
     why: reason,
-    evidence: `engine=${nextEngine}`,
+    evidence: `engine=${retryEngine}`,
     result: "queued",
   });
-  log(`Auto-retrying ${task.id} (${nextRetry}/${maxRetries}) with ${nextEngine}: ${reason}`);
+  log(`Auto-retrying ${task.id} (${nextRetry}/${maxRetries}) with ${retryEngine}: ${reason}`);
 }
 
 async function stopOwnedRexSession(
@@ -2021,20 +1974,178 @@ async function stopOwnedRexSession(
   await closeRexTaskTab(task.rex_session_id, task.rex_window_id, task.rex_session_label);
 }
 
-function clearPendingRequestFiles(taskId: string): void {
-  for (const path of [
-    getFollowupRequestPath(taskId),
-    getImplementRequestPath(taskId),
-    getFixCIRequestPath(taskId),
-    getThreadsRequestPath(taskId),
-    getVerifyRequestPath(taskId),
-    getInterrogateRequestPath(taskId),
-  ]) {
-    if (existsSync(path)) {
-      try {
-        unlinkSync(path);
-      } catch {}
+interface RunRequestPayload {
+  message?: string;
+  screenshots?: Array<{ filename: string; path: string; caption?: string | null }>;
+  conversation?: string;
+  open_in_rex?: boolean;
+  head_sha_before?: string | null;
+  threads_summary?: string;
+  guidance?: string;
+  failed_ci_summary?: string;
+  merge_conflict_summary?: string;
+  prior_summary?: string | null;
+  prior_findings?: string;
+}
+
+function isReviewRunKind(kind: RunKind): boolean {
+  return kind === "verify" || kind === "interrogate";
+}
+
+async function queueTaskForNextRun(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  step: string,
+  taskPatch: Partial<TaskRecord>,
+  log: LogFn
+): Promise<void> {
+  await stopOwnedRexSession(task);
+  db.releaseSimulator(task.id);
+  notifiedInputForTask.delete(task.id);
+  lastTailHash.delete(task.id);
+  transientErrorSeenAt.delete(task.id);
+  db.updateTask(task.id, {
+    status: "queued",
+    rex_session_id: null,
+    rex_window_id: null,
+    rex_session_label: null,
+    simulator_udid: null,
+    progress_percent: 0,
+    progress_step: step,
+    live_activity: null,
+    last_activity_at: null,
+    finished_at: null,
+    hold_by: null,
+    hold_reason: null,
+    hold_previous_status: null,
+    hold_comment_count: null,
+    retry_count: 0,
+    last_retry_at: null,
+    last_error: null,
+    summary: step,
+    ...taskPatch,
+  });
+  await dispatchQueuedTasks(config, db, log);
+}
+
+async function requestRun(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  spec: {
+    kind: RunKind;
+    requestedBy: RunRequester;
+    request?: RunRequestPayload;
+    runEngine?: string | null;
+    queuedStep: string;
+    taskPatch?: Partial<TaskRecord>;
+    log: LogFn;
+  }
+): Promise<TaskRecord> {
+  const busy = task.status === "running" || task.status === "awaiting_input";
+  const request: RunRequestPayload = {
+    ...spec.request,
+    prior_summary: busy ? null : task.summary,
+  };
+  const pending = db.findPendingRun(task.id, spec.kind);
+  if (pending) {
+    db.updateRun(pending.id, {
+      engine: spec.runEngine ?? null,
+      request_json: JSON.stringify(request),
+    });
+  } else {
+    db.createRun({
+      task_id: task.id,
+      kind: spec.kind,
+      requested_by: spec.requestedBy,
+      engine: spec.runEngine,
+      request,
+    });
+  }
+  if (busy) {
+    spec.log(`Queued ${spec.kind} run for ${task.id} behind the active run`);
+    return db.getTask(task.id) || task;
+  }
+  await queueTaskForNextRun(config, db, task, spec.queuedStep, spec.taskPatch || {}, spec.log);
+  return db.getTask(task.id) || task;
+}
+
+const RUN_QUEUE_STEP: Record<RunKind, string> = {
+  default: "Queued",
+  followup: "Queued for screenshot follow-up",
+  threads: "Queued to triage review threads",
+  verify: "Queued for independent verification",
+  interrogate: "Queued for adversarial interrogation",
+  fix_ci: "Queued for CI fix",
+  implement: "Queued for fix & PR preparation",
+};
+
+async function advanceRunQueue(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  log: LogFn
+): Promise<void> {
+  const task = db.getTask(taskId);
+  if (
+    !task ||
+    task.status === "queued" ||
+    task.status === "running" ||
+    task.status === "awaiting_input" ||
+    task.status === "archived" ||
+    task.status === "on_hold"
+  ) {
+    return;
+  }
+  const next = db.nextPendingRun(taskId);
+  if (!next) {
+    return;
+  }
+  if (task.status === "security_blocked") {
+    db.closeOpenRuns(taskId);
+    log(`Cancelled queued runs for ${taskId}: task is security blocked`);
+    return;
+  }
+  log(`Continuing ${taskId} with queued ${next.kind} run`);
+  await queueTaskForNextRun(config, db, task, RUN_QUEUE_STEP[next.kind], {}, log);
+}
+
+function archiveRunArtifacts(taskId: string, run: RunRecord): void {
+  try {
+    const dir = getRunHistoryDir(taskId, run.id, run.kind);
+    const artifacts: Array<[string, string]> = [
+      [getPromptPath(taskId), "PROMPT.md"],
+      [getResultPath(taskId), "result.json"],
+      [getRexFinalLogPath(taskId), "rex-final.log"],
+    ];
+    for (const [source, name] of artifacts) {
+      if (existsSync(source)) {
+        copyFileSync(source, join(dir, name));
+      }
     }
+  } catch {}
+}
+
+function preservePriorResult(taskId: string, run: RunRecord): void {
+  const resultPath = getResultPath(taskId);
+  if (existsSync(resultPath)) {
+    const runDir = getRunDir(taskId);
+    try {
+      if (run.kind !== "default") {
+        copyFileSync(resultPath, join(runDir, "result-prior.json"));
+        const reproBackupPath = join(runDir, "result-repro.json");
+        const prior = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
+        if (prior.kind === "issue_repro" && !existsSync(reproBackupPath)) {
+          copyFileSync(resultPath, reproBackupPath);
+        }
+      }
+    } catch {}
+    unlinkSync(resultPath);
+  }
+  const progressPath = getProgressPath(taskId);
+  if (existsSync(progressPath)) {
+    unlinkSync(progressPath);
   }
 }
 
@@ -2140,11 +2251,37 @@ export function reportTaskProgress(
   return db.updateTask(taskId, patch);
 }
 
+let reaping = false;
+
+async function requestFollowOnRun(
+  taskId: string,
+  log: LogFn,
+  request: () => Promise<unknown>
+): Promise<void> {
+  try {
+    await request();
+  } catch (err) {
+    log(`Follow-on run for ${taskId} was not queued: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 export async function reapCompletedAndStalledRuns(
   config: K9Config,
   db: K9Database,
   log: LogFn = () => {}
 ): Promise<boolean> {
+  if (reaping) {
+    return false;
+  }
+  reaping = true;
+  try {
+    return await reapRunsOnce(config, db, log);
+  } finally {
+    reaping = false;
+  }
+}
+
+async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promise<boolean> {
   const active = db
     .listTasks(false)
     .filter((t) => t.status === "running" || t.status === "awaiting_input");
@@ -2164,20 +2301,9 @@ export async function reapCompletedAndStalledRuns(
     if (existsSync(resultPath)) {
       try {
         const result = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
-        const followupReqPath = getFollowupRequestPath(task.id);
-        let followupHeadShaBefore: string | null = null;
-        if (existsSync(followupReqPath)) {
-          try {
-            const reqData = JSON.parse(readFileSync(followupReqPath, "utf8")) as {
-              head_sha_before?: string | null;
-            };
-            if (typeof reqData.head_sha_before === "string" && reqData.head_sha_before.trim()) {
-              followupHeadShaBefore = reqData.head_sha_before.trim();
-            }
-          } catch {}
-        }
+        const run = db.getRunningRun(task.id);
+        const runKind: RunKind = run?.kind || "default";
         const reportPath = renderHtmlReport(task, result);
-        clearPendingRequestFiles(task.id);
 
         try {
           const finalTail = await captureRexTaskTail(
@@ -2201,10 +2327,7 @@ export async function reapCompletedAndStalledRuns(
 
         const completionPatch: Partial<TaskRecord> = {
           status: result.status,
-          engine:
-            result.kind === "pr_verify" || result.kind === "pr_interrogate"
-              ? task.engine
-              : result.engine || task.engine,
+          engine: isReviewRunKind(runKind) ? task.engine : result.engine || task.engine,
           summary: result.decision_card?.problem_solved || result.summary,
           report_path: reportPath,
           fixes_json: result.fixes_applied_by_agent
@@ -2225,14 +2348,18 @@ export async function reapCompletedAndStalledRuns(
         };
 
         const baseRef = resolveBaseRef(task);
-        if (task.worktree_path && existsSync(task.worktree_path)) {
+        const worktreePath =
+          task.worktree_path && existsSync(task.worktree_path) ? task.worktree_path : null;
+        const runHeadSha = await resolveTaskCurrentHeadSha(task);
+        const runPatchId = worktreePath ? await computePatchId(worktreePath, baseRef, "HEAD") : null;
+        if (worktreePath) {
           try {
-            const slop = await scanDiffForCommentSlop(task.worktree_path, baseRef);
+            const slop = await scanDiffForCommentSlop(worktreePath, baseRef);
             completionPatch.comment_slop_json = JSON.stringify(slop);
           } catch {}
         }
 
-        if (result.kind === "pr_verify") {
+        if (runKind === "verify") {
           const verdict: VerifierVerdict =
             result.verifier_verdict === "PASS" ||
             result.verifier_verdict === "PASS+NOTES" ||
@@ -2244,17 +2371,9 @@ export async function reapCompletedAndStalledRuns(
           completionPatch.verifier_verdict = verdict;
           completionPatch.verifier_engine = result.engine || config.autonomy.verifier_harness;
           completionPatch.verifier_summary = result.summary;
-          if (task.worktree_path && existsSync(task.worktree_path)) {
-            const shaRes = await runCommand(["git", "-C", task.worktree_path, "rev-parse", "HEAD"], {
-              timeoutMs: 10000,
-            });
-            if (shaRes.exitCode === 0 && shaRes.stdout.trim()) {
-              completionPatch.verified_head_sha = shaRes.stdout.trim();
-            }
-            const patchId = await computePatchId(task.worktree_path, baseRef, "HEAD");
-            if (patchId) {
-              completionPatch.verified_patch_id = patchId;
-            }
+          if (worktreePath) {
+            completionPatch.verified_head_sha = runHeadSha;
+            completionPatch.verified_patch_id = runPatchId;
           }
           recordTaskDecision(task.id, {
             phase: "verify",
@@ -2263,14 +2382,13 @@ export async function reapCompletedAndStalledRuns(
             evidence: `engine=${completionPatch.verifier_engine} patchId=${(completionPatch.verified_patch_id || "").slice(0, 12)}`,
             result: verdict,
           });
-        } else if (result.kind === "pr_interrogate") {
+        } else if (runKind === "interrogate") {
           const findings = Array.isArray(result.interrogate_findings) ? result.interrogate_findings : [];
-          const interrogatedHeadSha = await resolveTaskCurrentHeadSha(task);
           completionPatch.interrogate_report_json = JSON.stringify({
             engine: result.engine || config.autonomy.verifier_harness,
             summary: result.summary,
             findings,
-            headSha: interrogatedHeadSha || task.head_sha || null,
+            headSha: runHeadSha,
             generatedAt: nowIso,
           });
           recordTaskDecision(task.id, {
@@ -2280,7 +2398,7 @@ export async function reapCompletedAndStalledRuns(
             evidence: `engine=${result.engine || config.autonomy.verifier_harness}`,
             result: findings.length === 0 ? "clean" : "findings",
           });
-        } else if (result.kind === "pr_babysit_threads") {
+        } else if (runKind === "threads") {
           const actions = Array.isArray(result.thread_actions) ? result.thread_actions : [];
           const taskLevel = effectiveAutonomyLevel(config, task);
           const autoReply =
@@ -2305,29 +2423,43 @@ export async function reapCompletedAndStalledRuns(
             phase: "complete",
             decision: result.status,
             why: result.summary,
-            evidence: `kind=${result.kind} shots=${shotCount}`,
+            evidence: `run=${runKind} kind=${result.kind} shots=${shotCount}`,
             result: result.status,
           });
         }
 
-        const completedFollowupJson = await completePendingFollowupMessage(
-          task,
-          result,
-          nowIso,
-          followupHeadShaBefore
-        );
-        if (completedFollowupJson !== undefined) {
-          completionPatch.followup_messages_json = completedFollowupJson;
+        if (runKind === "followup") {
+          const completedFollowupJson = await completePendingFollowupMessage(
+            task,
+            result,
+            nowIso,
+            parseJsonSafe<RunRequestPayload>(run?.request_json, {}).head_sha_before?.trim() || null
+          );
+          if (completedFollowupJson !== undefined) {
+            completionPatch.followup_messages_json = completedFollowupJson;
+          }
         }
 
         db.updateTask(task.id, completionPatch);
+        if (run) {
+          db.updateRun(run.id, {
+            status: "done",
+            result_json: JSON.stringify(result),
+            head_sha: runHeadSha,
+            patch_id: runPatchId,
+            verdict: completionPatch.verifier_verdict ?? null,
+            finished_at: nowIso,
+          });
+          archiveRunArtifacts(task.id, run);
+        }
         refreshTaskDecisionBrief(config, db, task.id, result);
 
         const refreshedAfterComplete = db.getTask(task.id) || task;
         const postRunLevel = effectiveAutonomyLevel(config, refreshedAfterComplete);
 
         if (
-          result.kind === "issue_repro" &&
+          runKind === "default" &&
+          task.kind === "issue_bug" &&
           result.status === "reproduced" &&
           !result.existing_fix_verified &&
           postRunLevel !== "manual" &&
@@ -2341,9 +2473,11 @@ export async function reapCompletedAndStalledRuns(
             evidence: `autonomy=${postRunLevel}`,
             result: "queued",
           });
-          void implementIssueAction(config, db, task.id, { log });
+          await requestFollowOnRun(task.id, log, () =>
+            implementIssueAction(config, db, task.id, { requestedBy: "autonomy", log })
+          );
         } else if (
-          result.kind === "pr_verify" &&
+          runKind === "verify" &&
           (refreshedAfterComplete.kind === "pr" || refreshedAfterComplete.kind === "local") &&
           refreshedAfterComplete.ci_fix_loop_active !== 1 &&
           postRunLevel !== "manual" &&
@@ -2356,22 +2490,21 @@ export async function reapCompletedAndStalledRuns(
           if (!isAlreadyInterrogatedForHead(refreshedAfterComplete, currentHeadSha)) {
             const riskLabel = resolveEffectiveRiskLevel(refreshedAfterComplete, result) || "high";
             log(
-              `Auto-triggering adversarial interrogation for ${task.id} after pr_verify (risk=${riskLabel})`
+              `Auto-triggering adversarial interrogation for ${task.id} after verify (risk=${riskLabel})`
             );
             recordTaskDecision(task.id, {
               phase: "autonomy",
               decision: "auto-interrogate-high-risk",
-              why: `Triggered adversarial interrogation after pr_verify (risk=${riskLabel})`,
+              why: `Triggered adversarial interrogation after verify (risk=${riskLabel})`,
               evidence: `autonomy=${postRunLevel} risk=${riskLabel}`,
               result: "queued",
             });
-            void runInterrogateAction(config, db, task.id, { log });
+            await requestFollowOnRun(task.id, log, () =>
+              runInterrogateAction(config, db, task.id, { requestedBy: "autonomy", log })
+            );
           }
         } else if (
-          (result.kind === "pr_qa" ||
-            result.kind === "pr_fix_ci" ||
-            result.kind === "pr_babysit_threads" ||
-            result.kind === "local_qa") &&
+          !isReviewRunKind(runKind) &&
           (refreshedAfterComplete.kind === "pr" || refreshedAfterComplete.kind === "local") &&
           refreshedAfterComplete.ci_fix_loop_active !== 1 &&
           (result.status === "ready_to_merge" ||
@@ -2409,15 +2542,17 @@ export async function reapCompletedAndStalledRuns(
           const alreadyVerified = hasPassingVerdict && (patchMatches || headMatches);
 
           if (wantsAutoVerify && !docsOnly && !alreadyVerified) {
-            log(`Auto-triggering independent verification for ${task.id} after ${result.kind}`);
+            log(`Auto-triggering independent verification for ${task.id} after ${runKind} run`);
             recordTaskDecision(task.id, {
               phase: "autonomy",
               decision: "auto-verify-after-qa",
-              why: `Triggered independent verification after ${result.kind}`,
+              why: `Triggered independent verification after ${runKind} run`,
               evidence: `autonomy=${postRunLevel}`,
               result: "queued",
             });
-            void runIndependentVerifyAction(config, db, task.id, { log });
+            await requestFollowOnRun(task.id, log, () =>
+              runIndependentVerifyAction(config, db, task.id, { requestedBy: "autonomy", log })
+            );
           } else {
             if (wantsAutoVerify && docsOnly) {
               log(`Skipped auto-verify for ${task.id}: docs-only Markdown diff`);
@@ -2425,7 +2560,7 @@ export async function reapCompletedAndStalledRuns(
                 phase: "autonomy",
                 decision: "auto-verify-skipped:docs-only",
                 why: "Skipped independent verification for Markdown docs-only diff",
-                evidence: `kind=${result.kind}`,
+                evidence: `run=${runKind}`,
                 result: "skipped",
               });
             } else if (wantsAutoVerify && alreadyVerified) {
@@ -2441,16 +2576,18 @@ export async function reapCompletedAndStalledRuns(
             ) {
               const riskLabel = resolveEffectiveRiskLevel(refreshedAfterComplete, result) || "high";
               log(
-                `Auto-triggering adversarial interrogation for ${task.id} after ${result.kind} (risk=${riskLabel})`
+                `Auto-triggering adversarial interrogation for ${task.id} after ${runKind} run (risk=${riskLabel})`
               );
               recordTaskDecision(task.id, {
                 phase: "autonomy",
                 decision: "auto-interrogate-high-risk",
-                why: `Triggered adversarial interrogation after ${result.kind} (risk=${riskLabel})`,
+                why: `Triggered adversarial interrogation after ${runKind} run (risk=${riskLabel})`,
                 evidence: `autonomy=${postRunLevel} risk=${riskLabel}`,
                 result: "queued",
               });
-              void runInterrogateAction(config, db, task.id, { log });
+              await requestFollowOnRun(task.id, log, () =>
+                runInterrogateAction(config, db, task.id, { requestedBy: "autonomy", log })
+              );
             }
           }
         }
@@ -2540,6 +2677,7 @@ export async function reapCompletedAndStalledRuns(
           notifyMacOS(`K9 · ${task.id} (${result.status})`, result.summary, task.title);
         }
         log(`Completed ${task.id} -> ${result.status}`);
+        await requestFollowOnRun(task.id, log, () => advanceRunQueue(config, db, task.id, log));
         changed = true;
         continue;
       } catch (err) {
@@ -2568,7 +2706,7 @@ export async function reapCompletedAndStalledRuns(
         continue;
       }
       db.releaseSimulator(task.id);
-      clearPendingRequestFiles(task.id);
+      db.closeOpenRuns(task.id, "failed");
       const failedFollowupJson = failPendingFollowupMessages(task.id, reason);
       notifiedInputForTask.delete(task.id);
       lastTailHash.delete(task.id);
@@ -2784,7 +2922,7 @@ export async function reapCompletedAndStalledRuns(
             }
             transientErrorSeenAt.delete(task.id);
             db.releaseSimulator(task.id);
-            clearPendingRequestFiles(task.id);
+            db.closeOpenRuns(task.id, "failed");
             const failedFollowupJson = failPendingFollowupMessages(task.id, transientErr);
             notifiedInputForTask.delete(task.id);
             lastTailHash.delete(task.id);
@@ -2835,7 +2973,7 @@ export async function reapCompletedAndStalledRuns(
           continue;
         }
         db.releaseSimulator(task.id);
-        clearPendingRequestFiles(task.id);
+        db.closeOpenRuns(task.id, "failed");
         const failedFollowupJson = failPendingFollowupMessages(task.id, reason);
         transientErrorSeenAt.delete(task.id);
         db.updateTask(task.id, {
@@ -3010,7 +3148,7 @@ async function runAutoBabysitIfEligible(
   ) {
     log(`Auto-babysit ${taskId}: tier=${latest.blocker_tier} -> dispatching fix_ci (level=${level})`);
     try {
-      await fixPRCIAction(config, db, taskId, { log });
+      await fixPRCIAction(config, db, taskId, { requestedBy: "autonomy", log });
     } catch (err) {
       log(
         `Auto-babysit fix_ci failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`
@@ -3024,7 +3162,7 @@ async function runAutoBabysitIfEligible(
         `Auto-babysit ${taskId}: tier=review-threads (${threads.length} unresolved) -> dispatching triage (level=${level})`
       );
       try {
-        await triageReviewThreadsAction(config, db, taskId, { log });
+        await triageReviewThreadsAction(config, db, taskId, { requestedBy: "autonomy", log });
       } catch (err) {
         log(
           `Auto-babysit triage_review_threads failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`
@@ -3243,7 +3381,7 @@ export async function archiveTaskAction(
   if (task.status === "archived") {
     return task;
   }
-  clearPendingRequestFiles(taskId);
+  db.closeOpenRuns(taskId);
   const failedFollowupJson = failPendingFollowupMessages(taskId, "Archived by maintainer");
   if (failedFollowupJson !== undefined) {
     db.updateTask(taskId, { followup_messages_json: failedFollowupJson });
@@ -3502,104 +3640,33 @@ export async function implementIssueAction(
   config: K9Config,
   db: K9Database,
   taskId: string,
-  options: { guidance?: string | null; preferredEngine?: string | null; log?: LogFn } = {}
+  options: {
+    guidance?: string | null;
+    preferredEngine?: string | null;
+    requestedBy?: RunRequester;
+    log?: LogFn;
+  } = {}
 ): Promise<TaskRecord> {
   const log = options.log || (() => {});
   const task = db.getTask(taskId);
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
-  if (task.kind === "pr") {
-    throw new Error(`Task ${taskId} is a pull request, not an issue`);
+  if (task.kind === "pr" || task.kind === "local") {
+    throw new Error(`Task ${taskId} is not an issue`);
   }
-
-  const runDir = getRunDir(taskId);
-  const resultPath = getResultPath(taskId);
-  const progressPath = getProgressPath(taskId);
-  const implementReqPath = getImplementRequestPath(taskId);
-
-  const priorParts: string[] = [];
-  if (existsSync(resultPath)) {
-    try {
-      const prior = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
-      if (prior.decision_card?.problem_solved) {
-        priorParts.push(`Problem: ${prior.decision_card.problem_solved}`);
-      }
-      if (prior.decision_card?.solution_summary) {
-        priorParts.push(`Prior Findings: ${prior.decision_card.solution_summary}`);
-      }
-      if (prior.summary && !prior.decision_card?.problem_solved) {
-        priorParts.push(`Summary: ${prior.summary}`);
-      }
-      if (prior.decision_card?.review_caveats && prior.decision_card.review_caveats.length > 0) {
-        priorParts.push(
-          `Notes:\n${prior.decision_card.review_caveats.map((c) => `- ${c}`).join("\n")}`
-        );
-      }
-      if (prior.details_markdown) {
-        priorParts.push(`Details:\n${prior.details_markdown.slice(0, 4000)}`);
-      }
-      const reproBackupPath = join(runDir, "result-repro.json");
-      if (prior.kind === "issue_repro" && !existsSync(reproBackupPath)) {
-        try {
-          copyFileSync(resultPath, reproBackupPath);
-        } catch {}
-      }
-    } catch {}
-    try {
-      copyFileSync(resultPath, join(runDir, "result-prior.json"));
-      unlinkSync(resultPath);
-    } catch {}
-  } else if (task.summary) {
-    priorParts.push(task.summary);
-  }
-
-  if (existsSync(progressPath)) {
-    try {
-      unlinkSync(progressPath);
-    } catch {}
-  }
-
-  const requestPayload = {
-    guidance: (options.guidance || "").trim(),
-    prior_findings: priorParts.join("\n\n").trim() || "(none)",
-    requested_at: new Date().toISOString(),
-  };
-  writeFileSync(implementReqPath, `${JSON.stringify(requestPayload, null, 2)}\n`, "utf8");
-
-  await stopOwnedRexSession(task);
-  db.releaseSimulator(taskId);
-  notifiedInputForTask.delete(taskId);
-  lastTailHash.delete(taskId);
-  transientErrorSeenAt.delete(taskId);
 
   const nextEngine = options.preferredEngine || task.engine || config.executor.active_engine;
-  db.updateTask(taskId, {
-    status: "queued",
-    engine: nextEngine,
-    rex_session_id: null,
-    rex_window_id: null,
-    rex_session_label: null,
-    simulator_udid: null,
-    progress_percent: 0,
-    progress_step: "Queued for fix & PR preparation",
-    live_activity: null,
-    screenshot_count: 0,
-    last_activity_at: null,
-    finished_at: null,
-    hold_by: null,
-    hold_reason: null,
-    hold_previous_status: null,
-    hold_comment_count: null,
-    retry_count: 0,
-    last_retry_at: null,
-    last_error: null,
-    summary: "Queued for fix & PR preparation",
-  });
-
   log(`Queued ${taskId} for implementation & PR preparation (${nextEngine})`);
-  await dispatchQueuedTasks(config, db, log);
-  return db.getTask(taskId) || task;
+  return requestRun(config, db, task, {
+    kind: "implement",
+    requestedBy: options.requestedBy || "operator",
+    request: { guidance: (options.guidance || "").trim() },
+    runEngine: nextEngine,
+    queuedStep: RUN_QUEUE_STEP.implement,
+    taskPatch: { engine: nextEngine, screenshot_count: 0 },
+    log,
+  });
 }
 
 export async function createPRFromIssueAction(
@@ -3723,7 +3790,7 @@ export async function createPRFromIssueAction(
 
   try {
     for (const file of readdirSync(issueRunDir)) {
-      if (file === "implement_request.json" || file === "followup_request.json" || file === "progress.json") {
+      if (file === "progress.json" || file === "history") {
         continue;
       }
       const src = join(issueRunDir, file);
@@ -3819,6 +3886,7 @@ export async function fixPRCIAction(
     preferredEngine?: string | null;
     attempt?: number;
     maxAttempts?: number;
+    requestedBy?: RunRequester;
     log?: LogFn;
   } = {}
 ): Promise<TaskRecord> {
@@ -3900,50 +3968,6 @@ export async function fixPRCIAction(
           .join("\n\n")
       : "No failing GitHub Actions logs were returned; inspect recent CI checks and run local test targets to verify.";
 
-  const runDir = getRunDir(taskId);
-  const resultPath = getResultPath(taskId);
-  const progressPath = getProgressPath(taskId);
-  const fixCIReqPath = getFixCIRequestPath(taskId);
-
-  const priorParts: string[] = [];
-  if (existsSync(resultPath)) {
-    try {
-      const prior = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
-      if (prior.decision_card?.problem_solved) {
-        priorParts.push(`Problem: ${prior.decision_card.problem_solved}`);
-      }
-      if (prior.decision_card?.solution_summary) {
-        priorParts.push(`Previous Solution: ${prior.decision_card.solution_summary}`);
-      }
-      if (prior.fixes_applied_by_agent && prior.fixes_applied_by_agent.length > 0) {
-        priorParts.push(
-          `Previous Agent Fixes:\n${prior.fixes_applied_by_agent.map((f) => `- ${f}`).join("\n")}`
-        );
-      }
-      if (prior.details_markdown) {
-        priorParts.push(`Details:\n${prior.details_markdown.slice(0, 3000)}`);
-      }
-      const reproBackupPath = join(runDir, "result-repro.json");
-      if (prior.kind === "issue_repro" && !existsSync(reproBackupPath)) {
-        try {
-          copyFileSync(resultPath, reproBackupPath);
-        } catch {}
-      }
-    } catch {}
-    try {
-      copyFileSync(resultPath, join(runDir, "result-prior.json"));
-      unlinkSync(resultPath);
-    } catch {}
-  } else if (task.summary) {
-    priorParts.push(task.summary);
-  }
-
-  if (existsSync(progressPath)) {
-    try {
-      unlinkSync(progressPath);
-    } catch {}
-  }
-
   const roundNote = hasMergeConflict
     ? attempt > 1
       ? `Automated conflict & CI fix round ${attempt} of ${maxAttempts}. Merge latest origin/main to clear all conflicts first, then fix every failing CI check and run the FULL failing test suite locally before committing.`
@@ -3953,26 +3977,6 @@ export async function fixPRCIAction(
       : `Automated CI fix round 1 of ${maxAttempts}. Run the FULL failing CI check locally before committing; K9 will automatically push your commit and monitor GitHub CI until all checks pass.`;
   const mergedGuidance = [roundNote, (options.guidance || "").trim()].filter(Boolean).join("\n\n");
 
-  writeFileSync(
-    fixCIReqPath,
-    `${JSON.stringify(
-      {
-        failed_ci_summary: failedCISummary,
-        merge_conflict_summary: mergeConflictSummary,
-        prior_findings: priorParts.join("\n\n").trim() || "(none)",
-        guidance: mergedGuidance,
-        attempt,
-        max_attempts: maxAttempts,
-        requested_at: new Date().toISOString(),
-      },
-      null,
-      2
-    )}\n`,
-    "utf8"
-  );
-
-  await stopOwnedRexSession(task);
-  db.releaseSimulator(taskId);
   db.setTaskAutoMerge(taskId, null, null);
   db.setTaskCIFixLoop(taskId, {
     active: true,
@@ -3981,42 +3985,31 @@ export async function fixPRCIAction(
     watchedSha: null,
     pushedAt: null,
   });
-  notifiedInputForTask.delete(taskId);
-  lastTailHash.delete(taskId);
-  transientErrorSeenAt.delete(taskId);
 
   const nextEngine = options.preferredEngine || task.engine || config.executor.active_engine;
-  db.updateTask(taskId, {
-    status: "queued",
-    engine: nextEngine,
-    rex_session_id: null,
-    rex_window_id: null,
-    rex_session_label: null,
-    simulator_udid: null,
-    progress_percent: 0,
-    progress_step: hasMergeConflict
-      ? `Queued for conflict & CI fix (round ${attempt}/${maxAttempts})`
-      : `Queued for CI fix (round ${attempt}/${maxAttempts})`,
-    live_activity: null,
-    last_activity_at: null,
-    finished_at: null,
-    hold_by: null,
-    hold_reason: null,
-    hold_previous_status: null,
-    hold_comment_count: null,
-    retry_count: 0,
-    last_retry_at: null,
-    last_error: null,
-    summary: hasMergeConflict
-      ? `Conflict & CI auto-fix round ${attempt}/${maxAttempts}`
-      : `CI auto-fix round ${attempt}/${maxAttempts}`,
-  });
-
   log(
     `Queued CI fix round ${attempt}/${maxAttempts} for ${taskId} (${failedEntries.length} failing job(s), engine=${nextEngine})`
   );
-  await dispatchQueuedTasks(config, db, log);
-  return db.getTask(taskId) || task;
+  return requestRun(config, db, task, {
+    kind: "fix_ci",
+    requestedBy: options.requestedBy || "operator",
+    request: {
+      failed_ci_summary: failedCISummary,
+      merge_conflict_summary: mergeConflictSummary,
+      guidance: mergedGuidance,
+    },
+    runEngine: nextEngine,
+    queuedStep: hasMergeConflict
+      ? `Queued for conflict & CI fix (round ${attempt}/${maxAttempts})`
+      : `Queued for CI fix (round ${attempt}/${maxAttempts})`,
+    taskPatch: {
+      engine: nextEngine,
+      summary: hasMergeConflict
+        ? `Conflict & CI auto-fix round ${attempt}/${maxAttempts}`
+        : `CI auto-fix round ${attempt}/${maxAttempts}`,
+    },
+    log,
+  });
 }
 
 export async function cancelFixCILoopAction(
@@ -4028,7 +4021,7 @@ export async function cancelFixCILoopAction(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
-  clearPendingRequestFiles(taskId);
+  db.closeOpenRuns(taskId);
   db.setTaskCIFixLoop(taskId, {
     active: false,
     watchedSha: null,
@@ -4089,105 +4082,28 @@ export async function followupTaskAction(
 
   const runDir = getRunDir(taskId);
   const resultPath = getResultPath(taskId);
-  const progressPath = getProgressPath(taskId);
-  const followupReqPath = getFollowupRequestPath(taskId);
-
   const captionByFile = new Map<string, string>();
-  const priorParts: string[] = [];
   const history = getFollowupHistory(taskId);
 
-  if (history.length === 0 && existsSync(followupReqPath) && existsSync(resultPath)) {
-    try {
-      const legacyReq = JSON.parse(readFileSync(followupReqPath, "utf8")) as {
-        message?: string;
-        screenshots?: Array<{ filename?: string }>;
-        requested_at?: string;
-      };
-      const legacyResult = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
-      const legacyMsg = (legacyReq.message || "").trim();
-      if (legacyMsg) {
-        const legacyTs = legacyReq.requested_at || task.finished_at || new Date().toISOString();
-        history.push({
-          id: makeFollowupMessageId("u"),
-          role: "user",
-          content: legacyMsg,
-          attachments: Array.isArray(legacyReq.screenshots)
-            ? legacyReq.screenshots
-                .map((s) => (typeof s?.filename === "string" ? s.filename : ""))
-                .filter(Boolean)
-            : [],
-          createdAt: legacyTs,
-        });
-        history.push({
-          id: makeFollowupMessageId("a"),
-          role: "assistant",
-          content: extractFollowupReply(legacyResult),
-          attachments: [],
-          createdAt: task.finished_at || legacyTs,
-          status: legacyResult.status === "failed" ? "failed" : "done",
-          commitSha: legacyResult.local_commit_sha || legacyResult.fix_commit || null,
-          newScreenshots: extractFollowupScreenshots(taskId, legacyResult),
-          engine: legacyResult.engine || task.engine || null,
-        });
-      }
-    } catch {}
-  }
-
   const recentHistoryTurns = history.filter((m) => m.status !== "running" && m.content.trim()).slice(-6);
-  if (recentHistoryTurns.length > 0) {
-    const formattedTurns = recentHistoryTurns
-      .map((m) => `${m.role === "user" ? "Maintainer" : "Agent"}: ${m.content.slice(0, 600)}`)
-      .join("\n");
-    priorParts.push(`Recent Follow-Up Conversation:\n${formattedTurns}`);
-  }
+  const conversation =
+    recentHistoryTurns.length > 0
+      ? `Recent Follow-Up Conversation:\n${recentHistoryTurns
+          .map((m) => `${m.role === "user" ? "Maintainer" : "Agent"}: ${m.content.slice(0, 600)}`)
+          .join("\n")}`
+      : "";
 
   if (existsSync(resultPath)) {
     try {
       const prior = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
       for (const check of prior.checks || []) {
         if (check.screenshot) {
-          const safe = basename(check.screenshot);
           captionByFile.set(
-            safe,
+            basename(check.screenshot),
             check.notes ? `${check.name}: ${check.notes}` : check.name
           );
         }
       }
-      if (prior.decision_card?.problem_solved) {
-        priorParts.push(`Problem: ${prior.decision_card.problem_solved}`);
-      }
-      if (prior.decision_card?.solution_summary) {
-        priorParts.push(`Previous Solution / Findings: ${prior.decision_card.solution_summary}`);
-      }
-      if (prior.summary && !prior.decision_card?.problem_solved) {
-        priorParts.push(`Summary: ${prior.summary}`);
-      }
-      if (prior.fixes_applied_by_agent && prior.fixes_applied_by_agent.length > 0) {
-        priorParts.push(
-          `Previous Agent Fixes:\n${prior.fixes_applied_by_agent.map((f) => `- ${f}`).join("\n")}`
-        );
-      }
-      if (prior.details_markdown) {
-        priorParts.push(`Details:\n${prior.details_markdown.slice(0, 3500)}`);
-      }
-      const reproBackupPath = join(runDir, "result-repro.json");
-      if (prior.kind === "issue_repro" && !existsSync(reproBackupPath)) {
-        try {
-          copyFileSync(resultPath, reproBackupPath);
-        } catch {}
-      }
-    } catch {}
-    try {
-      copyFileSync(resultPath, join(runDir, "result-prior.json"));
-      unlinkSync(resultPath);
-    } catch {}
-  } else if (task.summary) {
-    priorParts.push(task.summary);
-  }
-
-  if (existsSync(progressPath)) {
-    try {
-      unlinkSync(progressPath);
     } catch {}
   }
 
@@ -4253,51 +4169,24 @@ export async function followupTaskAction(
   writeFollowupHistory(taskId, history);
   const followupMessagesJson = serializeSnapshotFollowupMessages(history);
 
-  const requestPayload = {
-    message: trimmedMessage,
-    screenshots: resolvedScreenshots,
-    prior_findings: priorParts.join("\n\n").trim() || "(none)",
-    open_in_rex: Boolean(options.openInRex),
-    requested_at: nowIso,
-    head_sha_before: headShaBefore,
-    assistant_message_id: assistantPlaceholder.id,
-  };
-  writeFileSync(followupReqPath, `${JSON.stringify(requestPayload, null, 2)}\n`, "utf8");
-
-  await stopOwnedRexSession(task);
-  db.releaseSimulator(taskId);
-  notifiedInputForTask.delete(taskId);
-  lastTailHash.delete(taskId);
-  transientErrorSeenAt.delete(taskId);
-
-  db.updateTask(taskId, {
-    status: "queued",
-    engine: nextEngine,
-    rex_session_id: null,
-    rex_window_id: null,
-    rex_session_label: null,
-    simulator_udid: null,
-    progress_percent: 0,
-    progress_step: "Queued for screenshot follow-up",
-    live_activity: null,
-    last_activity_at: null,
-    finished_at: null,
-    hold_by: null,
-    hold_reason: null,
-    hold_previous_status: null,
-    hold_comment_count: null,
-    retry_count: 0,
-    last_retry_at: null,
-    last_error: null,
-    followup_messages_json: followupMessagesJson,
-    summary: "Queued for screenshot follow-up",
-  });
-
   log(
     `Queued follow-up for ${taskId} (${resolvedScreenshots.length} screenshot(s), engine=${nextEngine})`
   );
-  await dispatchQueuedTasks(config, db, log);
-  return db.getTask(taskId) || task;
+  return requestRun(config, db, task, {
+    kind: "followup",
+    requestedBy: "operator",
+    request: {
+      message: trimmedMessage,
+      screenshots: resolvedScreenshots,
+      conversation,
+      open_in_rex: Boolean(options.openInRex),
+      head_sha_before: headShaBefore,
+    },
+    runEngine: nextEngine,
+    queuedStep: RUN_QUEUE_STEP.followup,
+    taskPatch: { engine: nextEngine, followup_messages_json: followupMessagesJson },
+    log,
+  });
 }
 
 async function cleanupAndArchiveTask(
@@ -4309,6 +4198,7 @@ async function cleanupAndArchiveTask(
 ): Promise<TaskRecord> {
   await stopOwnedRexSession(task);
   db.releaseSimulator(task.id);
+  db.closeOpenRuns(task.id);
   db.dismissPendingDraftsForTask(task.id);
   notifiedInputForTask.delete(task.id);
   lastTailHash.delete(task.id);
@@ -4391,7 +4281,7 @@ export async function holdTaskAction(
     await stopOwnedRexSession(task);
     db.releaseSimulator(taskId);
   }
-  clearPendingRequestFiles(taskId);
+  db.closeOpenRuns(taskId);
   const failedFollowupJson = failPendingFollowupMessages(taskId, "Placed on hold by maintainer");
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
@@ -4686,6 +4576,7 @@ export async function checkActiveCIFixLoops(
             await fixPRCIAction(config, db, task.id, {
               attempt: nextAttempt,
               maxAttempts,
+              requestedBy: "autonomy",
               log,
             });
           } catch (err) {
@@ -4739,6 +4630,7 @@ export async function checkActiveCIFixLoops(
           await fixPRCIAction(config, db, task.id, {
             attempt: nextAttempt,
             maxAttempts,
+            requestedBy: "autonomy",
             log,
           });
         } catch (err) {
@@ -4803,6 +4695,7 @@ export async function checkActiveCIFixLoops(
           await fixPRCIAction(config, db, task.id, {
             attempt: nextAttempt,
             maxAttempts,
+            requestedBy: "autonomy",
             log,
           });
           changed = true;
@@ -5309,7 +5202,11 @@ export async function installOnDeviceAction(
   }
 }
 
-function readPriorFindingsSummary(taskId: string, fallback?: string | null): string {
+function readPriorFindingsSummary(
+  taskId: string,
+  fallback?: string | null,
+  options: { withDetails?: boolean } = {}
+): string {
   const resultPath = getResultPath(taskId);
   const parts: string[] = [];
   if (existsSync(resultPath)) {
@@ -5326,6 +5223,15 @@ function readPriorFindingsSummary(taskId: string, fallback?: string | null): str
       }
       if (Array.isArray(prior.fixes_applied_by_agent) && prior.fixes_applied_by_agent.length > 0) {
         parts.push(`Fixes:\n${prior.fixes_applied_by_agent.map((f) => `- ${f}`).join("\n")}`);
+      }
+      if (options.withDetails) {
+        const caveats = prior.decision_card?.review_caveats || [];
+        if (caveats.length > 0) {
+          parts.push(`Notes:\n${caveats.map((c) => `- ${c}`).join("\n")}`);
+        }
+        if (prior.details_markdown) {
+          parts.push(`Details:\n${prior.details_markdown.slice(0, 3500)}`);
+        }
       }
     } catch {}
   }
@@ -5378,7 +5284,12 @@ export async function triageReviewThreadsAction(
   config: K9Config,
   db: K9Database,
   taskId: string,
-  options: { guidance?: string | null; preferredEngine?: string | null; log?: LogFn } = {}
+  options: {
+    guidance?: string | null;
+    preferredEngine?: string | null;
+    requestedBy?: RunRequester;
+    log?: LogFn;
+  } = {}
 ): Promise<TaskRecord> {
   const log = options.log || (() => {});
   const task = db.getTask(taskId);
@@ -5409,68 +5320,24 @@ export async function triageReviewThreadsAction(
     })
     .join("\n\n");
 
-  const runDir = getRunDir(taskId);
-  const resultPath = getResultPath(taskId);
-  if (existsSync(resultPath)) {
-    try {
-      copyFileSync(resultPath, join(runDir, "result-prior.json"));
-      unlinkSync(resultPath);
-    } catch {}
-  }
-  const progressPath = getProgressPath(taskId);
-  if (existsSync(progressPath)) {
-    try {
-      unlinkSync(progressPath);
-    } catch {}
-  }
-
-  writeFileSync(
-    getThreadsRequestPath(taskId),
-    `${JSON.stringify(
-      {
-        threads_summary: threadsSummary,
-        guidance: (options.guidance || "").trim(),
-        requested_at: new Date().toISOString(),
-      },
-      null,
-      2
-    )}\n`,
-    "utf8"
-  );
-
-  await stopOwnedRexSession(task);
-  db.releaseSimulator(taskId);
-  notifiedInputForTask.delete(taskId);
-  lastTailHash.delete(taskId);
-  transientErrorSeenAt.delete(taskId);
-
   const nextEngine = options.preferredEngine || task.engine || config.executor.active_engine;
-  db.updateTask(taskId, {
-    status: "queued",
-    engine: nextEngine,
-    rex_session_id: null,
-    rex_window_id: null,
-    rex_session_label: null,
-    simulator_udid: null,
-    progress_percent: 0,
-    progress_step: `Queued to triage ${threads.length} review thread(s)`,
-    live_activity: null,
-    finished_at: null,
-    retry_count: 0,
-    last_error: null,
-    summary: `Queued to triage ${threads.length} review thread(s)`,
-  });
-
   recordTaskDecision(taskId, {
     phase: "review-triage",
     decision: "queue-triage",
     why: `Dispatching agent to triage ${threads.length} unresolved review thread(s)`,
-    evidence: `engine=${nextEngine}`,
+    evidence: `engine=${nextEngine} by=${options.requestedBy || "operator"}`,
     result: "queued",
   });
   log(`Queued review thread triage for ${taskId} (${threads.length} thread(s))`);
-  await dispatchQueuedTasks(config, db, log);
-  return db.getTask(taskId) || refreshed;
+  return requestRun(config, db, refreshed, {
+    kind: "threads",
+    requestedBy: options.requestedBy || "operator",
+    request: { threads_summary: threadsSummary, guidance: (options.guidance || "").trim() },
+    runEngine: nextEngine,
+    queuedStep: `Queued to triage ${threads.length} review thread(s)`,
+    taskPatch: { engine: nextEngine },
+    log,
+  });
 }
 
 export async function babysitPRAction(
@@ -5552,160 +5419,54 @@ export function setTaskAutonomyAction(
   return updated;
 }
 
-export async function runIndependentVerifyAction(
+async function requestReviewRun(
   config: K9Config,
   db: K9Database,
   taskId: string,
-  options: { preferredEngine?: string | null; log?: LogFn } = {}
+  kind: "verify" | "interrogate",
+  options: { preferredEngine?: string | null; requestedBy?: RunRequester; log?: LogFn }
 ): Promise<TaskRecord> {
   const log = options.log || (() => {});
   const task = db.getTask(taskId);
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
-  const verifierEngine = options.preferredEngine || resolveVerifierHarness(config, task.engine);
-  const priorFindings = readPriorFindingsSummary(taskId, task.summary);
-
-  const runDir = getRunDir(taskId);
-  const resultPath = getResultPath(taskId);
-  if (existsSync(resultPath)) {
-    try {
-      copyFileSync(resultPath, join(runDir, "result-author.json"));
-      unlinkSync(resultPath);
-    } catch {}
-  }
-  const progressPath = getProgressPath(taskId);
-  if (existsSync(progressPath)) {
-    try {
-      unlinkSync(progressPath);
-    } catch {}
-  }
-
-  writeFileSync(
-    getVerifyRequestPath(taskId),
-    `${JSON.stringify(
-      {
-        verifier_engine: verifierEngine,
-        author_engine: task.engine || config.executor.active_engine,
-        base_ref: resolveBaseRef(task),
-        prior_findings: priorFindings,
-        requested_at: new Date().toISOString(),
-      },
-      null,
-      2
-    )}\n`,
-    "utf8"
-  );
-
-  await stopOwnedRexSession(task);
-  db.releaseSimulator(taskId);
-  notifiedInputForTask.delete(taskId);
-  lastTailHash.delete(taskId);
-  transientErrorSeenAt.delete(taskId);
-
-  db.updateTask(taskId, {
-    status: "queued",
-    rex_session_id: null,
-    rex_window_id: null,
-    rex_session_label: null,
-    simulator_udid: null,
-    progress_percent: 0,
-    progress_step: `Queued for independent verification (${verifierEngine})`,
-    live_activity: null,
-    finished_at: null,
-    retry_count: 0,
-    last_error: null,
-    summary: `Queued for independent verification (${verifierEngine})`,
-  });
-
+  const reviewEngine = options.preferredEngine || resolveVerifierHarness(config, task.engine);
+  const requestedBy = options.requestedBy || "operator";
+  const label = kind === "verify" ? "independent verification" : "adversarial interrogation";
   recordTaskDecision(taskId, {
-    phase: "verify",
-    decision: `queue-verifier:${verifierEngine}`,
-    why: `Independent verification requested (author=${task.engine || "unknown"})`,
-    evidence: `verifier=${verifierEngine}`,
+    phase: kind,
+    decision: kind === "verify" ? `queue-verifier:${reviewEngine}` : `queue-interrogate:${reviewEngine}`,
+    why: `${label} requested (author=${task.engine || "unknown"})`,
+    evidence: `reviewer=${reviewEngine} by=${requestedBy}`,
     result: "queued",
   });
-  log(`Queued independent verification for ${taskId} using ${verifierEngine}`);
-  await dispatchQueuedTasks(config, db, log);
-  return db.getTask(taskId) || task;
+  log(`Queued ${label} for ${taskId} using ${reviewEngine}`);
+  return requestRun(config, db, task, {
+    kind,
+    requestedBy,
+    runEngine: reviewEngine,
+    queuedStep: `${RUN_QUEUE_STEP[kind]} (${reviewEngine})`,
+    log,
+  });
+}
+
+export async function runIndependentVerifyAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: { preferredEngine?: string | null; requestedBy?: RunRequester; log?: LogFn } = {}
+): Promise<TaskRecord> {
+  return requestReviewRun(config, db, taskId, "verify", options);
 }
 
 export async function runInterrogateAction(
   config: K9Config,
   db: K9Database,
   taskId: string,
-  options: { preferredEngine?: string | null; log?: LogFn } = {}
+  options: { preferredEngine?: string | null; requestedBy?: RunRequester; log?: LogFn } = {}
 ): Promise<TaskRecord> {
-  const log = options.log || (() => {});
-  const task = db.getTask(taskId);
-  if (!task) {
-    throw new Error(`Task ${taskId} not found`);
-  }
-  const interrogateEngine = options.preferredEngine || resolveVerifierHarness(config, task.engine);
-  const priorFindings = readPriorFindingsSummary(taskId, task.summary);
-
-  const runDir = getRunDir(taskId);
-  const resultPath = getResultPath(taskId);
-  if (existsSync(resultPath)) {
-    try {
-      copyFileSync(resultPath, join(runDir, "result-prior.json"));
-      unlinkSync(resultPath);
-    } catch {}
-  }
-  const progressPath = getProgressPath(taskId);
-  if (existsSync(progressPath)) {
-    try {
-      unlinkSync(progressPath);
-    } catch {}
-  }
-
-  writeFileSync(
-    getInterrogateRequestPath(taskId),
-    `${JSON.stringify(
-      {
-        interrogate_engine: interrogateEngine,
-        author_engine: task.engine || config.executor.active_engine,
-        base_ref: resolveBaseRef(task),
-        prior_findings: priorFindings,
-        requested_at: new Date().toISOString(),
-      },
-      null,
-      2
-    )}\n`,
-    "utf8"
-  );
-
-  await stopOwnedRexSession(task);
-  db.releaseSimulator(taskId);
-  notifiedInputForTask.delete(taskId);
-  lastTailHash.delete(taskId);
-  transientErrorSeenAt.delete(taskId);
-
-  db.updateTask(taskId, {
-    status: "queued",
-    rex_session_id: null,
-    rex_window_id: null,
-    rex_session_label: null,
-    simulator_udid: null,
-    progress_percent: 0,
-    progress_step: `Queued for adversarial interrogation (${interrogateEngine})`,
-    live_activity: null,
-    finished_at: null,
-    retry_count: 0,
-    last_error: null,
-    summary: `Queued for adversarial interrogation (${interrogateEngine})`,
-  });
-
-  recordTaskDecision(taskId, {
-    phase: "interrogate",
-    decision: `queue-interrogate:${interrogateEngine}`,
-    why: `Adversarial cross-model review requested (author=${task.engine || "unknown"})`,
-    evidence: `reviewer=${interrogateEngine}`,
-    result: "queued",
-  });
-  log(`Queued adversarial interrogation for ${taskId} using ${interrogateEngine}`);
-  await dispatchQueuedTasks(config, db, log);
-  return db.getTask(taskId) || task;
+  return requestReviewRun(config, db, taskId, "interrogate", options);
 }
 
 export function getDecisionLogAction(taskId: string): DecisionEntry[] {
@@ -6020,6 +5781,7 @@ export async function enqueueLocalBranchAction(
   const inspected = await inspectLocalBranch(config, branchName);
   const taskId = `local-${inspected.slug}`;
 
+  db.closeOpenRuns(taskId);
   const task = db.upsertTask({
     id: taskId,
     kind: "local",

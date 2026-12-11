@@ -322,6 +322,36 @@ export interface RunResult {
   existing_fix_verified?: boolean;
 }
 
+export type RunKind =
+  | "default"
+  | "followup"
+  | "threads"
+  | "verify"
+  | "interrogate"
+  | "fix_ci"
+  | "implement";
+
+export type RunStatus = "pending" | "running" | "done" | "failed" | "cancelled";
+
+export type RunRequester = "operator" | "autonomy" | "system";
+
+export interface RunRecord {
+  id: number;
+  task_id: string;
+  kind: RunKind;
+  status: RunStatus;
+  requested_by: RunRequester;
+  engine: string | null;
+  request_json: string | null;
+  head_sha: string | null;
+  patch_id: string | null;
+  verdict: VerifierVerdict | null;
+  result_json: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
 export interface RexWindowInfo {
   window_id: string;
   label: string;

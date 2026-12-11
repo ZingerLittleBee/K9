@@ -20,36 +20,18 @@ export function getProgressPath(taskId: string): string {
   return join(getRunDir(taskId), "progress.json");
 }
 
-export function getImplementRequestPath(taskId: string): string {
-  return join(getRunDir(taskId), "implement_request.json");
-}
-
-export function getFollowupRequestPath(taskId: string): string {
-  return join(getRunDir(taskId), "followup_request.json");
-}
-
 export function getFollowupHistoryPath(taskId: string): string {
   return join(getRunDir(taskId), "followup-history.json");
 }
 
-export function getFixCIRequestPath(taskId: string): string {
-  return join(getRunDir(taskId), "fix_ci_request.json");
-}
-
-export function getThreadsRequestPath(taskId: string): string {
-  return join(getRunDir(taskId), "threads_request.json");
-}
-
-export function getVerifyRequestPath(taskId: string): string {
-  return join(getRunDir(taskId), "verify_request.json");
-}
-
-export function getInterrogateRequestPath(taskId: string): string {
-  return join(getRunDir(taskId), "interrogate_request.json");
-}
-
 export function getRexFinalLogPath(taskId: string): string {
   return join(getRunDir(taskId), "rex-final.log");
+}
+
+export function getRunHistoryDir(taskId: string, runId: number, kind: string): string {
+  const dir = join(getRunDir(taskId), "history", `${String(runId).padStart(4, "0")}-${kind}`);
+  mkdirSync(dir, { recursive: true });
+  return dir;
 }
 
 export function renderPromptFile(

@@ -7,6 +7,10 @@ import type {
   DraftRecord,
   DraftStatus,
   MergeableStatus,
+  RunKind,
+  RunRecord,
+  RunRequester,
+  RunStatus,
   SimulatorLease,
   TaskKind,
   TaskRecord,
@@ -105,6 +109,25 @@ export class K9Database {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        requested_by TEXT NOT NULL,
+        engine TEXT,
+        request_json TEXT,
+        head_sha TEXT,
+        patch_id TEXT,
+        verdict TEXT,
+        result_json TEXT,
+        created_at TEXT NOT NULL,
+        started_at TEXT,
+        finished_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS runs_task_status ON runs (task_id, status);
     `);
 
     const additions = [
@@ -378,6 +401,87 @@ export class K9Database {
       )
       .run(activeInt, attempt, maxAttempts, watchedSha, pushedAt, now, id);
     return this.getTask(id);
+  }
+
+  createRun(input: {
+    task_id: string;
+    kind: RunKind;
+    requested_by: RunRequester;
+    engine?: string | null;
+    request?: unknown;
+  }): RunRecord {
+    const row = this.db
+      .query(
+        `INSERT INTO runs (task_id, kind, status, requested_by, engine, request_json, created_at)
+         VALUES (?, ?, 'pending', ?, ?, ?, ?) RETURNING *`
+      )
+      .get(
+        input.task_id,
+        input.kind,
+        input.requested_by,
+        input.engine ?? null,
+        input.request === undefined ? null : JSON.stringify(input.request),
+        new Date().toISOString()
+      ) as RunRecord;
+    return row;
+  }
+
+  getRun(id: number): RunRecord | null {
+    return this.db.query("SELECT * FROM runs WHERE id = ?").get(id) as RunRecord | null;
+  }
+
+  updateRun(id: number, patch: Partial<Omit<RunRecord, "id" | "task_id" | "created_at">>): RunRecord | null {
+    const keys = Object.keys(patch) as (keyof typeof patch)[];
+    if (keys.length > 0) {
+      const sets = keys.map((k) => `${k} = ?`);
+      const values = [...keys.map((k) => patch[k] ?? null), id];
+      this.db.query(`UPDATE runs SET ${sets.join(", ")} WHERE id = ?`).run(...values);
+    }
+    return this.getRun(id);
+  }
+
+  nextPendingRun(taskId: string): RunRecord | null {
+    return this.db
+      .query("SELECT * FROM runs WHERE task_id = ? AND status = 'pending' ORDER BY id ASC LIMIT 1")
+      .get(taskId) as RunRecord | null;
+  }
+
+  findPendingRun(taskId: string, kind: RunKind): RunRecord | null {
+    return this.db
+      .query("SELECT * FROM runs WHERE task_id = ? AND status = 'pending' AND kind = ? ORDER BY id ASC LIMIT 1")
+      .get(taskId, kind) as RunRecord | null;
+  }
+
+  getRunningRun(taskId: string): RunRecord | null {
+    return this.db
+      .query("SELECT * FROM runs WHERE task_id = ? AND status = 'running' ORDER BY id DESC LIMIT 1")
+      .get(taskId) as RunRecord | null;
+  }
+
+  listRuns(taskId: string, filter: { kind?: RunKind; status?: RunStatus } = {}): RunRecord[] {
+    const clauses = ["task_id = ?"];
+    const values: string[] = [taskId];
+    if (filter.kind) {
+      clauses.push("kind = ?");
+      values.push(filter.kind);
+    }
+    if (filter.status) {
+      clauses.push("status = ?");
+      values.push(filter.status);
+    }
+    return this.db
+      .query(`SELECT * FROM runs WHERE ${clauses.join(" AND ")} ORDER BY id DESC`)
+      .all(...values) as RunRecord[];
+  }
+
+  closeOpenRuns(taskId: string, runningStatus: "failed" | "cancelled" = "cancelled"): void {
+    const now = new Date().toISOString();
+    this.db
+      .query("UPDATE runs SET status = ?, finished_at = ? WHERE task_id = ? AND status = 'running'")
+      .run(runningStatus, now, taskId);
+    this.db
+      .query("UPDATE runs SET status = 'cancelled', finished_at = ? WHERE task_id = ? AND status = 'pending'")
+      .run(now, taskId);
   }
 
   countRunningTasks(): number {
