@@ -50,17 +50,17 @@ struct SidebarView: View {
                 .foregroundStyle(.primary)
             Text(shortRepoName)
                 .font(.system(size: 11.5, weight: .regular))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(K9TextColor.tertiary)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 4)
             if store.snapshot?.paused == true {
                 Text("Paused")
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Color(nsColor: .systemOrange))
+                    .foregroundStyle(K9Hue.amber.textColor)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Capsule().fill(Color(nsColor: .systemOrange).opacity(0.14)))
+                    .background(Capsule().fill(K9Hue.amber.softFillColor))
             }
         }
         .frame(height: 22)
@@ -79,12 +79,12 @@ struct SidebarView: View {
             HStack(spacing: 4) {
                 Text(String(localized: "Simulators"))
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
                 Spacer(minLength: 4)
                 if !store.simulators.isEmpty {
                     Text("\(String(store.busySimulatorCount))/\(String(store.simulators.count))")
                         .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(K9TextColor.tertiary)
                 }
             }
             .padding(.horizontal, 8)
@@ -93,7 +93,7 @@ struct SidebarView: View {
             if store.simulators.isEmpty {
                 Text("No simulators configured")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
             } else {
@@ -108,7 +108,7 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(String(localized: "Controls"))
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(K9TextColor.tertiary)
                 .padding(.horizontal, 8)
                 .padding(.bottom, 2)
 
@@ -158,7 +158,7 @@ struct SidebarView: View {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: tab.symbolName)
                     .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                    .foregroundStyle(isSelected ? Color.primary : K9TextColor.secondary)
                     .frame(width: 18, alignment: .center)
 
                 Text(tab.title)
@@ -178,7 +178,7 @@ struct SidebarView: View {
                     Text(String(badgeCount))
                         .font(.system(size: 11, weight: .medium))
                         .monospacedDigit()
-                        .foregroundStyle(isSelected ? Color.primary.opacity(0.75) : Color.secondary.opacity(0.75))
+                        .foregroundStyle(isSelected ? K9TextColor.secondary : K9TextColor.tertiary)
                         .fixedSize()
                 }
             }
@@ -210,7 +210,7 @@ struct SidebarView: View {
     private func simulatorRow(_ sim: SimulatorLease) -> some View {
         let friendlyName = sim.name.replacingOccurrences(of: "Heeler ", with: "")
         let shortId = String(sim.udid.prefix(8))
-        let dotColor: Color = sim.isBusy ? Color(nsColor: .systemBlue) : Color(nsColor: .systemGreen)
+        let dotColor: Color = sim.isBusy ? K9Hue.blue.symbolColor : K9Hue.green.symbolColor
         let isHovered = hoveredSimulatorId == sim.id
         let isActive = store.activeSimulatorUdid?.caseInsensitiveCompare(sim.udid) == .orderedSame
 
@@ -222,7 +222,7 @@ struct SidebarView: View {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: "iphone")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle((isActive || sim.isBusy) ? Color.accentColor : Color.secondary)
+                    .foregroundStyle((isActive || sim.isBusy) ? Color.accentColor : K9TextColor.secondary)
                     .frame(width: 18, alignment: .center)
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -237,7 +237,7 @@ struct SidebarView: View {
                             : String(localized: "\(shortId) · Ready")
                     )
                     .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                    .foregroundStyle(sim.isBusy ? Color.accentColor : Color(nsColor: .tertiaryLabelColor))
+                    .foregroundStyle(sim.isBusy ? K9Hue.blue.textColor : K9TextColor.tertiary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 }
@@ -319,7 +319,7 @@ struct SidebarView: View {
                         .truncationMode(.tail)
                     Text(subtitle)
                         .font(.system(size: 10.5, weight: .regular))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -327,7 +327,7 @@ struct SidebarView: View {
 
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle((isHovered || isOpen) ? Color.secondary : Color.secondary.opacity(0.45))
+                    .foregroundStyle((isHovered || isOpen) ? K9TextColor.secondary : K9TextColor.tertiary)
                     .frame(width: 12, height: 14, alignment: .center)
                     .fixedSize()
             }
@@ -376,7 +376,7 @@ struct SidebarView: View {
                     .lineLimit(1)
                 Text(serverSubtitle)
                     .font(.system(size: 10, weight: .regular, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -401,7 +401,7 @@ struct SidebarView: View {
                     Text(store.connectionState.isConnected ? String(localized: "Stop") : String(localized: "Start"))
                         .font(.system(size: 11, weight: .medium))
                 }
-                .foregroundStyle(isServerActionHovered ? Color.primary : Color.secondary)
+                .foregroundStyle(isServerActionHovered ? Color.primary : K9TextColor.secondary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3.5)
                 .background(
@@ -433,11 +433,11 @@ struct SidebarView: View {
     private var serverStatusColor: Color {
         switch store.connectionState {
         case .connected:
-            return Color(nsColor: .systemGreen)
+            return K9Hue.green.symbolColor
         case .connecting, .disconnected:
-            return Color(nsColor: .systemOrange)
+            return K9Hue.amber.symbolColor
         case .serverStopped:
-            return Color(nsColor: .tertiaryLabelColor)
+            return K9TextColor.tertiary
         }
     }
 
@@ -495,17 +495,17 @@ struct SidebarView: View {
     private func statusDotColor(for tab: K9Tab) -> Color? {
         switch tab {
         case .inbox:
-            return store.inboxCount > 0 ? Color(nsColor: .systemOrange) : nil
+            return store.inboxCount > 0 ? K9Hue.amber.symbolColor : nil
         case .liveRex:
             if store.awaitingInputCount > 0 {
-                return Color(nsColor: .systemOrange)
+                return K9Hue.amber.symbolColor
             }
             if store.runningCount > 0 {
-                return Color(nsColor: .systemGreen)
+                return K9Hue.green.symbolColor
             }
             return nil
         case .runtime:
-            return store.awaitingInputCount > 0 ? Color(nsColor: .systemOrange) : nil
+            return store.awaitingInputCount > 0 ? K9Hue.amber.symbolColor : nil
         case .prs, .issues, .local:
             return nil
         }

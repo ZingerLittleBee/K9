@@ -194,7 +194,7 @@ struct K9HarnessIcon: View {
         } else {
             Image(systemName: fallbackSymbol)
                 .font(.system(size: max(10, size * 0.85), weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
                 .frame(width: size, height: size, alignment: .center)
         }
     }
@@ -236,7 +236,7 @@ struct K9HarnessMetaTag: View {
             K9HarnessIcon(name: name, size: 11.5)
             Text(K9HarnessMark.displayTitle(for: name))
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
         }
         .padding(.horizontal, 7)
@@ -304,15 +304,15 @@ struct K9HarnessPickerPopover: View {
             HStack(alignment: .center, spacing: 6) {
                 Text(title)
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                 Spacer()
                 if let effort, !effort.isEmpty {
                     Text(effort)
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(K9Hue.blue.textColor)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
-                        .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                        .background(Capsule().fill(K9Hue.blue.softFillColor))
                 }
             }
             .padding(.horizontal, 6)
@@ -337,7 +337,7 @@ struct K9HarnessPickerPopover: View {
                                 if display.lowercased() != option.lowercased() {
                                     Text(option)
                                         .font(.system(size: 10, design: .monospaced))
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(K9TextColor.tertiary)
                                 }
                             }
 
@@ -374,10 +374,10 @@ struct K9HarnessPickerPopover: View {
                 HStack(spacing: 5) {
                     Image(systemName: "arrow.triangle.branch")
                         .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(K9TextColor.tertiary)
                     Text(String(localized: "Fallback: \(chainLabel)"))
                         .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 6)

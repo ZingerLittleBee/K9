@@ -477,7 +477,7 @@ struct K9LiveSimulatorPanel: View {
                     if store.simulators.count > 1 {
                         Image(systemName: "chevron.up.chevron.down")
                             .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(K9TextColor.tertiary)
                     }
                 }
                 .padding(.horizontal, 7)
@@ -506,10 +506,10 @@ struct K9LiveSimulatorPanel: View {
                 } label: {
                     Text(taskId)
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(K9Hue.blue.textColor)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
-                        .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                        .background(Capsule().fill(K9Hue.blue.softFillColor))
                 }
                 .buttonStyle(.plain)
                 .help(String(localized: "Jump to \(taskId)"))
@@ -522,7 +522,7 @@ struct K9LiveSimulatorPanel: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(hoveredButton == "close" ? Color.primary : Color.secondary)
+                    .foregroundStyle(hoveredButton == "close" ? Color.primary : K9TextColor.secondary)
                     .frame(width: 24, height: 24, alignment: .center)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -553,7 +553,7 @@ struct K9LiveSimulatorPanel: View {
                 } label: {
                     HStack(spacing: 8) {
                         Circle()
-                            .fill(sim.isBusy ? Color(nsColor: .systemBlue) : Color(nsColor: .systemGreen))
+                            .fill(sim.isBusy ? K9Hue.blue.symbolColor : K9Hue.green.symbolColor)
                             .frame(width: 6.5, height: 6.5)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(friendly)
@@ -563,11 +563,11 @@ struct K9LiveSimulatorPanel: View {
                             if let taskId = sim.taskId {
                                 Text(taskId)
                                     .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(K9TextColor.secondary)
                             } else {
                                 Text(String(sim.udid.prefix(8)))
                                     .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(K9TextColor.tertiary)
                             }
                         }
                         Spacer(minLength: 10)
@@ -695,25 +695,25 @@ struct K9LiveSimulatorPanel: View {
                     .controlSize(.regular)
                 Text("Connecting to Simulator...")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
 
             case .booting:
                 ProgressView()
                     .controlSize(.regular)
                 Text("Booting Simulator...")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
 
             case .shutdown:
                 Image(systemName: "iphone.slash")
                     .font(.system(size: 28, weight: .light))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                 Text("Simulator is Shutdown")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)
                 Text(displayName)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .multilineTextAlignment(.center)
                 Button {
                     controller.session?.bootAndConnect()
@@ -733,12 +733,12 @@ struct K9LiveSimulatorPanel: View {
             case .unavailable(let reason):
                 Image(systemName: "exclamationmark.triangle")
                     .font(.system(size: 26, weight: .light))
-                    .foregroundStyle(Color(nsColor: .systemOrange))
+                    .foregroundStyle(K9Hue.amber.symbolColor)
                 Text("Unable to Stream Simulator")
                     .font(.system(size: 13, weight: .semibold))
                 Text(reason)
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .multilineTextAlignment(.center)
                 Button("Open in Simulator.app") {
                     K9SimulatorBridge.shared.openInSimulatorApp(udid: udid)
@@ -800,11 +800,11 @@ struct K9LiveSimulatorPanel: View {
             HStack(spacing: 6) {
                 Text(streamStatusSummary)
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
                 Spacer()
                 Text(String(udid.prefix(8)))
                     .font(.system(size: 10, weight: .regular, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
             }
         }
         .padding(.horizontal, 12)
@@ -827,7 +827,7 @@ struct K9LiveSimulatorPanel: View {
                     .font(.system(size: 9.5, weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+            .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 5)
             .background(
@@ -852,11 +852,11 @@ struct K9LiveSimulatorPanel: View {
     private var statusDotColor: Color {
         switch streamState {
         case .streaming:
-            return activeLease?.isBusy == true ? Color(nsColor: .systemBlue) : Color(nsColor: .systemGreen)
+            return activeLease?.isBusy == true ? K9Hue.blue.symbolColor : K9Hue.green.symbolColor
         case .connecting, .booting:
-            return Color(nsColor: .systemOrange)
+            return K9Hue.amber.symbolColor
         case .shutdown, .idle, .unavailable:
-            return Color(nsColor: .tertiaryLabelColor)
+            return K9TextColor.tertiary
         }
     }
 

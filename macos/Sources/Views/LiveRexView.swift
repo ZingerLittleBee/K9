@@ -114,7 +114,7 @@ struct LiveRexView: View {
                     Text(String(allDescriptors.count))
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
                         .background(Capsule().fill(Color.primary.opacity(0.08)))
@@ -144,13 +144,13 @@ struct LiveRexView: View {
                 VStack(spacing: 10) {
                     Image(systemName: "terminal")
                         .font(.system(size: 24, weight: .light))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(K9TextColor.tertiary)
                     Text("No Open Terminals")
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                     Text("Create a Rex tab or launch a local Ghostty shell to start working.")
                         .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(K9TextColor.tertiary)
                         .multilineTextAlignment(.center)
                 }
                 .padding(18)
@@ -185,16 +185,16 @@ struct LiveRexView: View {
                                         Image(systemName: "chevron.right")
                                             .font(.system(size: 9, weight: .bold))
                                             .rotationEffect(.degrees(otherSessionsExpanded ? 90 : 0))
-                                            .foregroundStyle(.tertiary)
+                                            .foregroundStyle(K9TextColor.tertiary)
                                             .frame(width: 10)
                                         Text(String(localized: "Other Rex Sessions").uppercased())
                                             .font(.system(size: 10, weight: .semibold))
                                             .tracking(0.5)
-                                            .foregroundStyle(.tertiary)
+                                            .foregroundStyle(K9TextColor.tertiary)
                                         Spacer()
                                         Text(String(otherRexDescriptors.count))
                                             .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                            .foregroundStyle(.tertiary)
+                                            .foregroundStyle(K9TextColor.tertiary)
                                     }
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
@@ -289,11 +289,11 @@ struct LiveRexView: View {
                 Text(title.uppercased())
                     .font(.system(size: 10, weight: .semibold))
                     .tracking(0.5)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
                 Spacer()
                 Text(String(count))
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
             }
             .padding(.horizontal, 8)
             .padding(.bottom, 1)
@@ -313,15 +313,15 @@ struct LiveRexView: View {
 
         let dotColor: Color = {
             if descriptor.kind.isLocalShell {
-                return Color(nsColor: .systemCyan)
+                return K9Hue.cyan.symbolColor
             }
             if isAwaitingInput {
-                return Color(nsColor: .systemOrange)
+                return K9Hue.amber.symbolColor
             }
             if isRunning {
-                return Color(nsColor: .systemGreen)
+                return K9Hue.green.symbolColor
             }
-            return Color.secondary.opacity(0.6)
+            return K9TextColor.tertiary
         }()
 
         return Button {
@@ -357,14 +357,14 @@ struct LiveRexView: View {
                         } else if !descriptor.isK9Session {
                             Text(descriptor.sessionLabel)
                                 .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                .foregroundStyle(isSelected ? Color.white.opacity(0.82) : Color.secondary)
+                                .foregroundStyle(isSelected ? Color.white : K9TextColor.secondary)
                                 .lineLimit(1)
                         }
                     }
 
                     Text(descriptor.subtitle)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.78) : Color.secondary)
+                        .foregroundStyle(isSelected ? Color.white : K9TextColor.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -375,7 +375,7 @@ struct LiveRexView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(isSelected ? Color.white.opacity(0.88) : Color.secondary)
+                            .foregroundStyle(isSelected ? Color.white.opacity(0.88) : K9TextColor.secondary)
                             .frame(width: 18, height: 18)
                     }
                     .buttonStyle(.plain)
@@ -391,7 +391,7 @@ struct LiveRexView: View {
                 RoundedRectangle(cornerRadius: 7.5, style: .continuous)
                     .fill(
                         isSelected
-                            ? Color.accentColor
+                            ? K9Hue.blue.solidFillColor
                             : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
                     )
             )
@@ -491,7 +491,7 @@ struct LiveRexView: View {
             } else {
                 Text("Live Rex Terminal")
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
             }
 
             Spacer(minLength: 8)
@@ -541,7 +541,7 @@ struct LiveRexView: View {
             } label: {
                 Text("\(String(Int(manager.fontSize)))pt")
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .frame(minWidth: 30, minHeight: 22)
             }
             .buttonStyle(.borderless)
@@ -592,14 +592,14 @@ struct LiveRexView: View {
         VStack(spacing: 14) {
             Image(systemName: "terminal.fill")
                 .font(.system(size: 36, weight: .ultraLight))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
 
             VStack(spacing: 5) {
                 Text("Real libghostty Terminal")
                     .font(.system(size: 15, weight: .semibold))
                 Text("Select any active Rex agent window on the left, or open a fresh Rex tab / local Ghostty shell.")
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 380)
             }
@@ -650,18 +650,18 @@ private struct LiveRexHeaderMetaView: View {
 
     private var dotColor: Color {
         if descriptor.kind.isLocalShell {
-            return Color(nsColor: .systemCyan)
+            return K9Hue.cyan.symbolColor
         }
         if session.lastError != nil {
-            return Color(nsColor: .systemRed)
+            return K9Hue.red.symbolColor
         }
         if linkedTask?.status == .awaitingInput {
-            return Color(nsColor: .systemOrange)
+            return K9Hue.amber.symbolColor
         }
         if session.isSyncPaused {
-            return Color(nsColor: .systemYellow)
+            return K9Hue.yellow.symbolColor
         }
-        return session.isConnected ? Color(nsColor: .systemGreen) : Color.secondary
+        return session.isConnected ? K9Hue.green.symbolColor : K9TextColor.secondary
     }
 
     var body: some View {
@@ -685,7 +685,7 @@ private struct LiveRexHeaderMetaView: View {
             if let size = viewState.surfaceSize, size.columns > 0, size.rows > 0 {
                 Text("\(String(size.columns))×\(String(size.rows))")
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
             }
         }
     }
@@ -732,7 +732,7 @@ private struct LiveRexSessionControls: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemOrange))
+                .tint(K9Hue.amber.solidFillColor)
                 .controlSize(.small)
                 .fixedSize(horizontal: true, vertical: false)
             }
@@ -754,7 +754,7 @@ private struct LiveRexSessionControls: View {
                     Text("\(String(Int(manager.fontSize)))pt")
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .frame(width: 34, height: 22, alignment: .center)
                 }
                 .buttonStyle(.borderless)
@@ -851,7 +851,7 @@ private struct LiveRexSurfaceContainer: View {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 11))
-                        .foregroundStyle(Color(nsColor: .systemOrange))
+                        .foregroundStyle(K9Hue.amber.symbolColor)
                     Text(err)
                         .font(.system(size: 11))
                         .foregroundStyle(.primary)

@@ -52,7 +52,7 @@ struct InspectorAutonomyMenu: View {
                 Text(buttonTitle)
                     .font(.system(size: 11, weight: .medium))
             }
-            .foregroundStyle(effectiveLevel.tone.foregroundColor)
+            .foregroundStyle(effectiveLevel.tone.textColor)
         }
         .menuStyle(.borderedButton)
         .controlSize(.small)
@@ -70,7 +70,7 @@ struct NonVisualVerificationCardView: View {
         HStack(alignment: .top, spacing: 11) {
             K9SheetHeaderIcon(
                 symbolName: "checkmark.seal.fill",
-                color: Color(nsColor: .systemGreen),
+                color: K9Hue.green.symbolColor,
                 size: 30
             )
             VStack(alignment: .leading, spacing: 4) {
@@ -79,8 +79,7 @@ struct NonVisualVerificationCardView: View {
                         .font(.system(size: 12.5, weight: .bold))
                     K9MetaTag(
                         text: String(localized: "Screenshots Skipped"),
-                        symbolName: "eye.slash",
-                        tint: Color(nsColor: .secondaryLabelColor)
+                        symbolName: "eye.slash"
                     )
                 }
                 Text(
@@ -88,7 +87,7 @@ struct NonVisualVerificationCardView: View {
                         ?? String(localized: "This change has no observable UI diff. Verified through non-visual build and runtime checks instead of Simulator screenshots.")
                 )
                 .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -114,18 +113,18 @@ struct ExistingFixBannerView: View {
         HStack(alignment: .top, spacing: 11) {
             K9SheetHeaderIcon(
                 symbolName: "checkmark.circle.fill",
-                color: Color(nsColor: .systemGreen),
+                color: K9Hue.green.symbolColor,
                 size: 30
             )
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .center, spacing: 6) {
                     Text(String(localized: "Existing Fix Detected on Main"))
                         .font(.system(size: 12.5, weight: .bold))
-                    K9MetaTag(text: fixRef, symbolName: "number", monospaced: true, tint: Color(nsColor: .systemGreen))
+                    K9MetaTag(text: fixRef, symbolName: "number", monospaced: true, hue: .green)
                 }
                 Text(String(localized: "K9 found an existing fix reference that may already resolve this issue. Verify against this commit or PR before writing a duplicate fix."))
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 4)
@@ -177,7 +176,7 @@ struct DecisionBriefingCardView: View {
                     K9MetaTag(
                         text: briefing.recommendedAction,
                         symbolName: "arrow.right.circle",
-                        tint: Color.accentColor
+                        hue: .blue
                     )
                 }
             }
@@ -222,7 +221,7 @@ struct DecisionBriefingCardView: View {
                         HStack(alignment: .center, spacing: 5) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(Color(nsColor: .systemOrange))
+                                .foregroundStyle(K9Hue.amber.symbolColor)
                             Text(String(localized: "Needs Attention"))
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.primary)
@@ -231,10 +230,10 @@ struct DecisionBriefingCardView: View {
                             HStack(alignment: .top, spacing: 6) {
                                 Text("•")
                                     .font(.system(size: 11.5, weight: .bold))
-                                    .foregroundStyle(Color(nsColor: .systemOrange))
+                                    .foregroundStyle(K9Hue.amber.symbolColor)
                                 Text(item)
                                     .font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(K9TextColor.secondary)
                                     .textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -262,15 +261,15 @@ struct DecisionBriefingCardView: View {
             HStack(alignment: .center, spacing: 5) {
                 Image(systemName: symbolName)
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                 Text(title)
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
             }
             Text(displayText.isEmpty ? String(localized: "Not reported") : displayText)
                 .font(.system(size: 12))
                 .lineSpacing(2)
-                .foregroundStyle(displayText.isEmpty ? .tertiary : .primary)
+                .foregroundStyle(displayText.isEmpty ? K9TextColor.tertiary : Color.primary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -337,20 +336,20 @@ struct StackedPRCardView: View {
                             HStack(spacing: 5) {
                                 Text(String(localized: "Depends on"))
                                     .font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(K9TextColor.secondary)
                                 Button {
                                     store.jumpToTaskDetail(parentTask)
                                 } label: {
                                     Text(parentTask.displayBadgeTag)
                                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(Color.accentColor)
+                                        .foregroundStyle(K9Hue.blue.textColor)
                                 }
                                 .buttonStyle(.plain)
                             }
                         } else {
                             Text(String(localized: "Cascade restack keeps child PRs rebased and preserves patch-id verdicts when diffs stay equivalent."))
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(K9TextColor.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -438,7 +437,7 @@ struct ReviewThreadsBabysitCardView: View {
                 if unresolvedThreads.count > 0 {
                     K9MetaTag(
                         text: String(localized: "\(String(unresolvedThreads.count)) unresolved"),
-                        tint: Color(nsColor: .systemOrange)
+                        hue: .amber
                     )
                 }
 
@@ -482,7 +481,7 @@ struct ReviewThreadsBabysitCardView: View {
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: tier.symbolName)
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(tier.tone.foregroundColor)
+                            .foregroundStyle(tier.tone.symbolColor)
                         Text(tier.displayLabel)
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(.primary)
@@ -502,7 +501,7 @@ struct ReviewThreadsBabysitCardView: View {
                 if unresolvedThreads.isEmpty {
                     Text(String(localized: "No unresolved review threads on this PR."))
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
@@ -545,7 +544,7 @@ struct ReviewThreadsBabysitCardView: View {
                     Link(destination: url) {
                         Image(systemName: "arrow.up.right.square")
                             .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(K9TextColor.secondary)
                     }
                     .help(String(localized: "Open thread on GitHub"))
                 }
@@ -710,9 +709,9 @@ struct QualityGatesCardView: View {
         let slop = task.commentSlopReport
         let hasExpandableFindings = slop != nil && !(slop?.findings.isEmpty ?? true)
         let iconColor: Color = {
-            guard let slop else { return Color.secondary }
-            if slop.passed { return Color(nsColor: .systemGreen) }
-            return slop.mustKillCount > 0 ? Color(nsColor: .systemRed) : Color(nsColor: .systemOrange)
+            guard let slop else { return K9TextColor.secondary }
+            if slop.passed { return K9Hue.green.symbolColor }
+            return slop.mustKillCount > 0 ? K9Hue.red.symbolColor : K9Hue.amber.symbolColor
         }()
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -754,7 +753,7 @@ struct QualityGatesCardView: View {
                         if hasExpandableFindings {
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(K9TextColor.tertiary)
                                 .rotationEffect(.degrees(isSlopExpanded ? 90 : 0))
                         }
 
@@ -790,7 +789,7 @@ struct QualityGatesCardView: View {
                                 K9MetaTag(text: item.rule, monospaced: true)
                                 Text("\(URL(fileURLWithPath: item.file).lastPathComponent):\(String(item.line))")
                                     .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(K9TextColor.secondary)
                             }
                             Text(item.snippet)
                                 .font(.system(size: 10.5, design: .monospaced))
@@ -820,9 +819,9 @@ struct QualityGatesCardView: View {
         let isAutoAfterQA = effectiveLevel != .manual && store.autonomyConfig.autoVerifyAfterQA
         let iconColor: Color = {
             guard let verdict else {
-                return isAutoAfterQA ? Color(nsColor: .systemBlue) : Color.secondary
+                return isAutoAfterQA ? K9Hue.blue.symbolColor : K9TextColor.secondary
             }
-            return verdict.tone.foregroundColor
+            return verdict.tone.symbolColor
         }()
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -861,11 +860,11 @@ struct QualityGatesCardView: View {
                                 K9MetaTag(
                                     text: String(localized: "Patch-ID Retained"),
                                     symbolName: "link.badge.plus",
-                                    tint: Color(nsColor: .systemGreen)
+                                    hue: .green
                                 )
                             }
                         } else if isAutoAfterQA {
-                            K9MetaTag(text: String(localized: "Auto after QA"), tint: Color(nsColor: .systemBlue))
+                            K9MetaTag(text: String(localized: "Auto after QA"), hue: .blue)
                         } else {
                             K9MetaTag(text: String(localized: "On Demand"))
                         }
@@ -873,7 +872,7 @@ struct QualityGatesCardView: View {
                         if hasSummary {
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(K9TextColor.tertiary)
                                 .rotationEffect(.degrees(isVerifierExpanded ? 90 : 0))
                         }
 
@@ -905,7 +904,7 @@ struct QualityGatesCardView: View {
                     Text(summaryText)
                         .font(.system(size: 11.5))
                         .lineSpacing(2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -928,9 +927,9 @@ struct QualityGatesCardView: View {
         let isAutoRiskGated = effectiveLevel != .manual && store.autonomyConfig.autoInterrogateHighRisk && isMediumOrHighRisk
         let iconColor: Color = {
             if let report {
-                return report.findings.isEmpty ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange)
+                return report.findings.isEmpty ? K9Hue.green.symbolColor : K9Hue.amber.symbolColor
             }
-            return isAutoRiskGated ? Color(nsColor: .systemBlue) : Color.secondary
+            return isAutoRiskGated ? K9Hue.blue.symbolColor : K9TextColor.secondary
         }()
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -966,7 +965,7 @@ struct QualityGatesCardView: View {
                                 K9HarnessMetaTag(name: engine)
                             }
                         } else if isAutoRiskGated {
-                            K9MetaTag(text: String(localized: "Auto on Med/High"), tint: Color(nsColor: .systemBlue))
+                            K9MetaTag(text: String(localized: "Auto on Med/High"), hue: .blue)
                         } else if riskLevelNormalized == "low" {
                             K9MetaTag(text: String(localized: "Low Risk · On Demand"))
                         } else {
@@ -976,7 +975,7 @@ struct QualityGatesCardView: View {
                         if hasExpandable {
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(K9TextColor.tertiary)
                                 .rotationEffect(.degrees(isInterrogateExpanded ? 90 : 0))
                         }
 
@@ -1005,7 +1004,7 @@ struct QualityGatesCardView: View {
                     if !report.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text(report.summary)
                             .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(K9TextColor.secondary)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1026,13 +1025,13 @@ struct QualityGatesCardView: View {
                             if !finding.command.isEmpty {
                                 Text(finding.command)
                                     .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(K9TextColor.secondary)
                                     .textSelection(.enabled)
                             }
                             if let rec = finding.recommendation, !rec.isEmpty {
                                 Text(rec)
                                     .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(K9TextColor.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -1069,7 +1068,7 @@ struct QualityGatesCardView: View {
                 weight: .medium,
                 isLoading: isLoading
             )
-            .foregroundStyle(disabled ? Color.secondary.opacity(0.45) : (isHovered ? Color.primary : Color.secondary))
+            .foregroundStyle(disabled ? K9TextColor.secondary.opacity(0.45) : (isHovered ? Color.primary : K9TextColor.secondary))
             .padding(.horizontal, 8)
             .frame(height: 24)
             .background(
@@ -1129,7 +1128,7 @@ struct DecisionTrailCardView: View {
                 if !entries.isEmpty {
                     Text(String(entries.count))
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                 }
                 if isExpanded {
                     Button {
@@ -1158,13 +1157,13 @@ struct DecisionTrailCardView: View {
                             .controlSize(.small)
                         Text(String(localized: "Loading decisions.tsv..."))
                             .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(K9TextColor.secondary)
                     }
                     .padding(12)
                 } else if entries.isEmpty {
                     Text(String(localized: "No decision trail entries recorded for this task yet."))
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .padding(12)
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
@@ -1173,7 +1172,7 @@ struct DecisionTrailCardView: View {
                                 HStack(alignment: .center, spacing: 6) {
                                     Text(K9Formatter.formatShortTime(entry.ts))
                                         .font(.system(size: 10.5, design: .monospaced))
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(K9TextColor.tertiary)
                                     K9MetaTag(text: entry.phase, monospaced: true)
                                     Text(entry.decision)
                                         .font(.system(size: 11.5, weight: .semibold))
@@ -1186,13 +1185,13 @@ struct DecisionTrailCardView: View {
                                 if !entry.why.isEmpty {
                                     Text(entry.why)
                                         .font(.system(size: 11))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(K9TextColor.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 if !entry.evidence.isEmpty {
                                     Text(entry.evidence)
                                         .font(.system(size: 10.5, design: .monospaced))
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(K9TextColor.tertiary)
                                         .lineLimit(2)
                                         .textSelection(.enabled)
                                 }
@@ -1311,7 +1310,7 @@ struct FollowupMessageBubbleView: View {
                 Spacer(minLength: 0)
                 Text(K9Formatter.formatShortTime(message.createdAt))
                     .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
             }
         }
         .padding(.horizontal, 10)
@@ -1347,7 +1346,7 @@ struct FollowupMessageBubbleView: View {
                             .controlSize(.mini)
                         Text(String(localized: "Running"))
                             .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(Color(nsColor: .systemBlue))
+                            .foregroundStyle(K9Hue.blue.textColor)
                     }
                 } else if isFailed {
                     K9StatusBadge(text: String(localized: "Failed"), tone: .red, symbolName: "exclamationmark.triangle.fill")
@@ -1361,20 +1360,20 @@ struct FollowupMessageBubbleView: View {
 
                 Text(K9Formatter.formatShortTime(message.createdAt))
                     .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
             }
 
             if isRunning && message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(runningFallback)
                     .font(.system(size: compact ? 11.5 : 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
             } else if !message.content.isEmpty {
                 Text(message.content)
                     .font(.system(size: compact ? 11.5 : 12))
                     .lineSpacing(2.5)
-                    .foregroundStyle(isFailed ? Color(nsColor: .systemRed) : .primary)
+                    .foregroundStyle(isFailed ? K9Hue.red.textColor : Color.primary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1383,11 +1382,11 @@ struct FollowupMessageBubbleView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(String(localized: "New Screenshots"))
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                     screenshotPillStrip(
                         filenames: message.newScreenshots,
                         symbolName: "photo.badge.checkmark",
-                        tint: Color(nsColor: .systemGreen)
+                        tint: K9Hue.green.symbolColor
                     )
                 }
                 .padding(.top, 2)
@@ -1493,7 +1492,7 @@ struct FollowupConversationCardView: View {
                             .controlSize(.mini)
                         Text(String(localized: "Replying..."))
                             .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(Color(nsColor: .systemBlue))
+                            .foregroundStyle(K9Hue.blue.textColor)
                     }
                 }
             }
@@ -1558,7 +1557,7 @@ struct FollowupConversationCardView: View {
                     if task.isRunningInRex {
                         Text(String(localized: "Task is currently running in Rex. Wait for it to finish before sending a follow-up."))
                             .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(Color(nsColor: .systemOrange))
+                            .foregroundStyle(K9Hue.amber.textColor)
                     }
                 }
             }

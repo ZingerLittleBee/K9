@@ -177,7 +177,7 @@ struct ContentView: View {
         } label: {
             Image(systemName: "sidebar.left")
                 .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(isSidebarToggleHovered ? Color.primary : Color.secondary)
+                .foregroundStyle(isSidebarToggleHovered ? Color.primary : K9TextColor.secondary)
                 .frame(width: 26, height: 24, alignment: .center)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -292,7 +292,7 @@ struct ContentView: View {
 
                 Text(headerSubtitleText)
                     .font(.system(size: 11.5, weight: .regular))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
 
                 ProgressView()
@@ -315,7 +315,7 @@ struct ContentView: View {
                             Text("Live Rex")
                                 .font(.system(size: 11.5, weight: .medium))
                         }
-                        .foregroundStyle(hoveredTopAction == "liveRex" ? Color.primary : Color.secondary)
+                        .foregroundStyle(hoveredTopAction == "liveRex" ? Color.primary : K9TextColor.secondary)
                         .padding(.horizontal, 9)
                         .frame(height: 24)
                         .background(
@@ -375,7 +375,7 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "iphone")
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(isSimOpen ? Color.accentColor : (hoveredTopAction == "simToggle" ? Color.primary : Color.secondary))
+                            .foregroundStyle(isSimOpen ? Color.accentColor : (hoveredTopAction == "simToggle" ? Color.primary : K9TextColor.secondary))
                             .frame(width: 26, height: 24, alignment: .center)
                             .background(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -481,11 +481,11 @@ struct ContentView: View {
                     }
                     Text(K9HarnessMark.displayTitle(for: activeValue))
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle((isHovered || isOpen) ? Color.primary : Color.secondary)
+                        .foregroundStyle((isHovered || isOpen) ? Color.primary : K9TextColor.secondary)
                 }
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
             }
             .padding(.horizontal, 8)
             .frame(height: 24)
@@ -533,7 +533,7 @@ struct ContentView: View {
         return Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
                 .frame(width: 26, height: 24, alignment: .center)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -585,7 +585,7 @@ struct ContentView: View {
         HStack(alignment: .center, spacing: 10) {
             K9LineAlignedIcon(
                 symbolName: "bolt.slash.circle.fill",
-                color: Color(nsColor: .systemOrange),
+                color: K9Hue.amber.symbolColor,
                 iconSize: 14,
                 boxWidth: 16,
                 lineHeight: 16
@@ -620,7 +620,7 @@ struct ContentView: View {
                 HStack(alignment: .center, spacing: 8) {
                     K9LineAlignedIcon(
                         symbolName: "exclamationmark.triangle.fill",
-                        color: Color(nsColor: .systemRed),
+                        color: K9Hue.red.symbolColor,
                         iconSize: 13,
                         boxWidth: 15,
                         lineHeight: 16
@@ -635,7 +635,7 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(K9TextColor.secondary)
                             .frame(width: 20, height: 20, alignment: .center)
                             .contentShape(Rectangle())
                     }
@@ -658,7 +658,7 @@ struct ContentView: View {
                 HStack(alignment: .center, spacing: 8) {
                     K9LineAlignedIcon(
                         symbolName: "checkmark.circle.fill",
-                        color: Color(nsColor: .systemGreen),
+                        color: K9Hue.green.symbolColor,
                         iconSize: K9IconSize.standard,
                         boxWidth: 15,
                         lineHeight: 16

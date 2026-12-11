@@ -42,7 +42,7 @@ struct TaskListView: View {
             HStack(alignment: .center, spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: K9IconSize.compact, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
                     .frame(width: 14, height: 14, alignment: .center)
                 TextField("Filter by #number, title, author...", text: $store.searchQuery)
                     .textFieldStyle(.plain)
@@ -53,7 +53,7 @@ struct TaskListView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 12))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(K9TextColor.tertiary)
                         .frame(width: 22, height: 22, alignment: .center)
                         .contentShape(Rectangle())
                 }
@@ -106,14 +106,14 @@ struct TaskListView: View {
                                 ? String(localized: "1 Decision")
                                 : String(localized: "\(String(store.decisionCount)) Decisions"),
                             symbolName: "diamond.fill",
-                            tint: store.decisionCount > 0 ? Color(nsColor: .systemPurple) : nil
+                            hue: store.decisionCount > 0 ? .purple : nil
                         )
                         K9MetaTag(
                             text: store.pendingDraftCount == 1
                                 ? String(localized: "1 Draft")
                                 : String(localized: "\(String(store.pendingDraftCount)) Drafts"),
                             symbolName: "doc.text",
-                            tint: store.pendingDraftCount > 0 ? Color(nsColor: .systemOrange) : nil
+                            hue: store.pendingDraftCount > 0 ? .amber : nil
                         )
                     }
                 }
@@ -147,11 +147,11 @@ struct TaskListView: View {
                     Text(String(count))
                         .font(K9Type.micro)
                         .monospacedDigit()
-                        .opacity(isActive ? 0.9 : 0.65)
+                        .foregroundStyle(isActive ? K9TextColor.secondary : K9TextColor.tertiary)
                 }
             }
             .frame(minHeight: 16)
-            .foregroundStyle(isActive ? Color.primary : (isHovered ? Color.primary : Color.secondary))
+            .foregroundStyle(isActive ? Color.primary : (isHovered ? Color.primary : K9TextColor.secondary))
             .padding(.horizontal, 8)
             .padding(.vertical, 3.5)
             .background {
@@ -274,11 +274,11 @@ struct TaskListView: View {
                     HStack(alignment: .center, spacing: 5) {
                         Image(systemName: task.status.symbolName)
                             .font(.system(size: K9IconSize.compact, weight: .semibold))
-                            .foregroundStyle(isEmphasized ? Color.white : task.status.tone.foregroundColor)
+                            .foregroundStyle(isEmphasized ? Color.white : task.status.tone.symbolColor)
                             .frame(width: 14, height: 14, alignment: .center)
                         Text(task.isLocal ? task.displayBadgeTag : "\(task.kind.shortLabel) #\(String(task.number))")
                             .font(K9Type.code)
-                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.92) : Color.secondary)
+                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.92) : K9TextColor.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -301,7 +301,7 @@ struct TaskListView: View {
                 if task.status == .onHold, let reason = task.holdReason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
                     Text(reason)
                         .font(K9Type.caption)
-                        .foregroundStyle(isEmphasized ? Color.white.opacity(0.84) : Color.secondary)
+                        .foregroundStyle(isEmphasized ? Color.white.opacity(0.84) : K9TextColor.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -309,7 +309,7 @@ struct TaskListView: View {
                 HStack(spacing: 6) {
                     Text("@\(task.author) · \(task.relativeUpdatedAge)")
                         .font(K9Type.caption)
-                        .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : Color.secondary)
+                        .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : K9TextColor.secondary)
                         .lineLimit(1)
 
                     Spacer(minLength: 4)
@@ -318,7 +318,7 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: task.isAIHeld ? String(localized: "AI Held") : String(localized: "Manual"),
                             symbol: task.isAIHeld ? "sparkles" : "pause.circle",
-                            color: Color(nsColor: .secondaryLabelColor),
+                            hue: nil,
                             inverted: isEmphasized
                         )
                     }
@@ -327,7 +327,7 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: "PR #\(String(prNumber))",
                             symbol: "arrow.triangle.pull",
-                            color: Color(nsColor: .systemBlue),
+                            hue: .blue,
                             inverted: isEmphasized
                         )
                     }
@@ -336,7 +336,7 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: String(localized: "Existing Fix"),
                             symbol: "checkmark.circle",
-                            color: Color(nsColor: .systemGreen),
+                            hue: .green,
                             inverted: isEmphasized
                         )
                         .help(String(localized: "Existing fix detected: \(fixRef)"))
@@ -346,7 +346,7 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: stackLabel,
                             symbol: "square.stack.3d.up",
-                            color: Color(nsColor: .systemIndigo),
+                            hue: .indigo,
                             inverted: isEmphasized
                         )
                         .help(String(localized: "Stacked PR \(stackLabel) on \(task.baseBranch ?? "main")"))
@@ -360,7 +360,7 @@ struct TaskListView: View {
                             rowMiniPill(
                                 text: tier.shortLabel,
                                 symbol: tier.symbolName,
-                                color: tier.tone.foregroundColor,
+                                hue: tier.tone.hue,
                                 inverted: isEmphasized
                             )
                             .help(tier.displayLabel)
@@ -371,7 +371,7 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: verdict.displayLabel,
                             symbol: verdict.symbolName,
-                            color: verdict.tone.foregroundColor,
+                            hue: verdict.tone.hue,
                             inverted: isEmphasized
                         )
                         .help(String(localized: "Independent verifier verdict: \(verdict.displayLabel)"))
@@ -381,7 +381,7 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: "CI \(max(1, task.ciFixAttempt))/\(max(1, task.ciFixMaxAttempts))",
                             symbol: "wrench.and.screwdriver.fill",
-                            color: Color(nsColor: .systemOrange),
+                            hue: .amber,
                             inverted: isEmphasized
                         )
                         .help(
@@ -395,7 +395,7 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: String(localized: "automerge.pill", defaultValue: "Auto"),
                             symbol: "clock.badge.checkmark",
-                            color: Color(nsColor: .systemBlue),
+                            hue: .blue,
                             inverted: isEmphasized
                         )
                         .help(
@@ -411,7 +411,7 @@ struct TaskListView: View {
                             rowMiniPill(
                                 text: conflictState.shortLabel,
                                 symbol: conflictState.symbolName,
-                                color: conflictState.tone.foregroundColor,
+                                hue: conflictState.tone.hue,
                                 inverted: isEmphasized
                             )
                             .help(conflictTooltip(for: task, state: conflictState))
@@ -422,7 +422,7 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: "CI",
                             symbol: ciStatus.symbolName,
-                            color: ciStatus.tone.foregroundColor,
+                            hue: ciStatus.tone.hue,
                             inverted: isEmphasized
                         )
                         .help(ciTooltip(for: task, status: ciStatus))
@@ -432,7 +432,7 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: "+\(task.fixes.count)",
                             symbol: "wrench.and.screwdriver",
-                            color: Color(nsColor: .secondaryLabelColor),
+                            hue: nil,
                             inverted: isEmphasized
                         )
                     }
@@ -441,7 +441,7 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: "\(task.screenshotCount)",
                             symbol: "photo",
-                            color: Color(nsColor: .secondaryLabelColor),
+                            hue: nil,
                             inverted: isEmphasized
                         )
                     }
@@ -450,7 +450,7 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: String(localized: "Dev"),
                             symbol: "iphone",
-                            color: Color(nsColor: .systemOrange),
+                            hue: .amber,
                             inverted: isEmphasized
                         )
                     }
@@ -459,7 +459,7 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: String(localized: "Draft"),
                             symbol: "doc.text",
-                            color: Color(nsColor: .secondaryLabelColor),
+                            hue: nil,
                             inverted: isEmphasized
                         )
                     }
@@ -474,7 +474,7 @@ struct TaskListView: View {
                                 .fill(
                                     isEmphasized
                                         ? Color.white
-                                        : (task.status == .awaitingInput ? Color(nsColor: .systemOrange) : Color.accentColor)
+                                        : (task.status == .awaitingInput ? K9Hue.amber.symbolColor : Color.accentColor)
                                 )
                                 .frame(width: max(6, geo.size.width * CGFloat(task.clampedProgress) / 100.0))
                         }
@@ -640,11 +640,11 @@ struct TaskListView: View {
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "diamond.fill")
                             .font(.system(size: K9IconSize.compact, weight: .semibold))
-                            .foregroundStyle(isEmphasized ? Color.white : Color(nsColor: .systemPurple))
+                            .foregroundStyle(isEmphasized ? Color.white : K9Hue.purple.symbolColor)
                             .frame(width: 14, height: 14, alignment: .center)
                         Text("\(task.kind.shortLabel) #\(String(task.number))")
                             .font(K9Type.code)
-                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.9) : Color.secondary)
+                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.9) : K9TextColor.secondary)
                         Spacer()
                         K9StatusBadge(text: String(localized: "Decision"), tone: .purple, inverted: isEmphasized)
                     }
@@ -655,17 +655,17 @@ struct TaskListView: View {
                         .multilineTextAlignment(.leading)
                     Text("@\(task.author) · \(task.relativeUpdatedAge)")
                         .font(K9Type.caption)
-                        .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : Color.secondary)
+                        .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : K9TextColor.secondary)
 
                 case .draft(let draft, let relatedTask):
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "doc.text.fill")
                             .font(.system(size: K9IconSize.compact, weight: .semibold))
-                            .foregroundStyle(isEmphasized ? Color.white : Color(nsColor: .systemOrange))
+                            .foregroundStyle(isEmphasized ? Color.white : K9Hue.amber.symbolColor)
                             .frame(width: 14, height: 14, alignment: .center)
                         Text(String(localized: "Draft #\(String(draft.id)) · \(draft.targetLabel)"))
                             .font(K9Type.code)
-                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.9) : Color.secondary)
+                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.9) : K9TextColor.secondary)
                         Spacer()
                         K9StatusBadge(text: localizedDraftKind(draft.kind), tone: .amber, inverted: isEmphasized)
                     }
@@ -676,7 +676,7 @@ struct TaskListView: View {
                         .multilineTextAlignment(.leading)
                     Text(draft.body.replacingOccurrences(of: "\n", with: " "))
                         .font(K9Type.caption)
-                        .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : Color.secondary)
+                        .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : K9TextColor.secondary)
                         .lineLimit(1)
                 }
             }
@@ -708,7 +708,7 @@ struct TaskListView: View {
         }
     }
 
-    private func rowMiniPill(text: String, symbol: String, color: Color, inverted: Bool) -> some View {
+    private func rowMiniPill(text: String, symbol: String, hue: K9Hue?, inverted: Bool) -> some View {
         HStack(alignment: .center, spacing: 3) {
             Image(systemName: symbol)
                 .font(.system(size: 9.5, weight: .semibold))
@@ -718,12 +718,12 @@ struct TaskListView: View {
                 .monospacedDigit()
                 .lineLimit(1)
         }
-        .foregroundStyle(inverted ? Color.white.opacity(0.92) : color)
+        .foregroundStyle(inverted ? Color.white.opacity(0.92) : (hue?.textColor ?? K9TextColor.secondary))
         .padding(.horizontal, 5.5)
         .padding(.vertical, 2)
         .background(
             Capsule()
-                .fill(inverted ? Color.white.opacity(0.2) : color.opacity(0.13))
+                .fill(inverted ? Color.white.opacity(0.2) : (hue?.softFillColor ?? K9Surface.subtleFill(colorScheme)))
         )
     }
 
@@ -732,13 +732,13 @@ struct TaskListView: View {
             Spacer()
             Image(systemName: symbolName)
                 .font(.system(size: 26, weight: .light))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(K9TextColor.tertiary)
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
             Text(subtitle)
                 .font(.system(size: 11.5))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(K9TextColor.tertiary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 20)
             if !store.searchQuery.isEmpty || store.filterMode != .active {

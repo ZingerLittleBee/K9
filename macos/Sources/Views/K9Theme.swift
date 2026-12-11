@@ -179,7 +179,7 @@ struct K9SheetCloseButton: View {
         Button(action: action) {
             Image(systemName: "xmark")
                 .font(.system(size: 10.5, weight: .bold))
-                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
                 .frame(width: 24, height: 24, alignment: .center)
                 .background(
                     Circle()
@@ -292,30 +292,116 @@ struct K9ActionButtonLabel: View {
     }
 }
 
-extension K9StatusTone {
-    var foregroundColor: Color {
-        switch self {
-        case .green:
-            return Color(nsColor: .systemGreen)
-        case .blue:
-            return Color(nsColor: .systemBlue)
-        case .purple:
-            return Color(nsColor: .systemPurple)
-        case .amber:
-            return Color(nsColor: .systemOrange)
-        case .red:
-            return Color(nsColor: .systemRed)
-        case .gray:
-            return Color(nsColor: .secondaryLabelColor)
+private extension NSColor {
+    static func k9Dynamic(dark: NSColor, light: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
         }
     }
 
+    static func k9RGB(_ hex: UInt32) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: 1
+        )
+    }
+
+    static func k9Ink(_ white: CGFloat, alpha: CGFloat) -> NSColor {
+        NSColor(srgbRed: white, green: white, blue: white, alpha: alpha)
+    }
+}
+
+enum K9TextColor {
+    static let secondary = Color(nsColor: .k9Dynamic(dark: .k9Ink(1, alpha: 0.66), light: .k9Ink(0, alpha: 0.66)))
+    static let tertiary = Color(nsColor: .k9Dynamic(dark: .k9Ink(1, alpha: 0.55), light: .k9Ink(0, alpha: 0.58)))
+}
+
+enum K9Hue {
+    case green
+    case blue
+    case purple
+    case amber
+    case red
+    case indigo
+    case cyan
+    case yellow
+
+    var baseColor: Color { roles.base }
+    var symbolColor: Color { roles.symbol }
+    var textColor: Color { roles.text }
+    var solidFillColor: Color { roles.solidFill }
+    var softFillColor: Color { roles.base.opacity(0.14) }
+    var borderColor: Color { roles.base.opacity(0.32) }
+
+    private var roles: K9HueRoles {
+        switch self {
+        case .green: return .green
+        case .blue: return .blue
+        case .purple: return .purple
+        case .amber: return .amber
+        case .red: return .red
+        case .indigo: return .indigo
+        case .cyan: return .cyan
+        case .yellow: return .yellow
+        }
+    }
+}
+
+private struct K9HueRoles {
+    let base: Color
+    let symbol: Color
+    let text: Color
+    let solidFill: Color
+
+    init(base: NSColor, symbol: (dark: UInt32, light: UInt32), text: (dark: UInt32, light: UInt32), solidFill: (dark: UInt32, light: UInt32)) {
+        self.base = Color(nsColor: base)
+        self.symbol = Color(nsColor: .k9Dynamic(dark: .k9RGB(symbol.dark), light: .k9RGB(symbol.light)))
+        self.text = Color(nsColor: .k9Dynamic(dark: .k9RGB(text.dark), light: .k9RGB(text.light)))
+        self.solidFill = Color(nsColor: .k9Dynamic(dark: .k9RGB(solidFill.dark), light: .k9RGB(solidFill.light)))
+    }
+
+    static let green = K9HueRoles(base: .systemGreen, symbol: (0x30D158, 0x008D34), text: (0x41DC63, 0x037028), solidFill: (0x02842E, 0x028430))
+    static let blue = K9HueRoles(base: .systemBlue, symbol: (0x0A93FF, 0x0072D8), text: (0x8DC3FE, 0x025AAC), solidFill: (0x0173CC, 0x0171D5))
+    static let purple = K9HueRoles(base: .systemPurple, symbol: (0xE03BF7, 0xBD1AD2), text: (0xF39FFF, 0x9602A8), solidFill: (0xC203D9, 0xBF1DD4))
+    static let amber = K9HueRoles(base: .systemOrange, symbol: (0xFF9230, 0xBB6101), text: (0xFFB075, 0x954C01), solidFill: (0xAE5C02, 0xB15B01))
+    static let red = K9HueRoles(base: .systemRed, symbol: (0xFF4245, 0xE30623), text: (0xFEA79F, 0xB30319), solidFill: (0xE0182A, 0xE30623))
+    static let indigo = K9HueRoles(base: .systemIndigo, symbol: (0x7485FE, 0x6155F5), text: (0xAFBDFF, 0x4F3ADA), solidFill: (0x5862E3, 0x6155F5))
+    static let cyan = K9HueRoles(base: .systemCyan, symbol: (0x3CD3FE, 0x0684A0), text: (0x3CD3FE, 0x076980), solidFill: (0x057B98, 0x037C96))
+    static let yellow = K9HueRoles(base: .systemYellow, symbol: (0xFFD600, 0x9A7B03), text: (0xFED60F, 0x7B6101), solidFill: (0x867004, 0x8A6E05))
+}
+
+extension K9StatusTone {
+    var hue: K9Hue? {
+        switch self {
+        case .green: return .green
+        case .blue: return .blue
+        case .purple: return .purple
+        case .amber: return .amber
+        case .red: return .red
+        case .gray: return nil
+        }
+    }
+
+    var baseColor: Color {
+        hue?.baseColor ?? Color(nsColor: .secondaryLabelColor)
+    }
+
+    var symbolColor: Color {
+        hue?.symbolColor ?? K9TextColor.secondary
+    }
+
+    var textColor: Color {
+        hue?.textColor ?? K9TextColor.secondary
+    }
+
     var softBackgroundColor: Color {
-        foregroundColor.opacity(0.14)
+        baseColor.opacity(0.14)
     }
 
     var borderColor: Color {
-        foregroundColor.opacity(0.32)
+        baseColor.opacity(0.32)
     }
 }
 
@@ -336,7 +422,7 @@ struct K9StatusBadge: View {
         HStack(alignment: .center, spacing: 4.5) {
             if style == .subtleDot {
                 Circle()
-                    .fill(inverted ? Color.white : tone.foregroundColor)
+                    .fill(inverted ? Color.white : tone.symbolColor)
                     .frame(width: 6, height: 6)
             } else if let symbolName {
                 Image(systemName: symbolName)
@@ -344,7 +430,7 @@ struct K9StatusBadge: View {
                     .frame(height: 14, alignment: .center)
             } else {
                 Circle()
-                    .fill(inverted ? Color.white : tone.foregroundColor)
+                    .fill(inverted ? Color.white : tone.symbolColor)
                     .frame(width: 6, height: 6)
             }
             Text(text)
@@ -354,7 +440,7 @@ struct K9StatusBadge: View {
         .foregroundStyle(
             inverted
                 ? Color.white
-                : (style == .subtleDot ? Color.secondary : tone.foregroundColor)
+                : (style == .subtleDot ? K9TextColor.secondary : tone.textColor)
         )
         .padding(.horizontal, style == .subtleDot ? 7.5 : 8)
         .padding(.vertical, 3)
@@ -362,10 +448,10 @@ struct K9StatusBadge: View {
             Group {
                 if style == .subtleDot {
                     RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                        .fill(inverted ? Color.white.opacity(0.20) : K9Surface.subtleFill(colorScheme))
+                        .fill(inverted ? Color.black.opacity(0.22) : K9Surface.subtleFill(colorScheme))
                 } else {
                     Capsule()
-                        .fill(inverted ? Color.white.opacity(0.22) : tone.softBackgroundColor)
+                        .fill(inverted ? Color.black.opacity(0.22) : tone.softBackgroundColor)
                 }
             }
         )
@@ -376,7 +462,7 @@ struct K9MetaTag: View {
     let text: String
     var symbolName: String? = nil
     var monospaced: Bool = false
-    var tint: Color? = nil
+    var hue: K9Hue? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -391,12 +477,12 @@ struct K9MetaTag: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .foregroundStyle(tint ?? Color.secondary)
+        .foregroundStyle(hue?.textColor ?? K9TextColor.secondary)
         .padding(.horizontal, 7.5)
         .padding(.vertical, 3)
         .background(
             RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .fill(tint?.opacity(0.12) ?? K9Surface.subtleFill(colorScheme))
+                .fill(hue?.softFillColor ?? K9Surface.subtleFill(colorScheme))
         )
     }
 }
@@ -415,7 +501,7 @@ struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
                 HStack(alignment: .center, spacing: 6) {
                     Image(systemName: symbolName)
                         .font(.system(size: K9IconSize.standard, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .frame(width: 15, height: 15, alignment: .center)
                     Text(title)
                         .font(K9Type.sectionTitle)
@@ -470,12 +556,12 @@ struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(isHeaderHovered ? Color.primary : Color.secondary)
+                            .foregroundStyle(isHeaderHovered ? Color.primary : K9TextColor.secondary)
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
                             .frame(width: 12, height: 15, alignment: .center)
                         Image(systemName: symbolName)
                             .font(.system(size: K9IconSize.standard, weight: .medium))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(K9TextColor.secondary)
                             .frame(width: 15, height: 15, alignment: .center)
                         Text(title)
                             .font(K9Type.sectionTitle)

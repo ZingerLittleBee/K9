@@ -231,9 +231,9 @@ struct InspectorView: View {
                 HStack(spacing: 6) {
                     Text(shortRepoName)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                     Text("/")
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(K9TextColor.tertiary)
                     Text(String(localized: "Draft #\(String(draft.id))"))
                         .font(.system(size: 12, weight: .semibold))
                     K9MetaTag(text: draft.targetLabel, monospaced: true)
@@ -252,7 +252,7 @@ struct InspectorView: View {
             HStack(alignment: .center, spacing: 6) {
                 Text(task.displayBadgeTag)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if let branch = nonEmpty(task.branchName) {
@@ -288,7 +288,7 @@ struct InspectorView: View {
                 Spacer(minLength: 4)
                 Text(String(localized: "Updated \(task.relativeUpdatedAge)"))
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
             }
             .lineLimit(1)
 
@@ -369,7 +369,7 @@ struct InspectorView: View {
                 Text(summary)
                     .font(.system(size: 12.5))
                     .lineSpacing(3)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .textSelection(.enabled)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 10)
@@ -393,7 +393,7 @@ struct InspectorView: View {
         return HStack(alignment: .center, spacing: 11) {
             K9SheetHeaderIcon(
                 symbolName: "archivebox.fill",
-                color: Color(nsColor: .secondaryLabelColor),
+                color: K9TextColor.secondary,
                 size: 32
             )
 
@@ -402,7 +402,7 @@ struct InspectorView: View {
                     .font(.system(size: 12.5, weight: .bold))
                 Text(reasonText)
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -437,7 +437,7 @@ struct InspectorView: View {
 
     private func onHoldBanner(task: TaskRecord) -> some View {
         let isAI = task.isAIHeld
-        let accentColor: Color = isAI ? Color(nsColor: .systemPurple) : Color(nsColor: .systemIndigo)
+        let hue: K9Hue = isAI ? .purple : .indigo
         let titleText = isAI
             ? String(localized: "AI Placed on Hold")
             : String(localized: "Manually On Hold")
@@ -450,7 +450,7 @@ struct InspectorView: View {
             HStack(alignment: .center, spacing: 11) {
                 K9SheetHeaderIcon(
                     symbolName: isAI ? "sparkles" : "pause.circle.fill",
-                    color: accentColor,
+                    color: hue.symbolColor,
                     size: 32
                 )
 
@@ -464,7 +464,7 @@ struct InspectorView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Text("Will automatically wake when a new GitHub comment, commit, or Ready-for-Review update arrives.")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -484,7 +484,7 @@ struct InspectorView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(accentColor)
+                .tint(hue.solidFillColor)
                 .controlSize(.small)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
@@ -512,11 +512,11 @@ struct InspectorView: View {
         .padding(12)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(accentColor.opacity(0.11))
+                .fill(hue.baseColor.opacity(0.11))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(accentColor.opacity(0.32), lineWidth: 0.75)
+                .strokeBorder(hue.borderColor, lineWidth: 0.75)
         )
     }
 
@@ -527,7 +527,7 @@ struct InspectorView: View {
         return HStack(alignment: .center, spacing: 11) {
             K9SheetHeaderIcon(
                 symbolName: "clock.badge.checkmark",
-                color: Color(nsColor: .systemCyan),
+                color: K9Hue.cyan.symbolColor,
                 size: 32
             )
 
@@ -536,7 +536,7 @@ struct InspectorView: View {
                     .font(.system(size: 12.5, weight: .bold))
                 Text("Monitoring GitHub CI every 20s. K9 will merge and clean up automatically once all checks pass.")
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -578,7 +578,7 @@ struct InspectorView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemGreen))
+                .tint(K9Hue.green.solidFillColor)
                 .controlSize(.regular)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
@@ -624,7 +624,7 @@ struct InspectorView: View {
         return HStack(alignment: .center, spacing: 11) {
             K9SheetHeaderIcon(
                 symbolName: isWaitingCI ? "arrow.triangle.2.circlepath.circle.fill" : "wrench.and.screwdriver.fill",
-                color: Color(nsColor: .systemOrange),
+                color: K9Hue.amber.symbolColor,
                 size: 32
             )
 
@@ -641,7 +641,7 @@ struct InspectorView: View {
                 }
                 Text(subtitle)
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -662,7 +662,7 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemOrange))
+                    .tint(K9Hue.amber.solidFillColor)
                     .controlSize(.regular)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
@@ -704,7 +704,7 @@ struct InspectorView: View {
             HStack(alignment: .center, spacing: 11) {
                 K9SheetHeaderIcon(
                     symbolName: "exclamationmark.triangle.fill",
-                    color: Color(nsColor: .systemRed),
+                    color: K9Hue.red.symbolColor,
                     size: 32
                 )
 
@@ -731,7 +731,7 @@ struct InspectorView: View {
                             : String(localized: "Direct merge is blocked until conflicts with the latest origin/main are resolved.")
                     )
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -752,7 +752,7 @@ struct InspectorView: View {
                             )
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(Color(nsColor: .systemOrange))
+                        .tint(K9Hue.amber.solidFillColor)
                         .controlSize(.regular)
                         .fixedSize(horizontal: true, vertical: false)
                         .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
@@ -769,7 +769,7 @@ struct InspectorView: View {
                             )
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(Color(nsColor: .systemOrange))
+                        .tint(K9Hue.amber.solidFillColor)
                         .controlSize(.regular)
                         .fixedSize(horizontal: true, vertical: false)
                         .disabled(store.isPerformingAction || !store.connectionState.isConnected)
@@ -785,7 +785,7 @@ struct InspectorView: View {
                                 text: URL(fileURLWithPath: filePath).lastPathComponent,
                                 symbolName: "exclamationmark.circle",
                                 monospaced: true,
-                                tint: Color(nsColor: .systemRed)
+                                hue: .red
                             )
                             .help(filePath)
                         }
@@ -880,7 +880,7 @@ struct InspectorView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(effectiveVerdict.tone.foregroundColor.opacity(0.08))
+            .background(effectiveVerdict.tone.baseColor.opacity(0.08))
 
             Divider()
 
@@ -891,11 +891,11 @@ struct InspectorView: View {
                             HStack(alignment: .center, spacing: 6) {
                                 Image(systemName: task.isPR ? "exclamationmark.bubble.fill" : "ladybug.fill")
                                     .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(Color(nsColor: .systemOrange))
+                                    .foregroundStyle(K9Hue.amber.symbolColor)
                                     .frame(width: 14, height: 14, alignment: .center)
                                 Text(task.isPR ? String(localized: "Problem Fixed") : String(localized: "Reported Problem"))
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(K9TextColor.secondary)
                             }
                             Text(problemText)
                                 .font(.system(size: 13))
@@ -916,11 +916,11 @@ struct InspectorView: View {
                             HStack(alignment: .center, spacing: 6) {
                                 Image(systemName: task.isPR ? "checkmark.circle.fill" : "magnifyingglass.circle.fill")
                                     .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(task.isPR ? Color(nsColor: .systemGreen) : Color(nsColor: .systemBlue))
+                                    .foregroundStyle(task.isPR ? K9Hue.green.symbolColor : K9Hue.blue.symbolColor)
                                     .frame(width: 14, height: 14, alignment: .center)
                                 Text(task.isPR ? String(localized: "Solution & Effect") : String(localized: "Findings & Outcome"))
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(K9TextColor.secondary)
                             }
                             Text(solutionText)
                                 .font(.system(size: 13))
@@ -935,7 +935,7 @@ struct InspectorView: View {
                         Text(String(localized: "What Changed & Impact").uppercased())
                             .font(.system(size: 10, weight: .bold))
                             .tracking(0.5)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(K9TextColor.tertiary)
                         Text(card.problemAndImpact)
                             .font(.system(size: 13))
                             .lineSpacing(4)
@@ -945,7 +945,7 @@ struct InspectorView: View {
                         if let scope = nonEmpty(card.scopeSummary), scope != diffSummary?.statLabel {
                             Text(scope)
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(K9TextColor.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(.top, 1)
                         }
@@ -968,15 +968,15 @@ struct InspectorView: View {
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 10, weight: .bold))
                                     .rotationEffect(.degrees(showHighlights ? 90 : 0))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(K9TextColor.secondary)
                                     .frame(width: 12, height: 14, alignment: .center)
                                 Image(systemName: "checklist")
                                     .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(K9TextColor.secondary)
                                     .frame(width: 14, height: 14, alignment: .center)
                                 Text(String(localized: "Verification Highlights & Blind Spots"))
                                     .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(K9TextColor.secondary)
                                 Spacer(minLength: 8)
                                 HStack(alignment: .center, spacing: 5) {
                                     if !card.verifiedHighlights.isEmpty {
@@ -1017,23 +1017,23 @@ struct InspectorView: View {
                                         HStack(alignment: .center, spacing: 5) {
                                             Image(systemName: "checkmark.circle.fill")
                                                 .font(.system(size: 11.5, weight: .semibold))
-                                                .foregroundStyle(Color(nsColor: .systemGreen))
+                                                .foregroundStyle(K9Hue.green.symbolColor)
                                                 .frame(width: 14, height: 14, alignment: .center)
                                             Text(String(localized: "Verified").uppercased())
                                                 .font(.system(size: 10.5, weight: .bold))
                                                 .tracking(0.5)
-                                                .foregroundStyle(Color(nsColor: .systemGreen))
+                                                .foregroundStyle(K9Hue.green.textColor)
                                         }
                                         if card.verifiedHighlights.isEmpty {
                                             Text("No automated verification highlights recorded.")
                                                 .font(.system(size: 11.5))
-                                                .foregroundStyle(.tertiary)
+                                                .foregroundStyle(K9TextColor.tertiary)
                                         } else {
                                             VStack(alignment: .leading, spacing: 5) {
                                                 ForEach(Array(card.verifiedHighlights.enumerated()), id: \.offset) { _, item in
                                                     HStack(alignment: .top, spacing: 6) {
                                                         Circle()
-                                                            .fill(Color(nsColor: .systemGreen))
+                                                            .fill(K9Hue.green.symbolColor)
                                                             .frame(width: 5, height: 5)
                                                             .frame(width: 10, height: 16, alignment: .center)
                                                         Text(item)
@@ -1063,23 +1063,23 @@ struct InspectorView: View {
                                         HStack(alignment: .center, spacing: 5) {
                                             Image(systemName: card.unverifiedGaps.isEmpty ? "checkmark.shield" : "eye.slash.fill")
                                                 .font(.system(size: 11.5, weight: .semibold))
-                                                .foregroundStyle(card.unverifiedGaps.isEmpty ? Color.secondary : Color(nsColor: .systemOrange))
+                                                .foregroundStyle(card.unverifiedGaps.isEmpty ? K9TextColor.secondary : K9Hue.amber.symbolColor)
                                                 .frame(width: 14, height: 14, alignment: .center)
                                             Text(String(localized: "Unverified / Blind Spots").uppercased())
                                                 .font(.system(size: 10.5, weight: .bold))
                                                 .tracking(0.5)
-                                                .foregroundStyle(card.unverifiedGaps.isEmpty ? Color.secondary : Color(nsColor: .systemOrange))
+                                                .foregroundStyle(card.unverifiedGaps.isEmpty ? K9TextColor.secondary : K9Hue.amber.textColor)
                                         }
                                         if card.unverifiedGaps.isEmpty {
                                             Text("No unverified blind spots reported.")
                                                 .font(.system(size: 11.5))
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(K9TextColor.secondary)
                                         } else {
                                             VStack(alignment: .leading, spacing: 5) {
                                                 ForEach(Array(card.unverifiedGaps.enumerated()), id: \.offset) { _, gap in
                                                     HStack(alignment: .top, spacing: 6) {
                                                         Circle()
-                                                            .fill(Color(nsColor: .systemOrange))
+                                                            .fill(K9Hue.amber.symbolColor)
                                                             .frame(width: 5, height: 5)
                                                             .frame(width: 10, height: 16, alignment: .center)
                                                         Text(gap)
@@ -1121,17 +1121,17 @@ struct InspectorView: View {
                                         HStack(alignment: .center, spacing: 5) {
                                             Image(systemName: "info.circle.fill")
                                                 .font(.system(size: 11.5, weight: .semibold))
-                                                .foregroundStyle(Color(nsColor: .systemPurple))
+                                                .foregroundStyle(K9Hue.purple.symbolColor)
                                                 .frame(width: 14, height: 14, alignment: .center)
                                             Text(String(localized: "Review Caveats").uppercased())
                                                 .font(.system(size: 10.5, weight: .bold))
                                                 .tracking(0.5)
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(K9TextColor.secondary)
                                         }
                                         ForEach(Array(card.reviewCaveats.enumerated()), id: \.offset) { _, caveat in
                                             Text(caveat)
                                                 .font(.system(size: 11.5))
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(K9TextColor.secondary)
                                                 .textSelection(.enabled)
                                                 .fixedSize(horizontal: false, vertical: true)
                                         }
@@ -1164,15 +1164,15 @@ struct InspectorView: View {
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 10, weight: .bold))
                                     .rotationEffect(.degrees(showChangedFiles ? 90 : 0))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(K9TextColor.secondary)
                                     .frame(width: 12, height: 14, alignment: .center)
                                 Image(systemName: "doc.on.doc")
                                     .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(K9TextColor.secondary)
                                     .frame(width: 14, height: 14, alignment: .center)
                                 Text(String(localized: "Changed Files (\(String(changedFiles.count)))"))
                                     .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(K9TextColor.secondary)
                                 Spacer()
                             }
                             .contentShape(Rectangle())
@@ -1249,7 +1249,7 @@ struct InspectorView: View {
             if sortedChecks.isEmpty {
                 Text("No GitHub Actions or status checks reported for this PR.")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 10)
             } else {
@@ -1264,14 +1264,14 @@ struct InspectorView: View {
                         HStack(alignment: .center, spacing: 10) {
                             K9LineAlignedIcon(
                                 symbolName: "wrench.and.screwdriver.fill",
-                                color: Color(nsColor: .systemRed),
+                                color: K9Hue.red.symbolColor,
                                 iconSize: 12.5,
                                 boxWidth: 16,
                                 lineHeight: 16
                             )
                             Text("Auto-loop: fetch failing logs → fix in Rex → auto-push → monitor CI until green.")
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(K9TextColor.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
 
                             Spacer(minLength: 8)
@@ -1289,7 +1289,7 @@ struct InspectorView: View {
                                 )
                             }
                             .buttonStyle(.borderedProminent)
-                            .tint(Color(nsColor: .systemOrange))
+                            .tint(K9Hue.amber.solidFillColor)
                             .controlSize(.regular)
                             .fixedSize(horizontal: true, vertical: false)
                             .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
@@ -1317,7 +1317,7 @@ struct InspectorView: View {
         let content = HStack(spacing: 10) {
             Image(systemName: check.symbolName)
                 .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(check.tone.foregroundColor)
+                .foregroundStyle(check.tone.symbolColor)
                 .frame(width: 16)
 
             VStack(alignment: .leading, spacing: 1.5) {
@@ -1329,7 +1329,7 @@ struct InspectorView: View {
                 if let workflow = nonEmpty(check.workflow), workflow != check.name {
                     Text(workflow)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -1342,7 +1342,7 @@ struct InspectorView: View {
             if check.url != nil {
                 Image(systemName: "arrow.up.right.square")
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
             }
         }
         .padding(.horizontal, 13)
@@ -1365,14 +1365,14 @@ struct InspectorView: View {
     }
 
     private func progressCard(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
-        let accent: Color = {
+        let accentHue: K9Hue = {
             if task.status == .awaitingInput {
-                return Color(nsColor: .systemOrange)
+                return .amber
             }
             if task.status.isReadyLike {
-                return Color(nsColor: .systemGreen)
+                return .green
             }
-            return Color.accentColor
+            return .blue
         }()
         let shotCount = max(task.screenshotCount, artifacts.screenshots.count)
 
@@ -1396,7 +1396,7 @@ struct InspectorView: View {
                 Text("\(String(task.clampedProgress))%")
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundStyle(accent)
+                    .foregroundStyle(accentHue.textColor)
             }
         } content: {
             VStack(alignment: .leading, spacing: 8) {
@@ -1405,7 +1405,7 @@ struct InspectorView: View {
                         Capsule()
                             .fill(Color.primary.opacity(0.08))
                         Capsule()
-                            .fill(accent)
+                            .fill(accentHue.symbolColor)
                             .frame(width: max(8, geo.size.width * CGFloat(task.clampedProgress) / 100.0))
                             .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: task.clampedProgress)
                     }
@@ -1422,14 +1422,14 @@ struct InspectorView: View {
                         if let activity = nonEmpty(task.liveActivity) {
                             Text(activity)
                                 .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(K9TextColor.secondary)
                                 .lineLimit(2)
                                 .textSelection(.enabled)
                         }
                         if task.retryCount > 0, let err = nonEmpty(task.lastError) {
                             Text(err)
                                 .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(Color(nsColor: .systemOrange))
+                                .foregroundStyle(K9Hue.amber.textColor)
                                 .lineLimit(2)
                                 .textSelection(.enabled)
                         }
@@ -1437,7 +1437,7 @@ struct InspectorView: View {
                     Spacer()
                     Text(String(localized: "Activity \(task.relativeActivityAge)"))
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(K9TextColor.tertiary)
                 }
             }
             .padding(13)
@@ -1452,7 +1452,7 @@ struct InspectorView: View {
         return HStack(alignment: .top, spacing: 11) {
             K9LineAlignedIcon(
                 symbolName: "exclamationmark.octagon.fill",
-                color: Color(nsColor: .systemRed),
+                color: K9Hue.red.symbolColor,
                 iconSize: 15,
                 boxWidth: 18,
                 lineHeight: 18
@@ -1463,7 +1463,7 @@ struct InspectorView: View {
                     .font(.system(size: 12.5, weight: .bold))
                 Text(errorText)
                     .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -1480,7 +1480,7 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemRed))
+                    .tint(K9Hue.red.solidFillColor)
                     .controlSize(.small)
                     .disabled(!store.connectionState.isConnected || store.isPerformingAction)
 
@@ -1519,7 +1519,7 @@ struct InspectorView: View {
         HStack(alignment: .top, spacing: 11) {
             K9LineAlignedIcon(
                 symbolName: "exclamationmark.triangle.fill",
-                color: Color(nsColor: .systemOrange),
+                color: K9Hue.amber.symbolColor,
                 iconSize: 15,
                 boxWidth: 18,
                 lineHeight: 18
@@ -1533,7 +1533,7 @@ struct InspectorView: View {
                         ?? String(localized: "The active Rex session is paused waiting for interactive confirmation or folder trust.")
                 )
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
                 .textSelection(.enabled)
 
                 HStack(spacing: 8) {
@@ -1566,7 +1566,7 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemOrange))
+                    .tint(K9Hue.amber.solidFillColor)
                     .controlSize(.small)
                 }
                 .padding(.top, 2)
@@ -1591,7 +1591,7 @@ struct InspectorView: View {
         return HStack(alignment: .top, spacing: 11) {
             K9LineAlignedIcon(
                 symbolName: "diamond.fill",
-                color: Color(nsColor: .systemPurple),
+                color: K9Hue.purple.symbolColor,
                 iconSize: K9IconSize.standard,
                 boxWidth: 18,
                 lineHeight: 18
@@ -1607,12 +1607,12 @@ struct InspectorView: View {
                             : String(localized: "Dispatch \(engineLabel) in Rex directly to fix this bug and prepare a PR, reproduce it first, or put on hold.")
                     )
                     .font(K9Type.subhead)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text(String(localized: "Approve to create an isolated worktree, lease an available simulator, and run \(engineLabel) in Rex, or put on hold until a new reply or update arrives."))
                         .font(K9Type.subhead)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1646,7 +1646,7 @@ struct InspectorView: View {
             HStack(alignment: .top, spacing: 10) {
                 K9SheetHeaderIcon(
                     symbolName: actionSymbol,
-                    color: Color(nsColor: .systemGreen),
+                    color: K9Hue.green.symbolColor,
                     size: 30
                 )
                 VStack(alignment: .leading, spacing: 3) {
@@ -1655,7 +1655,7 @@ struct InspectorView: View {
                         .foregroundStyle(.primary)
                     Text("Dispatch Rex on a fresh branch from origin/main to implement, verify on Simulator, and commit locally. You review and confirm before creating a PR.")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
@@ -1723,7 +1723,7 @@ struct InspectorView: View {
         HStack(alignment: .center, spacing: 11) {
             K9SheetHeaderIcon(
                 symbolName: "eye.fill",
-                color: Color(nsColor: .systemBlue),
+                color: K9Hue.blue.symbolColor,
                 size: 32
             )
 
@@ -1732,7 +1732,7 @@ struct InspectorView: View {
                     .font(.system(size: 12.5, weight: .bold))
                 Text("K9 syncs live CI and merge conflicts without automatically screening or running Rex. Click to hand off to K9 when you want simulator QA or fixes.")
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -1773,7 +1773,7 @@ struct InspectorView: View {
         return HStack(alignment: .center, spacing: 11) {
             K9SheetHeaderIcon(
                 symbolName: "arrow.up.doc.fill",
-                color: Color(nsColor: .systemGreen),
+                color: K9Hue.green.symbolColor,
                 size: 32
             )
 
@@ -1791,7 +1791,7 @@ struct InspectorView: View {
                                 ? String(localized: "1 commit")
                                 : String(localized: "\(String(aheadCount)) commits"),
                             symbolName: "arrow.up",
-                            tint: Color(nsColor: .systemPurple)
+                            hue: .purple
                         )
                     }
                 }
@@ -1812,7 +1812,7 @@ struct InspectorView: View {
                 )
             }
             .buttonStyle(.borderedProminent)
-            .tint(Color(nsColor: .systemGreen))
+            .tint(K9Hue.green.solidFillColor)
             .controlSize(.regular)
             .fixedSize(horizontal: true, vertical: false)
             .disabled(store.isPerformingAction || store.creatingPRTaskId != nil || !store.connectionState.isConnected)
@@ -1832,7 +1832,7 @@ struct InspectorView: View {
         HStack(alignment: .center, spacing: 11) {
             K9SheetHeaderIcon(
                 symbolName: "arrow.triangle.pull",
-                color: Color(nsColor: .systemBlue),
+                color: K9Hue.blue.symbolColor,
                 size: 32
             )
 
@@ -1841,7 +1841,7 @@ struct InspectorView: View {
                     .font(.system(size: 12.5, weight: .bold))
                 Text(String(localized: "Worktree, Simulator screenshots, and CI monitoring have been handed off to PR #\(String(prNumber))."))
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -1859,7 +1859,7 @@ struct InspectorView: View {
                 )
             }
             .buttonStyle(.borderedProminent)
-            .tint(Color(nsColor: .systemBlue))
+            .tint(K9Hue.blue.solidFillColor)
             .controlSize(.regular)
             .fixedSize(horizontal: true, vertical: false)
         }
@@ -1880,7 +1880,7 @@ struct InspectorView: View {
         return HStack(alignment: .center, spacing: 11) {
             K9SheetHeaderIcon(
                 symbolName: "iphone.gen3.radiowaves.left.and.right",
-                color: Color(nsColor: .systemOrange),
+                color: K9Hue.amber.symbolColor,
                 size: 32
             )
 
@@ -1889,7 +1889,7 @@ struct InspectorView: View {
                     .font(.system(size: 12.5, weight: .bold))
                 Text("Simulator verification completed, but hardware-dependent behavior should be verified on a real iPhone via `make install` from the task worktree.")
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -1964,7 +1964,7 @@ struct InspectorView: View {
                 if hasBeforeAndAfter {
                     Text(String(localized: "Before \(String(beforeCount)) · After \(String(afterCount))"))
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
 
                     HStack(spacing: 2) {
                         galleryModeToggleButton(
@@ -2002,7 +2002,7 @@ struct InspectorView: View {
                             : String(localized: "\(String(screenshots.count)) captures · Click to inspect")
                     )
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                 }
 
                 if screenshots.count >= 2 {
@@ -2139,7 +2139,7 @@ struct InspectorView: View {
                         .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
                 }
             }
-            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+            .foregroundStyle(isSelected ? Color.primary : K9TextColor.secondary)
             .padding(.horizontal, 7)
             .frame(height: 20)
             .background(
@@ -2273,9 +2273,9 @@ struct InspectorView: View {
                         Text(String(idx + 1))
                             .font(.system(size: 10, weight: .bold, design: .rounded))
                             .monospacedDigit()
-                            .foregroundStyle(Color(nsColor: .systemPurple))
+                            .foregroundStyle(K9Hue.purple.textColor)
                             .frame(width: 18, height: 18)
-                            .background(Circle().fill(Color(nsColor: .systemPurple).opacity(0.15)))
+                            .background(Circle().fill(K9Hue.purple.baseColor.opacity(0.15)))
                         Text(fix)
                             .font(.system(size: 12))
                             .foregroundStyle(.primary)
@@ -2324,7 +2324,7 @@ struct InspectorView: View {
                     HStack(alignment: .top, spacing: 10) {
                         K9LineAlignedIcon(
                             symbolName: check.passed ? "checkmark.circle.fill" : "xmark.circle.fill",
-                            color: check.passed ? Color(nsColor: .systemGreen) : Color(nsColor: .systemRed),
+                            color: check.passed ? K9Hue.green.symbolColor : K9Hue.red.symbolColor,
                             iconSize: 14,
                             boxWidth: 16,
                             lineHeight: 17
@@ -2337,7 +2337,7 @@ struct InspectorView: View {
                             if let notes = nonEmpty(check.notes) {
                                 Text(notes)
                                     .font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(K9TextColor.secondary)
                                     .textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -2541,7 +2541,7 @@ struct InspectorView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(task.isAIHeld ? Color(nsColor: .systemPurple) : Color(nsColor: .systemIndigo))
+                .tint(task.isAIHeld ? K9Hue.purple.solidFillColor : K9Hue.indigo.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.isRunningInRex {
@@ -2551,7 +2551,7 @@ struct InspectorView: View {
                     K9ActionButtonLabel(title: String(localized: "Stop Rex"), symbolName: "stop.fill", weight: .semibold)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemRed))
+                .tint(K9Hue.red.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.status == .needsDecision {
@@ -2592,7 +2592,7 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemGreen))
+                    .tint(K9Hue.green.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected)
                 } else {
@@ -2611,7 +2611,7 @@ struct InspectorView: View {
                         K9ActionButtonLabel(title: String(localized: "Approve → Rex"), symbolName: "play.fill", iconSize: 10.5, weight: .semibold)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemPurple))
+                    .tint(K9Hue.purple.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
@@ -2626,7 +2626,7 @@ struct InspectorView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemBlue))
+                .tint(K9Hue.blue.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
             } else if isReadyForPR(task: task, artifacts: artifacts) {
                 Button {
@@ -2649,7 +2649,7 @@ struct InspectorView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemGreen))
+                .tint(K9Hue.green.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || store.creatingPRTaskId != nil || !store.connectionState.isConnected)
             } else if !task.isPR && (task.status == .reproduced || task.status == .needsReview) {
@@ -2685,7 +2685,7 @@ struct InspectorView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemGreen))
+                .tint(K9Hue.green.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected)
             } else if task.isPR && task.isCIFixLoopActive {
@@ -2746,7 +2746,7 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemOrange))
+                    .tint(K9Hue.amber.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
 
@@ -2788,7 +2788,7 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemGreen))
+                    .tint(K9Hue.green.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
@@ -2812,7 +2812,7 @@ struct InspectorView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemRed))
+                .tint(K9Hue.red.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.isPR && conflictState == .conflicting {
@@ -2829,7 +2829,7 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemOrange))
+                    .tint(K9Hue.amber.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
                 } else {
@@ -2843,7 +2843,7 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemOrange))
+                    .tint(K9Hue.amber.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
@@ -2874,7 +2874,7 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemOrange))
+                    .tint(K9Hue.amber.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
 
@@ -2914,7 +2914,7 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemGreen))
+                    .tint(K9Hue.green.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
@@ -2945,7 +2945,7 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemOrange))
+                    .tint(K9Hue.amber.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
 
@@ -2985,7 +2985,7 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemGreen))
+                    .tint(K9Hue.green.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
@@ -3023,7 +3023,7 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemGreen))
+                    .tint(K9Hue.green.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected)
                 } else {
@@ -3059,7 +3059,7 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemOrange))
+                    .tint(K9Hue.amber.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
                 } else {
@@ -3083,13 +3083,13 @@ struct InspectorView: View {
         VStack(spacing: 10) {
             Image(systemName: "sidebar.right")
                 .font(.system(size: 32, weight: .ultraLight))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(K9TextColor.tertiary)
             Text("Select a Task or Draft")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
             Text("Choose an item from the list to inspect verification checks, simulator screenshots, and live Rex activity.")
                 .font(.system(size: 12))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(K9TextColor.tertiary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 320)
         }
@@ -3291,7 +3291,7 @@ private struct DraftReviewCard: View {
                     HStack(alignment: .center, spacing: 8) {
                         Text(String(localized: "Created \(draft.relativeCreatedAge)"))
                             .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(K9TextColor.tertiary)
                         Spacer()
                         Button("Dismiss Draft") {
                             Task { await store.dismissDraft(draft.id) }
@@ -3367,7 +3367,7 @@ private struct ScreenshotComparePairCard: View {
                 if let bName = pair.before?.shot.filename, let aName = pair.after?.shot.filename {
                     Text("\(bName) → \(aName)")
                         .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -3382,7 +3382,7 @@ private struct ScreenshotComparePairCard: View {
                             Text(String(localized: "Expand Compare"))
                                 .font(.system(size: 10.5, weight: .medium))
                         }
-                        .foregroundStyle(isCardHovered ? Color.primary : Color.secondary)
+                        .foregroundStyle(isCardHovered ? Color.primary : K9TextColor.secondary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(
@@ -3402,7 +3402,7 @@ private struct ScreenshotComparePairCard: View {
                         sideId: "before",
                         entry: before,
                         phaseLabel: String(localized: "Before"),
-                        tint: Color(nsColor: .systemOrange)
+                        hue: .amber
                     )
                 }
 
@@ -3412,7 +3412,7 @@ private struct ScreenshotComparePairCard: View {
                             .frame(height: 144)
                         Image(systemName: "arrow.right")
                             .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(K9TextColor.secondary)
                             .frame(width: 22, height: 22)
                             .background(Circle().fill(K9Surface.subtleFill(colorScheme)))
                             .overlay(Circle().strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5))
@@ -3424,7 +3424,7 @@ private struct ScreenshotComparePairCard: View {
                         sideId: "after",
                         entry: after,
                         phaseLabel: after.shot.phase?.shortLabel ?? String(localized: "After"),
-                        tint: Color(nsColor: .systemGreen)
+                        hue: .green
                     )
                 }
             }
@@ -3453,7 +3453,7 @@ private struct ScreenshotComparePairCard: View {
         sideId: String,
         entry: (index: Int, shot: TaskScreenshot),
         phaseLabel: String,
-        tint: Color
+        hue: K9Hue
     ) -> some View {
         let isSideHovered = hoveredSide == sideId
         return Button {
@@ -3462,15 +3462,15 @@ private struct ScreenshotComparePairCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .center, spacing: 5) {
                     Circle()
-                        .fill(tint)
+                        .fill(hue.symbolColor)
                         .frame(width: 6, height: 6)
                     Text(phaseLabel)
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(tint)
+                        .foregroundStyle(hue.textColor)
                     Spacer(minLength: 4)
                     Text(entry.shot.filename)
                         .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -3487,7 +3487,7 @@ private struct ScreenshotComparePairCard: View {
                     .overlay(
                         RoundedRectangle(cornerRadius: 22, style: .continuous)
                             .strokeBorder(
-                                isSideHovered ? tint.opacity(0.65) : tint.opacity(0.24),
+                                isSideHovered ? hue.baseColor.opacity(0.65) : hue.baseColor.opacity(0.24),
                                 lineWidth: isSideHovered ? 1.25 : 0.75
                             )
                     )
@@ -3496,7 +3496,7 @@ private struct ScreenshotComparePairCard: View {
 
                 Text(entry.shot.caption ?? entry.shot.filename)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .frame(width: 142, height: 28, alignment: .topLeading)
@@ -3522,26 +3522,25 @@ private struct ScreenshotThumbnailCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered: Bool = false
 
-    private var phaseTint: Color? {
-        guard let phase = shot.phase else { return nil }
-        return phase == .before ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)
+    private var phaseHue: K9Hue? {
+        shot.phase?.tone.hue
     }
 
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 6) {
-                if let phase = shot.phase, let tint = phaseTint {
+                if let phase = shot.phase, let hue = phaseHue {
                     HStack(alignment: .center, spacing: 5) {
                         Circle()
-                            .fill(tint)
+                            .fill(hue.symbolColor)
                             .frame(width: 6, height: 6)
                         Text(phase.shortLabel)
                             .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(tint)
+                            .foregroundStyle(hue.textColor)
                         Spacer(minLength: 4)
                         Text(shot.filename)
                             .font(.system(size: 9.5, design: .monospaced))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(K9TextColor.tertiary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -3560,7 +3559,7 @@ private struct ScreenshotThumbnailCard: View {
                         RoundedRectangle(cornerRadius: 22, style: .continuous)
                             .strokeBorder(
                                 isHovered
-                                    ? (phaseTint?.opacity(0.6) ?? Color.accentColor.opacity(0.55))
+                                    ? (phaseHue?.baseColor.opacity(0.6) ?? Color.accentColor.opacity(0.55))
                                     : Color.white.opacity(0.14),
                                 lineWidth: isHovered ? 1.1 : 0.75
                             )
@@ -3577,7 +3576,7 @@ private struct ScreenshotThumbnailCard: View {
                 if shot.phase == nil {
                     Text(shot.filename)
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .frame(height: 14, alignment: .leading)

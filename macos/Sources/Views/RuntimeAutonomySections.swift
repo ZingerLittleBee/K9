@@ -119,7 +119,7 @@ struct AutonomyPolicyCardView: View {
                             .font(.system(size: 12.5, weight: .semibold))
                         Text(String(localized: "Run a separate verifier harness (Author != Verifier) before marking a PR ready to land."))
                             .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(K9TextColor.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -191,7 +191,7 @@ struct AutonomyPolicyCardView: View {
                     .font(.system(size: 12.5, weight: .semibold))
                 Text(subtitle)
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
@@ -221,7 +221,7 @@ struct DiskAuditCardView: View {
                 if let report {
                     K9MetaTag(
                         text: String(localized: "\(K9Formatter.formatBytes(report.reclaimableBytes)) reclaimable"),
-                        tint: report.reclaimableBytes > 0 ? Color(nsColor: .systemGreen) : nil
+                        hue: report.reclaimableBytes > 0 ? .green : nil
                     )
                 }
 
@@ -311,14 +311,14 @@ struct DiskAuditCardView: View {
                         HStack(alignment: .center, spacing: 6) {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(Color(nsColor: .systemGreen))
+                                .foregroundStyle(K9Hue.green.symbolColor)
                             Text(
                                 String(
                                     localized: "Last cleanup reclaimed \(K9Formatter.formatBytes(cleanup.reclaimedBytes)) (\(String(cleanup.removedWorktrees.count)) worktrees, \(String(cleanup.removedSimulatorUdids.count)) simulators, \(String(cleanup.removedDerivedData.count)) DerivedData)."
                                 )
                             )
                             .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(K9TextColor.secondary)
                         }
                     }
 
@@ -354,17 +354,17 @@ struct DiskAuditCardView: View {
                         } label: {
                             Text(String(localized: "Inspect \(String(report.safeCleanItemsCount())) safe-to-clean items"))
                                 .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(K9TextColor.secondary)
                         }
                     }
                 } else {
                     HStack(alignment: .center, spacing: 10) {
                         Image(systemName: "internaldrive")
                             .font(.system(size: 15))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(K9TextColor.tertiary)
                         Text(String(localized: "Scan local Git worktrees, CoreSimulator devices, and Xcode DerivedData into safety buckets before reclaiming disk space."))
                             .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(K9TextColor.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -377,13 +377,13 @@ struct DiskAuditCardView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(bucket.displayLabel)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(String(count))
                     .font(.system(size: 18, weight: .bold))
                     .monospacedDigit()
-                    .foregroundStyle(count > 0 ? bucket.tone.foregroundColor : .secondary)
+                    .foregroundStyle(count > 0 ? bucket.tone.textColor : K9TextColor.secondary)
             }
         }
         .padding(10)
@@ -402,13 +402,13 @@ struct DiskAuditCardView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
                 .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(K9TextColor.tertiary)
             Text(value)
                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                .foregroundStyle(highlight ? Color(nsColor: .systemGreen) : .primary)
+                .foregroundStyle(highlight ? K9Hue.green.textColor : Color.primary)
             Text(detail)
                 .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -429,13 +429,13 @@ struct DiskAuditCardView: View {
                     .truncationMode(.middle)
                 Text(reason)
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 6)
             Text(K9Formatter.formatBytes(bytes))
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
         }
         .padding(8)
         .background(
@@ -499,13 +499,13 @@ struct ReflectLessonsCardView: View {
                         Spacer(minLength: 4)
                         Text(String(localized: "\(String(report.decisionRowsAnalyzed)) decision rows"))
                             .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(K9TextColor.tertiary)
                     }
 
                     if report.lessons.isEmpty {
                         Text(String(localized: "No recurring failure patterns clustered yet. Run more tasks or trigger Reflect after new runs."))
                             .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(K9TextColor.secondary)
                     } else {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(report.lessons.prefix(8)) { lesson in
@@ -522,7 +522,7 @@ struct ReflectLessonsCardView: View {
                                     if !lesson.summary.isEmpty {
                                         Text(lesson.summary)
                                             .font(.system(size: 11.5))
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(K9TextColor.secondary)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
                                     if !lesson.recommendedFix.isEmpty {
@@ -548,7 +548,7 @@ struct ReflectLessonsCardView: View {
                 } else {
                     Text(String(localized: "Distill recurring failures, CI retries, and review findings into actionable architecture, CI invariant, or test lessons."))
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

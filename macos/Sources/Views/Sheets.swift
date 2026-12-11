@@ -54,7 +54,7 @@ struct EnqueueTaskSheet: View {
                             : String(localized: "Fetch from GitHub and run through K9's verification pipeline.")
                     )
                     .font(K9Type.subhead)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
@@ -128,14 +128,14 @@ struct EnqueueTaskSheet: View {
                 HStack(alignment: .top, spacing: 7) {
                     K9LineAlignedIcon(
                         symbolName: "exclamationmark.triangle.fill",
-                        color: Color(nsColor: .systemRed),
+                        color: K9Hue.red.symbolColor,
                         iconSize: 12,
                         boxWidth: 15,
                         lineHeight: 16
                     )
                     Text(validationError)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color(nsColor: .systemRed))
+                        .foregroundStyle(K9Hue.red.textColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -263,7 +263,7 @@ struct DraftPublishConfirmationSheet: View {
                         .font(K9Type.heroTitle)
                     Text("\(draft.targetLabel) · \(draft.kind.rawValue.capitalized)")
                         .font(K9Type.code)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                 }
                 Spacer(minLength: 8)
                 K9SheetCloseButton { dismiss() }
@@ -278,7 +278,7 @@ struct DraftPublishConfirmationSheet: View {
             HStack(alignment: .top, spacing: 8) {
                 K9LineAlignedIcon(
                     symbolName: "exclamationmark.triangle.fill",
-                    color: Color(nsColor: .systemOrange),
+                    color: K9Hue.amber.symbolColor,
                     iconSize: 13,
                     boxWidth: 16,
                     lineHeight: 17
@@ -412,7 +412,7 @@ struct MergePRSheet: View {
             HStack(alignment: .top, spacing: 12) {
                 K9SheetHeaderIcon(
                     symbolName: context.pushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge",
-                    color: Color(nsColor: .systemGreen)
+                    color: K9Hue.green.symbolColor
                 )
                 VStack(alignment: .leading, spacing: 3) {
                     Text(
@@ -423,7 +423,7 @@ struct MergePRSheet: View {
                     .font(K9Type.heroTitle)
                     Text(context.task.title)
                         .font(K9Type.subhead)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(2)
                 }
                 Spacer(minLength: 8)
@@ -461,7 +461,7 @@ struct MergePRSheet: View {
                 HStack(alignment: .top, spacing: bannerSpacing) {
                     K9LineAlignedIcon(
                         symbolName: "iphone.gen3.radiowaves.left.and.right",
-                        color: Color(nsColor: .systemOrange),
+                        color: K9Hue.amber.symbolColor,
                         iconSize: 13,
                         boxWidth: bannerLeadingWidth,
                         lineHeight: bannerLineHeight
@@ -527,7 +527,7 @@ struct MergePRSheet: View {
                                 ? String(localized: "1 commit")
                                 : String(localized: "\(String(commitsToShow.count)) commits"),
                             symbolName: "arrow.up",
-                            tint: Color(nsColor: .systemPurple)
+                            hue: .purple
                         )
                     }
                     .padding(.horizontal, bannerHorizontalPadding)
@@ -539,7 +539,7 @@ struct MergePRSheet: View {
                                     HStack(alignment: .top, spacing: 8) {
                                         Text(String(idx + 1))
                                             .font(.system(size: 10, weight: .bold, design: .rounded))
-                                            .foregroundStyle(Color(nsColor: .systemPurple))
+                                            .foregroundStyle(K9Hue.purple.textColor)
                                             .frame(width: 16, height: 16, alignment: .center)
                                             .background(Circle().fill(Color(nsColor: .systemPurple).opacity(0.15)))
                                             .frame(width: 18, height: bannerLineHeight, alignment: .center)
@@ -597,26 +597,26 @@ struct MergePRSheet: View {
                                     : String(localized: "K9 will monitor GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
                             )
                             .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(K9TextColor.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         } else if pushFixes || context.task.ciStatus != .passing {
                             HStack(alignment: .top, spacing: 6) {
                                 K9LineAlignedIcon(
                                     symbolName: "exclamationmark.triangle.fill",
-                                    color: Color(nsColor: .systemOrange),
+                                    color: K9Hue.amber.symbolColor,
                                     iconSize: 12,
                                     boxWidth: 14,
                                     lineHeight: 16
                                 )
                                 Text("Will merge immediately without waiting for CI to finish.")
                                     .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(Color(nsColor: .systemOrange))
+                                    .foregroundStyle(K9Hue.amber.textColor)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         } else {
                             Text("All CI checks are already passing; PR will merge immediately.")
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(K9TextColor.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -646,7 +646,7 @@ struct MergePRSheet: View {
                 )
                 Text("After merging on GitHub, K9 will automatically stop the Rex session, release the simulator, remove the local worktree and k9/* branch, and archive this task.")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
@@ -666,14 +666,14 @@ struct MergePRSheet: View {
                 HStack(alignment: .top, spacing: bannerSpacing) {
                     K9LineAlignedIcon(
                         symbolName: "exclamationmark.triangle.fill",
-                        color: Color(nsColor: .systemRed),
+                        color: K9Hue.red.symbolColor,
                         iconSize: 13,
                         boxWidth: bannerLeadingWidth,
                         lineHeight: bannerLineHeight
                     )
                     Text(submitError)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color(nsColor: .systemRed))
+                        .foregroundStyle(K9Hue.red.textColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, bannerHorizontalPadding)
@@ -736,7 +736,7 @@ struct MergePRSheet: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemGreen))
+                .tint(K9Hue.green.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(isSubmitting || conflictState == .conflicting)
                 .keyboardShortcut(.defaultAction)
@@ -757,7 +757,7 @@ struct MergePRSheet: View {
         return HStack(alignment: .top, spacing: bannerSpacing) {
             K9LineAlignedIcon(
                 symbolName: symbol,
-                color: tone.foregroundColor,
+                color: tone.symbolColor,
                 iconSize: 13,
                 boxWidth: bannerLeadingWidth,
                 lineHeight: bannerLineHeight
@@ -818,7 +818,7 @@ struct MergePRSheet: View {
         return HStack(alignment: .top, spacing: bannerSpacing) {
             K9LineAlignedIcon(
                 symbolName: symbol,
-                color: tone.foregroundColor,
+                color: tone.symbolColor,
                 iconSize: 13,
                 boxWidth: bannerLeadingWidth,
                 lineHeight: bannerLineHeight
@@ -902,14 +902,14 @@ struct CreatePRSheet: View {
             HStack(alignment: .top, spacing: 12) {
                 K9SheetHeaderIcon(
                     symbolName: "arrow.up.doc.fill",
-                    color: Color(nsColor: .systemGreen)
+                    color: K9Hue.green.symbolColor
                 )
                 VStack(alignment: .leading, spacing: 3) {
                     Text(String(localized: "Create Pull Request · Issue #\(String(context.task.number))"))
                         .font(K9Type.heroTitle)
                     Text("\(context.branchName) → main")
                         .font(K9Type.code)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -939,7 +939,7 @@ struct CreatePRSheet: View {
                             ? String(localized: "1 commit")
                             : String(localized: "\(String(commitsToShow.count)) commits"),
                         symbolName: "arrow.up",
-                        tint: Color(nsColor: .systemPurple)
+                        hue: .purple
                     )
                 }
                 Spacer()
@@ -992,7 +992,7 @@ struct CreatePRSheet: View {
                                 HStack(alignment: .top, spacing: 8) {
                                     Text(String(idx + 1))
                                         .font(.system(size: 10, weight: .bold, design: .rounded))
-                                        .foregroundStyle(Color(nsColor: .systemPurple))
+                                        .foregroundStyle(K9Hue.purple.textColor)
                                         .frame(width: 16, height: 16, alignment: .center)
                                         .background(Circle().fill(Color(nsColor: .systemPurple).opacity(0.15)))
                                         .frame(width: 18, height: bannerLineHeight, alignment: .center)
@@ -1041,7 +1041,7 @@ struct CreatePRSheet: View {
                         }
                     Text("Open as a GitHub Draft PR if you want extra review before marking it ready for merge.")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -1068,7 +1068,7 @@ struct CreatePRSheet: View {
                 )
                 Text("K9 will push this branch, open the PR on GitHub, and seamlessly hand off the verified worktree and Simulator screenshots to the Pull Requests tab without re-running Simulator.")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
@@ -1088,14 +1088,14 @@ struct CreatePRSheet: View {
                 HStack(alignment: .top, spacing: bannerSpacing) {
                     K9LineAlignedIcon(
                         symbolName: "exclamationmark.triangle.fill",
-                        color: Color(nsColor: .systemRed),
+                        color: K9Hue.red.symbolColor,
                         iconSize: 13,
                         boxWidth: bannerLeadingWidth,
                         lineHeight: bannerLineHeight
                     )
                     Text(submitError)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color(nsColor: .systemRed))
+                        .foregroundStyle(K9Hue.red.textColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, bannerHorizontalPadding)
@@ -1124,7 +1124,7 @@ struct CreatePRSheet: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemGreen))
+                .tint(K9Hue.green.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(isSubmitting || trimmedTitle.isEmpty || !store.connectionState.isConnected)
                 .keyboardShortcut(.defaultAction)
@@ -1174,7 +1174,7 @@ struct CloseTaskSheet: View {
             HStack(alignment: .top, spacing: 12) {
                 K9SheetHeaderIcon(
                     symbolName: "xmark.octagon.fill",
-                    color: Color(nsColor: .systemRed)
+                    color: K9Hue.red.symbolColor
                 )
                 VStack(alignment: .leading, spacing: 3) {
                     Text(
@@ -1185,7 +1185,7 @@ struct CloseTaskSheet: View {
                     .font(K9Type.heroTitle)
                     Text(context.task.title)
                         .font(K9Type.subhead)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(2)
                 }
                 Spacer(minLength: 8)
@@ -1213,14 +1213,14 @@ struct CloseTaskSheet: View {
             HStack(alignment: .top, spacing: 8) {
                 K9LineAlignedIcon(
                     symbolName: "exclamationmark.triangle.fill",
-                    color: Color(nsColor: .systemOrange),
+                    color: K9Hue.amber.symbolColor,
                     iconSize: 13,
                     boxWidth: 16,
                     lineHeight: 16
                 )
                 Text("Closing will update GitHub and automatically clean up the local K9 worktree and Rex session.")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
             }
@@ -1236,14 +1236,14 @@ struct CloseTaskSheet: View {
                 HStack(alignment: .top, spacing: 7) {
                     K9LineAlignedIcon(
                         symbolName: "exclamationmark.triangle.fill",
-                        color: Color(nsColor: .systemRed),
+                        color: K9Hue.red.symbolColor,
                         iconSize: 12,
                         boxWidth: 15,
                         lineHeight: 16
                     )
                     Text(submitError)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color(nsColor: .systemRed))
+                        .foregroundStyle(K9Hue.red.textColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1271,7 +1271,7 @@ struct CloseTaskSheet: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemRed))
+                .tint(K9Hue.red.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(isSubmitting)
                 .keyboardShortcut(.defaultAction)
@@ -1502,7 +1502,7 @@ struct ScreenshotLightboxSheet: View {
         HStack(alignment: .center, spacing: 8) {
             Image(systemName: "iphone")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
                 .frame(width: 16, height: 16, alignment: .center)
             Text(
                 viewMode == .compare
@@ -1520,7 +1520,7 @@ struct ScreenshotLightboxSheet: View {
             )
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
                 .frame(minWidth: 56, alignment: .center)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
@@ -1672,7 +1672,7 @@ struct ScreenshotLightboxSheet: View {
         Button(action: action) {
             Image(systemName: symbolName)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(disabled ? Color.secondary.opacity(0.4) : Color.primary)
+                .foregroundStyle(disabled ? K9TextColor.secondary.opacity(0.4) : Color.primary)
                 .frame(width: 28, height: 24, alignment: .center)
                 .contentShape(Rectangle())
         }
@@ -1692,7 +1692,7 @@ struct ScreenshotLightboxSheet: View {
                         : String(localized: "\(String(context.screenshots.count)) shots")
                 )
                 .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
                 Spacer()
             }
             .frame(height: 28)
@@ -1737,8 +1737,8 @@ struct ScreenshotLightboxSheet: View {
                                                     Capsule()
                                                         .fill(
                                                             phase == .before
-                                                                ? Color(nsColor: .systemOrange).opacity(0.85)
-                                                                : Color(nsColor: .systemGreen).opacity(0.85)
+                                                                ? K9Hue.amber.solidFillColor
+                                                                : K9Hue.green.solidFillColor
                                                         )
                                                 )
                                                 .padding(4)
@@ -1784,7 +1784,7 @@ struct ScreenshotLightboxSheet: View {
                             Text(String(idx + 1))
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                 .monospacedDigit()
-                                .foregroundStyle(isViewing ? Color.primary : Color.secondary)
+                                .foregroundStyle(isViewing ? Color.primary : K9TextColor.secondary)
                         }
                         .onHover { hovering in
                             hoveredThumbIndex = hovering ? idx : (hoveredThumbIndex == idx ? nil : hoveredThumbIndex)
@@ -1812,7 +1812,7 @@ struct ScreenshotLightboxSheet: View {
                             HStack(alignment: .center, spacing: 16) {
                                 compareSlotView(
                                     slotLabel: String(localized: "Before"),
-                                    accentColor: Color(nsColor: .systemOrange),
+                                    hue: .amber,
                                     selectedIndex: $compareLeftIndex,
                                     shot: compareLeftShot,
                                     maxWidth: slotMaxWidth,
@@ -1820,7 +1820,7 @@ struct ScreenshotLightboxSheet: View {
                                 )
                                 compareSlotView(
                                     slotLabel: String(localized: "After"),
-                                    accentColor: Color(nsColor: .systemGreen),
+                                    hue: .green,
                                     selectedIndex: $compareRightIndex,
                                     shot: compareRightShot,
                                     maxWidth: slotMaxWidth,
@@ -1834,7 +1834,7 @@ struct ScreenshotLightboxSheet: View {
                                 HStack(alignment: .center, spacing: 18) {
                                     compareSlotView(
                                         slotLabel: String(localized: "Before"),
-                                        accentColor: Color(nsColor: .systemOrange),
+                                        hue: .amber,
                                         selectedIndex: $compareLeftIndex,
                                         shot: compareLeftShot,
                                         maxWidth: slotMaxWidth * zoomScale,
@@ -1842,7 +1842,7 @@ struct ScreenshotLightboxSheet: View {
                                     )
                                     compareSlotView(
                                         slotLabel: String(localized: "After"),
-                                        accentColor: Color(nsColor: .systemGreen),
+                                        hue: .green,
                                         selectedIndex: $compareRightIndex,
                                         shot: compareRightShot,
                                         maxWidth: slotMaxWidth * zoomScale,
@@ -1988,19 +1988,14 @@ struct ScreenshotLightboxSheet: View {
 
     private func compareSlotView(
         slotLabel: String,
-        accentColor: Color,
+        hue: K9Hue,
         selectedIndex: Binding<Int>,
         shot: TaskScreenshot?,
         maxWidth: CGFloat,
         maxHeight: CGFloat
     ) -> some View {
         let phaseBadgeText = shot?.phase?.shortLabel ?? slotLabel
-        let phaseColor: Color = {
-            if let phase = shot?.phase {
-                return phase == .before ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)
-            }
-            return accentColor
-        }()
+        let phaseColor = (shot?.phase?.tone.hue ?? hue).solidFillColor
 
         return VStack(spacing: 8) {
             HStack(alignment: .center, spacing: 6) {
@@ -2053,7 +2048,7 @@ struct ScreenshotLightboxSheet: View {
 
             Text(matchingCheck(for: shot)?.name ?? shot?.caption ?? shot?.filename ?? "")
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: maxWidth, minHeight: 16, maxHeight: 16)
@@ -2117,7 +2112,7 @@ struct ScreenshotLightboxSheet: View {
                             if let notes = check.notes, !notes.isEmpty {
                                 Text(notes)
                                     .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(K9TextColor.secondary)
                                     .lineSpacing(2.5)
                                     .textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -2169,7 +2164,7 @@ struct ScreenshotLightboxSheet: View {
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                             }
-                            .foregroundStyle(Color.secondary)
+                            .foregroundStyle(K9TextColor.secondary)
                             .padding(.horizontal, 7.5)
                             .padding(.vertical, 3)
                             .background(
@@ -2249,7 +2244,7 @@ struct ScreenshotLightboxSheet: View {
                     HStack(alignment: .center, spacing: 8) {
                         Text(String(localized: "Attached Screenshots (\(String(selectedOrderedShots.count)))"))
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(K9TextColor.secondary)
                         Spacer(minLength: 4)
                         if context.screenshots.count > 1 {
                             Button(String(localized: "Select All")) {
@@ -2275,7 +2270,7 @@ struct ScreenshotLightboxSheet: View {
                         if selectedOrderedShots.isEmpty {
                             Text("No screenshots attached (text-only follow-up)")
                                 .font(.system(size: 11))
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(K9TextColor.tertiary)
                                 .lineLimit(1)
                         } else {
                             ScrollView(.horizontal, showsIndicators: false) {
@@ -2298,7 +2293,7 @@ struct ScreenshotLightboxSheet: View {
                                             } label: {
                                                 Image(systemName: "xmark")
                                                     .font(.system(size: 8.5, weight: .bold))
-                                                    .foregroundStyle(Color.secondary)
+                                                    .foregroundStyle(K9TextColor.secondary)
                                                     .frame(width: 14, height: 14, alignment: .center)
                                             }
                                             .buttonStyle(.plain)
@@ -2338,7 +2333,7 @@ struct ScreenshotLightboxSheet: View {
                     if messageText.isEmpty {
                         Text("Describe an issue in the selected screenshots, ask a question, or request a UI fix and new simulator capture...")
                             .font(.system(size: 12))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(K9TextColor.tertiary)
                             .padding(.horizontal, 13)
                             .padding(.vertical, 10)
                             .allowsHitTesting(false)
@@ -2366,14 +2361,14 @@ struct ScreenshotLightboxSheet: View {
                     HStack(alignment: .top, spacing: 7) {
                         K9LineAlignedIcon(
                             symbolName: "exclamationmark.triangle.fill",
-                            color: Color(nsColor: .systemRed),
+                            color: K9Hue.red.symbolColor,
                             iconSize: 12,
                             boxWidth: 15,
                             lineHeight: 16
                         )
                         Text(submitError)
                             .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(Color(nsColor: .systemRed))
+                            .foregroundStyle(K9Hue.red.textColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -2390,7 +2385,7 @@ struct ScreenshotLightboxSheet: View {
 
                         Text("Open in Rex after sending")
                             .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(K9TextColor.secondary)
                             .lineLimit(1)
                             .frame(minHeight: 16, alignment: .leading)
                             .contentShape(Rectangle())
@@ -2425,12 +2420,12 @@ struct ScreenshotLightboxSheet: View {
                     if liveTask.isRunningInRex {
                         Text("Task is currently running in Rex. Wait for it to finish before sending a follow-up.")
                             .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(Color(nsColor: .systemOrange))
+                            .foregroundStyle(K9Hue.amber.textColor)
                             .lineLimit(2)
                     } else {
                         Text("Agent will inspect the selected screenshots, continue in the worktree, and update the report (⌘↩ to send).")
                             .font(.system(size: 10.5))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(K9TextColor.tertiary)
                             .lineLimit(2)
                     }
                 }
@@ -2455,7 +2450,7 @@ struct ScreenshotLightboxSheet: View {
                 K9StatusBadge(text: label, tone: tone)
                 Text("\(String(localized: "Shot \(String(index + 1))")) · \(shot?.filename ?? "-")")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }

@@ -37,7 +37,7 @@ struct RuntimeView: View {
         HStack(spacing: 12) {
             Text("Live daemon telemetry, leased simulators, active Rex sessions, and server event stream.")
                 .font(K9Type.subhead)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
             Spacer()
             Button {
                 Task { await store.runGC() }
@@ -145,16 +145,16 @@ struct RuntimeView: View {
                 HStack(alignment: .center, spacing: 5) {
                     Image(systemName: symbol)
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .frame(width: 14, height: 14, alignment: .center)
                     Text(title)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                 }
                 Spacer()
                 Circle()
-                    .fill(tone.foregroundColor)
+                    .fill(tone.symbolColor)
                     .frame(width: 7, height: 7)
             }
 
@@ -164,7 +164,7 @@ struct RuntimeView: View {
 
             Text(detail)
                 .font(K9Type.microMono)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
 
@@ -204,16 +204,16 @@ struct RuntimeView: View {
                 HStack(alignment: .center, spacing: 5) {
                     Image(systemName: symbol)
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .frame(width: 14, height: 14, alignment: .center)
                     Text(title)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                 }
                 Spacer()
                 Circle()
-                    .fill(tone.foregroundColor)
+                    .fill(tone.symbolColor)
                     .frame(width: 7, height: 7)
             }
 
@@ -226,7 +226,7 @@ struct RuntimeView: View {
 
             Text(detail)
                 .font(K9Type.microMono)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
 
@@ -279,14 +279,14 @@ struct RuntimeView: View {
                             .font(.system(size: 12.5, weight: .semibold))
                         Text(displayPath)
                             .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(K9TextColor.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
                     }
                     Text("Default directory for new PR and Issue Git worktrees. Changes apply to newly created worktrees.")
                         .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                 }
             }
@@ -340,12 +340,12 @@ struct RuntimeView: View {
         K9SectionCard(title: String(localized: "iOS Simulator Pool"), symbolName: "iphone", expandVertically: true) {
             Text(String(localized: "\(String(store.busySimulatorCount)) / \(String(store.simulators.count)) leased"))
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
         } content: {
             if store.simulators.isEmpty {
                 Text("No simulators registered in config.toml.")
                     .font(.system(size: 12))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
                     .padding(14)
             } else {
                 VStack(spacing: 0) {
@@ -354,14 +354,14 @@ struct RuntimeView: View {
                         HStack(alignment: .center, spacing: 10) {
                             Image(systemName: "iphone")
                                 .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(sim.isBusy ? Color.accentColor : Color(nsColor: .systemGreen))
+                                .foregroundStyle(sim.isBusy ? Color.accentColor : K9Hue.green.symbolColor)
                                 .frame(width: 18, height: 18, alignment: .center)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(sim.name)
                                     .font(.system(size: 12.5, weight: .semibold))
                                 Text(sim.udid)
                                     .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(K9TextColor.tertiary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                             }
@@ -420,12 +420,12 @@ struct RuntimeView: View {
         K9SectionCard(title: String(localized: "Active Rex Sessions"), symbolName: "terminal", expandVertically: true) {
             Text(String(localized: "\(String(store.rexSessions.count)) active"))
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(K9TextColor.secondary)
         } content: {
             if store.rexSessions.isEmpty {
                 Text("No active Rex sessions detected.")
                     .font(.system(size: 12))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(K9TextColor.tertiary)
                     .padding(14)
             } else {
                 VStack(spacing: 0) {
@@ -456,7 +456,7 @@ struct RuntimeView: View {
                                     }
                                     Text("id \(shortSessionId(session.sessionId))")
                                         .font(.system(size: 10.5, design: .monospaced))
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(K9TextColor.tertiary)
                                 }
                                 Spacer()
                                 if tabs.isEmpty, let linkedTask {
@@ -484,7 +484,7 @@ struct RuntimeView: View {
                                                     || ($0.rexSessionId == session.sessionId && $0.rexDisplayTabLabel == tab.label)
                                             }
                                             let isWarningTab = tab.label.hasPrefix("⚠")
-                                            let chipTint: Color = isWarningTab ? Color(nsColor: .systemOrange) : Color.accentColor
+                                            let chipHue: K9Hue = isWarningTab ? .amber : .blue
                                             Button {
                                                 store.terminalManager.selectRexWindow(
                                                     sessionId: session.sessionId,
@@ -500,7 +500,7 @@ struct RuntimeView: View {
                                                     text: tab.label,
                                                     symbolName: "macwindow",
                                                     monospaced: true,
-                                                    tint: chipTint
+                                                    hue: chipHue
                                                 )
                                             }
                                             .buttonStyle(K9PressableStyle())
