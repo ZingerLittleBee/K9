@@ -363,6 +363,35 @@ public struct InterrogateReport: Codable, Hashable, Sendable {
     }
 }
 
+public struct IssueBrief: Decodable, Hashable, Sendable {
+    public let headline: String
+    public let request: String
+    public let motivation: String
+    public let keyPoints: [String]
+    public let openQuestions: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case headline
+        case request
+        case motivation
+        case keyPoints = "key_points"
+        case openQuestions = "open_questions"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        headline = (try? container.decodeIfPresent(String.self, forKey: .headline)) ?? ""
+        request = (try? container.decodeIfPresent(String.self, forKey: .request)) ?? ""
+        motivation = (try? container.decodeIfPresent(String.self, forKey: .motivation)) ?? ""
+        keyPoints = (try? container.decodeIfPresent([String].self, forKey: .keyPoints)) ?? []
+        openQuestions = (try? container.decodeIfPresent([String].self, forKey: .openQuestions)) ?? []
+    }
+
+    public var isEmpty: Bool {
+        headline.isEmpty && request.isEmpty && motivation.isEmpty && keyPoints.isEmpty && openQuestions.isEmpty
+    }
+}
+
 public struct DecisionBriefing: Codable, Hashable, Sendable {
     public let why: String
     public let whatChanged: String
@@ -1078,6 +1107,8 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let decisionBriefJson: String?
     public let commentSlopJson: String?
     public let followupMessagesJson: String?
+    public let issueBody: String?
+    public let issueBriefJson: String?
     public let retryCount: Int
     public let maxRetries: Int
     public let lastRetryAt: String?
@@ -1153,6 +1184,8 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         case decisionBriefJson = "decision_brief_json"
         case commentSlopJson = "comment_slop_json"
         case followupMessagesJson = "followup_messages_json"
+        case issueBody = "issue_body"
+        case issueBriefJson = "issue_brief_json"
         case retryCount = "retry_count"
         case maxRetries = "max_retries"
         case lastRetryAt = "last_retry_at"
@@ -1248,6 +1281,8 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         decisionBriefJson = try container.decodeIfPresent(String.self, forKey: .decisionBriefJson)
         commentSlopJson = try container.decodeIfPresent(String.self, forKey: .commentSlopJson)
         followupMessagesJson = try container.decodeIfPresent(String.self, forKey: .followupMessagesJson)
+        issueBody = try? container.decodeIfPresent(String.self, forKey: .issueBody)
+        issueBriefJson = try? container.decodeIfPresent(String.self, forKey: .issueBriefJson)
         retryCount = (try? container.decodeIfPresent(Int.self, forKey: .retryCount)) ?? 0
         maxRetries = (try? container.decodeIfPresent(Int.self, forKey: .maxRetries)) ?? 3
         lastRetryAt = try container.decodeIfPresent(String.self, forKey: .lastRetryAt)
@@ -1313,6 +1348,13 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public var decisionBriefing: DecisionBriefing? {
         guard let decisionBriefJson, let data = decisionBriefJson.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(DecisionBriefing.self, from: data)
+    }
+
+    public var issueBrief: IssueBrief? {
+        guard let issueBriefJson, let data = issueBriefJson.data(using: .utf8),
+              let brief = try? JSONDecoder().decode(IssueBrief.self, from: data), !brief.isEmpty
+        else { return nil }
+        return brief
     }
 
     public var commentSlopReport: CommentSlopReport? {

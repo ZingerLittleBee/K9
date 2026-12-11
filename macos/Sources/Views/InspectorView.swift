@@ -48,7 +48,9 @@ struct InspectorView: View {
         let taskDrafts = mergedDrafts(taskId: task.id, focusedDraft: focusedDraft)
         let effectiveSummary = nonEmpty(task.summary) ?? nonEmpty(runResult?.summary)
         let needsDevice = task.needsDevice || (runResult?.needsPhysicalDevice == true)
-        let showDecisionCard = task.isFinishedForDecisionCard && artifacts.decisionCard != nil
+        let isUnprocessedIssue = task.isIssue && runResult == nil
+        let issueBrief = task.issueBrief
+        let showDecisionCard = task.isFinishedForDecisionCard && artifacts.decisionCard != nil && !isUnprocessedIssue
         let hasWorktree = worktreeExists(for: task)
         let conflictState = task.isPR ? task.mergeConflictState(diffSummary: artifacts.diffSummary) : .unknown
 
@@ -58,7 +60,10 @@ struct InspectorView: View {
                     task: task,
                     simulator: simulator,
                     conflictState: conflictState,
-                    summary: (showDecisionCard || task.status == .tracking || task.status == .archived) ? nil : effectiveSummary
+                    headline: nonEmpty(issueBrief?.headline),
+                    summary: (showDecisionCard || task.status == .tracking || task.status == .archived || (isUnprocessedIssue && issueBrief != nil))
+                        ? nil
+                        : effectiveSummary
                 )
 
                     if task.status == .archived {
@@ -93,8 +98,16 @@ struct InspectorView: View {
                         interruptionErrorBanner(task: task)
                     }
 
+                    if IssueOverviewCardView.hasContent(for: task) {
+                        IssueOverviewCardView(
+                            task: task,
+                            defaultExpanded: isUnprocessedIssue,
+                            reduceMotion: reduceMotion
+                        )
+                    }
+
                     if task.status == .needsDecision {
-                        decisionCallout(task: task)
+                        decisionCallout(task: task, openQuestions: issueBrief?.openQuestions ?? [])
                     }
 
                     if task.isPR && task.status == .tracking {
@@ -113,7 +126,7 @@ struct InspectorView: View {
                         readyForPRBanner(task: task, artifacts: artifacts)
                     }
 
-                    if let briefing = task.decisionBriefing {
+                    if let briefing = task.decisionBriefing, !(isUnprocessedIssue && briefing.attention.isEmpty) {
                         DecisionBriefingCardView(
                             briefing: briefing,
                             defaultExpanded: !showDecisionCard,
@@ -247,7 +260,13 @@ struct InspectorView: View {
         }
     }
 
-    private func heroSection(task: TaskRecord, simulator: SimulatorLease?, conflictState: MergeConflictState, summary: String?) -> some View {
+    private func heroSection(
+        task: TaskRecord,
+        simulator: SimulatorLease?,
+        conflictState: MergeConflictState,
+        headline: String?,
+        summary: String?
+    ) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 6) {
                 Text(task.displayBadgeTag)
@@ -297,6 +316,15 @@ struct InspectorView: View {
                 .tracking(-0.3)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if let headline {
+                Text(K9MarkdownBlock.inline(headline))
+                    .font(.system(size: 14, weight: .medium))
+                    .lineSpacing(3)
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             HStack(alignment: .center, spacing: 6) {
                 K9StatusBadge(
@@ -1584,7 +1612,7 @@ struct InspectorView: View {
         )
     }
 
-    private func decisionCallout(task: TaskRecord) -> some View {
+    private func decisionCallout(task: TaskRecord, openQuestions: [String]) -> some View {
         let engineLabel = K9HarnessMark.displayTitle(for: store.snapshot?.activeEngine)
         let isActionableIssue = !task.isPR && (task.kind == .issueFeature || task.kind == .issueBug)
 
@@ -1600,6 +1628,11 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Maintainer Decision Needed")
                     .font(K9Type.sectionTitle)
+                if !openQuestions.isEmpty {
+                    IssueBulletList(items: openQuestions, bulletColor: K9Hue.purple.symbolColor)
+                        .padding(.top, 3)
+                        .padding(.bottom, 4)
+                }
                 if isActionableIssue {
                     Text(
                         task.kind == .issueFeature
