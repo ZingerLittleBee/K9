@@ -38,14 +38,14 @@ struct ContentView: View {
 
     private var currentListCount: Int? {
         switch store.selectedTab {
+        case .workbench:
+            return store.inProgressTasks.count
         case .prs:
             return store.filteredPRTasks.count
         case .issues:
             return store.filteredIssueTasks.count
         case .local:
             return store.filteredLocalTasks.count
-        case .inProgress:
-            return store.inProgressTasks.count
         case .inbox:
             return store.inboxItems.count
         case .liveRex, .runtime:

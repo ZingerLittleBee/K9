@@ -99,7 +99,7 @@ struct TaskListView: View {
                             .frame(width: 16)
                         }
                     )
-                } else if store.selectedTab == .inProgress {
+                } else if store.selectedTab == .workbench {
                     inProgressSummary
                 } else if store.selectedTab == .inbox {
                     HStack(spacing: 6) {
@@ -245,7 +245,7 @@ struct TaskListView: View {
             }
         } else {
             let tasks = currentTasks
-            if tasks.isEmpty, store.selectedTab == .inProgress, store.searchQuery.isEmpty {
+            if tasks.isEmpty, store.selectedTab == .workbench, store.searchQuery.isEmpty {
                 emptyStateView(
                     symbolName: store.selectedTab.symbolName,
                     title: String(localized: "Nothing in Progress"),
@@ -265,6 +265,9 @@ struct TaskListView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 3) {
+                            if store.selectedTab == .workbench {
+                                listSectionHeader(String(localized: "In Progress"))
+                            }
                             ForEach(tasks) { task in
                                 taskRow(task)
                                     .id(task.id)
@@ -282,6 +285,16 @@ struct TaskListView: View {
                 }
             }
         }
+    }
+
+    private func listSectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(K9TextColor.tertiary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.top, 4)
+            .padding(.bottom, 2)
     }
 
     private func taskRow(_ task: TaskRecord) -> some View {
@@ -799,14 +812,14 @@ struct TaskListView: View {
 
     private var currentTasks: [TaskRecord] {
         switch store.selectedTab {
+        case .workbench:
+            return store.inProgressTasks
         case .prs:
             return store.filteredPRTasks
         case .issues:
             return store.filteredIssueTasks
         case .local:
             return store.filteredLocalTasks
-        case .inProgress:
-            return store.inProgressTasks
         case .inbox, .liveRex, .runtime:
             return []
         }
@@ -821,7 +834,7 @@ struct TaskListView: View {
             base = store.tasks.filter { $0.isIssue }
         case .local:
             base = store.tasks.filter { $0.isLocal }
-        case .inProgress, .inbox, .liveRex, .runtime:
+        case .workbench, .inbox, .liveRex, .runtime:
             base = []
         }
         return base.filter { mode.matches($0) }.count

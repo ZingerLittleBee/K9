@@ -2156,7 +2156,7 @@ public final class K9Store {
     }
 
     private func applySnapshot(_ incoming: ServerSnapshot) {
-        if selectedTab == .inProgress,
+        if selectedTab == .workbench,
            let current = selectedTaskId.flatMap(task(for:)),
            K9FilterMode.running.matches(current),
            let updated = incoming.tasks.first(where: { $0.id == current.id }),
@@ -2185,14 +2185,14 @@ public final class K9Store {
 
     private func ensureValidSelection() {
         switch selectedTab {
+        case .workbench:
+            keepTaskSelection(within: inProgressTasks)
         case .prs:
             keepTaskSelection(within: filteredPRTasks)
         case .issues:
             keepTaskSelection(within: filteredIssueTasks)
         case .local:
             keepTaskSelection(within: filteredLocalTasks)
-        case .inProgress:
-            keepTaskSelection(within: inProgressTasks)
         case .inbox:
             let items = inboxItems
             if let currentDraftId = selectedDraftId,

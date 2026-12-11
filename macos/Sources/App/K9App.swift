@@ -45,30 +45,30 @@ struct K9App: App {
 
                 Divider()
 
+                Button("Workbench") {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        store.selectTab(.workbench)
+                    }
+                }
+                .keyboardShortcut("1", modifiers: [.command])
+
                 Button("Pull Requests") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                         store.selectTab(.prs)
                     }
                 }
-                .keyboardShortcut("1", modifiers: [.command])
+                .keyboardShortcut("2", modifiers: [.command])
 
                 Button("Issues") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                         store.selectTab(.issues)
                     }
                 }
-                .keyboardShortcut("2", modifiers: [.command])
+                .keyboardShortcut("3", modifiers: [.command])
 
                 Button("Local Branches") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                         store.selectTab(.local)
-                    }
-                }
-                .keyboardShortcut("3", modifiers: [.command])
-
-                Button("In Progress") {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        store.selectTab(.inProgress)
                     }
                 }
                 .keyboardShortcut("4", modifiers: [.command])

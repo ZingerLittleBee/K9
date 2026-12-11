@@ -14798,6 +14798,22 @@
           }
         }
       }
+    },
+    "Workbench": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workbench"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作台"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
