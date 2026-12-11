@@ -68,7 +68,7 @@ async function callAnthropic(
     },
     body: JSON.stringify({
       model: provider.model,
-      max_tokens: 1536,
+      max_tokens: 4096,
       output_config: {
         effort,
       },
@@ -80,7 +80,13 @@ async function callAnthropic(
     const errText = await res.text();
     throw new Error(`Anthropic HTTP ${res.status}: ${errText.slice(0, 300)}`);
   }
-  const data = (await res.json()) as { content?: Array<{ type: string; text?: string }> };
+  const data = (await res.json()) as {
+    content?: Array<{ type: string; text?: string }>;
+    stop_reason?: string;
+  };
+  if (data.stop_reason === "max_tokens") {
+    throw new Error("Anthropic output was cut off at max_tokens");
+  }
   const textBlock = data.content?.find((c) => c.type === "text" && c.text);
   if (!textBlock?.text) {
     throw new Error("Anthropic returned empty content");
