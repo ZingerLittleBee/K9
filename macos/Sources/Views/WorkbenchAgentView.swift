@@ -362,8 +362,10 @@ struct WorkbenchAgentView: View {
             .fixedSize()
             .disabled(!canSend)
         }
-        .padding(.horizontal, 16)
+        .frame(maxWidth: 760)
+        .padding(.horizontal, 20)
         .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
     }
 
     private func send() {
@@ -380,6 +382,7 @@ struct WorkbenchAgentView: View {
 
     private func open(_ task: TaskRecord) {
         if store.inProgressTasks.contains(where: { $0.id == task.id }) {
+            store.selectTab(.inProgress)
             store.selectTask(task.id)
         } else {
             store.jumpToTaskDetail(task)

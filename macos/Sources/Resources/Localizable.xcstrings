@@ -14815,22 +14815,6 @@
         }
       }
     },
-    "Check on K9 and hand out work": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check on K9 and hand out work"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "查看 K9 状态，下发任务"
-          }
-        }
-      }
-    },
     "Runs on the API channel's Anthropic provider": {
       "localizations": {
         "en": {
@@ -15387,6 +15371,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "立即同步"
+          }
+        }
+      }
+    },
+    "Queued, running and waiting tasks from every queue show up here.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queued, running and waiting tasks from every queue show up here."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有 PR、Issue 和本地分支里排队中、运行中、等待输入的任务都会显示在这里。"
           }
         }
       }

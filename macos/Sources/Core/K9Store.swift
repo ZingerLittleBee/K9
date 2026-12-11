@@ -11,10 +11,6 @@ public final class K9Store {
         didSet {
             if oldValue != selectedTab {
                 settledInProgressTaskId = nil
-                if selectedTab == .workbench {
-                    selectedDraftId = nil
-                    selectedTaskId = nil
-                }
                 ensureValidSelection()
             }
         }
@@ -165,10 +161,6 @@ public final class K9Store {
 
     public var workbench: WorkbenchState {
         snapshot?.workbench ?? .empty
-    }
-
-    public var isWorkbenchAgentSelected: Bool {
-        selectedTab == .workbench && selectedTaskId == nil
     }
 
     public var inProgressCount: Int {
@@ -2223,7 +2215,7 @@ public final class K9Store {
     }
 
     private func applySnapshot(_ incoming: ServerSnapshot) {
-        if selectedTab == .workbench,
+        if selectedTab == .inProgress,
            let current = selectedTaskId.flatMap(task(for:)),
            K9FilterMode.running.matches(current),
            let updated = incoming.tasks.first(where: { $0.id == current.id }),
@@ -2252,11 +2244,8 @@ public final class K9Store {
 
     private func ensureValidSelection() {
         switch selectedTab {
-        case .workbench:
-            selectedDraftId = nil
-            if let current = selectedTaskId, !inProgressTasks.contains(where: { $0.id == current }) {
-                selectedTaskId = nil
-            }
+        case .inProgress:
+            keepTaskSelection(within: inProgressTasks)
         case .prs:
             keepTaskSelection(within: filteredPRTasks)
         case .issues:
@@ -2280,7 +2269,7 @@ public final class K9Store {
                 selectedDraftId = nil
                 selectedTaskId = nil
             }
-        case .liveRex, .runtime:
+        case .workbench, .liveRex, .runtime:
             break
         }
     }

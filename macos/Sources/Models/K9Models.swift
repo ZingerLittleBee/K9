@@ -2334,6 +2334,7 @@ public struct IpcEvent: Decodable, Sendable {
 
 public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     case workbench
+    case inProgress
     case prs
     case issues
     case local
@@ -2344,12 +2345,13 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     public var id: String { rawValue }
 
     public var showsTaskList: Bool {
-        self != .liveRex && self != .runtime
+        self != .workbench && self != .liveRex && self != .runtime
     }
 
     public var title: String {
         switch self {
         case .workbench: return String(localized: "Workbench")
+        case .inProgress: return String(localized: "In Progress")
         case .prs: return String(localized: "Pull Requests")
         case .issues: return String(localized: "Issues")
         case .local: return String(localized: "Local Branches")
@@ -2362,6 +2364,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     public var shortTitle: String {
         switch self {
         case .workbench: return String(localized: "Workbench")
+        case .inProgress: return String(localized: "In Progress")
         case .prs: return String(localized: "PRs")
         case .issues: return String(localized: "Issues")
         case .local: return String(localized: "Local")
@@ -2374,6 +2377,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     public var symbolName: String {
         switch self {
         case .workbench: return "square.grid.2x2"
+        case .inProgress: return "play.circle"
         case .prs: return "arrow.triangle.pull"
         case .issues: return "exclamationmark.circle"
         case .local: return "arrow.triangle.branch"

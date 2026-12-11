@@ -38,7 +38,7 @@ struct ContentView: View {
 
     private var currentListCount: Int? {
         switch store.selectedTab {
-        case .workbench:
+        case .inProgress:
             return store.inProgressTasks.count
         case .prs:
             return store.filteredPRTasks.count
@@ -48,7 +48,7 @@ struct ContentView: View {
             return store.filteredLocalTasks.count
         case .inbox:
             return store.inboxItems.count
-        case .liveRex, .runtime:
+        case .workbench, .liveRex, .runtime:
             return nil
         }
     }
@@ -226,6 +226,9 @@ struct ContentView: View {
                 } else if store.selectedTab == .runtime {
                     RuntimeView(store: store)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if store.selectedTab == .workbench {
+                    WorkbenchAgentView(store: store)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     GeometryReader { splitGeo in
                         let maxAllowedList = max(260, min(460, splitGeo.size.width - 420))
@@ -255,30 +258,25 @@ struct ContentView: View {
                                 }
                             )
 
-                            if store.isWorkbenchAgentSelected {
-                                WorkbenchAgentView(store: store)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            } else {
-                                InspectorView(
-                                    store: store,
-                                    onOpenLightbox: { context in
-                                        lightboxContext = context
-                                    },
-                                    onRequestPublishDraft: { draft in
-                                        pendingPublishDraft = draft
-                                    },
-                                    onRequestMergePR: { context in
-                                        mergePRContext = context
-                                    },
-                                    onRequestCreatePR: { context in
-                                        createPRContext = context
-                                    },
-                                    onRequestCloseTask: { context in
-                                        closeTaskContext = context
-                                    }
-                                )
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            }
+                            InspectorView(
+                                store: store,
+                                onOpenLightbox: { context in
+                                    lightboxContext = context
+                                },
+                                onRequestPublishDraft: { draft in
+                                    pendingPublishDraft = draft
+                                },
+                                onRequestMergePR: { context in
+                                    mergePRContext = context
+                                },
+                                onRequestCreatePR: { context in
+                                    createPRContext = context
+                                },
+                                onRequestCloseTask: { context in
+                                    closeTaskContext = context
+                                }
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
                 }

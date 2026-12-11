@@ -52,47 +52,54 @@ struct K9App: App {
                 }
                 .keyboardShortcut("1", modifiers: [.command])
 
+                Button("In Progress") {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        store.selectTab(.inProgress)
+                    }
+                }
+                .keyboardShortcut("2", modifiers: [.command])
+
                 Button("Pull Requests") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                         store.selectTab(.prs)
                     }
                 }
-                .keyboardShortcut("2", modifiers: [.command])
+                .keyboardShortcut("3", modifiers: [.command])
 
                 Button("Issues") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                         store.selectTab(.issues)
                     }
                 }
-                .keyboardShortcut("3", modifiers: [.command])
+                .keyboardShortcut("4", modifiers: [.command])
 
                 Button("Local Branches") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                         store.selectTab(.local)
                     }
                 }
-                .keyboardShortcut("4", modifiers: [.command])
+                .keyboardShortcut("5", modifiers: [.command])
 
                 Button("Decisions & Inbox") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                         store.selectTab(.inbox)
                     }
                 }
-                .keyboardShortcut("5", modifiers: [.command])
+                .keyboardShortcut("6", modifiers: [.command])
 
                 Button("Live Rex") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                         store.selectTab(.liveRex)
                     }
                 }
-                .keyboardShortcut("6", modifiers: [.command])
+                .keyboardShortcut("7", modifiers: [.command])
 
                 Button("Runtime & Logs") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                         store.selectTab(.runtime)
                     }
                 }
-                .keyboardShortcut("7", modifiers: [.command])
+                .keyboardShortcut("8", modifiers: [.command])
 
                 Divider()
 
