@@ -2854,7 +2854,7 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
             result.verifier_verdict === "FAIL"
               ? result.verifier_verdict
               : null;
-          if (!runVerdict) {
+          if (!runVerdict || (runVerdict === "FAIL" && result.status === "ready_to_merge")) {
             completionPatch.status = "needs_review";
             completionPatch.progress_step = "Finished (needs_review)";
           }
@@ -3041,9 +3041,13 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
             }
           }
         } else if (config.notifications.macos_popup) {
-          notifyMacOS(`K9 · ${task.id} (${result.status})`, result.summary, task.title);
+          notifyMacOS(
+            `K9 · ${task.id} (${completionPatch.status || result.status})`,
+            result.summary,
+            task.title
+          );
         }
-        log(`Completed ${task.id} -> ${result.status}`);
+        log(`Completed ${task.id} -> ${completionPatch.status || result.status}`);
         await requestFollowOnRun(task.id, log, () => advanceRunQueue(config, db, task.id, log));
         changed = true;
         continue;
