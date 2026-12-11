@@ -147,6 +147,11 @@ struct DecisionBriefingCardView: View {
     let reduceMotion: Bool
     @Environment(\.colorScheme) private var colorScheme
     @State private var isExpanded: Bool
+    @State private var showsFullChange = false
+    @State private var changeIsTruncated = false
+    @State private var showsFiles = false
+    @State private var showsVerified = false
+    @State private var showsFixes = false
 
     init(briefing: DecisionBriefing, defaultExpanded: Bool = true, reduceMotion: Bool = false) {
         self.briefing = briefing
@@ -181,131 +186,297 @@ struct DecisionBriefingCardView: View {
                 }
             }
         } content: {
-            VStack(alignment: .leading, spacing: 10) {
-                if briefing.hasAnalysis {
-                    HStack(alignment: .top, spacing: 10) {
-                        briefingCell(
-                            title: String(localized: "Why"),
-                            symbolName: "questionmark.circle",
-                            text: briefing.why
-                        )
-                        briefingCell(
-                            title: String(localized: "What Changed"),
-                            symbolName: "slider.horizontal.3",
-                            text: briefing.whatChanged
-                        )
-                    }
-
-                    HStack(alignment: .top, spacing: 10) {
-                        briefingCell(
-                            title: String(localized: "Blast Radius"),
-                            symbolName: "dot.radiowaves.left.and.right",
-                            text: briefing.blastRadius
-                        )
-                        briefingCell(
-                            title: String(localized: "Tradeoffs"),
-                            symbolName: "scalemass",
-                            text: briefing.tradeoffs
-                        )
-                    }
-                } else {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: "hourglass")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(K9TextColor.tertiary)
-                        Text(String(localized: "Not analyzed yet. Once the first run finishes, this explains why the change exists, what it changes and what it touches."))
-                            .font(.system(size: 12))
-                            .lineSpacing(2)
-                            .foregroundStyle(K9TextColor.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(K9Surface.subtleFill(colorScheme))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                    )
+            VStack(alignment: .leading, spacing: 14) {
+                if !briefing.hasAnalysis {
+                    notAnalyzedNote
                 }
 
-                if !briefing.verification.isEmpty {
-                    briefingCell(
-                        title: String(localized: "Verification Verdict"),
-                        symbolName: "checkmark.shield",
-                        text: briefing.verification
-                    )
-                }
-
-                if !briefing.attention.isEmpty {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(alignment: .center, spacing: 5) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(K9Hue.amber.symbolColor)
-                            Text(String(localized: "Needs Attention"))
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(.primary)
+                Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 14) {
+                    if !briefing.why.isEmpty {
+                        briefRow(String(localized: "Why")) {
+                            paragraph(briefing.why)
                         }
-                        ForEach(Array(briefing.attention.enumerated()), id: \.offset) { _, item in
-                            HStack(alignment: .top, spacing: 6) {
-                                Text("•")
-                                    .font(.system(size: 11.5, weight: .bold))
-                                    .foregroundStyle(K9Hue.amber.symbolColor)
-                                Text(item)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(K9TextColor.secondary)
-                                    .textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !briefing.whatChanged.isEmpty {
+                        briefRow(String(localized: "What Changed")) {
+                            changeParagraph
+                        }
+                    }
+                    if !briefing.scope.isEmpty || !briefing.files.isEmpty {
+                        briefRow(String(localized: "Blast Radius")) {
+                            scopeContent
+                        }
+                    }
+                    if !briefing.tradeoffs.isEmpty {
+                        briefRow(String(localized: "Tradeoffs")) {
+                            bulletList(briefing.tradeoffs, hue: .purple)
+                        }
+                    }
+                    if !briefing.gaps.isEmpty {
+                        briefRow(String(localized: "Blind Spots")) {
+                            bulletList(briefing.gaps, hue: .amber)
+                        }
+                    }
+                    if !briefing.signals.isEmpty || !briefing.verified.isEmpty {
+                        briefRow(String(localized: "Verification Verdict")) {
+                            verificationContent
+                        }
+                    }
+                    if !briefing.agentFixes.isEmpty {
+                        briefRow(String(localized: "K9 Fixes")) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                disclosure(
+                                    String(localized: "\(briefing.agentFixes.count) fixes"),
+                                    isOpen: $showsFixes
+                                )
+                                if showsFixes {
+                                    bulletList(briefing.agentFixes, hue: nil)
+                                        .transition(.opacity)
+                                }
                             }
                         }
                     }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color(nsColor: .systemOrange).opacity(colorScheme == .dark ? 0.11 : 0.08))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color(nsColor: .systemOrange).opacity(0.26), lineWidth: 0.5)
-                    )
+                }
+
+                if !briefing.attention.isEmpty {
+                    attentionBox
                 }
             }
-            .padding(12)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
         }
     }
 
-    private func briefingCell(title: String, symbolName: String, text: String) -> some View {
-        let displayText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center, spacing: 5) {
-                Image(systemName: symbolName)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(K9TextColor.secondary)
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(K9TextColor.secondary)
-            }
-            Text(displayText.isEmpty ? String(localized: "Not reported") : displayText)
+    private var notAnalyzedNote: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "hourglass")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(K9TextColor.tertiary)
+            Text(String(localized: "Not analyzed yet. Once the first run finishes, this explains why the change exists, what it changes and what it touches."))
                 .font(.system(size: 12))
                 .lineSpacing(2)
-                .foregroundStyle(displayText.isEmpty ? K9TextColor.tertiary : Color.primary)
-                .textSelection(.enabled)
+                .foregroundStyle(K9TextColor.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var changeParagraph: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            paragraph(briefing.whatChanged)
+                .lineLimit(showsFullChange ? nil : 3)
+                .background(
+                    GeometryReader { clamped in
+                        paragraph(briefing.whatChanged)
+                            .frame(width: clamped.size.width, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .hidden()
+                            .background(
+                                GeometryReader { full in
+                                    Color.clear.preference(
+                                        key: BriefTruncationKey.self,
+                                        value: full.size.height > clamped.size.height + 1
+                                    )
+                                }
+                            )
+                    }
+                )
+                .onPreferenceChange(BriefTruncationKey.self) { truncated in
+                    if !showsFullChange {
+                        changeIsTruncated = truncated
+                    }
+                }
+            if changeIsTruncated || showsFullChange {
+                Button(showsFullChange ? String(localized: "Show less") : String(localized: "Show all")) {
+                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                        showsFullChange.toggle()
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(K9Hue.blue.textColor)
+            }
+        }
+    }
+
+    private var scopeContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !briefing.scope.isEmpty {
+                Text(briefing.scope)
+                    .font(.system(size: 12.5))
+                    .lineSpacing(3)
+                    .foregroundStyle(K9TextColor.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !briefing.files.isEmpty {
+                disclosure(
+                    String(localized: "Changed Files (\(String(briefing.files.count)))"),
+                    isOpen: $showsFiles
+                )
+                if showsFiles {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(briefing.files, id: \.self) { path in
+                            fileRow(path)
+                        }
+                    }
+                    .transition(.opacity)
+                }
+            }
+        }
+    }
+
+    private var verificationContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !briefing.signals.isEmpty {
+                K9FlowLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach(Array(briefing.signals.enumerated()), id: \.offset) { _, signal in
+                        K9StatusBadge(
+                            text: signal.label,
+                            tone: tone(for: signal.tone),
+                            symbolName: symbol(for: signal.tone)
+                        )
+                        .help(signal.detail ?? "")
+                    }
+                }
+            }
+            if !briefing.verified.isEmpty {
+                disclosure(
+                    String(localized: "\(String(briefing.verified.count)) verified"),
+                    isOpen: $showsVerified
+                )
+                if showsVerified {
+                    bulletList(briefing.verified, hue: .green)
+                        .transition(.opacity)
+                }
+            }
+        }
+    }
+
+    private var attentionBox: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .center, spacing: 5) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(K9Hue.amber.symbolColor)
+                Text(String(localized: "Needs Attention"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
+            bulletList(briefing.attention, hue: .amber)
+        }
         .padding(10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
+                .fill(Color(nsColor: .systemOrange).opacity(colorScheme == .dark ? 0.11 : 0.08))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                .strokeBorder(Color(nsColor: .systemOrange).opacity(0.26), lineWidth: 0.5)
         )
+    }
+
+    private func briefRow<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        GridRow {
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(K9TextColor.tertiary)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.top, 2)
+                .gridColumnAlignment(.leading)
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func paragraph(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13))
+            .lineSpacing(3.5)
+            .foregroundStyle(.primary)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func bulletList(_ items: [String], hue: K9Hue?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Circle()
+                        .fill(hue?.symbolColor ?? K9TextColor.tertiary)
+                        .frame(width: 5, height: 5)
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                    Text(item)
+                        .font(.system(size: 12.5))
+                        .lineSpacing(3)
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func disclosure(_ title: String, isOpen: Binding<Bool>) -> some View {
+        Button {
+            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                isOpen.wrappedValue.toggle()
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 5) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .rotationEffect(.degrees(isOpen.wrappedValue ? 90 : 0))
+                    .frame(width: 10, height: 12, alignment: .center)
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .foregroundStyle(K9TextColor.secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func fileRow(_ path: String) -> some View {
+        let url = URL(fileURLWithPath: path)
+        let directory = url.deletingLastPathComponent().relativePath
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "doc.text")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(K9TextColor.tertiary)
+            Text(url.lastPathComponent)
+                .font(K9Type.code)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            if !directory.isEmpty, directory != "." {
+                Text(directory)
+                    .font(.system(size: 11))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .help(path)
+    }
+
+    private func tone(for tone: DecisionBriefSignal.Tone) -> K9StatusTone {
+        switch tone {
+        case .pass: return .green
+        case .fail: return .red
+        case .pending: return .amber
+        case .info: return .gray
+        }
+    }
+
+    private func symbol(for tone: DecisionBriefSignal.Tone) -> String {
+        switch tone {
+        case .pass: return "checkmark.circle.fill"
+        case .fail: return "xmark.octagon.fill"
+        case .pending: return "clock.fill"
+        case .info: return "info.circle.fill"
+        }
     }
 
     private func localizedRiskLabel(_ risk: String) -> String {
@@ -315,6 +486,14 @@ struct DecisionBriefingCardView: View {
         case "low": return String(localized: "Low Risk")
         default: return risk.capitalized
         }
+    }
+}
+
+private struct BriefTruncationKey: PreferenceKey {
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
     }
 }
 

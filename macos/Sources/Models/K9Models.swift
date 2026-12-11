@@ -392,12 +392,42 @@ public struct IssueBrief: Decodable, Hashable, Sendable {
     }
 }
 
+public struct DecisionBriefSignal: Codable, Hashable, Sendable {
+    public enum Tone: String, Codable, Hashable, Sendable {
+        case pass
+        case fail
+        case pending
+        case info
+    }
+
+    public let label: String
+    public let tone: Tone
+    public let detail: String?
+
+    enum CodingKeys: String, CodingKey {
+        case label
+        case tone
+        case detail
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        label = try container.decode(String.self, forKey: .label)
+        tone = (try? container.decodeIfPresent(Tone.self, forKey: .tone)) ?? .info
+        detail = try? container.decodeIfPresent(String.self, forKey: .detail)
+    }
+}
+
 public struct DecisionBriefing: Codable, Hashable, Sendable {
     public let why: String
     public let whatChanged: String
-    public let blastRadius: String
-    public let tradeoffs: String
-    public let verification: String
+    public let scope: String
+    public let files: [String]
+    public let agentFixes: [String]
+    public let signals: [DecisionBriefSignal]
+    public let verified: [String]
+    public let gaps: [String]
+    public let tradeoffs: [String]
     public let attention: [String]
     public let recommendedAction: String
     public let generatedAt: String?
@@ -406,9 +436,13 @@ public struct DecisionBriefing: Codable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case why
         case whatChanged
-        case blastRadius
+        case scope
+        case files
+        case agentFixes
+        case signals
+        case verified
+        case gaps
         case tradeoffs
-        case verification
         case attention
         case recommendedAction
         case generatedAt
@@ -419,9 +453,13 @@ public struct DecisionBriefing: Codable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         why = (try? container.decodeIfPresent(String.self, forKey: .why)) ?? ""
         whatChanged = (try? container.decodeIfPresent(String.self, forKey: .whatChanged)) ?? ""
-        blastRadius = (try? container.decodeIfPresent(String.self, forKey: .blastRadius)) ?? ""
-        tradeoffs = (try? container.decodeIfPresent(String.self, forKey: .tradeoffs)) ?? ""
-        verification = (try? container.decodeIfPresent(String.self, forKey: .verification)) ?? ""
+        scope = (try? container.decodeIfPresent(String.self, forKey: .scope)) ?? ""
+        files = (try? container.decodeIfPresent([String].self, forKey: .files)) ?? []
+        agentFixes = (try? container.decodeIfPresent([String].self, forKey: .agentFixes)) ?? []
+        signals = (try? container.decodeIfPresent([DecisionBriefSignal].self, forKey: .signals)) ?? []
+        verified = (try? container.decodeIfPresent([String].self, forKey: .verified)) ?? []
+        gaps = (try? container.decodeIfPresent([String].self, forKey: .gaps)) ?? []
+        tradeoffs = (try? container.decodeIfPresent([String].self, forKey: .tradeoffs)) ?? []
         attention = (try? container.decodeIfPresent([String].self, forKey: .attention)) ?? []
         recommendedAction = (try? container.decodeIfPresent(String.self, forKey: .recommendedAction)) ?? ""
         generatedAt = try? container.decodeIfPresent(String.self, forKey: .generatedAt)
@@ -429,7 +467,7 @@ public struct DecisionBriefing: Codable, Hashable, Sendable {
     }
 
     public var hasAnalysis: Bool {
-        [why, whatChanged, blastRadius, tradeoffs].contains {
+        !files.isEmpty || [why, whatChanged, scope].contains {
             !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }

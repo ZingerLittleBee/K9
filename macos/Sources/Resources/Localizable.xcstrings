@@ -494,6 +494,35 @@
         }
       }
     },
+    "%lld fixes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld fix"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld fixes"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 项修复"
+          }
+        }
+      }
+    },
     "%lld lines": {
       "extractionState": "manual",
       "localizations": {
@@ -1883,6 +1912,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "修复前 · 复现"
+          }
+        }
+      }
+    },
+    "Blind Spots": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未覆盖"
           }
         }
       }
@@ -5565,6 +5605,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "跳转到 %@"
+          }
+        }
+      }
+    },
+    "K9 Fixes": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 接管"
           }
         }
       }
@@ -14435,22 +14486,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "当前 PR 没有未解决的评审评论。"
-          }
-        }
-      }
-    },
-    "Not reported": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not reported"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂无内容"
           }
         }
       }
