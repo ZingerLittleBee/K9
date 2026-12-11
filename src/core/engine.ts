@@ -2030,10 +2030,31 @@ function isTerminalChromeLine(line: string): boolean {
   if (!trimmed || trimmed.length < 2) return true;
   if (/^Error ID:/i.test(trimmed)) return true;
   if (CLI_CHROME_PATTERNS.some((re) => re.test(trimmed))) return true;
-  if (/\bctx\b[^|\n]*\d+%/i.test(trimmed) && (/[|│]/.test(trimmed) || /initializing|idle|working|[█▓▒░]/i.test(trimmed))) {
+  if (
+    /\b(?:ctx|context)\b[^|│\n]*\d+%/i.test(trimmed) &&
+    (/[|│]/.test(trimmed) || /initializing|idle|working|[█▓▒░]/i.test(trimmed))
+  ) {
     return true;
   }
   return false;
+}
+
+const INPUT_BOX_RULE_REGEX = /^[─━═]{8,}$/;
+
+function dropCliFooter(lines: string[]): string[] {
+  let close = -1;
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 12); i--) {
+    if (INPUT_BOX_RULE_REGEX.test(lines[i])) {
+      close = i;
+      break;
+    }
+  }
+  for (let open = close - 1; open >= Math.max(0, close - 8); open--) {
+    if (INPUT_BOX_RULE_REGEX.test(lines[open])) {
+      return /^[>❯›]/.test(lines[open + 1] || "") ? lines.slice(0, open) : lines;
+    }
+  }
+  return lines;
 }
 
 function isLiveActivityChromeLine(line: string): boolean {
@@ -2356,9 +2377,13 @@ function detectWaitingInput(cleanTail: string): string | null {
 }
 
 function extractLiveLine(cleanTail: string): string | null {
-  const lines = cleanTail
-    .split("\n")
-    .map((l) => l.trim().replace(/\s*\(ctrl\+[a-z]\s+to\s+expand\)\s*$/i, "").trim())
+  const lines = dropCliFooter(
+    cleanTail
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean)
+  )
+    .map((l) => l.replace(/\s*\(ctrl\+[a-z]\s+to\s+expand\)\s*$/i, "").trim())
     .filter((l) => !isLiveActivityChromeLine(l));
   if (lines.length > 0) {
     return lines[lines.length - 1].slice(0, 140);
