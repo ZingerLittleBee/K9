@@ -58,6 +58,13 @@ import { isServerAlive } from "./ipc";
 import { expandHome, LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
 import { getRexFinalLogPath } from "./prompts";
 import {
+  beginWorkbenchTurn,
+  resetWorkbench,
+  runWorkbenchTurn,
+  workbenchSnapshot,
+  type WorkbenchHost,
+} from "./workbench";
+import {
   buildAgentResumeCommand,
   captureRexTaskTail,
   focusRexTaskTab,
@@ -86,6 +93,7 @@ export async function runServerDaemon(): Promise<void> {
   let monitoring = false;
   let checkingAutoMerge = false;
   let briefingIssues = false;
+  let workbenchAbort: AbortController | null = null;
   let lastError: string | null = null;
   let shuttingDown = false;
   let intervalTimer: ReturnType<typeof setInterval> | null = null;
@@ -160,6 +168,7 @@ export async function runServerDaemon(): Promise<void> {
       rex_sessions: cachedRexSessions,
       recent_logs: recentLogs.slice(-30),
       last_error: lastError,
+      workbench: workbenchSnapshot(cfg, workbenchAbort !== null),
     };
   };
 
@@ -246,6 +255,27 @@ export async function runServerDaemon(): Promise<void> {
     } finally {
       checkingAutoMerge = false;
     }
+  };
+
+  const workbenchHost: WorkbenchHost = {
+    db,
+    log,
+    isPaused: () => paused,
+    setPaused: (next) => {
+      if (paused === next) return;
+      paused = next;
+      log(next ? "Polling paused" : "Polling resumed");
+    },
+    syncNow: () => {
+      void executeTick(true);
+    },
+    changed: (refreshRex) => {
+      if (refreshRex) {
+        void refreshRexSessions().then(broadcastSnapshot);
+      } else {
+        broadcastSnapshot();
+      }
+    },
   };
 
   const server = net.createServer((socket) => {
@@ -914,6 +944,38 @@ export async function runServerDaemon(): Promise<void> {
             case "run_reflect": {
               const report = runReflectAction(db, log);
               sendResp(true, { report });
+              break;
+            }
+            case "workbench_send": {
+              const message = String(req.payload?.message || "").trim();
+              if (!message) {
+                throw new Error("Message cannot be empty");
+              }
+              if (workbenchAbort) {
+                throw new Error("The workbench agent is still working on the previous message");
+              }
+              const abort = new AbortController();
+              workbenchAbort = abort;
+              const state = beginWorkbenchTurn(workbenchHost, message);
+              void runWorkbenchTurn(workbenchHost, state, abort.signal).finally(() => {
+                workbenchAbort = null;
+                broadcastSnapshot();
+              });
+              sendResp(true, undefined, undefined, buildSnapshot());
+              break;
+            }
+            case "workbench_stop": {
+              workbenchAbort?.abort();
+              sendResp(true, { stopping: workbenchAbort !== null });
+              break;
+            }
+            case "workbench_reset": {
+              if (workbenchAbort) {
+                throw new Error("Stop the workbench agent before starting a new conversation");
+              }
+              resetWorkbench();
+              broadcastSnapshot();
+              sendResp(true, undefined, undefined, buildSnapshot());
               break;
             }
             case "shutdown": {

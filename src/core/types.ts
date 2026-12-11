@@ -395,6 +395,27 @@ export interface OpenRunSummary {
   status: "pending" | "running";
 }
 
+export type WorkbenchRole = "user" | "assistant" | "tool" | "error";
+
+export type WorkbenchNoticeCode = "stopped" | "failed" | "step_limit" | "truncated";
+
+export interface WorkbenchMessage {
+  id: string;
+  role: WorkbenchRole;
+  text: string;
+  tool_name?: string;
+  tool_ok?: boolean;
+  task_id?: string;
+  code?: WorkbenchNoticeCode;
+  created_at: string;
+}
+
+export interface WorkbenchState {
+  busy: boolean;
+  provider: string | null;
+  messages: WorkbenchMessage[];
+}
+
 export interface ServerSnapshot {
   pid: number;
   started_at: string;
@@ -421,6 +442,7 @@ export interface ServerSnapshot {
   rex_sessions: RexSessionInfo[];
   recent_logs: string[];
   last_error: string | null;
+  workbench: WorkbenchState;
 }
 
 export interface IpcRequest {
@@ -481,6 +503,9 @@ export interface IpcRequest {
     | "scan_comment_slop"
     | "get_reflect_lessons"
     | "run_reflect"
+    | "workbench_send"
+    | "workbench_stop"
+    | "workbench_reset"
     | "shutdown";
   payload?: Record<string, unknown>;
 }

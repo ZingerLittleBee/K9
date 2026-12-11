@@ -21,5 +21,6 @@ export const SOCK_PATH = join(RUNTIME_DIR, "k9.sock");
 export const LOG_PATH = join(RUNTIME_DIR, "server.log");
 export const RUNS_DIR = join(K9_HOME, "runs");
 export const LESSONS_PATH = join(K9_HOME, "lessons.json");
+export const WORKBENCH_PATH = join(K9_HOME, "workbench.json");
 export const PROJECT_ROOT = resolve(dirname(import.meta.dir), "..");
 export const PROMPTS_DIR = join(PROJECT_ROOT, "prompts");
