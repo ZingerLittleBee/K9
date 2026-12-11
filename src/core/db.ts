@@ -158,6 +158,7 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN interrogate_report_json TEXT",
       "ALTER TABLE tasks ADD COLUMN decision_brief_json TEXT",
       "ALTER TABLE tasks ADD COLUMN comment_slop_json TEXT",
+      "ALTER TABLE tasks ADD COLUMN followup_messages_json TEXT",
     ];
     for (const sql of additions) {
       try {

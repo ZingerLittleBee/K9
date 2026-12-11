@@ -28,6 +28,10 @@ export function getFollowupRequestPath(taskId: string): string {
   return join(getRunDir(taskId), "followup_request.json");
 }
 
+export function getFollowupHistoryPath(taskId: string): string {
+  return join(getRunDir(taskId), "followup-history.json");
+}
+
 export function getFixCIRequestPath(taskId: string): string {
   return join(getRunDir(taskId), "fix_ci_request.json");
 }

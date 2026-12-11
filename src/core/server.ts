@@ -23,6 +23,7 @@ import {
   fixPRCIAction,
   followupTaskAction,
   getDecisionLogAction,
+  getFollowupHistory,
   getReflectLessonsAction,
   holdTaskAction,
   implementIssueAction,
@@ -622,8 +623,10 @@ export async function runServerDaemon(): Promise<void> {
               const message = String(req.payload?.message || "");
               const screenshots = Array.isArray(req.payload?.screenshots)
                 ? req.payload.screenshots.map((s) => String(s))
-                : [];
-              const openInRex = Boolean(req.payload?.open_in_rex);
+                : Array.isArray(req.payload?.screenshot_paths)
+                  ? req.payload.screenshot_paths.map((s) => String(s))
+                  : [];
+              const openInRex = Boolean(req.payload?.open_in_rex ?? req.payload?.open_rex);
               const preferredEngine =
                 typeof req.payload?.engine === "string" ? req.payload.engine : null;
               const task = await followupTaskAction(cfg, db, taskId, {
@@ -633,9 +636,19 @@ export async function runServerDaemon(): Promise<void> {
                 preferredEngine,
                 log,
               });
+              const messages = getFollowupHistory(taskId);
               await refreshRexSessions();
               broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              sendResp(true, { task, messages }, undefined, buildSnapshot());
+              break;
+            }
+            case "get_followup_history": {
+              const taskId = String(req.payload?.task_id || "").trim();
+              if (!taskId) {
+                throw new Error("task_id is required");
+              }
+              const messages = getFollowupHistory(taskId);
+              sendResp(true, { task_id: taskId, messages });
               break;
             }
             case "fix_ci": {

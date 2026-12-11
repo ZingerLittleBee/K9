@@ -48,13 +48,17 @@ Example milestones: `15` (inspecting attached screenshots & code), `50` (applyin
      5. Commit your changes locally on `{{BRANCH_NAME}}` using Conventional Commits (imperative, lowercase subject under 72 characters; NO AI attribution trailers; NEVER push or merge!).
    - **If the maintainer is asking a question or clarification without requesting code changes:**
      1. Inspect the screenshots and relevant code thoroughly.
-     2. Answer directly and concisely in `{{REPORT_LANGUAGE}}` inside `decision_card.solution_summary`, `summary`, and `details_markdown`. Do NOT make unnecessary code edits or commits.
+     2. Answer directly and concretely with evidence in `{{REPORT_LANGUAGE}}` inside `reply`, `decision_card.solution_summary`, `summary`, and `details_markdown`. Do NOT make unnecessary code edits or commits.
 
 ## Output Contract
 
-Write all human-facing explanation fields (`summary`, `decision_card.problem_solved`, `decision_card.solution_summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
+You MUST include a clear, direct `"reply"` string field in `result.json` written in `{{REPORT_LANGUAGE}}` (this is shown directly to the maintainer as your chat reply in K9):
+- If the maintainer asked a question about screenshots or behavior, answer it directly and concretely with evidence (file paths, behavior observed, exact findings).
+- If the maintainer requested a UI or code change, briefly state what was changed, what was verified on the Simulator, and which new screenshot filenames show the result.
+
+Write all human-facing explanation fields (`reply`, `summary`, `decision_card.problem_solved`, `decision_card.solution_summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
 Keep `fixes_applied_by_agent` preserving all prior fixes and appending any new ones you applied in this follow-up.
-Keep `checks` referencing relevant screenshots (including any new `followup-*.png` screenshots).
+Keep `checks` referencing relevant screenshots (including any new `after-followup-*.png` screenshots).
 If this task is an Issue with local commits ahead of `origin/main` ready for a PR, include concise English `pr_title` and `pr_body` and set `status: "fix_ready_for_pr"`.
 
 When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}` with this JSON schema:
@@ -71,6 +75,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
     { "name": "Follow-up verification", "passed": true, "screenshot": "after-followup-1.png", "phase": "after", "notes": "Verified cleanly" }
   ],
   "needs_physical_device": false,
+  "reply": "Direct, concrete response to the maintainer's follow-up message in {{REPORT_LANGUAGE}} (answer their question with evidence, or summarize what changed, what was verified on the Simulator, and which new screenshots show the result)",
   "summary": "Concise 1-2 sentence follow-up outcome in {{REPORT_LANGUAGE}}",
   "decision_card": {
     "verdict": "merge",

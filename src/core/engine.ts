@@ -58,6 +58,7 @@ import { notifyMacOS } from "./notify";
 import { LESSONS_PATH, RUNS_DIR } from "./paths";
 import {
   getFixCIRequestPath,
+  getFollowupHistoryPath,
   getFollowupRequestPath,
   getImplementRequestPath,
   getInterrogateRequestPath,
@@ -97,6 +98,7 @@ import type {
   DecisionRiskLevel,
   DecisionVerdict,
   DraftRecord,
+  FollowupMessage,
   K9Config,
   MergeableStatus,
   RunResult,
@@ -973,6 +975,248 @@ export async function approveTaskForExecution(
   return db.getTask(taskId) || task;
 }
 
+const MAX_SNAPSHOT_FOLLOWUP_MESSAGES = 40;
+
+function makeFollowupMessageId(prefix: "u" | "a"): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function normalizeFollowupMessage(raw: unknown): FollowupMessage | null {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const item = raw as Record<string, unknown>;
+  const id = typeof item.id === "string" ? item.id.trim() : "";
+  const role = item.role === "user" || item.role === "assistant" ? item.role : null;
+  const createdAt = typeof item.createdAt === "string" ? item.createdAt : "";
+  if (!id || !role || !createdAt) {
+    return null;
+  }
+  const content = typeof item.content === "string" ? item.content : "";
+  const attachments = Array.isArray(item.attachments)
+    ? item.attachments.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+    : [];
+  const msg: FollowupMessage = {
+    id,
+    role,
+    content,
+    attachments,
+    createdAt,
+  };
+  if (item.status === "running" || item.status === "done" || item.status === "failed") {
+    msg.status = item.status;
+  }
+  if (item.commitSha !== undefined) {
+    msg.commitSha =
+      typeof item.commitSha === "string" && item.commitSha.trim() ? item.commitSha.trim() : null;
+  }
+  if (Array.isArray(item.newScreenshots)) {
+    msg.newScreenshots = item.newScreenshots.filter(
+      (v): v is string => typeof v === "string" && v.trim().length > 0
+    );
+  }
+  if (item.engine !== undefined) {
+    msg.engine = typeof item.engine === "string" && item.engine.trim() ? item.engine.trim() : null;
+  }
+  return msg;
+}
+
+export function getFollowupHistory(taskId: string): FollowupMessage[] {
+  const historyPath = getFollowupHistoryPath(taskId);
+  if (!existsSync(historyPath)) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(historyPath, "utf8")) as unknown;
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    const out: FollowupMessage[] = [];
+    for (const entry of parsed) {
+      const normalized = normalizeFollowupMessage(entry);
+      if (normalized) {
+        out.push(normalized);
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function writeFollowupHistory(taskId: string, messages: FollowupMessage[]): void {
+  const historyPath = getFollowupHistoryPath(taskId);
+  const tmpPath = `${historyPath}.tmp`;
+  writeFileSync(tmpPath, `${JSON.stringify(messages, null, 2)}\n`, "utf8");
+  renameSync(tmpPath, historyPath);
+}
+
+function serializeSnapshotFollowupMessages(messages: FollowupMessage[]): string | null {
+  if (messages.length === 0) {
+    return null;
+  }
+  return JSON.stringify(messages.slice(-MAX_SNAPSHOT_FOLLOWUP_MESSAGES));
+}
+
+function extractFollowupReply(result: RunResult): string {
+  const candidates = [
+    result.reply,
+    result.summary,
+    result.fix_summary,
+    result.decision_card?.solution_summary,
+    result.decision_card?.problem_solved,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+  return `Finished (${result.status})`;
+}
+
+function extractFollowupScreenshots(taskId: string, result: RunResult): string[] {
+  const runDir = getRunDir(taskId);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const pushShot = (raw: string | undefined) => {
+    if (typeof raw !== "string" || !raw.trim()) {
+      return;
+    }
+    const name = basename(raw.trim());
+    if (!name || seen.has(name)) {
+      return;
+    }
+    if (!existsSync(join(runDir, name))) {
+      return;
+    }
+    seen.add(name);
+    out.push(name);
+  };
+  if (Array.isArray(result.screenshots)) {
+    for (const shot of result.screenshots) {
+      pushShot(shot);
+    }
+  }
+  const checks = Array.isArray(result.checks) ? result.checks : [];
+  for (const check of checks) {
+    if (check.phase === "before") {
+      continue;
+    }
+    if (
+      typeof check.screenshot === "string" &&
+      /^(before|repro)-/i.test(basename(check.screenshot.trim()))
+    ) {
+      continue;
+    }
+    pushShot(check.screenshot);
+  }
+  return out;
+}
+
+async function resolveFollowupCommitSha(
+  result: RunResult,
+  task: TaskRecord,
+  headShaBefore: string | null
+): Promise<string | null> {
+  if (typeof result.local_commit_sha === "string" && result.local_commit_sha.trim()) {
+    return result.local_commit_sha.trim();
+  }
+  if (typeof result.fix_commit === "string" && result.fix_commit.trim()) {
+    return result.fix_commit.trim();
+  }
+  if (headShaBefore && task.worktree_path && existsSync(task.worktree_path)) {
+    const res = await runCommand(["git", "-C", task.worktree_path, "rev-parse", "HEAD"], {
+      timeoutMs: 10000,
+    });
+    const headAfter = res.exitCode === 0 ? res.stdout.trim() : "";
+    if (headAfter && headAfter !== headShaBefore) {
+      return headAfter;
+    }
+  }
+  return null;
+}
+
+function updateRunningFollowupEngine(taskId: string, engine: string | null): string | undefined {
+  if (!engine) {
+    return undefined;
+  }
+  const history = getFollowupHistory(taskId);
+  let changed = false;
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const item = history[i];
+    if (item.role === "assistant" && item.status === "running") {
+      if (item.engine !== engine) {
+        history[i] = { ...item, engine };
+        changed = true;
+      }
+      break;
+    }
+  }
+  if (!changed) {
+    return undefined;
+  }
+  writeFollowupHistory(taskId, history);
+  return serializeSnapshotFollowupMessages(history) ?? undefined;
+}
+
+async function completePendingFollowupMessage(
+  task: TaskRecord,
+  result: RunResult,
+  finishedAt: string,
+  headShaBefore: string | null
+): Promise<string | undefined> {
+  const history = getFollowupHistory(task.id);
+  let targetIdx = -1;
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    if (history[i].role === "assistant" && history[i].status === "running") {
+      targetIdx = i;
+      break;
+    }
+  }
+  if (targetIdx < 0) {
+    return undefined;
+  }
+  const isFailed = result.status === "failed";
+  const replyText = extractFollowupReply(result);
+  const newScreenshots = extractFollowupScreenshots(task.id, result);
+  const commitSha = await resolveFollowupCommitSha(result, task, headShaBefore);
+  const existing = history[targetIdx];
+  history[targetIdx] = {
+    ...existing,
+    content: isFailed ? replyText || "Agent run failed" : replyText,
+    createdAt: finishedAt,
+    status: isFailed ? "failed" : "done",
+    commitSha,
+    newScreenshots,
+    engine: result.engine || task.engine || existing.engine || null,
+  };
+  writeFollowupHistory(task.id, history);
+  return serializeSnapshotFollowupMessages(history) ?? undefined;
+}
+
+function failPendingFollowupMessages(taskId: string, errorMessage: string): string | undefined {
+  const history = getFollowupHistory(taskId);
+  const nowIso = new Date().toISOString();
+  const cleanMsg = errorMessage.trim() || "Agent run failed";
+  let changed = false;
+  for (let i = 0; i < history.length; i += 1) {
+    if (history[i].role === "assistant" && history[i].status === "running") {
+      history[i] = {
+        ...history[i],
+        content: cleanMsg,
+        createdAt: nowIso,
+        status: "failed",
+      };
+      changed = true;
+    }
+  }
+  if (!changed) {
+    return undefined;
+  }
+  writeFollowupHistory(taskId, history);
+  return serializeSnapshotFollowupMessages(history) ?? undefined;
+}
+
 export async function skipTaskAction(
   db: K9Database,
   taskId: string,
@@ -986,6 +1230,7 @@ export async function skipTaskAction(
   db.releaseSimulator(taskId);
   db.dismissPendingDraftsForTask(taskId);
   clearPendingRequestFiles(taskId);
+  const failedFollowupJson = failPendingFollowupMessages(taskId, "Skipped and archived by maintainer");
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
   const updated = db.updateTask(taskId, {
@@ -998,6 +1243,7 @@ export async function skipTaskAction(
     ci_fix_loop_active: 0,
     ci_fix_watched_sha: null,
     ci_fix_pushed_at: null,
+    ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
     summary: "Skipped and archived by maintainer",
   })!;
   log(`Skipped and archived ${taskId}`);
@@ -1016,6 +1262,7 @@ export async function killTaskSession(
   await stopOwnedRexSession(task);
   db.releaseSimulator(taskId);
   clearPendingRequestFiles(taskId);
+  const failedFollowupJson = failPendingFollowupMessages(taskId, "Stopped by maintainer from K9 board");
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
   transientErrorSeenAt.delete(taskId);
@@ -1029,6 +1276,7 @@ export async function killTaskSession(
     ci_fix_loop_active: 0,
     ci_fix_watched_sha: null,
     ci_fix_pushed_at: null,
+    ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
     progress_step: "Stopped by maintainer",
     summary: "Stopped by maintainer from K9 board",
   })!;
@@ -1053,6 +1301,7 @@ export async function rerunTaskAction(
   lastTailHash.delete(taskId);
   transientErrorSeenAt.delete(taskId);
   const nextEngine = options.preferredEngine || config.executor.active_engine;
+  const failedFollowupJson = failPendingFollowupMessages(taskId, `Superseded by rerun with ${nextEngine}`);
   db.updateTask(taskId, {
     status: "queued",
     engine: nextEngine,
@@ -1076,6 +1325,7 @@ export async function rerunTaskAction(
     retry_count: 0,
     last_retry_at: null,
     last_error: null,
+    ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
     summary: `Re-queued with engine ${nextEngine}`,
   });
   log(`Re-running ${taskId} with engine ${nextEngine}`);
@@ -1468,6 +1718,9 @@ export async function dispatchQueuedTasks(
               : isLocalMode
                 ? `Pre-PR local QA (${rex.engine})`
                 : `Launched in Rex (${rex.engine})`;
+      const updatedFollowupEngineJson = isFollowupMode
+        ? updateRunningFollowupEngine(task.id, rex.engine)
+        : undefined;
       db.updateTask(task.id, {
         status: "running",
         engine: isVerifyMode || isInterrogateMode ? task.engine : rex.engine,
@@ -1483,6 +1736,9 @@ export async function dispatchQueuedTasks(
         progress_step: stepLabel,
         live_activity: "Initializing agent session...",
         screenshot_count: countRunScreenshots(task.id),
+        ...(updatedFollowupEngineJson !== undefined
+          ? { followup_messages_json: updatedFollowupEngineJson }
+          : {}),
         summary: stepLabel,
       });
 
@@ -1510,8 +1766,10 @@ export async function dispatchQueuedTasks(
       }
       clearPendingRequestFiles(task.id);
       const message = err instanceof Error ? err.message : String(err);
+      const failedFollowupJson = failPendingFollowupMessages(task.id, `Launch failed: ${message.slice(0, 180)}`);
       db.updateTask(task.id, {
         status: "failed",
+        ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
         summary: `Launch failed: ${message.slice(0, 180)}`,
       });
       log(`Failed to launch ${task.id}: ${message}`);
@@ -1645,6 +1903,7 @@ async function requeueTaskForAutoRetry(
   lastTailHash.delete(task.id);
   transientErrorSeenAt.delete(task.id);
   const nowIso = new Date().toISOString();
+  const updatedFollowupEngineJson = updateRunningFollowupEngine(task.id, nextEngine);
   db.updateTask(task.id, {
     status: "queued",
     engine: nextEngine,
@@ -1658,6 +1917,9 @@ async function requeueTaskForAutoRetry(
     last_retry_at: nowIso,
     last_error: reason.slice(0, 240),
     last_activity_at: nowIso,
+    ...(updatedFollowupEngineJson !== undefined
+      ? { followup_messages_json: updatedFollowupEngineJson }
+      : {}),
     progress_step: `Auto-retrying (${nextRetry}/${maxRetries}) with ${nextEngine}`,
     summary: `Auto-retrying (${nextRetry}/${maxRetries}) with ${nextEngine}: ${reason.slice(0, 120)}`,
   });
@@ -1820,6 +2082,18 @@ export async function reapCompletedAndStalledRuns(
     if (existsSync(resultPath)) {
       try {
         const result = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
+        const followupReqPath = getFollowupRequestPath(task.id);
+        let followupHeadShaBefore: string | null = null;
+        if (existsSync(followupReqPath)) {
+          try {
+            const reqData = JSON.parse(readFileSync(followupReqPath, "utf8")) as {
+              head_sha_before?: string | null;
+            };
+            if (typeof reqData.head_sha_before === "string" && reqData.head_sha_before.trim()) {
+              followupHeadShaBefore = reqData.head_sha_before.trim();
+            }
+          } catch {}
+        }
         const reportPath = renderHtmlReport(task, result);
         clearPendingRequestFiles(task.id);
 
@@ -1961,6 +2235,16 @@ export async function reapCompletedAndStalledRuns(
             evidence: `kind=${result.kind} shots=${shotCount}`,
             result: result.status,
           });
+        }
+
+        const completedFollowupJson = await completePendingFollowupMessage(
+          task,
+          result,
+          nowIso,
+          followupHeadShaBefore
+        );
+        if (completedFollowupJson !== undefined) {
+          completionPatch.followup_messages_json = completedFollowupJson;
         }
 
         db.updateTask(task.id, completionPatch);
@@ -2140,6 +2424,7 @@ export async function reapCompletedAndStalledRuns(
       }
       db.releaseSimulator(task.id);
       clearPendingRequestFiles(task.id);
+      const failedFollowupJson = failPendingFollowupMessages(task.id, reason);
       notifiedInputForTask.delete(task.id);
       lastTailHash.delete(task.id);
       transientErrorSeenAt.delete(task.id);
@@ -2154,6 +2439,7 @@ export async function reapCompletedAndStalledRuns(
         ci_fix_watched_sha: null,
         ci_fix_pushed_at: null,
         last_error: reason,
+        ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
         progress_step: `Stalled after ${maxRetries} retries`,
         summary: `Interrupted after ${maxRetries} auto-retries: ${reason}`,
       });
@@ -2353,6 +2639,8 @@ export async function reapCompletedAndStalledRuns(
             }
             transientErrorSeenAt.delete(task.id);
             db.releaseSimulator(task.id);
+            clearPendingRequestFiles(task.id);
+            const failedFollowupJson = failPendingFollowupMessages(task.id, transientErr);
             notifiedInputForTask.delete(task.id);
             lastTailHash.delete(task.id);
             db.updateTask(task.id, {
@@ -2363,6 +2651,9 @@ export async function reapCompletedAndStalledRuns(
               ci_fix_watched_sha: null,
               ci_fix_pushed_at: null,
               last_error: transientErr,
+              ...(failedFollowupJson !== undefined
+                ? { followup_messages_json: failedFollowupJson }
+                : {}),
               progress_step: `Failed after ${maxRetries} auto-retries`,
               summary: `Interrupted after ${maxRetries} auto-retries: ${transientErr.slice(0, 140)}`,
             });
@@ -2399,6 +2690,8 @@ export async function reapCompletedAndStalledRuns(
           continue;
         }
         db.releaseSimulator(task.id);
+        clearPendingRequestFiles(task.id);
+        const failedFollowupJson = failPendingFollowupMessages(task.id, reason);
         transientErrorSeenAt.delete(task.id);
         db.updateTask(task.id, {
           status: "stalled",
@@ -2408,6 +2701,7 @@ export async function reapCompletedAndStalledRuns(
           ci_fix_watched_sha: null,
           ci_fix_pushed_at: null,
           last_error: reason,
+          ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
           progress_step: `No activity for ${config.stall_timeout_minutes}m`,
           summary: `Timed out after ${maxRetries} auto-retries (check Rex session)`,
         });
@@ -2773,6 +3067,10 @@ export async function archiveTaskAction(
     return task;
   }
   clearPendingRequestFiles(taskId);
+  const failedFollowupJson = failPendingFollowupMessages(taskId, "Archived by maintainer");
+  if (failedFollowupJson !== undefined) {
+    db.updateTask(taskId, { followup_messages_json: failedFollowupJson });
+  }
   db.setTaskAutoMerge(taskId, null, null);
   const lang = (config.report_language || "zh-CN").toLowerCase();
   const defaultSummary = lang.startsWith("zh")
@@ -3296,6 +3594,7 @@ export async function createPRFromIssueAction(
     verifier_engine: task.verifier_engine,
     verifier_summary: task.verifier_summary,
     comment_slop_json: task.comment_slop_json,
+    followup_messages_json: task.followup_messages_json,
     progress_percent: 100,
     progress_step: `Finished (${handoffStatus})`,
     live_activity: null,
@@ -3618,6 +3917,52 @@ export async function followupTaskAction(
 
   const captionByFile = new Map<string, string>();
   const priorParts: string[] = [];
+  const history = getFollowupHistory(taskId);
+
+  if (history.length === 0 && existsSync(followupReqPath) && existsSync(resultPath)) {
+    try {
+      const legacyReq = JSON.parse(readFileSync(followupReqPath, "utf8")) as {
+        message?: string;
+        screenshots?: Array<{ filename?: string }>;
+        requested_at?: string;
+      };
+      const legacyResult = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
+      const legacyMsg = (legacyReq.message || "").trim();
+      if (legacyMsg) {
+        const legacyTs = legacyReq.requested_at || task.finished_at || new Date().toISOString();
+        history.push({
+          id: makeFollowupMessageId("u"),
+          role: "user",
+          content: legacyMsg,
+          attachments: Array.isArray(legacyReq.screenshots)
+            ? legacyReq.screenshots
+                .map((s) => (typeof s?.filename === "string" ? s.filename : ""))
+                .filter(Boolean)
+            : [],
+          createdAt: legacyTs,
+        });
+        history.push({
+          id: makeFollowupMessageId("a"),
+          role: "assistant",
+          content: extractFollowupReply(legacyResult),
+          attachments: [],
+          createdAt: task.finished_at || legacyTs,
+          status: legacyResult.status === "failed" ? "failed" : "done",
+          commitSha: legacyResult.local_commit_sha || legacyResult.fix_commit || null,
+          newScreenshots: extractFollowupScreenshots(taskId, legacyResult),
+          engine: legacyResult.engine || task.engine || null,
+        });
+      }
+    } catch {}
+  }
+
+  const recentHistoryTurns = history.filter((m) => m.status !== "running" && m.content.trim()).slice(-6);
+  if (recentHistoryTurns.length > 0) {
+    const formattedTurns = recentHistoryTurns
+      .map((m) => `${m.role === "user" ? "Maintainer" : "Agent"}: ${m.content.slice(0, 600)}`)
+      .join("\n");
+    priorParts.push(`Recent Follow-Up Conversation:\n${formattedTurns}`);
+  }
 
   if (existsSync(resultPath)) {
     try {
@@ -3685,12 +4030,60 @@ export async function followupTaskAction(
     });
   }
 
+  let headShaBefore: string | null = null;
+  if (task.worktree_path && existsSync(task.worktree_path)) {
+    const shaRes = await runCommand(["git", "-C", task.worktree_path, "rev-parse", "HEAD"], {
+      timeoutMs: 10000,
+    });
+    if (shaRes.exitCode === 0 && shaRes.stdout.trim()) {
+      headShaBefore = shaRes.stdout.trim();
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const nextEngine = options.preferredEngine || task.engine || config.executor.active_engine;
+
+  for (let i = 0; i < history.length; i += 1) {
+    if (history[i].role === "assistant" && history[i].status === "running") {
+      history[i] = {
+        ...history[i],
+        status: "failed",
+        content: "Superseded by a newer follow-up message",
+        createdAt: nowIso,
+      };
+    }
+  }
+
+  const userMessage: FollowupMessage = {
+    id: makeFollowupMessageId("u"),
+    role: "user",
+    content: trimmedMessage,
+    attachments: resolvedScreenshots.map((s) => s.filename),
+    createdAt: nowIso,
+  };
+  const assistantPlaceholder: FollowupMessage = {
+    id: makeFollowupMessageId("a"),
+    role: "assistant",
+    content: "",
+    attachments: [],
+    createdAt: nowIso,
+    status: "running",
+    commitSha: null,
+    newScreenshots: [],
+    engine: nextEngine,
+  };
+  history.push(userMessage, assistantPlaceholder);
+  writeFollowupHistory(taskId, history);
+  const followupMessagesJson = serializeSnapshotFollowupMessages(history);
+
   const requestPayload = {
     message: trimmedMessage,
     screenshots: resolvedScreenshots,
     prior_findings: priorParts.join("\n\n").trim() || "(none)",
     open_in_rex: Boolean(options.openInRex),
-    requested_at: new Date().toISOString(),
+    requested_at: nowIso,
+    head_sha_before: headShaBefore,
+    assistant_message_id: assistantPlaceholder.id,
   };
   writeFileSync(followupReqPath, `${JSON.stringify(requestPayload, null, 2)}\n`, "utf8");
 
@@ -3700,7 +4093,6 @@ export async function followupTaskAction(
   lastTailHash.delete(taskId);
   transientErrorSeenAt.delete(taskId);
 
-  const nextEngine = options.preferredEngine || task.engine || config.executor.active_engine;
   db.updateTask(taskId, {
     status: "queued",
     engine: nextEngine,
@@ -3720,6 +4112,7 @@ export async function followupTaskAction(
     retry_count: 0,
     last_retry_at: null,
     last_error: null,
+    followup_messages_json: followupMessagesJson,
     summary: "Queued for screenshot follow-up",
   });
 
@@ -3753,6 +4146,7 @@ async function cleanupAndArchiveTask(
   }
 
   const nowIso = new Date().toISOString();
+  const failedFollowupJson = failPendingFollowupMessages(task.id, summary || "Task archived");
   const updated = db.updateTask(task.id, {
     status: "archived",
     rex_session_id: null,
@@ -3769,6 +4163,7 @@ async function cleanupAndArchiveTask(
     hold_reason: null,
     hold_previous_status: null,
     hold_comment_count: null,
+    ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
     summary,
     finished_at: task.finished_at || nowIso,
   })!;
@@ -3820,6 +4215,7 @@ export async function holdTaskAction(
     db.releaseSimulator(taskId);
   }
   clearPendingRequestFiles(taskId);
+  const failedFollowupJson = failPendingFollowupMessages(taskId, "Placed on hold by maintainer");
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
 
@@ -3842,6 +4238,7 @@ export async function holdTaskAction(
     ci_fix_loop_active: 0,
     ci_fix_watched_sha: null,
     ci_fix_pushed_at: null,
+    ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
   })!;
   log(`Put ${taskId} on hold${trimmedReason ? ` (${trimmedReason})` : ""}`);
   return updated;

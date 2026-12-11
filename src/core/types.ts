@@ -114,6 +114,18 @@ export interface CICheckItem {
   workflow?: string | null;
 }
 
+export interface FollowupMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  attachments: string[];
+  createdAt: string;
+  status?: "running" | "done" | "failed";
+  commitSha?: string | null;
+  newScreenshots?: string[];
+  engine?: string | null;
+}
+
 export interface TaskRecord {
   id: string;
   kind: TaskKind;
@@ -182,6 +194,7 @@ export interface TaskRecord {
   interrogate_report_json: string | null;
   decision_brief_json: string | null;
   comment_slop_json: string | null;
+  followup_messages_json: string | null;
   last_activity_at: string | null;
   created_at: string;
   updated_at: string;
@@ -273,7 +286,12 @@ export interface RunResult {
   fixes_applied_by_agent?: string[];
   checks?: RunCheckItem[];
   needs_physical_device?: boolean;
+  reply?: string;
   summary: string;
+  fix_summary?: string;
+  local_commit_sha?: string;
+  fix_commit?: string;
+  screenshots?: string[];
   details_markdown?: string;
   draft_github_comment?: string;
   recommendation?: "accept" | "defer" | "reject";
@@ -367,6 +385,7 @@ export interface IpcRequest {
     | "implement_issue"
     | "create_pr_from_issue"
     | "followup_task"
+    | "get_followup_history"
     | "fix_ci"
     | "cancel_fix_ci"
     | "merge_pr"
