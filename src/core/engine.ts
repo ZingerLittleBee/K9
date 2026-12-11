@@ -196,18 +196,6 @@ function effectiveAutonomyLevel(config: K9Config, task: TaskRecord): AutonomyLev
   return task.autonomy_level || config.autonomy.default_level;
 }
 
-async function resolveTaskCurrentHeadSha(task: TaskRecord): Promise<string | null> {
-  if (task.worktree_path && existsSync(task.worktree_path)) {
-    const headRes = await runCommand(["git", "-C", task.worktree_path, "rev-parse", "HEAD"], {
-      timeoutMs: 10000,
-    });
-    if (headRes.exitCode === 0 && headRes.stdout.trim()) {
-      return headRes.stdout.trim();
-    }
-  }
-  return task.head_sha || null;
-}
-
 async function isDocsOnlyWorktreeDiff(
   worktreePath: string | null,
   baseRef: string
@@ -249,34 +237,94 @@ function resolveEffectiveRiskLevel(
   return null;
 }
 
-function isMediumOrHighRisk(task: TaskRecord, result?: RunResult | null): boolean {
-  const risk = resolveEffectiveRiskLevel(task, result);
-  return risk === "medium" || risk === "high";
-}
-
-function isAlreadyInterrogatedForHead(
-  task: TaskRecord,
-  currentHeadSha: string | null
-): boolean {
-  if (!task.interrogate_report_json) {
-    return false;
-  }
-  const report = parseJsonSafe<{ headSha?: string | null } | null>(
-    task.interrogate_report_json,
-    null
-  );
-  if (!report) {
-    return false;
-  }
-  if (!currentHeadSha) {
-    return true;
-  }
-  return Boolean(report.headSha && report.headSha === currentHeadSha);
-}
-
 function resolveBaseRef(task: Pick<TaskRecord, "base_branch">): string {
   const base = (task.base_branch || "main").trim() || "main";
   return base.startsWith("origin/") ? base : `origin/${base}`;
+}
+
+interface ChangeIdentity {
+  headSha: string | null;
+  patchId: string | null;
+}
+
+function isPassingVerdict(verdict: VerifierVerdict | null | undefined): boolean {
+  return verdict === "PASS" || verdict === "PASS+NOTES";
+}
+
+async function resolveTaskChange(task: TaskRecord, headRef = "HEAD"): Promise<ChangeIdentity> {
+  const fallbackSha = headRef === "HEAD" ? task.head_sha || null : headRef;
+  if (!task.worktree_path || !existsSync(task.worktree_path)) {
+    return { headSha: fallbackSha, patchId: null };
+  }
+  const shaRes = await runCommand(
+    ["git", "-C", task.worktree_path, "rev-parse", "--verify", "--quiet", `${headRef}^{commit}`],
+    { timeoutMs: 10000 }
+  );
+  if (shaRes.exitCode !== 0 || !shaRes.stdout.trim()) {
+    return { headSha: fallbackSha, patchId: null };
+  }
+  return {
+    headSha: shaRes.stdout.trim(),
+    patchId: await computePatchId(task.worktree_path, resolveBaseRef(task), headRef),
+  };
+}
+
+function findCoveringRun(
+  db: K9Database,
+  taskId: string,
+  kind: "verify" | "interrogate",
+  change: ChangeIdentity
+): RunRecord | null {
+  return (
+    db
+      .listRuns(taskId, { kind, status: "done" })
+      .find(
+        (run) =>
+          Boolean(change.headSha && run.head_sha === change.headSha) ||
+          Boolean(change.patchId && run.patch_id === change.patchId)
+      ) || null
+  );
+}
+
+async function syncVerdictCache(db: K9Database, taskId: string): Promise<RunRecord | null> {
+  const task = db.getTask(taskId);
+  if (!task) {
+    return null;
+  }
+  const covering = findCoveringRun(db, taskId, "verify", await resolveTaskChange(task));
+  const verified = covering?.verdict ? covering : null;
+  db.updateTask(taskId, {
+    verifier_verdict: verified?.verdict || null,
+    verifier_engine: verified?.engine || null,
+    verifier_summary: parseJsonSafe<RunResult | null>(verified?.result_json, null)?.summary || null,
+    verified_head_sha: verified?.head_sha || null,
+    verified_patch_id: verified?.patch_id || null,
+  });
+  return verified;
+}
+
+async function checkVerifierGate(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  landingRef = "HEAD"
+): Promise<string | null> {
+  if (!config.autonomy.require_independent_verifier) {
+    return null;
+  }
+  const change = await resolveTaskChange(task, landingRef);
+  const covering = findCoveringRun(db, task.id, "verify", change);
+  if (isPassingVerdict(covering?.verdict)) {
+    return null;
+  }
+  const landing = (change.headSha || "unknown").slice(0, 7);
+  if (covering?.verdict === "FAIL") {
+    return `independent verification of ${landing} reported FAIL`;
+  }
+  const latest = db.listRuns(task.id, { kind: "verify", status: "done" }).find((run) => run.verdict);
+  return latest
+    ? `the last verdict (${latest.verdict}) covers ${(latest.head_sha || "unknown").slice(0, 7)}, not ${landing}`
+    : `no independent verification covers ${landing}`;
 }
 
 function resolveVerifierHarness(config: K9Config, authorEngine?: string | null): string {
@@ -629,6 +677,15 @@ export async function enqueuePR(
 
   if (existing) {
     db.closeOpenRuns(taskId);
+    if (existing.head_sha !== pr.headRefOid) {
+      db.updateTask(taskId, {
+        verifier_verdict: null,
+        verifier_engine: null,
+        verifier_summary: null,
+        verified_head_sha: null,
+        verified_patch_id: null,
+      });
+    }
     const failedFollowupJson = failPendingFollowupMessages(
       taskId,
       "Superseded by a fresh verification of the pull request"
@@ -2251,6 +2308,122 @@ export function reportTaskProgress(
   return db.updateTask(taskId, patch);
 }
 
+const REVIEWABLE_STATUSES: TaskStatus[] = [
+  "ready_to_merge",
+  "took_over_and_fixed",
+  "fix_ready_for_pr",
+  "needs_review",
+  "needs_device",
+];
+
+async function runPostRunAutonomy(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  runKind: RunKind,
+  result: RunResult | null,
+  log: LogFn
+): Promise<void> {
+  const task = db.getTask(taskId);
+  if (!task) {
+    return;
+  }
+  const level = effectiveAutonomyLevel(config, task);
+  if (level === "manual" || runKind === "interrogate") {
+    return;
+  }
+
+  if (task.kind === "issue_bug") {
+    if (
+      runKind === "default" &&
+      task.status === "reproduced" &&
+      !result?.existing_fix_verified &&
+      (level === "autopilot" || config.autonomy.auto_advance_reproduced_issue)
+    ) {
+      log(`Auto-advancing confirmed reproduced ${taskId} into implementation & PR prep`);
+      recordTaskDecision(taskId, {
+        phase: "autonomy",
+        decision: "auto-advance-issue-fix",
+        why: "Reproduced issue auto-advanced per autonomy configuration",
+        evidence: `autonomy=${level}`,
+        result: "queued",
+      });
+      await requestFollowOnRun(taskId, log, () =>
+        implementIssueAction(config, db, taskId, { requestedBy: "autonomy", log })
+      );
+    }
+    return;
+  }
+  if ((task.kind !== "pr" && task.kind !== "local") || task.ci_fix_loop_active === 1) {
+    return;
+  }
+
+  const change = await resolveTaskChange(task);
+  const verified = findCoveringRun(db, taskId, "verify", change);
+  const docsOnly = await isDocsOnlyWorktreeDiff(task.worktree_path, resolveBaseRef(task));
+
+  if (runKind === "verify") {
+    if (!isPassingVerdict(verified?.verdict)) {
+      return;
+    }
+  } else {
+    if (!REVIEWABLE_STATUSES.includes(task.status)) {
+      return;
+    }
+    const wantsAutoVerify =
+      config.autonomy.auto_verify_after_qa ||
+      (level === "autopilot" && config.autonomy.require_independent_verifier);
+    if (wantsAutoVerify && !docsOnly && !verified?.verdict) {
+      log(`Auto-triggering independent verification for ${taskId} after ${runKind} run`);
+      recordTaskDecision(taskId, {
+        phase: "autonomy",
+        decision: "auto-verify-after-qa",
+        why: `Triggered independent verification after ${runKind} run`,
+        evidence: `autonomy=${level} head=${(change.headSha || "").slice(0, 7)}`,
+        result: "queued",
+      });
+      await requestFollowOnRun(taskId, log, () =>
+        runIndependentVerifyAction(config, db, taskId, { requestedBy: "autonomy", log })
+      );
+      return;
+    }
+    if (wantsAutoVerify && docsOnly) {
+      log(`Skipped auto-verify for ${taskId}: docs-only Markdown diff`);
+      recordTaskDecision(taskId, {
+        phase: "autonomy",
+        decision: "auto-verify-skipped:docs-only",
+        why: "Skipped independent verification for Markdown docs-only diff",
+        evidence: `run=${runKind}`,
+        result: "skipped",
+      });
+    } else if (wantsAutoVerify) {
+      log(
+        `Skipped auto-verify for ${taskId}: verdict ${verified?.verdict} already covers ${(change.headSha || "").slice(0, 7)}`
+      );
+    }
+  }
+
+  const riskLabel = resolveEffectiveRiskLevel(task, result);
+  if (
+    config.autonomy.auto_interrogate_high_risk &&
+    !docsOnly &&
+    (riskLabel === "medium" || riskLabel === "high") &&
+    !findCoveringRun(db, taskId, "interrogate", change)
+  ) {
+    log(`Auto-triggering adversarial interrogation for ${taskId} after ${runKind} run (risk=${riskLabel})`);
+    recordTaskDecision(taskId, {
+      phase: "autonomy",
+      decision: "auto-interrogate-high-risk",
+      why: `Triggered adversarial interrogation after ${runKind} run (risk=${riskLabel})`,
+      evidence: `autonomy=${level} risk=${riskLabel}`,
+      result: "queued",
+    });
+    await requestFollowOnRun(taskId, log, () =>
+      runInterrogateAction(config, db, taskId, { requestedBy: "autonomy", log })
+    );
+  }
+}
+
 let reaping = false;
 
 async function requestFollowOnRun(
@@ -2350,8 +2523,7 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
         const baseRef = resolveBaseRef(task);
         const worktreePath =
           task.worktree_path && existsSync(task.worktree_path) ? task.worktree_path : null;
-        const runHeadSha = await resolveTaskCurrentHeadSha(task);
-        const runPatchId = worktreePath ? await computePatchId(worktreePath, baseRef, "HEAD") : null;
+        const { headSha: runHeadSha, patchId: runPatchId } = await resolveTaskChange(task);
         if (worktreePath) {
           try {
             const slop = await scanDiffForCommentSlop(worktreePath, baseRef);
@@ -2359,28 +2531,26 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
           } catch {}
         }
 
+        let runVerdict: VerifierVerdict | null = null;
         if (runKind === "verify") {
-          const verdict: VerifierVerdict =
+          runVerdict =
             result.verifier_verdict === "PASS" ||
             result.verifier_verdict === "PASS+NOTES" ||
             result.verifier_verdict === "FAIL"
               ? result.verifier_verdict
-              : result.status === "ready_to_merge" || result.status === "needs_device"
-                ? "PASS"
-                : "FAIL";
-          completionPatch.verifier_verdict = verdict;
-          completionPatch.verifier_engine = result.engine || config.autonomy.verifier_harness;
-          completionPatch.verifier_summary = result.summary;
-          if (worktreePath) {
-            completionPatch.verified_head_sha = runHeadSha;
-            completionPatch.verified_patch_id = runPatchId;
+              : null;
+          if (!runVerdict) {
+            completionPatch.status = "needs_review";
+            completionPatch.progress_step = "Finished (needs_review)";
           }
           recordTaskDecision(task.id, {
             phase: "verify",
-            decision: `verifier:${verdict}`,
-            why: result.summary,
-            evidence: `engine=${completionPatch.verifier_engine} patchId=${(completionPatch.verified_patch_id || "").slice(0, 12)}`,
-            result: verdict,
+            decision: `verifier:${runVerdict || "NO-VERDICT"}`,
+            why: runVerdict
+              ? result.summary
+              : `Verifier reported no valid verdict, so the change stays unverified. ${result.summary}`,
+            evidence: `engine=${result.engine || run?.engine || config.autonomy.verifier_harness} head=${(runHeadSha || "").slice(0, 7)} patchId=${(runPatchId || "").slice(0, 12)}`,
+            result: runVerdict || "unverified",
           });
         } else if (runKind === "interrogate") {
           const findings = Array.isArray(result.interrogate_findings) ? result.interrogate_findings : [];
@@ -2447,150 +2617,15 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
             result_json: JSON.stringify(result),
             head_sha: runHeadSha,
             patch_id: runPatchId,
-            verdict: completionPatch.verifier_verdict ?? null,
+            verdict: runVerdict,
             finished_at: nowIso,
           });
           archiveRunArtifacts(task.id, run);
         }
+        await syncVerdictCache(db, task.id);
         refreshTaskDecisionBrief(config, db, task.id, result);
 
-        const refreshedAfterComplete = db.getTask(task.id) || task;
-        const postRunLevel = effectiveAutonomyLevel(config, refreshedAfterComplete);
-
-        if (
-          runKind === "default" &&
-          task.kind === "issue_bug" &&
-          result.status === "reproduced" &&
-          !result.existing_fix_verified &&
-          postRunLevel !== "manual" &&
-          (postRunLevel === "autopilot" || config.autonomy.auto_advance_reproduced_issue)
-        ) {
-          log(`Auto-advancing confirmed reproduced ${task.id} into implementation & PR prep`);
-          recordTaskDecision(task.id, {
-            phase: "autonomy",
-            decision: "auto-advance-issue-fix",
-            why: "Reproduced issue auto-advanced per autonomy configuration",
-            evidence: `autonomy=${postRunLevel}`,
-            result: "queued",
-          });
-          await requestFollowOnRun(task.id, log, () =>
-            implementIssueAction(config, db, task.id, { requestedBy: "autonomy", log })
-          );
-        } else if (
-          runKind === "verify" &&
-          (refreshedAfterComplete.kind === "pr" || refreshedAfterComplete.kind === "local") &&
-          refreshedAfterComplete.ci_fix_loop_active !== 1 &&
-          postRunLevel !== "manual" &&
-          config.autonomy.auto_interrogate_high_risk &&
-          (refreshedAfterComplete.verifier_verdict === "PASS" ||
-            refreshedAfterComplete.verifier_verdict === "PASS+NOTES") &&
-          isMediumOrHighRisk(refreshedAfterComplete, result)
-        ) {
-          const currentHeadSha = await resolveTaskCurrentHeadSha(refreshedAfterComplete);
-          if (!isAlreadyInterrogatedForHead(refreshedAfterComplete, currentHeadSha)) {
-            const riskLabel = resolveEffectiveRiskLevel(refreshedAfterComplete, result) || "high";
-            log(
-              `Auto-triggering adversarial interrogation for ${task.id} after verify (risk=${riskLabel})`
-            );
-            recordTaskDecision(task.id, {
-              phase: "autonomy",
-              decision: "auto-interrogate-high-risk",
-              why: `Triggered adversarial interrogation after verify (risk=${riskLabel})`,
-              evidence: `autonomy=${postRunLevel} risk=${riskLabel}`,
-              result: "queued",
-            });
-            await requestFollowOnRun(task.id, log, () =>
-              runInterrogateAction(config, db, task.id, { requestedBy: "autonomy", log })
-            );
-          }
-        } else if (
-          !isReviewRunKind(runKind) &&
-          (refreshedAfterComplete.kind === "pr" || refreshedAfterComplete.kind === "local") &&
-          refreshedAfterComplete.ci_fix_loop_active !== 1 &&
-          (result.status === "ready_to_merge" ||
-            result.status === "took_over_and_fixed" ||
-            result.status === "fix_ready_for_pr" ||
-            result.status === "needs_review" ||
-            result.status === "needs_device") &&
-          postRunLevel !== "manual"
-        ) {
-          const currentHeadSha = await resolveTaskCurrentHeadSha(refreshedAfterComplete);
-          const currentPatchId =
-            refreshedAfterComplete.worktree_path && existsSync(refreshedAfterComplete.worktree_path)
-              ? await computePatchId(refreshedAfterComplete.worktree_path, baseRef, "HEAD")
-              : null;
-          const docsOnly = await isDocsOnlyWorktreeDiff(
-            refreshedAfterComplete.worktree_path,
-            baseRef
-          );
-          const wantsAutoVerify =
-            config.autonomy.auto_verify_after_qa ||
-            (postRunLevel === "autopilot" && config.autonomy.require_independent_verifier);
-          const hasPassingVerdict =
-            refreshedAfterComplete.verifier_verdict === "PASS" ||
-            refreshedAfterComplete.verifier_verdict === "PASS+NOTES";
-          const patchMatches = Boolean(
-            currentPatchId &&
-              refreshedAfterComplete.verified_patch_id &&
-              refreshedAfterComplete.verified_patch_id === currentPatchId
-          );
-          const headMatches = Boolean(
-            currentHeadSha &&
-              refreshedAfterComplete.verified_head_sha &&
-              refreshedAfterComplete.verified_head_sha === currentHeadSha
-          );
-          const alreadyVerified = hasPassingVerdict && (patchMatches || headMatches);
-
-          if (wantsAutoVerify && !docsOnly && !alreadyVerified) {
-            log(`Auto-triggering independent verification for ${task.id} after ${runKind} run`);
-            recordTaskDecision(task.id, {
-              phase: "autonomy",
-              decision: "auto-verify-after-qa",
-              why: `Triggered independent verification after ${runKind} run`,
-              evidence: `autonomy=${postRunLevel}`,
-              result: "queued",
-            });
-            await requestFollowOnRun(task.id, log, () =>
-              runIndependentVerifyAction(config, db, task.id, { requestedBy: "autonomy", log })
-            );
-          } else {
-            if (wantsAutoVerify && docsOnly) {
-              log(`Skipped auto-verify for ${task.id}: docs-only Markdown diff`);
-              recordTaskDecision(task.id, {
-                phase: "autonomy",
-                decision: "auto-verify-skipped:docs-only",
-                why: "Skipped independent verification for Markdown docs-only diff",
-                evidence: `run=${runKind}`,
-                result: "skipped",
-              });
-            } else if (wantsAutoVerify && alreadyVerified) {
-              log(
-                `Skipped auto-verify for ${task.id}: already verified (${patchMatches ? "patch-id match" : "head-sha match"})`
-              );
-            }
-            if (
-              config.autonomy.auto_interrogate_high_risk &&
-              !docsOnly &&
-              isMediumOrHighRisk(refreshedAfterComplete, result) &&
-              !isAlreadyInterrogatedForHead(refreshedAfterComplete, currentHeadSha)
-            ) {
-              const riskLabel = resolveEffectiveRiskLevel(refreshedAfterComplete, result) || "high";
-              log(
-                `Auto-triggering adversarial interrogation for ${task.id} after ${runKind} run (risk=${riskLabel})`
-              );
-              recordTaskDecision(task.id, {
-                phase: "autonomy",
-                decision: "auto-interrogate-high-risk",
-                why: `Triggered adversarial interrogation after ${runKind} run (risk=${riskLabel})`,
-                evidence: `autonomy=${postRunLevel} risk=${riskLabel}`,
-                result: "queued",
-              });
-              await requestFollowOnRun(task.id, log, () =>
-                runInterrogateAction(config, db, task.id, { requestedBy: "autonomy", log })
-              );
-            }
-          }
-        }
+        await runPostRunAutonomy(config, db, task.id, runKind, result, log);
 
         if (task.kind !== "pr") {
           if (result.status === "reproduced") {
@@ -3832,11 +3867,6 @@ export async function createPRFromIssueAction(
     needs_device: needsDevice,
     fixes_json: fixesJson,
     screenshot_count: screenshotCount,
-    verified_patch_id: task.verified_patch_id,
-    verified_head_sha: task.verified_head_sha,
-    verifier_verdict: task.verifier_verdict,
-    verifier_engine: task.verifier_engine,
-    verifier_summary: task.verifier_summary,
     comment_slop_json: task.comment_slop_json,
     followup_messages_json: task.followup_messages_json,
     progress_percent: 100,
@@ -3846,6 +3876,10 @@ export async function createPRFromIssueAction(
     last_activity_at: nowIso,
     finished_at: nowIso,
   });
+  if (db.listRuns(prTaskId).length === 0) {
+    db.copyFinishedRuns(taskId, prTaskId);
+  }
+  await syncVerdictCache(db, prTaskId);
   syncAllPRStacks(db);
   refreshTaskDecisionBrief(config, db, prTaskId);
 
@@ -4646,6 +4680,7 @@ export async function checkActiveCIFixLoops(
         progress_step: `GitHub CI passed after ${task.ci_fix_attempt} fix round(s)`,
       });
       log(`CI auto-fix loop succeeded for ${task.id} after ${task.ci_fix_attempt} round(s)`);
+      await runPostRunAutonomy(config, db, task.id, "fix_ci", null, log);
       if (config.notifications.macos_popup) {
         notifyMacOS(
           `K9 · PR #${task.number} CI Passed!`,
@@ -4746,15 +4781,15 @@ export async function mergePRAction(
 
   const baseBranch = task.base_branch || "main";
   const baseRef = resolveBaseRef(task);
-  if (
-    config.autonomy.require_independent_verifier &&
-    task.verifier_verdict !== "PASS" &&
-    task.verifier_verdict !== "PASS+NOTES"
-  ) {
-    throw new Error(
-      `Cannot merge PR #${task.number}: independent verification is required (current verdict: ${task.verifier_verdict || "none"}). Run Independent Verify first.`
-    );
-  }
+  const requireVerifiedLanding = async (landingRef: string): Promise<void> => {
+    const blocked = await checkVerifierGate(config, db, task, landingRef);
+    if (blocked) {
+      throw new Error(
+        `Cannot merge PR #${task.number}: independent verification is required (${blocked}). Run Independent Verify first.`
+      );
+    }
+  };
+  await requireVerifiedLanding(options.pushFixes ? "HEAD" : task.head_sha || "HEAD");
 
   await fetchOriginBranch(config.repo_path, baseBranch);
   let localClean: boolean | null =
@@ -4797,13 +4832,8 @@ export async function mergePRAction(
             `Pre-merge rebase onto ${baseRef} failed for PR #${task.number}: ${rebased.error || "conflict"}`
           );
         }
-        const newPatchId = await computePatchId(task.worktree_path, baseRef, "HEAD");
-        const preserveVerdict = Boolean(task.verified_patch_id && newPatchId === task.verified_patch_id);
-        db.updateTask(taskId, {
-          rebase_attempts: nextAttempts,
-          verified_head_sha: preserveVerdict ? rebased.headSha : task.verified_head_sha,
-          verifier_verdict: preserveVerdict ? task.verifier_verdict : null,
-        });
+        db.updateTask(taskId, { rebase_attempts: nextAttempts });
+        await syncVerdictCache(db, taskId);
         localClean = true;
         localConflictFiles = [];
       }
@@ -4854,6 +4884,8 @@ export async function mergePRAction(
       `Cannot merge PR #${task.number}: GitHub reports merge conflicts with main. Resolve conflicts in Rex or push a verified conflict-free local resolution first.`
     );
   }
+
+  await requireVerifiedLanding(options.pushFixes ? "HEAD" : currentHeadSha || "HEAD");
 
   let pushedNewCommits = false;
   let pushedSha: string | null = null;
@@ -5038,13 +5070,17 @@ export async function checkArmedAutoMerges(
     }
 
     if (ci.ciStatus === "passing" && mergeable !== "CONFLICTING" && mergeStateStatus !== "DIRTY") {
-      if (
-        config.autonomy.require_independent_verifier &&
-        task.verifier_verdict !== "PASS" &&
-        task.verifier_verdict !== "PASS+NOTES"
-      ) {
+      const blocked = await checkVerifierGate(config, db, task, pr.headRefOid || "HEAD");
+      if (blocked) {
         db.setTaskAutoMerge(task.id, null, null);
-        log(`Disarmed auto-merge for ${task.id}: independent verification required`);
+        recordTaskDecision(task.id, {
+          phase: "merge",
+          decision: "auto-merge-disarmed",
+          why: `Independent verification required: ${blocked}`,
+          evidence: `head=${(pr.headRefOid || "").slice(0, 7)}`,
+          result: "blocked",
+        });
+        log(`Disarmed auto-merge for ${task.id}: ${blocked}`);
         changed = true;
         continue;
       }
@@ -5534,20 +5570,18 @@ async function restackSingleChildPR(
     };
   }
 
-  const newPatchId = await computePatchId(worktreePath, targetBaseRef, "HEAD");
-  const verdictRetained = Boolean(child.verified_patch_id && newPatchId === child.verified_patch_id);
   db.updateTask(child.id, {
     base_branch: newBaseBranch,
     head_sha: pushRes.headSha || rebaseRes.headSha || child.head_sha,
     rebase_attempts: nextAttempts,
-    verified_head_sha: verdictRetained ? pushRes.headSha || rebaseRes.headSha : child.verified_head_sha,
-    verifier_verdict: verdictRetained ? child.verifier_verdict : null,
   });
+  const retained = await syncVerdictCache(db, child.id);
+  const verdictRetained = Boolean(retained);
   recordTaskDecision(child.id, {
     phase: "restack",
     decision: verdictRetained ? "restacked+verdict-retained" : "restacked",
     why: `Rebased onto ${targetBaseRef} and pushed with --force-with-lease`,
-    evidence: `patchId=${(newPatchId || "").slice(0, 12)} retained=${verdictRetained}`,
+    evidence: `verdict=${retained?.verdict || "none"} verifiedAt=${(retained?.head_sha || "").slice(0, 7)}`,
     result: "ok",
   });
   refreshTaskDecisionBrief(config, db, child.id);
@@ -5664,13 +5698,10 @@ export async function shipStackAction(
       reason = `Stopped at PR #${refreshed.number} (${decision.tier}: ${decision.reason})`;
       break;
     }
-    if (
-      config.autonomy.require_independent_verifier &&
-      refreshed.verifier_verdict !== "PASS" &&
-      refreshed.verifier_verdict !== "PASS+NOTES"
-    ) {
+    const blocked = await checkVerifierGate(config, db, refreshed, livePR.headRefOid || "HEAD");
+    if (blocked) {
       stoppedAt = refreshed.id;
-      reason = `Stopped at PR #${refreshed.number}: independent verification required`;
+      reason = `Stopped at PR #${refreshed.number}: independent verification required (${blocked})`;
       break;
     }
 
@@ -5810,6 +5841,7 @@ export async function enqueueLocalBranchAction(
     base_branch: "main",
     comment_slop_json: slopJson,
   });
+  await syncVerdictCache(db, taskId);
 
   recordTaskDecision(taskId, {
     phase: "triage",

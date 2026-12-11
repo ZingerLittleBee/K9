@@ -484,6 +484,20 @@ export class K9Database {
       .run(now, taskId);
   }
 
+  copyFinishedRuns(fromTaskId: string, toTaskId: string): void {
+    this.db
+      .query(
+        `INSERT INTO runs (
+           task_id, kind, status, requested_by, engine, request_json, head_sha, patch_id, verdict,
+           result_json, created_at, started_at, finished_at
+         )
+         SELECT ?, kind, status, requested_by, engine, request_json, head_sha, patch_id, verdict,
+                result_json, created_at, started_at, finished_at
+         FROM runs WHERE task_id = ? AND status = 'done' ORDER BY id ASC`
+      )
+      .run(toTaskId, fromTaskId);
+  }
+
   countRunningTasks(): number {
     const row = this.db
       .query("SELECT COUNT(*) as count FROM tasks WHERE status IN ('running', 'awaiting_input')")
