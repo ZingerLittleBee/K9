@@ -224,6 +224,12 @@ async function isDocsOnlyWorktreeDiff(
   return files.every((file) => file.toLowerCase().endsWith(".md"));
 }
 
+const RISK_RANK: Record<string, number> = { low: 1, medium: 2, high: 3, critical: 4 };
+
+function riskRank(level: string | null | undefined): number {
+  return RISK_RANK[(level || "").trim().toLowerCase()] || 0;
+}
+
 function resolveEffectiveRiskLevel(
   task: TaskRecord,
   result?: RunResult | null
@@ -233,12 +239,48 @@ function resolveEffectiveRiskLevel(
     result?.risk,
     parseJsonSafe<{ riskLevel?: string } | null>(task.decision_brief_json, null)?.riskLevel,
   ];
-  for (const raw of candidates) {
-    if (typeof raw === "string" && raw.trim()) {
-      return raw.trim().toLowerCase();
+  const reported =
+    candidates
+      .find((raw): raw is string => typeof raw === "string" && raw.trim().length > 0)
+      ?.trim()
+      .toLowerCase() || null;
+  return riskRank(task.risk_floor) > riskRank(reported) ? task.risk_floor : reported;
+}
+
+const RISK_SIZE_EXEMPT_REGEX = /(?:\.lock|\.pbxproj|\.snap|(?:^|\/)Package\.resolved)$/;
+
+async function computeRiskFloor(
+  config: K9Config,
+  worktreePath: string,
+  baseRef: string
+): Promise<DecisionRiskLevel | null> {
+  const statRes = await runCommand(
+    ["git", "-C", worktreePath, "diff", "--numstat", "--no-renames", `${baseRef}...HEAD`],
+    { timeoutMs: 15000 }
+  );
+  if (statRes.exitCode !== 0) {
+    return null;
+  }
+  const highGlobs = config.risk.high_paths.map((pattern) => new Bun.Glob(pattern));
+  let changedLines = 0;
+  let touchesHighPath = false;
+  for (const line of statRes.stdout.split("\n")) {
+    const [added, removed, ...pathParts] = line.split("\t");
+    const file = pathParts.join("\t");
+    if (!file) {
+      continue;
+    }
+    if (highGlobs.some((glob) => glob.match(file))) {
+      touchesHighPath = true;
+    }
+    if (!RISK_SIZE_EXEMPT_REGEX.test(file)) {
+      changedLines += (Number(added) || 0) + (Number(removed) || 0);
     }
   }
-  return null;
+  if (touchesHighPath || changedLines >= config.risk.high_changed_lines) {
+    return "high";
+  }
+  return changedLines >= config.risk.medium_changed_lines ? "medium" : null;
 }
 
 function resolveBaseRef(task: Pick<TaskRecord, "base_branch">): string {
@@ -405,6 +447,9 @@ function refreshTaskDecisionBrief(
       requireIndependentVerifier: config.autonomy.require_independent_verifier,
       commentSlopMustKillCount: slopReport?.mustKillCount ?? 0,
     });
+    if (task.risk_floor && riskRank(task.risk_floor) > riskRank(brief.riskLevel)) {
+      brief.riskLevel = task.risk_floor;
+    }
     const encoded = JSON.stringify(brief);
     if (encoded !== task.decision_brief_json) {
       db.updateTask(taskId, { decision_brief_json: encoded });
@@ -2664,7 +2709,7 @@ async function runPostRunAutonomy(
       phase: "autonomy",
       decision: "auto-interrogate-high-risk",
       why: `Triggered adversarial interrogation after ${runKind} run (risk=${riskLabel})`,
-      evidence: `autonomy=${level} risk=${riskLabel}`,
+      evidence: `autonomy=${level} risk=${riskLabel} floor=${task.risk_floor || "none"}`,
       result: "queued",
     });
     await requestFollowOnRun(taskId, log, () =>
@@ -2778,6 +2823,7 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
             const slop = await scanDiffForCommentSlop(worktreePath, baseRef);
             completionPatch.comment_slop_json = JSON.stringify(slop);
           } catch {}
+          completionPatch.risk_floor = await computeRiskFloor(config, worktreePath, baseRef);
         }
 
         let runVerdict: VerifierVerdict | null = null;
