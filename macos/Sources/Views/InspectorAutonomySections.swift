@@ -976,3 +976,379 @@ struct DecisionTrailCardView: View {
         }
     }
 }
+
+struct FollowupThreadListView: View {
+    let messages: [FollowupMessage]
+    let liveActivity: String?
+    let progressStep: String?
+    let compact: Bool
+    var onSelectScreenshot: ((String) -> Void)?
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: true) {
+                LazyVStack(alignment: .leading, spacing: compact ? 8 : 10) {
+                    ForEach(messages) { message in
+                        FollowupMessageBubbleView(
+                            message: message,
+                            liveActivity: message.status == .running ? liveActivity : nil,
+                            progressStep: message.status == .running ? progressStep : nil,
+                            compact: compact,
+                            onSelectScreenshot: onSelectScreenshot
+                        )
+                        .id(message.id)
+                    }
+                }
+                .padding(.vertical, compact ? 4 : 6)
+                .padding(.horizontal, compact ? 2 : 0)
+            }
+            .onAppear {
+                if let lastId = messages.last?.id {
+                    proxy.scrollTo(lastId, anchor: .bottom)
+                }
+            }
+            .onChange(of: messages.last?.id) { _, newId in
+                if let newId {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        proxy.scrollTo(newId, anchor: .bottom)
+                    }
+                }
+            }
+            .onChange(of: messages.last?.status) { _, _ in
+                if let lastId = messages.last?.id {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        proxy.scrollTo(lastId, anchor: .bottom)
+                    }
+                }
+            }
+            .onChange(of: messages.last?.content) { _, _ in
+                if let lastId = messages.last?.id {
+                    proxy.scrollTo(lastId, anchor: .bottom)
+                }
+            }
+        }
+    }
+}
+
+struct FollowupMessageBubbleView: View {
+    let message: FollowupMessage
+    let liveActivity: String?
+    let progressStep: String?
+    let compact: Bool
+    var onSelectScreenshot: ((String) -> Void)?
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var isUser: Bool {
+        message.role == .user
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            if isUser {
+                Spacer(minLength: compact ? 22 : 44)
+                userBubble
+            } else {
+                assistantBubble
+                Spacer(minLength: compact ? 12 : 28)
+            }
+        }
+    }
+
+    private var userBubble: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !message.attachments.isEmpty {
+                screenshotPillStrip(filenames: message.attachments, symbolName: "photo", tint: Color.accentColor)
+            }
+
+            if !message.content.isEmpty {
+                Text(message.content)
+                    .font(.system(size: compact ? 11.5 : 12))
+                    .lineSpacing(2)
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                Text(K9Formatter.formatShortTime(message.createdAt))
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.22 : 0.12))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.accentColor.opacity(colorScheme == .dark ? 0.36 : 0.24), lineWidth: 0.5)
+        )
+    }
+
+    private var assistantBubble: some View {
+        let isRunning = message.status == .running
+        let isFailed = message.status == .failed
+        let runningFallback = (liveActivity?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? liveActivity : nil)
+            ?? (progressStep?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? progressStep : nil)
+            ?? String(localized: "Agent is inspecting and working in Rex...")
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
+                if let engine = message.engine, !engine.isEmpty {
+                    K9HarnessMetaTag(name: engine)
+                } else {
+                    K9MetaTag(text: String(localized: "Agent"), symbolName: "sparkles")
+                }
+
+                if isRunning {
+                    HStack(alignment: .center, spacing: 4) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text(String(localized: "Running"))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Color(nsColor: .systemBlue))
+                    }
+                } else if isFailed {
+                    K9StatusBadge(text: String(localized: "Failed"), tone: .red, symbolName: "exclamationmark.triangle.fill")
+                }
+
+                if let sha = message.shortCommitSha {
+                    K9MetaTag(text: sha, symbolName: "point.topleft.down.curvedto.point.bottomright.up", monospaced: true)
+                }
+
+                Spacer(minLength: 4)
+
+                Text(K9Formatter.formatShortTime(message.createdAt))
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+
+            if isRunning && message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(runningFallback)
+                    .font(.system(size: compact ? 11.5 : 12))
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !message.content.isEmpty {
+                Text(message.content)
+                    .font(.system(size: compact ? 11.5 : 12))
+                    .lineSpacing(2.5)
+                    .foregroundStyle(isFailed ? Color(nsColor: .systemRed) : .primary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !message.newScreenshots.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(String(localized: "New Screenshots"))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    screenshotPillStrip(
+                        filenames: message.newScreenshots,
+                        symbolName: "photo.badge.checkmark",
+                        tint: Color(nsColor: .systemGreen)
+                    )
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(
+                    isFailed
+                        ? Color(nsColor: .systemRed).opacity(colorScheme == .dark ? 0.12 : 0.08)
+                        : K9Surface.subtleFill(colorScheme)
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(
+                    isFailed
+                        ? Color(nsColor: .systemRed).opacity(0.32)
+                        : K9Surface.hairlineBorder(colorScheme),
+                    lineWidth: 0.5
+                )
+        )
+    }
+
+    private func screenshotPillStrip(filenames: [String], symbolName: String, tint: Color) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                ForEach(filenames, id: \.self) { filename in
+                    Button {
+                        onSelectScreenshot?(filename)
+                    } label: {
+                        HStack(alignment: .center, spacing: 4) {
+                            Image(systemName: symbolName)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(tint)
+                            Text(filename)
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule()
+                                .fill(K9Surface.cardFill(colorScheme))
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(onSelectScreenshot == nil)
+                }
+            }
+        }
+    }
+}
+
+struct FollowupConversationCardView: View {
+    @Bindable var store: K9Store
+    let task: TaskRecord
+    let screenshots: [TaskScreenshot]
+    var onOpenScreenshotFilename: (String) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var draftMessage: String = ""
+    @State private var openInRex: Bool = false
+
+    private var messages: [FollowupMessage] {
+        store.followupMessages(for: task)
+    }
+
+    private var isSending: Bool {
+        store.sendingFollowupTaskId == task.id
+    }
+
+    private var trimmedDraft: String {
+        draftMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canSend: Bool {
+        !trimmedDraft.isEmpty && !isSending && store.connectionState.isConnected && !task.isRunningInRex
+    }
+
+    var body: some View {
+        K9SectionCard(title: String(localized: "Agent Follow-up"), symbolName: "bubble.left.and.text.bubble.right") {
+            HStack(alignment: .center, spacing: 6) {
+                if !messages.isEmpty {
+                    K9MetaTag(
+                        text: messages.count == 1
+                            ? String(localized: "1 message")
+                            : String(localized: "\(String(messages.count)) messages"),
+                        monospaced: true
+                    )
+                }
+                if messages.contains(where: { $0.status == .running }) {
+                    HStack(spacing: 4) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text(String(localized: "Replying..."))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Color(nsColor: .systemBlue))
+                    }
+                }
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                if !messages.isEmpty {
+                    FollowupThreadListView(
+                        messages: messages,
+                        liveActivity: task.liveActivity,
+                        progressStep: task.progressStep,
+                        compact: false,
+                        onSelectScreenshot: { filename in
+                            onOpenScreenshotFilename(filename)
+                        }
+                    )
+                    .frame(minHeight: 88, maxHeight: 300)
+
+                    Divider()
+                }
+
+                if task.status != .archived {
+                    HStack(alignment: .center, spacing: 8) {
+                        TextField(
+                            String(localized: "Ask the Agent a question or request a follow-up change..."),
+                            text: $draftMessage
+                        )
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(K9Surface.inputFill(colorScheme))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                        )
+                        .disabled(isSending || task.isRunningInRex || !store.connectionState.isConnected)
+                        .onSubmit {
+                            sendFromInspector()
+                        }
+
+                        Button {
+                            sendFromInspector()
+                        } label: {
+                            K9ActionButtonLabel(
+                                title: String(localized: "Send"),
+                                symbolName: "paperplane.fill",
+                                iconSize: 10.5,
+                                fontSize: 11.5,
+                                weight: .semibold,
+                                isLoading: isSending
+                            )
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.regular)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(!canSend)
+                    }
+
+                    if task.isRunningInRex {
+                        Text(String(localized: "Task is currently running in Rex. Wait for it to finish before sending a follow-up."))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Color(nsColor: .systemOrange))
+                    }
+                }
+            }
+            .padding(12)
+        }
+        .task(id: task.id) {
+            if store.followupHistoryByTaskId[task.id] == nil && store.connectionState.isConnected {
+                await store.fetchFollowupHistory(for: task.id)
+            }
+        }
+    }
+
+    private func sendFromInspector() {
+        guard canSend else { return }
+        let message = trimmedDraft
+        Task {
+            let ok = await store.followupTask(
+                task,
+                message: message,
+                screenshots: [],
+                openInRex: openInRex
+            )
+            if ok {
+                draftMessage = ""
+            }
+        }
+    }
+}

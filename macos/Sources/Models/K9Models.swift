@@ -461,6 +461,59 @@ public struct DecisionLogEntry: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+public enum FollowupMessageRole: String, Codable, Hashable, Sendable {
+    case user = "user"
+    case assistant = "assistant"
+}
+
+public enum FollowupMessageStatus: String, Codable, Hashable, Sendable {
+    case running = "running"
+    case done = "done"
+    case failed = "failed"
+}
+
+public struct FollowupMessage: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let role: FollowupMessageRole
+    public let content: String
+    public let attachments: [String]
+    public let createdAt: String
+    public let status: FollowupMessageStatus?
+    public let commitSha: String?
+    public let newScreenshots: [String]
+    public let engine: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case role
+        case content
+        case attachments
+        case createdAt
+        case status
+        case commitSha
+        case newScreenshots
+        case engine
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        role = (try? container.decode(FollowupMessageRole.self, forKey: .role)) ?? .assistant
+        content = (try? container.decodeIfPresent(String.self, forKey: .content)) ?? ""
+        attachments = (try? container.decodeIfPresent([String].self, forKey: .attachments)) ?? []
+        createdAt = (try? container.decodeIfPresent(String.self, forKey: .createdAt)) ?? ""
+        status = try? container.decodeIfPresent(FollowupMessageStatus.self, forKey: .status)
+        commitSha = try? container.decodeIfPresent(String.self, forKey: .commitSha)
+        newScreenshots = (try? container.decodeIfPresent([String].self, forKey: .newScreenshots)) ?? []
+        engine = try? container.decodeIfPresent(String.self, forKey: .engine)
+    }
+
+    public var shortCommitSha: String? {
+        guard let commitSha, !commitSha.isEmpty else { return nil }
+        return String(commitSha.prefix(7))
+    }
+}
+
 public enum WorktreeSafetyBucket: String, Codable, CaseIterable, Hashable, Sendable {
     case activeTask = "active-task"
     case holdWip = "hold-wip"
@@ -1015,6 +1068,7 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let interrogateReportJson: String?
     public let decisionBriefJson: String?
     public let commentSlopJson: String?
+    public let followupMessagesJson: String?
     public let retryCount: Int
     public let maxRetries: Int
     public let lastRetryAt: String?
@@ -1089,6 +1143,7 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         case interrogateReportJson = "interrogate_report_json"
         case decisionBriefJson = "decision_brief_json"
         case commentSlopJson = "comment_slop_json"
+        case followupMessagesJson = "followup_messages_json"
         case retryCount = "retry_count"
         case maxRetries = "max_retries"
         case lastRetryAt = "last_retry_at"
@@ -1183,6 +1238,7 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         interrogateReportJson = try container.decodeIfPresent(String.self, forKey: .interrogateReportJson)
         decisionBriefJson = try container.decodeIfPresent(String.self, forKey: .decisionBriefJson)
         commentSlopJson = try container.decodeIfPresent(String.self, forKey: .commentSlopJson)
+        followupMessagesJson = try container.decodeIfPresent(String.self, forKey: .followupMessagesJson)
         retryCount = (try? container.decodeIfPresent(Int.self, forKey: .retryCount)) ?? 0
         maxRetries = (try? container.decodeIfPresent(Int.self, forKey: .maxRetries)) ?? 3
         lastRetryAt = try container.decodeIfPresent(String.self, forKey: .lastRetryAt)
@@ -1253,6 +1309,11 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public var commentSlopReport: CommentSlopReport? {
         guard let commentSlopJson, let data = commentSlopJson.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(CommentSlopReport.self, from: data)
+    }
+
+    public var followupMessages: [FollowupMessage] {
+        guard let followupMessagesJson, let data = followupMessagesJson.data(using: .utf8) else { return [] }
+        return (try? JSONDecoder().decode([FollowupMessage].self, from: data)) ?? []
     }
 
     public var isStacked: Bool {
@@ -1941,6 +2002,7 @@ public enum IpcAction: String, Codable, Sendable {
     case implementIssue = "implement_issue"
     case createPrFromIssue = "create_pr_from_issue"
     case followupTask = "followup_task"
+    case getFollowupHistory = "get_followup_history"
     case fixCi = "fix_ci"
     case cancelFixCi = "cancel_fix_ci"
     case mergePr = "merge_pr"

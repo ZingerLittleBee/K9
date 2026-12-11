@@ -76,6 +76,7 @@ public final class K9Store {
     public private(set) var isCleaningDisk: Bool = false
     public private(set) var isRunningReflect: Bool = false
     public var decisionLogByTaskId: [String: [DecisionLogEntry]] = [:]
+    public var followupHistoryByTaskId: [String: [FollowupMessage]] = [:]
     public var diskAuditReport: DiskAuditReport?
     public var lastDiskCleanupResult: DiskCleanupResult?
     public var reflectReport: ReflectReport?
@@ -299,6 +300,45 @@ public final class K9Store {
     public func simulator(for udid: String?) -> SimulatorLease? {
         guard let udid, !udid.isEmpty else { return nil }
         return simulators.first { $0.udid == udid }
+    }
+
+    public func followupMessages(for task: TaskRecord) -> [FollowupMessage] {
+        let snapshotMessages = task.followupMessages
+        guard let cached = followupHistoryByTaskId[task.id], !cached.isEmpty else {
+            return snapshotMessages
+        }
+        if snapshotMessages.isEmpty {
+            return cached
+        }
+        if cached.count <= snapshotMessages.count {
+            return snapshotMessages
+        }
+        var updatedById: [String: FollowupMessage] = [:]
+        for msg in snapshotMessages {
+            updatedById[msg.id] = msg
+        }
+        var merged: [FollowupMessage] = cached.map { updatedById[$0.id] ?? $0 }
+        let existingIds = Set(merged.map(\.id))
+        for msg in snapshotMessages where !existingIds.contains(msg.id) {
+            merged.append(msg)
+        }
+        return merged
+    }
+
+    public func fetchFollowupHistory(for taskId: String) async {
+        guard connectionState.isConnected else { return }
+        do {
+            let response = try await client.send(
+                action: .getFollowupHistory,
+                payload: ["task_id": .string(taskId)],
+                timeoutSeconds: 15.0
+            )
+            if response.ok == true,
+               let messages = response.data?["messages"]?.decoded(as: [FollowupMessage].self)
+            {
+                followupHistoryByTaskId[taskId] = messages
+            }
+        } catch {}
     }
 
     public func start() {
@@ -1060,6 +1100,9 @@ public final class K9Store {
                 timeoutSeconds: 60.0
             )
             if response.ok == true {
+                if let messages = response.data?["messages"]?.decoded(as: [FollowupMessage].self) {
+                    followupHistoryByTaskId[task.id] = messages
+                }
                 if let updated = response.snapshot {
                     applySnapshot(updated)
                 }

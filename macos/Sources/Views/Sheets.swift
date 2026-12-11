@@ -1319,6 +1319,7 @@ struct ScreenshotLightboxSheet: View {
 
     @State private var viewMode: LightboxViewMode
     @State private var currentIndex: Int
+    @Environment(\.colorScheme) private var colorScheme
     @State private var compareLeftIndex: Int
     @State private var compareRightIndex: Int
     @State private var zoomScale: CGFloat = 1.0
@@ -1445,6 +1446,10 @@ struct ScreenshotLightboxSheet: View {
         store.task(for: context.task.id) ?? context.task
     }
 
+    private var liveMessages: [FollowupMessage] {
+        store.followupMessages(for: liveTask)
+    }
+
     private var canSend: Bool {
         !trimmedMessage.isEmpty && !isSending && store.connectionState.isConnected && !liveTask.isRunningInRex
     }
@@ -1484,6 +1489,11 @@ struct ScreenshotLightboxSheet: View {
                 for (key, img) in preloaded {
                     imageCache[key] = img
                 }
+            }
+        }
+        .task(id: context.task.id) {
+            if store.followupHistoryByTaskId[context.task.id] == nil && store.connectionState.isConnected {
+                await store.fetchFollowupHistory(for: context.task.id)
             }
         }
     }
@@ -2175,7 +2185,7 @@ struct ScreenshotLightboxSheet: View {
                     .padding(.bottom, 12)
                 }
             }
-            .frame(height: 176)
+            .frame(height: 152)
 
             Divider()
 
@@ -2191,10 +2201,41 @@ struct ScreenshotLightboxSheet: View {
                     Text("Follow Up with Agent")
                         .font(.system(size: 13, weight: .bold))
                     Spacer(minLength: 6)
+                    if !liveMessages.isEmpty {
+                        K9MetaTag(
+                            text: String(liveMessages.count),
+                            monospaced: true
+                        )
+                    }
                     K9MetaTag(
                         text: "k9 / \(context.task.rexDisplayTabLabel)",
                         symbolName: "terminal",
                         monospaced: true
+                    )
+                }
+
+                if !liveMessages.isEmpty {
+                    FollowupThreadListView(
+                        messages: liveMessages,
+                        liveActivity: liveTask.liveActivity,
+                        progressStep: liveTask.progressStep,
+                        compact: true,
+                        onSelectScreenshot: { filename in
+                            if let idx = context.screenshots.firstIndex(where: { $0.filename == filename }) {
+                                viewMode = .single
+                                jump(to: idx)
+                            }
+                        }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(K9Surface.subtleFill(colorScheme))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
                     )
                 }
 
@@ -2303,7 +2344,10 @@ struct ScreenshotLightboxSheet: View {
                             .allowsHitTesting(false)
                     }
                 }
-                .frame(minHeight: 120, maxHeight: .infinity)
+                .frame(
+                    minHeight: liveMessages.isEmpty ? 120 : 72,
+                    maxHeight: liveMessages.isEmpty ? .infinity : 96
+                )
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(Color(nsColor: .controlBackgroundColor))
@@ -2636,7 +2680,10 @@ struct ScreenshotLightboxSheet: View {
                 openInRex: openInRex
             )
             if ok {
-                dismiss()
+                messageText = ""
+                if openInRex {
+                    dismiss()
+                }
             } else {
                 submitError = store.errorMessage ?? String(localized: "Failed to send follow-up to \(context.task.id).")
             }

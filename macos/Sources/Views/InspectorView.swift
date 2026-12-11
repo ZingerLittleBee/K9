@@ -165,6 +165,28 @@ struct InspectorView: View {
                         )
                     }
 
+                    if task.status != .archived || !store.followupMessages(for: task).isEmpty {
+                        FollowupConversationCardView(
+                            store: store,
+                            task: task,
+                            screenshots: artifacts.screenshots,
+                            onOpenScreenshotFilename: { filename in
+                                let shots = artifacts.screenshots
+                                let idx = shots.firstIndex(where: { $0.filename == filename }) ?? 0
+                                guard !shots.isEmpty else { return }
+                                onOpenLightbox(
+                                    ScreenshotLightboxContext(
+                                        task: task,
+                                        screenshots: shots,
+                                        checks: artifacts.screenshotChecks.isEmpty ? checks : artifacts.screenshotChecks,
+                                        simulatorName: simulator?.name,
+                                        initialIndex: idx
+                                    )
+                                )
+                            }
+                        )
+                    }
+
                     if !checks.isEmpty {
                         checksChecklistCard(
                             task: task,
