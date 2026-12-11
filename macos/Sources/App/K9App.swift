@@ -18,6 +18,10 @@ struct K9App: App {
     @State private var store = K9Store()
     @State private var isEnqueueSheetPresented = false
 
+    init() {
+        K9Scrollers.install()
+    }
+
     var body: some Scene {
         WindowGroup("K9") {
             ContentView(store: store, isEnqueueSheetPresented: $isEnqueueSheetPresented)
