@@ -48,9 +48,9 @@ struct InspectorView: View {
         let taskDrafts = mergedDrafts(taskId: task.id, focusedDraft: focusedDraft)
         let effectiveSummary = nonEmpty(task.summary) ?? nonEmpty(runResult?.summary)
         let needsDevice = task.needsDevice || (runResult?.needsPhysicalDevice == true)
-        let isUnprocessedIssue = task.isIssue && runResult == nil
+        let isUnprocessed = runResult == nil && (task.isIssue || task.status == .needsDecision)
         let issueBrief = task.issueBrief
-        let showDecisionCard = task.isFinishedForDecisionCard && artifacts.decisionCard != nil && !isUnprocessedIssue
+        let showDecisionCard = task.isFinishedForDecisionCard && artifacts.decisionCard != nil && !isUnprocessed
         let hasWorktree = worktreeExists(for: task)
         let conflictState = task.isPR ? task.mergeConflictState(diffSummary: artifacts.diffSummary) : .unknown
 
@@ -61,7 +61,8 @@ struct InspectorView: View {
                     simulator: simulator,
                     conflictState: conflictState,
                     headline: nonEmpty(issueBrief?.headline),
-                    summary: (showDecisionCard || task.status == .tracking || task.status == .archived || (isUnprocessedIssue && issueBrief != nil))
+                    summary: (showDecisionCard || task.status == .tracking || task.status == .archived
+                        || (isUnprocessed && (issueBrief != nil || task.status == .needsDecision)))
                         ? nil
                         : effectiveSummary
                 )
@@ -101,13 +102,17 @@ struct InspectorView: View {
                     if IssueOverviewCardView.hasContent(for: task) {
                         IssueOverviewCardView(
                             task: task,
-                            defaultExpanded: isUnprocessedIssue,
+                            defaultExpanded: isUnprocessed,
                             reduceMotion: reduceMotion
                         )
                     }
 
                     if task.status == .needsDecision {
-                        decisionCallout(task: task, openQuestions: issueBrief?.openQuestions ?? [])
+                        decisionCallout(
+                            task: task,
+                            openQuestions: issueBrief?.openQuestions ?? [],
+                            reason: isUnprocessed ? task.decisionReason : nil
+                        )
                     }
 
                     if task.isPR && task.status == .tracking {
@@ -126,7 +131,7 @@ struct InspectorView: View {
                         readyForPRBanner(task: task, artifacts: artifacts)
                     }
 
-                    if let briefing = task.decisionBriefing, !(isUnprocessedIssue && briefing.attention.isEmpty) {
+                    if let briefing = task.decisionBriefing, !(isUnprocessed && briefing.attention.isEmpty) {
                         DecisionBriefingCardView(
                             briefing: briefing,
                             defaultExpanded: !showDecisionCard,
@@ -1612,7 +1617,7 @@ struct InspectorView: View {
         )
     }
 
-    private func decisionCallout(task: TaskRecord, openQuestions: [String]) -> some View {
+    private func decisionCallout(task: TaskRecord, openQuestions: [String], reason: String?) -> some View {
         let engineLabel = K9HarnessMark.displayTitle(for: store.snapshot?.activeEngine)
         let isActionableIssue = !task.isPR && (task.kind == .issueFeature || task.kind == .issueBug)
 
@@ -1630,6 +1635,15 @@ struct InspectorView: View {
                     .font(K9Type.sectionTitle)
                 if !openQuestions.isEmpty {
                     IssueBulletList(items: openQuestions, bulletColor: K9Hue.purple.symbolColor)
+                        .padding(.top, 3)
+                        .padding(.bottom, 4)
+                } else if let reason {
+                    Text(K9MarkdownBlock.inline(reason))
+                        .font(K9Type.body)
+                        .lineSpacing(3)
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 3)
                         .padding(.bottom, 4)
                 }

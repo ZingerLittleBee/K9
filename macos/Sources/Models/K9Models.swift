@@ -1350,6 +1350,14 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         return try? JSONDecoder().decode(DecisionBriefing.self, from: data)
     }
 
+    public var decisionReason: String? {
+        guard let text = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            return nil
+        }
+        let prefix = "Needs decision: "
+        return text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : text
+    }
+
     public var issueBrief: IssueBrief? {
         guard let issueBriefJson, let data = issueBriefJson.data(using: .utf8),
               let brief = try? JSONDecoder().decode(IssueBrief.self, from: data), !brief.isEmpty
