@@ -11,6 +11,10 @@ public final class K9Store {
         didSet {
             if oldValue != selectedTab {
                 settledInProgressTaskId = nil
+                if selectedTab == .workbench {
+                    selectedDraftId = nil
+                    selectedTaskId = nil
+                }
                 ensureValidSelection()
             }
         }
@@ -64,6 +68,7 @@ public final class K9Store {
     public private(set) var implementingTaskId: String?
     public private(set) var creatingPRTaskId: String?
     public private(set) var sendingFollowupTaskId: String?
+    public private(set) var isSendingWorkbenchMessage = false
     public private(set) var fixingCITaskId: String?
     public private(set) var babysittingTaskId: String?
     public private(set) var triagingThreadsTaskId: String?
@@ -156,6 +161,14 @@ public final class K9Store {
                     && matchesSearch(taskHaystack(task))
             }
             .sorted(by: Self.stableTaskOrder)
+    }
+
+    public var workbench: WorkbenchState {
+        snapshot?.workbench ?? .empty
+    }
+
+    public var isWorkbenchAgentSelected: Bool {
+        selectedTab == .workbench && selectedTaskId == nil
     }
 
     public var inProgressCount: Int {
@@ -1146,6 +1159,60 @@ public final class K9Store {
         } catch {
             errorMessage = error.localizedDescription
             return false
+        }
+    }
+
+    public func sendWorkbenchMessage(_ message: String) async -> Bool {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, connectionState.isConnected else { return false }
+        errorMessage = nil
+        isSendingWorkbenchMessage = true
+        defer { isSendingWorkbenchMessage = false }
+        do {
+            let response = try await client.send(
+                action: .workbenchSend,
+                payload: ["message": .string(trimmed)],
+                timeoutSeconds: 15.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                return true
+            }
+            errorMessage = response.error ?? String(localized: "Action \(IpcAction.workbenchSend.rawValue) failed")
+            return false
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    public func stopWorkbench() async {
+        guard connectionState.isConnected else { return }
+        do {
+            let response = try await client.send(action: .workbenchStop, payload: nil, timeoutSeconds: 10.0)
+            if response.ok != true {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.workbenchStop.rawValue) failed")
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func resetWorkbench() async {
+        guard connectionState.isConnected else { return }
+        do {
+            let response = try await client.send(action: .workbenchReset, payload: nil, timeoutSeconds: 10.0)
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+            } else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.workbenchReset.rawValue) failed")
+            }
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -2186,7 +2253,10 @@ public final class K9Store {
     private func ensureValidSelection() {
         switch selectedTab {
         case .workbench:
-            keepTaskSelection(within: inProgressTasks)
+            selectedDraftId = nil
+            if let current = selectedTaskId, !inProgressTasks.contains(where: { $0.id == current }) {
+                selectedTaskId = nil
+            }
         case .prs:
             keepTaskSelection(within: filteredPRTasks)
         case .issues:

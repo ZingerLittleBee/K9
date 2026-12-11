@@ -255,25 +255,30 @@ struct ContentView: View {
                                 }
                             )
 
-                            InspectorView(
-                                store: store,
-                                onOpenLightbox: { context in
-                                    lightboxContext = context
-                                },
-                                onRequestPublishDraft: { draft in
-                                    pendingPublishDraft = draft
-                                },
-                                onRequestMergePR: { context in
-                                    mergePRContext = context
-                                },
-                                onRequestCreatePR: { context in
-                                    createPRContext = context
-                                },
-                                onRequestCloseTask: { context in
-                                    closeTaskContext = context
-                                }
-                            )
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            if store.isWorkbenchAgentSelected {
+                                WorkbenchAgentView(store: store)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            } else {
+                                InspectorView(
+                                    store: store,
+                                    onOpenLightbox: { context in
+                                        lightboxContext = context
+                                    },
+                                    onRequestPublishDraft: { draft in
+                                        pendingPublishDraft = draft
+                                    },
+                                    onRequestMergePR: { context in
+                                        mergePRContext = context
+                                    },
+                                    onRequestCreatePR: { context in
+                                        createPRContext = context
+                                    },
+                                    onRequestCloseTask: { context in
+                                        closeTaskContext = context
+                                    }
+                                )
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
                         }
                     }
                 }

@@ -243,15 +243,11 @@ struct TaskListView: View {
                     }
                 }
             }
+        } else if store.selectedTab == .workbench {
+            workbenchListBody
         } else {
             let tasks = currentTasks
-            if tasks.isEmpty, store.selectedTab == .workbench, store.searchQuery.isEmpty {
-                emptyStateView(
-                    symbolName: store.selectedTab.symbolName,
-                    title: String(localized: "Nothing in Progress"),
-                    subtitle: String(localized: "Queued, running and waiting tasks from every queue show up here.")
-                )
-            } else if tasks.isEmpty {
+            if tasks.isEmpty {
                 emptyStateView(
                     symbolName: store.selectedTab.symbolName,
                     title: store.searchQuery.isEmpty
@@ -265,9 +261,6 @@ struct TaskListView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 3) {
-                            if store.selectedTab == .workbench {
-                                listSectionHeader(String(localized: "In Progress"))
-                            }
                             ForEach(tasks) { task in
                                 taskRow(task)
                                     .id(task.id)
@@ -283,6 +276,122 @@ struct TaskListView: View {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private static let agentRowId = "workbench-agent"
+
+    private var workbenchListBody: some View {
+        let tasks = store.inProgressTasks
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 3) {
+                    agentRow
+                        .id(Self.agentRowId)
+                    listSectionHeader(String(localized: "In Progress"))
+                        .padding(.top, 6)
+                    if tasks.isEmpty {
+                        Text(
+                            store.searchQuery.isEmpty
+                                ? String(localized: "Nothing in Progress")
+                                : String(localized: "No Matching Tasks")
+                        )
+                        .font(K9Type.caption)
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                    } else {
+                        ForEach(tasks) { task in
+                            taskRow(task)
+                                .id(task.id)
+                        }
+                    }
+                }
+                .padding(6)
+            }
+            .onChange(of: store.selectedTaskId) { _, newId in
+                withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                    proxy.scrollTo(newId ?? Self.agentRowId, anchor: .center)
+                }
+            }
+        }
+    }
+
+    private var agentRowPreview: String {
+        let workbench = store.workbench
+        if workbench.busy {
+            return String(localized: "Working...")
+        }
+        if let last = workbench.messages.last(where: { $0.role == "assistant" }) {
+            let line = last.text
+                .split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .first { !$0.isEmpty } ?? ""
+            let plain = line
+                .replacingOccurrences(of: "**", with: "")
+                .replacingOccurrences(of: "`", with: "")
+                .trimmingCharacters(in: CharacterSet(charactersIn: "#-* "))
+            if !plain.isEmpty {
+                return plain
+            }
+        }
+        return String(localized: "Check on K9 and hand out work")
+    }
+
+    private var agentRow: some View {
+        let isSelected = store.isWorkbenchAgentSelected
+        let isHovered = hoveredRowId == Self.agentRowId
+
+        return Button {
+            isSearchFocused = false
+            store.selectTask(nil)
+        } label: {
+            HStack(alignment: .center, spacing: 9) {
+                WorkbenchAgentGlyph(size: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .center, spacing: 6) {
+                        Text(String(localized: "K9 Agent"))
+                            .font(K9Type.bodyMedium)
+                            .foregroundStyle(Color.primary)
+                        Spacer(minLength: 4)
+                        if store.workbench.busy {
+                            ProgressView()
+                                .controlSize(.mini)
+                        }
+                    }
+                    Text(agentRowPreview)
+                        .font(K9Type.caption)
+                        .foregroundStyle(K9TextColor.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? (isWindowKey ? K9Surface.sidebarSelectedFill(colorScheme) : K9Surface.subtleFill(colorScheme))
+                            : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                    .strokeBorder(
+                        isSelected && isWindowKey ? K9Surface.strongBorder(colorScheme) : Color.clear,
+                        lineWidth: 0.5
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredRowId = hovering ? Self.agentRowId : (hoveredRowId == Self.agentRowId ? nil : hoveredRowId)
             }
         }
     }
@@ -950,6 +1059,18 @@ struct TaskListView: View {
         let tasks = currentTasks
         guard !tasks.isEmpty else { return }
         let currentIdx = tasks.firstIndex { $0.id == store.selectedTaskId }
+        if store.selectedTab == .workbench {
+            if currentIdx == nil {
+                if delta > 0 {
+                    store.selectTask(tasks[0].id)
+                }
+                return
+            }
+            if currentIdx == 0 && delta < 0 {
+                store.selectTask(nil)
+                return
+            }
+        }
         let nextIdx: Int
         if let currentIdx {
             nextIdx = max(0, min(tasks.count - 1, currentIdx + delta))

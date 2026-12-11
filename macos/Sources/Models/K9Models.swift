@@ -2022,6 +2022,42 @@ public struct OpenRun: Codable, Hashable, Sendable {
     }
 }
 
+public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let role: String
+    public let text: String
+    public let toolName: String?
+    public let toolOk: Bool?
+    public let taskId: String?
+    public let code: String?
+    public let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case role
+        case text
+        case toolName = "tool_name"
+        case toolOk = "tool_ok"
+        case taskId = "task_id"
+        case code
+        case createdAt = "created_at"
+    }
+}
+
+public struct WorkbenchState: Codable, Hashable, Sendable {
+    public let busy: Bool
+    public let provider: String?
+    public let messages: [WorkbenchMessage]
+
+    public init(busy: Bool, provider: String?, messages: [WorkbenchMessage]) {
+        self.busy = busy
+        self.provider = provider
+        self.messages = messages
+    }
+
+    public static let empty = WorkbenchState(busy: false, provider: nil, messages: [])
+}
+
 public struct ServerSnapshot: Codable, Hashable, Sendable {
     public let pid: Int
     public let startedAt: String
@@ -2048,6 +2084,7 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
     public let rexSessions: [RexSessionInfo]
     public let recentLogs: [String]
     public let lastError: String?
+    public let workbench: WorkbenchState
 
     enum CodingKeys: String, CodingKey {
         case pid
@@ -2075,6 +2112,7 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
         case rexSessions = "rex_sessions"
         case recentLogs = "recent_logs"
         case lastError = "last_error"
+        case workbench
     }
 
     public init(from decoder: Decoder) throws {
@@ -2104,6 +2142,7 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
         rexSessions = try container.decode([RexSessionInfo].self, forKey: .rexSessions)
         recentLogs = try container.decode([String].self, forKey: .recentLogs)
         lastError = try container.decodeIfPresent(String.self, forKey: .lastError)
+        workbench = (try? container.decodeIfPresent(WorkbenchState.self, forKey: .workbench)) ?? .empty
     }
 
     public var providerChainLabel: String {
@@ -2173,6 +2212,9 @@ public enum IpcAction: String, Codable, Sendable {
     case scanCommentSlop = "scan_comment_slop"
     case getReflectLessons = "get_reflect_lessons"
     case runReflect = "run_reflect"
+    case workbenchSend = "workbench_send"
+    case workbenchStop = "workbench_stop"
+    case workbenchReset = "workbench_reset"
     case shutdown = "shutdown"
 }
 
