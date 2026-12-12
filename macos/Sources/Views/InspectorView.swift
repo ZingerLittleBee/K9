@@ -16,9 +16,9 @@ struct InspectorView: View {
     @State private var checksExpandedByTaskId: [String: Bool] = [:]
     @State private var fixesExpandedByTaskId: [String: Bool] = [:]
     @State private var detailsExpandedByTaskId: [String: Bool] = [:]
-    @AppStorage("k9.inspector.progressExpanded") private var isProgressExpanded = true
-    @AppStorage("k9.inspector.decisionCardExpanded") private var isDecisionCardExpanded = true
-    @AppStorage("k9.inspector.screenshotsExpanded") private var isScreenshotsExpanded = true
+    @K9StoredExpansion("k9.inspector.progressExpanded") private var isProgressExpanded = true
+    @K9StoredExpansion("k9.inspector.decisionCardExpanded") private var isDecisionCardExpanded = true
+    @K9StoredExpansion("k9.inspector.screenshotsExpanded") private var isScreenshotsExpanded = true
     @State private var issueGuidanceByTaskId: [String: String] = [:]
     @State private var screenshotStripModeByTaskId: [String: Bool] = [:]
 
@@ -3289,7 +3289,7 @@ private struct DraftReviewCard: View {
     let onRequestPublishDraft: (DraftRecord) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("k9.inspector.draftExpanded") private var isExpanded = true
+    @K9StoredExpansion("k9.inspector.draftExpanded") private var isExpanded = true
     @State private var guidanceText: String = ""
 
     private var isRegenerating: Bool {

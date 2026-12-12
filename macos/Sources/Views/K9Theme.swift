@@ -246,6 +246,25 @@ struct K9LineAlignedIcon: View {
     }
 }
 
+@propertyWrapper
+struct K9StoredExpansion: DynamicProperty {
+    private let key: String
+    @State private var value: Bool
+
+    init(wrappedValue: Bool, _ key: String) {
+        self.key = key
+        _value = State(initialValue: UserDefaults.standard.object(forKey: key) as? Bool ?? wrappedValue)
+    }
+
+    var wrappedValue: Bool {
+        get { value }
+        nonmutating set {
+            value = newValue
+            UserDefaults.standard.set(newValue, forKey: key)
+        }
+    }
+}
+
 struct K9SheetHeaderIcon: View {
     let symbolName: String
     let color: Color

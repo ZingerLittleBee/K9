@@ -502,7 +502,7 @@ struct StackedPRCardView: View {
     let task: TaskRecord
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("k9.inspector.stackedPRExpanded") private var isExpanded = true
+    @K9StoredExpansion("k9.inspector.stackedPRExpanded") private var isExpanded = true
 
     private var stackKey: String {
         task.stackId ?? task.id
@@ -621,7 +621,7 @@ struct ReviewThreadsCardView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("k9.inspector.reviewThreadsExpanded") private var isExpanded = true
+    @K9StoredExpansion("k9.inspector.reviewThreadsExpanded") private var isExpanded = true
     @State private var replyDraftByThreadId: [String: String] = [:]
 
     private var unresolvedThreads: [ReviewThreadItem] {
@@ -835,7 +835,7 @@ struct QualityGatesCardView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("k9.inspector.qualityGatesExpanded") private var isExpanded = true
+    @K9StoredExpansion("k9.inspector.qualityGatesExpanded") private var isExpanded = true
     @State private var isSlopExpanded = false
     @State private var isVerifierExpanded = false
     @State private var isInterrogateExpanded = false
@@ -1795,7 +1795,7 @@ struct FollowupConversationCardView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("k9.inspector.followupExpanded") private var isExpanded = true
+    @K9StoredExpansion("k9.inspector.followupExpanded") private var isExpanded = true
     @State private var draftMessage: String = ""
     @State private var openInRex: Bool = false
 
