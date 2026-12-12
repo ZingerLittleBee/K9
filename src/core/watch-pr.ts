@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import { runCommand } from "./exec";
 import type { CICheckItem, CIStatus, MergeableStatus } from "./types";
+import { hasMergeCommits } from "./worktree";
 
 export type BlockerTier =
   | "merge-conflicts"
@@ -100,6 +101,14 @@ export type PreMergeRebaseRecommendation =
   | "lockfile_rebase"
   | "conflict_rebase"
   | "halt_max_rebases";
+
+export interface PreMergeRebaseOptions {
+  mergeMethod?: "merge" | "squash" | "rebase";
+  pushFixes?: boolean;
+  isCrossRepository?: boolean;
+  remoteHeadSha?: string | null;
+  knownMergeTreeClean?: boolean | null;
+}
 
 export interface PreMergeRebaseAssessment {
   recommendation: PreMergeRebaseRecommendation;
@@ -722,13 +731,87 @@ function parseNameOnlyList(stdout: string): string[] {
 export async function evaluatePreMergeRebase(
   worktreePath: string,
   baseRef: string,
-  rebaseAttempts: number
+  rebaseAttempts: number,
+  options: PreMergeRebaseOptions = {}
 ): Promise<PreMergeRebaseAssessment> {
+  const skipResult = (
+    resolvedBaseRef: string,
+    reason: string,
+    details: { baseAdvanced?: boolean; commitsBehind?: number; mergeTreeClean?: boolean } = {}
+  ): PreMergeRebaseAssessment => ({
+    recommendation: "skip_rebase",
+    baseRef: resolvedBaseRef,
+    rebaseAttempts,
+    baseAdvanced: details.baseAdvanced ?? false,
+    commitsBehind: details.commitsBehind ?? 0,
+    mergeTreeClean: details.mergeTreeClean ?? (options.knownMergeTreeClean ?? true),
+    conflictFiles: [],
+    lockfileOnlyConflicts: false,
+    overlappingFiles: [],
+    prChangedFiles: [],
+    baseChangedFiles: [],
+    reason,
+  });
+
+  if (options.mergeMethod && options.mergeMethod !== "rebase") {
+    return skipResult(
+      baseRef.trim() || "origin/main",
+      `Merge method is ${options.mergeMethod}; skipping local pre-merge rebase`
+    );
+  }
+
+  if (options.pushFixes === false) {
+    return skipResult(
+      baseRef.trim() || "origin/main",
+      "Local fix push is disabled; skipping local pre-merge rebase"
+    );
+  }
+
+  if (options.isCrossRepository) {
+    return skipResult(
+      baseRef.trim() || "origin/main",
+      "PR originates from a fork repository; skipping local pre-merge rebase"
+    );
+  }
+
+  const remoteHeadSha = options.remoteHeadSha?.trim() || null;
+  if (remoteHeadSha) {
+    const localHeadRes = await runCommand(["git", "-C", worktreePath, "rev-parse", "HEAD"], {
+      timeoutMs: 10000,
+    });
+    const localHeadSha = localHeadRes.exitCode === 0 ? localHeadRes.stdout.trim() : "";
+    if (localHeadSha && localHeadSha === remoteHeadSha) {
+      return skipResult(
+        baseRef.trim() || "origin/main",
+        `Local HEAD matches remote PR head (${remoteHeadSha.slice(0, 7)}); no unpushed commits to rebase`
+      );
+    }
+    const unpushedRes = await runCommand(
+      ["git", "-C", worktreePath, "rev-list", "--count", "--first-parent", `${remoteHeadSha}..HEAD`],
+      { timeoutMs: 15000 }
+    );
+    const unpushedCount =
+      unpushedRes.exitCode === 0 ? Number.parseInt(unpushedRes.stdout.trim() || "0", 10) || 0 : 0;
+    if (unpushedRes.exitCode !== 0 || unpushedCount <= 0) {
+      return skipResult(
+        baseRef.trim() || "origin/main",
+        `Local HEAD has no unpushed commits ahead of remote PR head (${remoteHeadSha.slice(0, 7)}); skipping local pre-merge rebase`
+      );
+    }
+  }
+
   await runCommand(["git", "-C", worktreePath, "fetch", "origin"], {
     timeoutMs: 60000,
   });
 
   const resolvedBaseRef = await resolveBaseRef(worktreePath, baseRef);
+
+  if (await hasMergeCommits(worktreePath, resolvedBaseRef)) {
+    return skipResult(
+      resolvedBaseRef,
+      `Branch contains merge commits relative to ${resolvedBaseRef}; skipping linear pre-merge rebase`
+    );
+  }
 
   const mergeBaseRes = await runCommand(
     ["git", "-C", worktreePath, "merge-base", "HEAD", resolvedBaseRef],

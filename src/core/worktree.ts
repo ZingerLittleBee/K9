@@ -212,6 +212,20 @@ export async function checkWorktreeMergeability(
   );
 }
 
+export async function hasMergeCommits(
+  worktreePath: string,
+  baseRef = "origin/main"
+): Promise<boolean> {
+  const res = await runCommand(
+    ["git", "-C", worktreePath, "rev-list", "--merges", "--count", `${baseRef}..HEAD`],
+    { timeoutMs: 15000 }
+  );
+  if (res.exitCode !== 0) {
+    return false;
+  }
+  return (Number.parseInt(res.stdout.trim() || "0", 10) || 0) > 0;
+}
+
 export async function rebaseWorktreeOnto(
   worktreePath: string,
   baseRef = "origin/main"

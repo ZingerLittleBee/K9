@@ -6186,24 +6186,44 @@ async function pushPRWorktreeFixes(
   config: K9Config,
   db: K9Database,
   task: TaskRecord,
-  log: LogFn
+  log: LogFn,
+  pushOptions: { forceWithLease?: boolean; expectedHeadSha?: string | null } = {}
 ): Promise<{ pushed: boolean; aheadCount: number; pushedSha: string | null }> {
   if (!task.worktree_path || !existsSync(task.worktree_path)) {
     throw new Error(`Worktree not found for ${task.id}; cannot push local fixes`);
   }
   const target = await getPRPushTarget(config.repo, task.number);
-  const aheadRes = await runCommand(
-    ["git", "-C", task.worktree_path, "rev-list", "--count", "--first-parent", `${target.headRefOid}..HEAD`],
-    { timeoutMs: 15000 }
-  );
-  if (aheadRes.exitCode !== 0) {
-    throw new Error(
-      `PR #${task.number} head (${target.headRefOid.slice(0, 7)}) is not an ancestor of local HEAD; rerun before pushing fixes.`
+  const useForceWithLease = Boolean(pushOptions.forceWithLease) && !target.isCrossRepository;
+  let aheadCount = 0;
+  if (useForceWithLease) {
+    const localRevRes = await runCommand(["git", "-C", task.worktree_path, "rev-parse", "HEAD"], {
+      timeoutMs: 10000,
+    });
+    const localHeadSha = localRevRes.exitCode === 0 ? localRevRes.stdout.trim() : "";
+    if (!localHeadSha || localHeadSha === target.headRefOid) {
+      return { pushed: false, aheadCount: 0, pushedSha: null };
+    }
+    const baseRef = resolveBaseRef(task);
+    const rebasedAheadRes = await runCommand(
+      ["git", "-C", task.worktree_path, "rev-list", "--count", `${baseRef}..HEAD`],
+      { timeoutMs: 15000 }
     );
-  }
-  const aheadCount = Number(aheadRes.stdout.trim() || "0");
-  if (aheadCount <= 0) {
-    return { pushed: false, aheadCount: 0, pushedSha: null };
+    aheadCount =
+      rebasedAheadRes.exitCode === 0 ? Number(rebasedAheadRes.stdout.trim() || "1") || 1 : 1;
+  } else {
+    const aheadRes = await runCommand(
+      ["git", "-C", task.worktree_path, "rev-list", "--count", "--first-parent", `${target.headRefOid}..HEAD`],
+      { timeoutMs: 15000 }
+    );
+    if (aheadRes.exitCode !== 0) {
+      throw new Error(
+        `PR #${task.number} head (${target.headRefOid.slice(0, 7)}) is not an ancestor of local HEAD; rerun before pushing fixes.`
+      );
+    }
+    aheadCount = Number(aheadRes.stdout.trim() || "0");
+    if (aheadCount <= 0) {
+      return { pushed: false, aheadCount: 0, pushedSha: null };
+    }
   }
 
   let pushRemote = "origin";
@@ -6227,11 +6247,27 @@ async function pushPRWorktreeFixes(
       : `https://github.com/${owner}/${repoName}.git`;
   }
 
-  log(`Pushing ${aheadCount} local fix commit(s) for ${task.id} to ${target.headRefName}...`);
-  const pushRes = await runCommand(
-    ["git", "-C", task.worktree_path, "push", pushRemote, `HEAD:refs/heads/${target.headRefName}`],
-    { timeoutMs: 45000 }
+  const leaseExpectSha = (pushOptions.expectedHeadSha || target.headRefOid || "").trim();
+  const pushArgs = useForceWithLease
+    ? [
+        "git",
+        "-C",
+        task.worktree_path,
+        "push",
+        leaseExpectSha
+          ? `--force-with-lease=refs/heads/${target.headRefName}:${leaseExpectSha}`
+          : "--force-with-lease",
+        pushRemote,
+        `HEAD:refs/heads/${target.headRefName}`,
+      ]
+    : ["git", "-C", task.worktree_path, "push", pushRemote, `HEAD:refs/heads/${target.headRefName}`];
+
+  log(
+    `Pushing ${aheadCount} local fix commit(s) for ${task.id} to ${target.headRefName}${
+      useForceWithLease ? " (--force-with-lease)" : ""
+    }...`
   );
+  const pushRes = await runCommand(pushArgs, { timeoutMs: 45000 });
   if (pushRes.exitCode !== 0) {
     const detail = pushRes.stderr.trim() || pushRes.stdout.trim() || `exit ${pushRes.exitCode}`;
     throw new Error(`Failed to push local fixes for PR #${task.number}: ${detail}`);
@@ -7204,59 +7240,6 @@ export async function mergePRAction(
   await requireVerifiedLanding(options.pushFixes ? "HEAD" : task.head_sha || "HEAD");
 
   await fetchOriginBranch(config.repo_path, baseBranch);
-  let localClean: boolean | null =
-    task.local_merge_clean === 1 ? true : task.local_merge_clean === 0 ? false : null;
-  let localConflictFiles: string[] = [];
-  let didLocalRebase = false;
-  if (task.worktree_path && existsSync(task.worktree_path)) {
-    try {
-      const check = await checkWorktreeMergeability(task.worktree_path, baseRef);
-      localClean = check.clean;
-      localConflictFiles = check.conflictFiles;
-    } catch {}
-    try {
-      const rebaseAssessment = await evaluatePreMergeRebase(
-        task.worktree_path,
-        baseRef,
-        task.rebase_attempts || 0
-      );
-      recordTaskDecision(taskId, {
-        phase: "rebase",
-        decision: rebaseAssessment.recommendation,
-        why: rebaseAssessment.reason,
-        evidence: `base=${baseRef} behind=${rebaseAssessment.commitsBehind} attempts=${rebaseAssessment.rebaseAttempts}`,
-        result: rebaseAssessment.mergeTreeClean ? "clean" : "conflicting",
-      });
-      if (rebaseAssessment.recommendation === "halt_max_rebases") {
-        throw new Error(
-          `Cannot merge PR #${task.number}: ${rebaseAssessment.reason}. Resolve manually before retrying.`
-        );
-      }
-      if (
-        (rebaseAssessment.recommendation === "safe_rebase" ||
-          rebaseAssessment.recommendation === "lockfile_rebase") &&
-        options.pushFixes
-      ) {
-        const rebased = await rebaseWorktreeOnto(task.worktree_path, baseRef);
-        const nextAttempts = (task.rebase_attempts || 0) + 1;
-        if (!rebased.ok) {
-          db.updateTask(taskId, { rebase_attempts: nextAttempts });
-          throw new Error(
-            `Pre-merge rebase onto ${baseRef} failed for PR #${task.number}: ${rebased.error || "conflict"}`
-          );
-        }
-        db.updateTask(taskId, { rebase_attempts: nextAttempts });
-        await syncVerdictCache(db, taskId);
-        localClean = true;
-        localConflictFiles = [];
-        didLocalRebase = true;
-      }
-    } catch (err) {
-      if (err instanceof Error && err.message.startsWith("Cannot merge PR") || (err instanceof Error && err.message.startsWith("Pre-merge rebase"))) {
-        throw err;
-      }
-    }
-  }
 
   let remoteMergeable: MergeableStatus = normalizeMergeable(task.mergeable);
   let remoteMergeState = task.merge_state_status;
@@ -7283,6 +7266,76 @@ export async function mergePRAction(
       db.updateTaskCI(taskId, liveCi.ciStatus, JSON.stringify(liveCi.checks));
     }
   } catch {}
+
+  let localClean: boolean | null =
+    task.local_merge_clean === 1 ? true : task.local_merge_clean === 0 ? false : null;
+  let localConflictFiles: string[] = [];
+  let didLocalRebase = false;
+  if (task.worktree_path && existsSync(task.worktree_path)) {
+    try {
+      const check = await checkWorktreeMergeability(task.worktree_path, baseRef);
+      localClean = check.clean;
+      localConflictFiles = check.conflictFiles;
+    } catch {}
+    try {
+      const isCrossRepository = !livePR || Boolean(livePR.isCrossRepository);
+      const rebaseAssessment = await evaluatePreMergeRebase(
+        task.worktree_path,
+        baseRef,
+        task.rebase_attempts || 0,
+        {
+          mergeMethod: method,
+          pushFixes: Boolean(options.pushFixes),
+          isCrossRepository,
+          remoteHeadSha: currentHeadSha,
+          knownMergeTreeClean: localClean,
+        }
+      );
+      recordTaskDecision(taskId, {
+        phase: "rebase",
+        decision: rebaseAssessment.recommendation,
+        why: rebaseAssessment.reason,
+        evidence: `base=${baseRef} behind=${rebaseAssessment.commitsBehind} attempts=${rebaseAssessment.rebaseAttempts}`,
+        result: rebaseAssessment.mergeTreeClean ? "clean" : "conflicting",
+      });
+      const canLocalRebase =
+        method === "rebase" &&
+        Boolean(options.pushFixes) &&
+        !isCrossRepository &&
+        Boolean(currentHeadSha);
+      if (canLocalRebase && rebaseAssessment.recommendation === "halt_max_rebases") {
+        throw new Error(
+          `Cannot merge PR #${task.number}: ${rebaseAssessment.reason}. Resolve manually before retrying.`
+        );
+      }
+      if (
+        canLocalRebase &&
+        (rebaseAssessment.recommendation === "safe_rebase" ||
+          rebaseAssessment.recommendation === "lockfile_rebase")
+      ) {
+        const rebased = await rebaseWorktreeOnto(task.worktree_path, baseRef);
+        const nextAttempts = (task.rebase_attempts || 0) + 1;
+        if (!rebased.ok) {
+          db.updateTask(taskId, { rebase_attempts: nextAttempts });
+          throw new Error(
+            `Pre-merge rebase onto ${baseRef} failed for PR #${task.number}: ${rebased.error || "conflict"}`
+          );
+        }
+        db.updateTask(taskId, { rebase_attempts: nextAttempts });
+        await syncVerdictCache(db, taskId);
+        localClean = true;
+        localConflictFiles = [];
+        didLocalRebase = true;
+      }
+    } catch (err) {
+      if (
+        (err instanceof Error && err.message.startsWith("Cannot merge PR")) ||
+        (err instanceof Error && err.message.startsWith("Pre-merge rebase"))
+      ) {
+        throw err;
+      }
+    }
+  }
 
   const conflictFilesJson =
     localClean === null ? task.conflict_files_json : JSON.stringify(localConflictFiles);
@@ -7314,7 +7367,10 @@ export async function mergePRAction(
   let pushedSha: string | null = null;
 
   if (options.pushFixes) {
-    const pushRes = await pushPRWorktreeFixes(config, db, task, log);
+    const pushRes = await pushPRWorktreeFixes(config, db, task, log, {
+      forceWithLease: didLocalRebase,
+      expectedHeadSha: didLocalRebase ? currentHeadSha : null,
+    });
     if (pushRes.pushed) {
       pushedSha = pushRes.pushedSha;
       pushedNewCommits = true;
