@@ -479,6 +479,7 @@ export interface ServerSnapshot {
   last_tick_at: string | null;
   paused: boolean;
   poll_interval_seconds: number;
+  poll_interval_effective_seconds: number;
   max_concurrency: number;
   active_provider: string;
   fallback_providers: string[];
@@ -489,7 +490,6 @@ export interface ServerSnapshot {
   engine_effort: EffortLevel;
   available_engines: string[];
   repo: string;
-  worktree_root: string;
   autonomy: AutonomyConfig;
   tasks: TaskRecord[];
   open_runs: OpenRunSummary[];
@@ -529,7 +529,6 @@ export interface IpcRequest {
     | "cycle_engine"
     | "set_provider"
     | "set_engine"
-    | "set_worktree_root"
     | "approve_draft"
     | "dismiss_draft"
     | "regenerate_draft"
@@ -549,7 +548,6 @@ export interface IpcRequest {
     | "babysit_pr"
     | "reply_review_thread"
     | "triage_review_threads"
-    | "set_autonomy_config"
     | "set_task_autonomy"
     | "run_independent_verify"
     | "run_interrogate"
@@ -570,6 +568,13 @@ export interface IpcRequest {
     | "workbench_archive"
     | "workbench_unarchive"
     | "workbench_rename"
+    | "settings_get"
+    | "settings_set"
+    | "settings_upsert_provider"
+    | "settings_remove_provider"
+    | "settings_upsert_engine"
+    | "settings_remove_engine"
+    | "settings_create_simulator"
     | "shutdown";
   payload?: Record<string, unknown>;
 }

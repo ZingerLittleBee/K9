@@ -11,6 +11,17 @@ export function expandHome(inputPath: string): string {
   return inputPath;
 }
 
+export function collapseHome(inputPath: string): string {
+  const home = homedir();
+  if (inputPath === home) {
+    return "~";
+  }
+  if (inputPath.startsWith(`${home}/`)) {
+    return `~/${inputPath.slice(home.length + 1)}`;
+  }
+  return inputPath;
+}
+
 export const K9_HOME = resolve(expandHome(process.env.K9_HOME || "~/.k9"));
 export const CONFIG_PATH = join(K9_HOME, "config.toml");
 export const ENV_PATH = join(K9_HOME, ".env");

@@ -10,12 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import {
-  resolveDeviceDerivedPath,
-  resolveSimBuildFlags,
-  resolveSimDerivedPath,
-  updateAutonomyConfig,
-} from "./config";
+import { resolveDeviceDerivedPath, resolveSimBuildFlags, resolveSimDerivedPath } from "./config";
 import type { K9Database } from "./db";
 import {
   appendDecisionEntry,
@@ -114,7 +109,6 @@ import { discoverSimulators } from "./sim-pool";
 import type {
   AgentCli,
   ArchiveReason,
-  AutonomyConfig,
   AutonomyLevel,
   BlockerTier,
   CICheckItem,
@@ -7643,15 +7637,6 @@ export async function babysitPRAction(
   refreshTaskDecisionBrief(config, db, taskId);
   log(`Babysit ${taskId}: tier=${decision.tier} -> ${actionTaken}`);
   return { task: db.getTask(taskId) || task, decision, actionTaken };
-}
-
-export function setAutonomyConfigAction(
-  patch: Partial<AutonomyConfig>,
-  log: LogFn = () => {}
-): AutonomyConfig {
-  const updated = updateAutonomyConfig(patch);
-  log(`Updated autonomy config: default=${updated.default_level}`);
-  return updated;
 }
 
 export function setTaskAutonomyAction(

@@ -1,0 +1,1011 @@
+import { existsSync, mkdirSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { resolveAgentModel } from "./agent-model";
+import {
+  DEFAULT_RISK_CONFIG,
+  loadConfig,
+  resolveSecret,
+  writeConfigEdits,
+  type ConfigEdit,
+  type TomlValue,
+} from "./config";
+import type { K9Database } from "./db";
+import type { LogFn } from "./engine";
+import { runCommand } from "./exec";
+import { collapseHome, CONFIG_PATH, ENV_PATH, expandHome, K9_HOME } from "./paths";
+import {
+  familyOf,
+  listAvailableSimulators,
+  selectPoolSimulators,
+  type PoolReason,
+  type SimDevice,
+} from "./sim-pool";
+import type { AutonomyConfig, EffortLevel, K9Config, PromptMode, ProviderType, SelfPRMode } from "./types";
+
+export type SettingsDeviceFamily = "iphone" | "ipad" | "other";
+
+export interface SettingsValues {
+  repo: string;
+  repo_path: string;
+  worktree_root: string;
+  max_concurrency: number;
+  poll_interval_seconds: number;
+  stall_timeout_minutes: number;
+  draft_only: boolean;
+  auto_poll_github: boolean;
+  report_language: string;
+  macos_popup: boolean;
+  self_authors: string[];
+  self_pr_mode: SelfPRMode;
+  autonomy: AutonomyConfig;
+  risk_high_paths: string[];
+  risk_medium_changed_lines: number;
+  risk_high_changed_lines: number;
+  active_provider: string;
+  fallback_providers: string[];
+  provider_effort: EffortLevel;
+  active_engine: string;
+  fallback_engines: string[];
+  engine_effort: EffortLevel;
+  simulator_names: string[];
+  simulator_udids: string[];
+  build_cache_enabled: boolean;
+  build_cache_root: string;
+  device_derived_path: string;
+  enable_cas: boolean;
+}
+
+export interface SettingsProvider {
+  name: string;
+  type: string;
+  model: string;
+  api_key_env: string;
+  base_url: string | null;
+  key_configured: boolean;
+}
+
+export interface SettingsEngine {
+  name: string;
+  command: string;
+  args: string[];
+  prompt_mode: PromptMode;
+  installed: boolean;
+  command_path: string | null;
+}
+
+export interface SettingsServerInfo {
+  pid: number;
+  started_at: string;
+  poll_interval_effective_seconds: number;
+  paused: boolean;
+  last_tick_at: string | null;
+}
+
+export interface SettingsSimulator {
+  udid: string;
+  name: string;
+  model: string;
+  runtime: string;
+  family: SettingsDeviceFamily;
+  state: string;
+  in_pool: boolean;
+  pool_reason: PoolReason | null;
+  leased_task_id: string | null;
+}
+
+export interface SettingsDeviceType {
+  identifier: string;
+  name: string;
+  family: SettingsDeviceFamily;
+}
+
+export interface SettingsRuntime {
+  identifier: string;
+  name: string;
+  supported_device_types: string[];
+}
+
+export interface SettingsPayload {
+  config_path: string;
+  k9_home: string;
+  env_path: string;
+  values: SettingsValues;
+  providers: SettingsProvider[];
+  engines: SettingsEngine[];
+  agent_model: string | null;
+  github_login: string | null;
+  server: SettingsServerInfo;
+  simulators: SettingsSimulator[];
+  simulator_device_types: SettingsDeviceType[];
+  simulator_runtimes: SettingsRuntime[];
+}
+
+export interface SettingsEffects {
+  decisionBriefs: boolean;
+  simulatorPool: boolean;
+}
+
+export type SettingsMutation =
+  | "settings_set"
+  | "settings_upsert_provider"
+  | "settings_remove_provider"
+  | "settings_upsert_engine"
+  | "settings_remove_engine"
+  | "settings_create_simulator";
+
+type Payload = Record<string, unknown> | undefined;
+type SettingParser = (value: unknown, config: K9Config, key: string) => TomlValue;
+
+interface SettingRule {
+  parse: SettingParser;
+  resettable: boolean;
+}
+
+interface SimctlDeviceType {
+  identifier: string;
+  name: string;
+  productFamily?: string;
+}
+
+interface SimctlRuntime {
+  identifier: string;
+  name: string;
+  version?: string;
+  platform?: string;
+  isAvailable?: boolean;
+  supportedDeviceTypes?: SimctlDeviceType[];
+}
+
+interface SimulatorCatalog {
+  devices: SimDevice[];
+  deviceTypes: SimctlDeviceType[];
+  runtimes: SimctlRuntime[];
+}
+
+const GITHUB_LOGIN_TTL_MS = 10 * 60 * 1000;
+const GITHUB_LOGIN_FAILURE_TTL_MS = 60 * 1000;
+const SIMULATOR_CATALOG_TTL_MS = 30 * 1000;
+const EFFORT_LEVELS: EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
+const PROVIDER_TYPES: ProviderType[] = ["anthropic", "gemini", "openai"];
+const PROMPT_MODES: PromptMode[] = ["flag_i", "positional"];
+const AUTONOMY_FLAGS = [
+  "auto_fix_ci_and_conflicts",
+  "auto_triage_review_threads",
+  "auto_advance_reproduced_issue",
+  "auto_verify_after_qa",
+  "auto_interrogate_high_risk",
+  "auto_fix_gate_findings",
+  "auto_ship_after_gates",
+  "require_independent_verifier",
+  "auto_restack_children",
+] as const;
+const ENTRY_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/;
+const ENV_NAME_PATTERN = /^[A-Z_][A-Z0-9_]*$/;
+const GITHUB_LOGIN_PATTERN = /^[A-Za-z0-9-]{1,39}$/;
+const NO_EFFECTS: SettingsEffects = { decisionBriefs: false, simulatorPool: false };
+
+let githubLoginCache: { value: string | null; at: number } | null = null;
+let githubLoginPending: Promise<string | null> | null = null;
+let simulatorCatalogCache: { catalog: SimulatorCatalog; at: number } | null = null;
+let simulatorCatalogPending: Promise<SimulatorCatalog> | null = null;
+
+function currentGitHubLogin(): Promise<string | null> {
+  if (githubLoginCache) {
+    const ttl = githubLoginCache.value ? GITHUB_LOGIN_TTL_MS : GITHUB_LOGIN_FAILURE_TTL_MS;
+    if (Date.now() - githubLoginCache.at < ttl) {
+      return Promise.resolve(githubLoginCache.value);
+    }
+  }
+  if (!githubLoginPending) {
+    githubLoginPending = runCommand(["gh", "api", "user", "--jq", ".login"], { timeoutMs: 5000 })
+      .then((res) => (res.exitCode === 0 ? res.stdout.trim() || null : null))
+      .catch(() => null)
+      .then((value) => {
+        githubLoginCache = { value, at: Date.now() };
+        githubLoginPending = null;
+        return value;
+      });
+  }
+  return githubLoginPending;
+}
+
+async function listSimctl<T>(kind: "devicetypes" | "runtimes"): Promise<T[]> {
+  try {
+    const res = await runCommand(["xcrun", "simctl", "list", kind, "-j"], { timeoutMs: 15000 });
+    if (res.exitCode !== 0) {
+      return [];
+    }
+    const parsed = JSON.parse(res.stdout || "{}") as Record<string, unknown>;
+    return Array.isArray(parsed[kind]) ? (parsed[kind] as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadSimulatorCatalog(): Promise<SimulatorCatalog> {
+  if (simulatorCatalogCache && Date.now() - simulatorCatalogCache.at < SIMULATOR_CATALOG_TTL_MS) {
+    return Promise.resolve(simulatorCatalogCache.catalog);
+  }
+  if (!simulatorCatalogPending) {
+    const pending: Promise<SimulatorCatalog> = Promise.all([
+      listAvailableSimulators().catch((): SimDevice[] => []),
+      listSimctl<SimctlDeviceType>("devicetypes"),
+      listSimctl<SimctlRuntime>("runtimes"),
+    ]).then(([devices, deviceTypes, runtimes]) => {
+      const catalog = { devices, deviceTypes, runtimes };
+      if (simulatorCatalogPending === pending) {
+        simulatorCatalogCache = { catalog, at: Date.now() };
+        simulatorCatalogPending = null;
+      }
+      return catalog;
+    });
+    simulatorCatalogPending = pending;
+  }
+  return simulatorCatalogPending;
+}
+
+function invalidateSimulatorCatalog(): void {
+  simulatorCatalogCache = null;
+  simulatorCatalogPending = null;
+}
+
+function productFamily(value: string | undefined): SettingsDeviceFamily | null {
+  if (value === "iPhone") return "iphone";
+  if (value === "iPad") return "ipad";
+  return value ? "other" : null;
+}
+
+function isIOSRuntime(runtime: SimctlRuntime): boolean {
+  return runtime.platform === "iOS" || runtime.identifier.includes(".iOS-");
+}
+
+function compareVersionsDescending(a: string | undefined, b: string | undefined): number {
+  const left = (a || "").split(".").map(Number);
+  const right = (b || "").split(".").map(Number);
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const diff = (right[i] || 0) - (left[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function runtimeLabels(runtimes: SimctlRuntime[]): Map<string, string> {
+  const counts = new Map<string, number>();
+  for (const runtime of runtimes) {
+    counts.set(runtime.name, (counts.get(runtime.name) || 0) + 1);
+  }
+  return new Map(
+    runtimes.map((runtime) => {
+      const types = runtime.supportedDeviceTypes || [];
+      const ambiguous = (counts.get(runtime.name) || 0) > 1 && types.length > 0 && types.length <= 3;
+      const label = ambiguous ? `${runtime.name} (${types.map((type) => type.name).join(", ")})` : runtime.name;
+      return [runtime.identifier, label];
+    })
+  );
+}
+
+function runtimeFallbackLabel(identifier: string): string {
+  const tail = identifier.replace(/^com\.apple\.CoreSimulator\.SimRuntime\./, "");
+  const match = /^([A-Za-z]+)-(\d+)-(\d+)/.exec(tail);
+  return match ? `${match[1]} ${match[2]}.${match[3]}` : tail;
+}
+
+function deviceTypeFallbackLabel(identifier: string | undefined): string {
+  return (identifier || "").replace(/^com\.apple\.CoreSimulator\.SimDeviceType\./, "").replace(/-/g, " ");
+}
+
+function simulatorSettings(
+  config: K9Config,
+  db: K9Database,
+  catalog: SimulatorCatalog
+): Pick<SettingsPayload, "simulators" | "simulator_device_types" | "simulator_runtimes"> {
+  const runtimes = catalog.runtimes.filter((runtime) => runtime.isAvailable !== false && isIOSRuntime(runtime));
+  const labels = runtimeLabels(runtimes);
+  const versions = new Map(runtimes.map((runtime) => [runtime.identifier, runtime.version]));
+  const deviceTypes = new Map(catalog.deviceTypes.map((type) => [type.identifier, type]));
+  const pool = new Map(
+    selectPoolSimulators(config, catalog.devices).map((entry, index) => [entry.udid, { index, reason: entry.reason }])
+  );
+  const leases = new Map(db.listSimulators().map((lease) => [lease.udid, lease.task_id]));
+
+  const ordered = [...catalog.devices].sort((a, b) => {
+    const poolA = pool.get(a.udid);
+    const poolB = pool.get(b.udid);
+    if (poolA && poolB) return poolA.index - poolB.index;
+    if (poolA || poolB) return poolA ? -1 : 1;
+    return (
+      a.name.localeCompare(b.name, undefined, { numeric: true }) ||
+      compareVersionsDescending(versions.get(a.runtime), versions.get(b.runtime))
+    );
+  });
+
+  const simulators = ordered.map((device): SettingsSimulator => {
+    const type = device.deviceTypeIdentifier ? deviceTypes.get(device.deviceTypeIdentifier) : undefined;
+    const member = pool.get(device.udid);
+    return {
+      udid: device.udid,
+      name: device.name,
+      model: type?.name || deviceTypeFallbackLabel(device.deviceTypeIdentifier),
+      runtime: labels.get(device.runtime) || runtimeFallbackLabel(device.runtime),
+      family: productFamily(type?.productFamily) || familyOf(device),
+      state: device.state,
+      in_pool: Boolean(member),
+      pool_reason: member?.reason || null,
+      leased_task_id: leases.get(device.udid) || null,
+    };
+  });
+
+  const supported = new Set(
+    runtimes.flatMap((runtime) => (runtime.supportedDeviceTypes || []).map((type) => type.identifier))
+  );
+  const simulatorDeviceTypes = catalog.deviceTypes.flatMap((type): SettingsDeviceType[] => {
+    const family = productFamily(type.productFamily);
+    if (family !== "iphone" && family !== "ipad") return [];
+    if (supported.size > 0 && !supported.has(type.identifier)) return [];
+    return [{ identifier: type.identifier, name: type.name, family }];
+  });
+
+  const simulatorRuntimes = [...runtimes]
+    .sort((a, b) => compareVersionsDescending(a.version, b.version))
+    .map((runtime) => ({
+      identifier: runtime.identifier,
+      name: labels.get(runtime.identifier) || runtime.name,
+      supported_device_types: (runtime.supportedDeviceTypes || []).map((type) => type.identifier),
+    }));
+
+  return {
+    simulators,
+    simulator_device_types: simulatorDeviceTypes,
+    simulator_runtimes: simulatorRuntimes,
+  };
+}
+
+function settingsValues(config: K9Config): SettingsValues {
+  return {
+    repo: config.repo || "",
+    repo_path: collapseHome(config.repo_path || ""),
+    worktree_root: collapseHome(config.worktree_root || ""),
+    max_concurrency: config.max_concurrency,
+    poll_interval_seconds: config.poll_interval_seconds,
+    stall_timeout_minutes: config.stall_timeout_minutes,
+    draft_only: config.draft_only,
+    auto_poll_github: config.auto_poll_github,
+    report_language: config.report_language,
+    macos_popup: config.notifications.macos_popup,
+    self_authors: config.pr_policy.self_authors,
+    self_pr_mode: config.pr_policy.self_pr_mode,
+    autonomy: config.autonomy,
+    risk_high_paths: config.risk.high_paths,
+    risk_medium_changed_lines: config.risk.medium_changed_lines,
+    risk_high_changed_lines: config.risk.high_changed_lines,
+    active_provider: config.dispatcher.active_provider,
+    fallback_providers: config.dispatcher.fallback_providers,
+    provider_effort: config.dispatcher.effort,
+    active_engine: config.executor.active_engine,
+    fallback_engines: config.executor.fallback_engines,
+    engine_effort: config.executor.effort,
+    simulator_names: config.simulators.names,
+    simulator_udids: config.simulators.udids,
+    build_cache_enabled: config.build_cache.enabled,
+    build_cache_root: collapseHome(config.build_cache.root),
+    device_derived_path: collapseHome(config.build_cache.device_derived_path),
+    enable_cas: config.build_cache.enable_cas,
+  };
+}
+
+function providerSettings(config: K9Config): SettingsProvider[] {
+  return Object.entries(config.dispatcher.providers).map(([name, provider]) => {
+    const apiKeyEnv = typeof provider.api_key_env === "string" ? provider.api_key_env : "";
+    const baseUrl = typeof provider.base_url === "string" ? provider.base_url.trim() : "";
+    return {
+      name,
+      type: typeof provider.type === "string" ? provider.type : "",
+      model: typeof provider.model === "string" ? provider.model : "",
+      api_key_env: apiKeyEnv,
+      base_url: baseUrl || null,
+      key_configured: apiKeyEnv ? Boolean(resolveSecret(apiKeyEnv)) : false,
+    };
+  });
+}
+
+function engineSettings(config: K9Config): SettingsEngine[] {
+  return Object.entries(config.executor.engines).map(([name, engine]) => {
+    const command = typeof engine.command === "string" ? engine.command : "";
+    const commandPath = command ? Bun.which(command, { PATH: process.env.PATH || "" }) : null;
+    return {
+      name,
+      command,
+      args: Array.isArray(engine.args) ? engine.args.map(String) : [],
+      prompt_mode: engine.prompt_mode === "flag_i" ? "flag_i" : "positional",
+      installed: Boolean(commandPath),
+      command_path: commandPath || null,
+    };
+  });
+}
+
+function agentModelLabel(config: K9Config): string | null {
+  try {
+    const choice = resolveAgentModel(config);
+    return `${choice.name} · ${config.dispatcher.providers[choice.name].model}`;
+  } catch {
+    return null;
+  }
+}
+
+export async function buildSettingsPayload(db: K9Database, server: SettingsServerInfo): Promise<SettingsPayload> {
+  const config = loadConfig();
+  const [githubLogin, catalog] = await Promise.all([currentGitHubLogin(), loadSimulatorCatalog()]);
+  return {
+    config_path: CONFIG_PATH,
+    k9_home: K9_HOME,
+    env_path: ENV_PATH,
+    values: settingsValues(config),
+    providers: providerSettings(config),
+    engines: engineSettings(config),
+    agent_model: agentModelLabel(config),
+    github_login: githubLogin,
+    server,
+    ...simulatorSettings(config, db, catalog),
+  };
+}
+
+function wholeNumber(min: number, max?: number): SettingParser {
+  return (value, _config, key) => {
+    if (
+      typeof value !== "number" ||
+      !Number.isSafeInteger(value) ||
+      value < min ||
+      (max !== undefined && value > max)
+    ) {
+      throw new Error(
+        max === undefined
+          ? `${key} must be a whole number of at least ${min}`
+          : `${key} must be a whole number from ${min} to ${max}`
+      );
+    }
+    return value;
+  };
+}
+
+const flag: SettingParser = (value, _config, key) => {
+  if (typeof value !== "boolean") {
+    throw new Error(`${key} must be true or false`);
+  }
+  return value;
+};
+
+function oneOf(options: readonly string[]): SettingParser {
+  return (value, _config, key) => {
+    if (typeof value !== "string" || !options.includes(value)) {
+      throw new Error(`${key} must be one of ${options.join(", ")}`);
+    }
+    return value;
+  };
+}
+
+function directoryPath(allowEmpty: boolean): SettingParser {
+  return (value, _config, key) => {
+    if (typeof value !== "string") {
+      throw new Error(`${key} must be a path`);
+    }
+    const path = value.trim();
+    if (!path) {
+      if (allowEmpty) return "";
+      throw new Error(`${key} cannot be empty`);
+    }
+    const expanded = expandHome(path);
+    if (!isAbsolute(expanded)) {
+      throw new Error(`${key} must be an absolute path or start with ~/`);
+    }
+    return collapseHome(expanded);
+  };
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+const repositoryPath: SettingParser = (value, config, key) => {
+  const path = directoryPath(false)(value, config, key) as string;
+  const expanded = expandHome(path);
+  if (!isDirectory(expanded)) {
+    throw new Error(`${path} is not a folder`);
+  }
+  if (!existsSync(join(expanded, ".git"))) {
+    throw new Error(`${path} is not a Git repository`);
+  }
+  return path;
+};
+
+function stringList(trim: boolean): SettingParser {
+  return (value, _config, key) => {
+    if (!Array.isArray(value)) {
+      throw new Error(`${key} must be a list`);
+    }
+    const items: string[] = [];
+    for (const raw of value) {
+      if (typeof raw !== "string" || !raw.trim()) {
+        throw new Error(`${key} cannot contain empty entries`);
+      }
+      const item = trim ? raw.trim() : raw;
+      if (!items.includes(item)) {
+        items.push(item);
+      }
+    }
+    return items;
+  };
+}
+
+const githubLogins: SettingParser = (value, _config, key) => {
+  if (!Array.isArray(value)) {
+    throw new Error(`${key} must be a list`);
+  }
+  const seen = new Set<string>();
+  const logins: string[] = [];
+  for (const raw of value) {
+    const login = typeof raw === "string" ? raw.trim() : "";
+    if (!GITHUB_LOGIN_PATTERN.test(login)) {
+      throw new Error(`"${String(raw)}" is not a valid GitHub login`);
+    }
+    if (!seen.has(login.toLowerCase())) {
+      seen.add(login.toLowerCase());
+      logins.push(login);
+    }
+  }
+  if (logins.length === 0) {
+    throw new Error(`${key} needs at least one GitHub login`);
+  }
+  return logins;
+};
+
+function knownNames(config: K9Config, kind: "provider" | "engine"): Record<string, unknown> {
+  return kind === "provider" ? config.dispatcher.providers : config.executor.engines;
+}
+
+function kindLabel(kind: "provider" | "engine"): string {
+  return kind === "provider" ? "API provider" : "Rex engine";
+}
+
+function memberName(kind: "provider" | "engine"): SettingParser {
+  return (value, config) => {
+    if (typeof value !== "string" || !Object.hasOwn(knownNames(config, kind), value)) {
+      throw new Error(`Unknown ${kindLabel(kind)}: ${String(value) || "(empty)"}`);
+    }
+    return value;
+  };
+}
+
+function memberList(kind: "provider" | "engine"): SettingParser {
+  return (value, config, key) => {
+    if (!Array.isArray(value)) {
+      throw new Error(`${key} must be a list`);
+    }
+    const names: string[] = [];
+    for (const item of value) {
+      if (typeof item !== "string" || !Object.hasOwn(knownNames(config, kind), item)) {
+        throw new Error(`Unknown ${kindLabel(kind)}: ${String(item) || "(empty)"}`);
+      }
+      if (names.includes(item)) {
+        throw new Error(`${key} lists ${item} more than once`);
+      }
+      names.push(item);
+    }
+    return names;
+  };
+}
+
+function rule(parse: SettingParser, resettable = true): SettingRule {
+  return { parse, resettable };
+}
+
+const SETTING_RULES: Record<string, SettingRule> = {
+  repo_path: rule(repositoryPath, false),
+  worktree_root: rule(directoryPath(false), false),
+  max_concurrency: rule(wholeNumber(1, 32)),
+  poll_interval_seconds: rule(wholeNumber(15, 86400)),
+  stall_timeout_minutes: rule(wholeNumber(5, 1440)),
+  draft_only: rule(flag),
+  auto_poll_github: rule(flag),
+  report_language: rule(oneOf(["zh-CN", "en"])),
+  "notifications.macos_popup": rule(flag),
+  "pr_policy.self_authors": rule(githubLogins),
+  "pr_policy.self_pr_mode": rule(oneOf(["track_only", "ignore", "auto"])),
+  "autonomy.default_level": rule(oneOf(["manual", "babysit", "autopilot"])),
+  ...Object.fromEntries(AUTONOMY_FLAGS.map((name) => [`autonomy.${name}`, rule(flag)])),
+  "autonomy.verifier_harness": rule(memberName("engine")),
+  "risk.high_paths": rule(stringList(true)),
+  "risk.medium_changed_lines": rule(wholeNumber(1)),
+  "risk.high_changed_lines": rule(wholeNumber(1)),
+  "dispatcher.active_provider": rule(memberName("provider"), false),
+  "dispatcher.fallback_providers": rule(memberList("provider")),
+  "dispatcher.effort": rule(oneOf(EFFORT_LEVELS)),
+  "executor.active_engine": rule(memberName("engine"), false),
+  "executor.fallback_engines": rule(memberList("engine")),
+  "executor.effort": rule(oneOf(EFFORT_LEVELS)),
+  "simulators.names": rule(stringList(false)),
+  "simulators.udids": rule(stringList(false)),
+  "build_cache.enabled": rule(flag),
+  "build_cache.enable_cas": rule(flag),
+  "build_cache.root": rule(directoryPath(false)),
+  "build_cache.device_derived_path": rule(directoryPath(true)),
+};
+
+function configEdit(path: string, value: TomlValue | null): ConfigEdit {
+  const dot = path.lastIndexOf(".");
+  return dot < 0
+    ? { section: "", key: path, value }
+    : { section: path.slice(0, dot), key: path.slice(dot + 1), value };
+}
+
+function logEdits(edits: ConfigEdit[], removedTables: string[], log: LogFn): void {
+  for (const section of removedTables) {
+    log(`Settings: [${section}] removed`);
+  }
+  for (const edit of edits) {
+    const key = edit.section ? `${edit.section}.${edit.key}` : edit.key;
+    log(`Settings: ${key} = ${edit.value === null ? "(unset)" : JSON.stringify(edit.value)}`);
+  }
+}
+
+function reconcileFallbacks(
+  next: Map<string, TomlValue | null>,
+  activeKey: string,
+  fallbackKey: string,
+  currentActive: string,
+  currentFallbacks: string[],
+  known: Record<string, unknown>
+): void {
+  const active = next.has(activeKey) ? String(next.get(activeKey)) : currentActive;
+  if (next.has(fallbackKey)) {
+    const fallbacks = (next.get(fallbackKey) as string[] | null) || [];
+    if (fallbacks.includes(active)) {
+      throw new Error(`${fallbackKey} cannot include the active ${active}`);
+    }
+    return;
+  }
+  if (active === currentActive || !currentFallbacks.includes(active)) {
+    return;
+  }
+  const swapped = currentFallbacks
+    .map((name) => (name === active ? currentActive : name))
+    .filter((name, index, all) => Object.hasOwn(known, name) && all.indexOf(name) === index);
+  next.set(fallbackKey, swapped);
+}
+
+function effectiveNumber(
+  next: Map<string, TomlValue | null>,
+  key: string,
+  current: number,
+  fallback: number
+): number {
+  if (!next.has(key)) return current;
+  const value = next.get(key);
+  return typeof value === "number" ? value : fallback;
+}
+
+function applySettingsChanges(rawChanges: unknown, log: LogFn): SettingsEffects {
+  if (!Array.isArray(rawChanges) || rawChanges.length === 0) {
+    throw new Error("No settings to change");
+  }
+  const config = loadConfig();
+  const next = new Map<string, TomlValue | null>();
+  for (const raw of rawChanges) {
+    const change = (raw && typeof raw === "object" ? raw : {}) as { key?: unknown; value?: unknown };
+    const key = typeof change.key === "string" ? change.key : "";
+    if (key === "repo") {
+      throw new Error("repo is read-only");
+    }
+    if (!Object.hasOwn(SETTING_RULES, key)) {
+      throw new Error(`Unknown setting: ${key || "(empty)"}`);
+    }
+    if (next.has(key)) {
+      throw new Error(`${key} is changed more than once`);
+    }
+    const settingRule = SETTING_RULES[key];
+    if (change.value === undefined) {
+      throw new Error(`${key} needs a value`);
+    }
+    if (change.value === null) {
+      if (!settingRule.resettable) {
+        throw new Error(`${key} cannot be reset`);
+      }
+      next.set(key, null);
+    } else {
+      next.set(key, settingRule.parse(change.value, config, key));
+    }
+  }
+
+  reconcileFallbacks(
+    next,
+    "dispatcher.active_provider",
+    "dispatcher.fallback_providers",
+    config.dispatcher.active_provider,
+    config.dispatcher.fallback_providers,
+    config.dispatcher.providers
+  );
+  reconcileFallbacks(
+    next,
+    "executor.active_engine",
+    "executor.fallback_engines",
+    config.executor.active_engine,
+    config.executor.fallback_engines,
+    config.executor.engines
+  );
+
+  const mediumKey = "risk.medium_changed_lines";
+  const highKey = "risk.high_changed_lines";
+  if (next.has(mediumKey) || next.has(highKey)) {
+    const medium = effectiveNumber(
+      next,
+      mediumKey,
+      config.risk.medium_changed_lines,
+      DEFAULT_RISK_CONFIG.medium_changed_lines
+    );
+    const high = effectiveNumber(next, highKey, config.risk.high_changed_lines, DEFAULT_RISK_CONFIG.high_changed_lines);
+    if (medium >= high) {
+      throw new Error(`${mediumKey} (${medium}) must be lower than ${highKey} (${high})`);
+    }
+  }
+
+  const worktreeRoot = next.get("worktree_root");
+  if (typeof worktreeRoot === "string") {
+    mkdirSync(expandHome(worktreeRoot), { recursive: true });
+  }
+
+  const edits = [...next].map(([key, value]) => configEdit(key, value));
+  writeConfigEdits(edits);
+  logEdits(edits, [], log);
+  const keys = [...next.keys()];
+  return {
+    decisionBriefs: keys.some(
+      (key) => key === "report_language" || key.startsWith("autonomy.") || key.startsWith("risk.")
+    ),
+    simulatorPool: keys.some((key) => key === "max_concurrency" || key.startsWith("simulators.")),
+  };
+}
+
+function payloadText(payload: Payload, field: string): string {
+  const value = payload?.[field];
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function entryNames(
+  payload: Payload,
+  known: Record<string, unknown>,
+  kind: "provider" | "engine"
+): { name: string; original: string | null } {
+  const label = kindLabel(kind);
+  const original = payloadText(payload, "original_name") || null;
+  if (original && !Object.hasOwn(known, original)) {
+    throw new Error(`Unknown ${label}: ${original}`);
+  }
+  const name = payloadText(payload, "name");
+  if (!ENTRY_NAME_PATTERN.test(name)) {
+    throw new Error(`${label} names use 1 to 32 lowercase letters, digits, "-" or "_"`);
+  }
+  if (name !== original && Object.hasOwn(known, name)) {
+    throw new Error(`${label} ${name} already exists`);
+  }
+  return { name, original };
+}
+
+function upsertProvider(payload: Payload, log: LogFn): SettingsEffects {
+  const config = loadConfig();
+  const { name, original } = entryNames(payload, config.dispatcher.providers, "provider");
+  const type = payloadText(payload, "type");
+  if (!PROVIDER_TYPES.includes(type as ProviderType)) {
+    throw new Error(`Provider type must be one of ${PROVIDER_TYPES.join(", ")}`);
+  }
+  const model = payloadText(payload, "model");
+  if (!model) {
+    throw new Error("Model cannot be empty");
+  }
+  const apiKeyEnv = payloadText(payload, "api_key_env");
+  if (!ENV_NAME_PATTERN.test(apiKeyEnv)) {
+    throw new Error("API key variable names use uppercase letters, digits and _, and cannot start with a digit");
+  }
+  const baseUrl = payloadText(payload, "base_url");
+  if (baseUrl && !/^https?:\/\/\S+$/i.test(baseUrl)) {
+    throw new Error("Base URL must start with http:// or https://");
+  }
+
+  const section = `dispatcher.providers.${name}`;
+  const edits: ConfigEdit[] = [
+    { section, key: "type", value: type },
+    { section, key: "model", value: model },
+    { section, key: "api_key_env", value: apiKeyEnv },
+    { section, key: "base_url", value: baseUrl || null },
+  ];
+  const removedTables: string[] = [];
+  if (original && original !== name) {
+    removedTables.push(`dispatcher.providers.${original}`);
+    if (config.dispatcher.active_provider === original) {
+      edits.push({ section: "dispatcher", key: "active_provider", value: name });
+    }
+    if (config.dispatcher.fallback_providers.includes(original)) {
+      edits.push({
+        section: "dispatcher",
+        key: "fallback_providers",
+        value: config.dispatcher.fallback_providers.map((entry) => (entry === original ? name : entry)),
+      });
+    }
+  }
+  writeConfigEdits(edits, removedTables);
+  logEdits(edits, removedTables, log);
+  return NO_EFFECTS;
+}
+
+function removeProvider(payload: Payload, log: LogFn): SettingsEffects {
+  const config = loadConfig();
+  const name = payloadText(payload, "name");
+  if (!Object.hasOwn(config.dispatcher.providers, name)) {
+    throw new Error(`Unknown API provider: ${name || "(empty)"}`);
+  }
+  if (config.dispatcher.active_provider === name) {
+    throw new Error("Switch to another API provider first");
+  }
+  const edits: ConfigEdit[] = [];
+  if (config.dispatcher.fallback_providers.includes(name)) {
+    edits.push({
+      section: "dispatcher",
+      key: "fallback_providers",
+      value: config.dispatcher.fallback_providers.filter((entry) => entry !== name),
+    });
+  }
+  const removedTables = [`dispatcher.providers.${name}`];
+  writeConfigEdits(edits, removedTables);
+  logEdits(edits, removedTables, log);
+  return NO_EFFECTS;
+}
+
+function upsertEngine(payload: Payload, log: LogFn): SettingsEffects {
+  const config = loadConfig();
+  const { name, original } = entryNames(payload, config.executor.engines, "engine");
+  const command = payloadText(payload, "command");
+  if (!command) {
+    throw new Error("Command cannot be empty");
+  }
+  const rawArgs = payload?.args ?? [];
+  if (!Array.isArray(rawArgs) || rawArgs.some((arg) => typeof arg !== "string")) {
+    throw new Error("args must be a list of strings");
+  }
+  const args = (rawArgs as string[]).map((arg) => arg.trim()).filter(Boolean);
+  const promptMode = payloadText(payload, "prompt_mode");
+  if (!PROMPT_MODES.includes(promptMode as PromptMode)) {
+    throw new Error(`Prompt mode must be one of ${PROMPT_MODES.join(", ")}`);
+  }
+
+  const section = `executor.engines.${name}`;
+  const edits: ConfigEdit[] = [
+    { section, key: "command", value: command },
+    { section, key: "args", value: args },
+    { section, key: "prompt_mode", value: promptMode },
+  ];
+  const removedTables: string[] = [];
+  let decisionBriefs = false;
+  if (original && original !== name) {
+    removedTables.push(`executor.engines.${original}`);
+    if (config.executor.active_engine === original) {
+      edits.push({ section: "executor", key: "active_engine", value: name });
+    }
+    if (config.executor.fallback_engines.includes(original)) {
+      edits.push({
+        section: "executor",
+        key: "fallback_engines",
+        value: config.executor.fallback_engines.map((entry) => (entry === original ? name : entry)),
+      });
+    }
+    if (config.autonomy.verifier_harness === original) {
+      edits.push({ section: "autonomy", key: "verifier_harness", value: name });
+      decisionBriefs = true;
+    }
+  }
+  writeConfigEdits(edits, removedTables);
+  logEdits(edits, removedTables, log);
+  return { decisionBriefs, simulatorPool: false };
+}
+
+function removeEngine(payload: Payload, log: LogFn): SettingsEffects {
+  const config = loadConfig();
+  const name = payloadText(payload, "name");
+  if (!Object.hasOwn(config.executor.engines, name)) {
+    throw new Error(`Unknown Rex engine: ${name || "(empty)"}`);
+  }
+  if (config.executor.active_engine === name) {
+    throw new Error("Switch to another Rex engine first");
+  }
+  const edits: ConfigEdit[] = [];
+  if (config.executor.fallback_engines.includes(name)) {
+    edits.push({
+      section: "executor",
+      key: "fallback_engines",
+      value: config.executor.fallback_engines.filter((entry) => entry !== name),
+    });
+  }
+  const verifierChanged = config.autonomy.verifier_harness === name;
+  if (verifierChanged) {
+    edits.push({ section: "autonomy", key: "verifier_harness", value: config.executor.active_engine });
+  }
+  const removedTables = [`executor.engines.${name}`];
+  writeConfigEdits(edits, removedTables);
+  logEdits(edits, removedTables, log);
+  return { decisionBriefs: verifierChanged, simulatorPool: false };
+}
+
+async function createSimulator(payload: Payload, log: LogFn): Promise<SettingsEffects> {
+  const name = payloadText(payload, "name");
+  const deviceType = payloadText(payload, "device_type");
+  const runtime = payloadText(payload, "runtime");
+  if (!name) {
+    throw new Error("Simulator name cannot be empty");
+  }
+  if (!deviceType || !runtime) {
+    throw new Error("Choose a device type and a runtime");
+  }
+  const res = await runCommand(["xcrun", "simctl", "create", name, deviceType, runtime], { timeoutMs: 60000 });
+  invalidateSimulatorCatalog();
+  const udid = res.stdout.trim();
+  if (res.exitCode !== 0 || !udid) {
+    throw new Error(`Could not create the simulator: ${res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`}`);
+  }
+  log(`Settings: created simulator ${name} (${udid})`);
+  if (payload?.add_to_pool !== true) {
+    return NO_EFFECTS;
+  }
+
+  const config = loadConfig();
+  const devices = await listAvailableSimulators().catch((): SimDevice[] => []);
+  const names = [...config.simulators.names];
+  const udids = [...config.simulators.udids];
+  const include = (device: { udid: string; name: string }) => {
+    const nameTaken = devices.some((other) => other.name === device.name && other.udid !== device.udid);
+    const [list, value] = nameTaken ? [udids, device.udid] : [names, device.name];
+    if (!list.includes(value)) {
+      list.push(value);
+    }
+  };
+  const before = selectPoolSimulators(config, devices.filter((device) => device.udid !== udid));
+  if (!before.some((entry) => entry.reason === "name" || entry.reason === "udid")) {
+    for (const entry of before) {
+      if (entry.reason === "auto" && entry.family !== "ipad") {
+        include(entry);
+      }
+    }
+  }
+  include({ udid, name });
+  const edits: ConfigEdit[] = [];
+  if (names.length !== config.simulators.names.length) {
+    edits.push({ section: "simulators", key: "names", value: names });
+  }
+  if (udids.length !== config.simulators.udids.length) {
+    edits.push({ section: "simulators", key: "udids", value: udids });
+  }
+  writeConfigEdits(edits);
+  logEdits(edits, [], log);
+  return { decisionBriefs: false, simulatorPool: true };
+}
+
+export async function applySettingsMutation(
+  action: SettingsMutation,
+  payload: Payload,
+  log: LogFn
+): Promise<SettingsEffects> {
+  switch (action) {
+    case "settings_set":
+      return applySettingsChanges(payload?.changes, log);
+    case "settings_upsert_provider":
+      return upsertProvider(payload, log);
+    case "settings_remove_provider":
+      return removeProvider(payload, log);
+    case "settings_upsert_engine":
+      return upsertEngine(payload, log);
+    case "settings_remove_engine":
+      return removeEngine(payload, log);
+    case "settings_create_simulator":
+      return createSimulator(payload, log);
+  }
+}

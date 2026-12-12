@@ -31,7 +31,8 @@ export function Header(props: { snapshot: ServerSnapshot; width: number }): Reac
   const metaRight = `PID ${snapshot.pid} · Sync ${formatAge(snapshot.last_tick_at)}`;
   const repoLabel = compact ? snapshot.repo.split("/").pop() || snapshot.repo : snapshot.repo;
 
-  const leftLine2Plain = `API ${providerChain}(${snapshot.provider_effort})  Rex ${engineChain}(${snapshot.engine_effort})  Poll ${snapshot.paused ? "PAUSED" : `${snapshot.poll_interval_seconds}s`}`;
+  const pollSeconds = snapshot.poll_interval_effective_seconds ?? snapshot.poll_interval_seconds;
+  const leftLine2Plain = `API ${providerChain}(${snapshot.provider_effort})  Rex ${engineChain}(${snapshot.engine_effort})  Poll ${snapshot.paused ? "PAUSED" : `${pollSeconds}s`}`;
   const simBudget = innerWidth - leftLine2Plain.length - 7;
   const simSummary =
     snapshot.simulators.length > 0
@@ -99,7 +100,7 @@ export function Header(props: { snapshot: ServerSnapshot; width: number }): Reac
           <Text dimColor>({snapshot.engine_effort})</Text>
           <Text dimColor>  Poll </Text>
           <Text color={snapshot.paused ? "yellow" : "green"}>
-            {snapshot.paused ? "PAUSED" : `${snapshot.poll_interval_seconds}s`}
+            {snapshot.paused ? "PAUSED" : `${pollSeconds}s`}
           </Text>
         </Text>
         {simBudget >= 14 && (

@@ -1,6 +1,6 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
-import { ensureK9Home, loadConfig, updateConfigKey, updateRootConfigKey } from "./config";
+import { ensureK9Home, loadConfig } from "./config";
 import { K9Database } from "./db";
 import {
   approveDraftAction,
@@ -48,7 +48,6 @@ import {
   runReflectAction,
   runTick,
   scanCommentSlopAction,
-  setAutonomyConfigAction,
   setTaskAutonomyAction,
   shipStackAction,
   skipTaskAction,
@@ -58,8 +57,14 @@ import {
   unholdTaskAction,
 } from "./engine";
 import { isServerAlive } from "./ipc";
-import { expandHome, LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
+import { LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
 import { getRexFinalLogPath } from "./prompts";
+import {
+  applySettingsMutation,
+  buildSettingsPayload,
+  type SettingsEffects,
+  type SettingsServerInfo,
+} from "./settings";
 import { getFollowupTranscript } from "./transcript";
 import {
   getWorkbenchSession,
@@ -78,7 +83,7 @@ import {
   formatRexTabLabel,
   listRexSessionsWithWindows,
 } from "./rex";
-import type { AgentCli, AutonomyConfig, AutonomyLevel, IpcEvent, IpcRequest, RexSessionInfo, ServerSnapshot } from "./types";
+import type { AgentCli, AutonomyLevel, IpcEvent, IpcRequest, RexSessionInfo, ServerSnapshot } from "./types";
 
 export async function runServerDaemon(): Promise<void> {
   ensureK9Home();
@@ -94,6 +99,7 @@ export async function runServerDaemon(): Promise<void> {
   writeFileSync(PID_PATH, String(process.pid), "utf8");
   const db = new K9Database();
   const startedAt = new Date().toISOString();
+  let pollIntervalEffectiveSeconds = loadConfig().poll_interval_seconds;
   const subscribers = new Set<net.Socket>();
   let paused = false;
   let ticking = false;
@@ -155,6 +161,7 @@ export async function runServerDaemon(): Promise<void> {
       last_tick_at: db.getMeta("last_tick_at"),
       paused,
       poll_interval_seconds: cfg.poll_interval_seconds,
+      poll_interval_effective_seconds: pollIntervalEffectiveSeconds,
       max_concurrency: cfg.max_concurrency,
       active_provider: cfg.dispatcher.active_provider,
       fallback_providers: cfg.dispatcher.fallback_providers,
@@ -165,7 +172,6 @@ export async function runServerDaemon(): Promise<void> {
       engine_effort: cfg.executor.effort,
       available_engines: Object.keys(cfg.executor.engines),
       repo: cfg.repo,
-      worktree_root: cfg.worktree_root,
       autonomy: cfg.autonomy,
       tasks: allTasks,
       open_runs: db.listOpenRuns(),
@@ -261,6 +267,29 @@ export async function runServerDaemon(): Promise<void> {
       log(`CI/Auto-merge watch error: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       checkingAutoMerge = false;
+    }
+  };
+
+  const settingsServerInfo = (): SettingsServerInfo => ({
+    pid: process.pid,
+    started_at: startedAt,
+    poll_interval_effective_seconds: pollIntervalEffectiveSeconds,
+    paused,
+    last_tick_at: db.getMeta("last_tick_at"),
+  });
+
+  const applySettingsEffects = (effects: SettingsEffects) => {
+    if (effects.decisionBriefs) {
+      refreshDecisionBriefs(loadConfig(), db);
+    }
+    if (effects.simulatorPool) {
+      const cfg = loadConfig();
+      const followUp = paused
+        ? syncSimulatorPool(cfg, db)
+        : dispatchQueuedTasks(cfg, db, log).then(refreshRexSessions);
+      void followUp.then(broadcastSnapshot).catch((err) => {
+        log(`Settings follow-up error: ${err instanceof Error ? err.message : String(err)}`);
+      });
     }
   };
 
@@ -527,7 +556,11 @@ export async function runServerDaemon(): Promise<void> {
               if (names.length > 0) {
                 const idx = names.indexOf(cfg.dispatcher.active_provider);
                 const next = names[(idx + 1) % names.length];
-                updateConfigKey("dispatcher", "active_provider", next);
+                await applySettingsMutation(
+                  "settings_set",
+                  { changes: [{ key: "dispatcher.active_provider", value: next }] },
+                  log
+                );
                 log(`Switched active API provider -> ${next}`);
               }
               broadcastSnapshot();
@@ -540,7 +573,11 @@ export async function runServerDaemon(): Promise<void> {
               if (names.length > 0) {
                 const idx = names.indexOf(cfg.executor.active_engine);
                 const next = names[(idx + 1) % names.length];
-                updateConfigKey("executor", "active_engine", next);
+                await applySettingsMutation(
+                  "settings_set",
+                  { changes: [{ key: "executor.active_engine", value: next }] },
+                  log
+                );
                 log(`Switched active Rex execution engine -> ${next}`);
               }
               broadcastSnapshot();
@@ -554,7 +591,11 @@ export async function runServerDaemon(): Promise<void> {
                 throw new Error(`Unknown API provider: ${target || "(empty)"}`);
               }
               if (cfg.dispatcher.active_provider !== target) {
-                updateConfigKey("dispatcher", "active_provider", target);
+                await applySettingsMutation(
+                  "settings_set",
+                  { changes: [{ key: "dispatcher.active_provider", value: target }] },
+                  log
+                );
                 log(`Switched active API provider -> ${target}`);
               }
               broadcastSnapshot();
@@ -568,24 +609,15 @@ export async function runServerDaemon(): Promise<void> {
                 throw new Error(`Unknown Rex execution engine: ${target || "(empty)"}`);
               }
               if (cfg.executor.active_engine !== target) {
-                updateConfigKey("executor", "active_engine", target);
+                await applySettingsMutation(
+                  "settings_set",
+                  { changes: [{ key: "executor.active_engine", value: target }] },
+                  log
+                );
                 log(`Switched active Rex execution engine -> ${target}`);
               }
               broadcastSnapshot();
               sendResp(true, { active_engine: target }, undefined, buildSnapshot());
-              break;
-            }
-            case "set_worktree_root": {
-              const rawPath = String(req.payload?.path || "").trim();
-              if (!rawPath) {
-                throw new Error("worktree_root path is required");
-              }
-              const expanded = expandHome(rawPath);
-              mkdirSync(expanded, { recursive: true });
-              updateRootConfigKey("worktree_root", rawPath);
-              log(`Updated worktree_root -> ${rawPath}`);
-              broadcastSnapshot();
-              sendResp(true, { worktree_root: rawPath }, undefined, buildSnapshot());
               break;
             }
             case "approve_draft": {
@@ -853,14 +885,6 @@ export async function runServerDaemon(): Promise<void> {
               sendResp(true, { task }, undefined, buildSnapshot());
               break;
             }
-            case "set_autonomy_config": {
-              const patch = (req.payload || {}) as Partial<AutonomyConfig>;
-              const autonomy = setAutonomyConfigAction(patch, log);
-              refreshDecisionBriefs(loadConfig(), db);
-              broadcastSnapshot();
-              sendResp(true, { autonomy }, undefined, buildSnapshot());
-              break;
-            }
             case "set_task_autonomy": {
               const taskId = String(req.payload?.task_id || "");
               const rawLevel = req.payload?.level;
@@ -1063,6 +1087,21 @@ export async function runServerDaemon(): Promise<void> {
               sendResp(true, undefined, undefined, buildSnapshot());
               break;
             }
+            case "settings_get": {
+              sendResp(true, await buildSettingsPayload(db, settingsServerInfo()));
+              break;
+            }
+            case "settings_set":
+            case "settings_upsert_provider":
+            case "settings_remove_provider":
+            case "settings_upsert_engine":
+            case "settings_remove_engine":
+            case "settings_create_simulator": {
+              applySettingsEffects(await applySettingsMutation(req.action, req.payload, log));
+              broadcastSnapshot();
+              sendResp(true, await buildSettingsPayload(db, settingsServerInfo()), undefined, buildSnapshot());
+              break;
+            }
             case "shutdown": {
               sendResp(true, { stopping: true });
               shutdown("K9 server stopped by user");
@@ -1153,10 +1192,10 @@ export async function runServerDaemon(): Promise<void> {
       log(`Initial simulator discovery error: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    const cfg = loadConfig();
+    pollIntervalEffectiveSeconds = loadConfig().poll_interval_seconds;
     intervalTimer = setInterval(() => {
       void executeTick(false);
-    }, cfg.poll_interval_seconds * 1000);
+    }, pollIntervalEffectiveSeconds * 1000);
     monitorTimer = setInterval(() => {
       void executeMonitor();
     }, 5000);

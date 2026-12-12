@@ -1,5 +1,15 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { CONFIG_PATH, ENV_PATH, K9_HOME, RUNS_DIR, RUNTIME_DIR, expandHome } from "./paths";
 import type { AutonomyConfig, AutonomyLevel, K9Config, RiskConfig, SelfPRMode } from "./types";
 
@@ -296,152 +306,376 @@ export function resolveSimBuildFlags(config: K9Config): string {
   return `COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH=${casPath}`;
 }
 
-export function updateConfigKey(section: "dispatcher" | "executor", key: string, value: string): void {
-  ensureK9Home();
-  const raw = readFileSync(CONFIG_PATH, "utf8");
-  const lines = raw.split("\n");
-  let inSection = false;
-  let updated = false;
+export type TomlScalar = string | number | boolean;
+export type TomlValue = TomlScalar | TomlScalar[];
 
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    if (trimmed.startsWith("[")) {
-      inSection = trimmed === `[${section}]`;
+export interface ConfigEdit {
+  section: string;
+  key: string;
+  value: TomlValue | null;
+}
+
+interface TomlTable {
+  name: string;
+  line: number;
+  isArray: boolean;
+}
+
+interface TomlEntry {
+  section: string;
+  key: string;
+  start: number;
+  end: number;
+  indent: string;
+  comment: string;
+}
+
+interface TomlLayout {
+  tables: TomlTable[];
+  entries: TomlEntry[];
+}
+
+const BARE_TOML_NAME = /^[A-Za-z0-9_-]+$/;
+const TOML_KEY_PART = String.raw`(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')`;
+const TOML_DOTTED_KEY = String.raw`${TOML_KEY_PART}(?:\s*\.\s*${TOML_KEY_PART})*`;
+const TOML_TABLE_LINE = new RegExp(String.raw`^\s*(\[\[?)\s*(${TOML_DOTTED_KEY})\s*(\]\]?)\s*(?:#.*)?$`);
+const TOML_KEY_LINE = new RegExp(String.raw`^(\s*)(${TOML_DOTTED_KEY})\s*=(.*)$`);
+
+function normalizeTomlName(raw: string): string {
+  const parts: string[] = [];
+  let current = "";
+  let quote: string | null = null;
+  for (const ch of raw) {
+    if (quote) {
+      if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
       continue;
     }
-    if (inSection && new RegExp(`^${key}\\s*=`).test(trimmed)) {
-      lines[i] = `${key} = "${value}"`;
-      updated = true;
-      break;
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ".") {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
     }
   }
+  parts.push(current.trim());
+  return parts.join(".");
+}
 
-  if (updated) {
-    writeFileSync(CONFIG_PATH, lines.join("\n"), "utf8");
+function scanTomlValue(lines: string[], start: number, rest: string): { end: number; comment: string } {
+  let depth = 0;
+  let mode: "" | '"' | "'" | '"""' | "'''" = "";
+  let index = start;
+  let text = rest;
+  for (;;) {
+    let comment = "";
+    for (let j = 0; j < text.length; j++) {
+      const ch = text[j];
+      if (mode === '"' || mode === '"""') {
+        if (ch === "\\") {
+          j++;
+        } else if (mode === '"' && ch === '"') {
+          mode = "";
+        } else if (mode === '"""' && text.startsWith('"""', j)) {
+          mode = "";
+          j += 2;
+        }
+        continue;
+      }
+      if (mode === "'" || mode === "'''") {
+        if (mode === "'" && ch === "'") {
+          mode = "";
+        } else if (mode === "'''" && text.startsWith("'''", j)) {
+          mode = "";
+          j += 2;
+        }
+        continue;
+      }
+      if (ch === "#") {
+        comment = text.slice(j).trimEnd();
+        break;
+      }
+      if (text.startsWith('"""', j) || text.startsWith("'''", j)) {
+        mode = text.slice(j, j + 3) as '"""' | "'''";
+        j += 2;
+      } else if (ch === '"' || ch === "'") {
+        mode = ch;
+      } else if (ch === "[" || ch === "{") {
+        depth++;
+      } else if (ch === "]" || ch === "}") {
+        depth--;
+      }
+    }
+    if (mode === '"' || mode === "'") {
+      mode = "";
+    }
+    const closed = depth <= 0 && mode === "";
+    if (closed || index + 1 >= lines.length) {
+      return { end: index, comment: closed ? comment : "" };
+    }
+    index++;
+    text = lines[index];
   }
 }
 
-export function updateRootConfigKey(key: string, value: string): void {
-  ensureK9Home();
-  const raw = readFileSync(CONFIG_PATH, "utf8");
-  const lines = raw.split("\n");
-  const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-  let updated = false;
-  let firstSectionIdx = lines.length;
-
+function scanTomlLayout(lines: string[]): TomlLayout {
+  const tables: TomlTable[] = [];
+  const entries: TomlEntry[] = [];
+  let section = "";
   for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    if (trimmed.startsWith("[")) {
-      firstSectionIdx = i;
-      break;
-    }
-    if (new RegExp(`^${key}\\s*=`).test(trimmed)) {
-      lines[i] = `${key} = "${escaped}"`;
-      updated = true;
-      break;
-    }
-  }
-
-  if (!updated) {
-    lines.splice(firstSectionIdx, 0, `${key} = "${escaped}"`);
-  }
-  writeFileSync(CONFIG_PATH, lines.join("\n"), "utf8");
-}
-
-export function updateAutonomyConfig(patch: Partial<AutonomyConfig>): AutonomyConfig {
-  ensureK9Home();
-  const current = loadConfig().autonomy;
-  const next: AutonomyConfig = {
-    default_level:
-      patch.default_level === "manual" ||
-      patch.default_level === "babysit" ||
-      patch.default_level === "autopilot"
-        ? patch.default_level
-        : current.default_level,
-    auto_fix_ci_and_conflicts:
-      typeof patch.auto_fix_ci_and_conflicts === "boolean"
-        ? patch.auto_fix_ci_and_conflicts
-        : current.auto_fix_ci_and_conflicts,
-    auto_triage_review_threads:
-      typeof patch.auto_triage_review_threads === "boolean"
-        ? patch.auto_triage_review_threads
-        : current.auto_triage_review_threads,
-    auto_advance_reproduced_issue:
-      typeof patch.auto_advance_reproduced_issue === "boolean"
-        ? patch.auto_advance_reproduced_issue
-        : current.auto_advance_reproduced_issue,
-    auto_verify_after_qa:
-      typeof patch.auto_verify_after_qa === "boolean"
-        ? patch.auto_verify_after_qa
-        : current.auto_verify_after_qa,
-    auto_interrogate_high_risk:
-      typeof patch.auto_interrogate_high_risk === "boolean"
-        ? patch.auto_interrogate_high_risk
-        : current.auto_interrogate_high_risk,
-    auto_fix_gate_findings:
-      typeof patch.auto_fix_gate_findings === "boolean"
-        ? patch.auto_fix_gate_findings
-        : current.auto_fix_gate_findings,
-    auto_ship_after_gates:
-      typeof patch.auto_ship_after_gates === "boolean"
-        ? patch.auto_ship_after_gates
-        : current.auto_ship_after_gates,
-    require_independent_verifier:
-      typeof patch.require_independent_verifier === "boolean"
-        ? patch.require_independent_verifier
-        : current.require_independent_verifier,
-    verifier_harness:
-      typeof patch.verifier_harness === "string" && patch.verifier_harness.trim()
-        ? patch.verifier_harness.trim()
-        : current.verifier_harness,
-    auto_restack_children:
-      typeof patch.auto_restack_children === "boolean"
-        ? patch.auto_restack_children
-        : current.auto_restack_children,
-  };
-
-  const raw = readFileSync(CONFIG_PATH, "utf8");
-  const lines = raw.split("\n");
-  const entries: Array<[keyof AutonomyConfig, string]> = [
-    ["default_level", `"${next.default_level}"`],
-    ["auto_fix_ci_and_conflicts", String(next.auto_fix_ci_and_conflicts)],
-    ["auto_triage_review_threads", String(next.auto_triage_review_threads)],
-    ["auto_advance_reproduced_issue", String(next.auto_advance_reproduced_issue)],
-    ["auto_verify_after_qa", String(next.auto_verify_after_qa)],
-    ["auto_interrogate_high_risk", String(next.auto_interrogate_high_risk)],
-    ["auto_fix_gate_findings", String(next.auto_fix_gate_findings)],
-    ["auto_ship_after_gates", String(next.auto_ship_after_gates)],
-    ["require_independent_verifier", String(next.require_independent_verifier)],
-    ["verifier_harness", `"${next.verifier_harness.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`],
-    ["auto_restack_children", String(next.auto_restack_children)],
-  ];
-
-  let sectionStart = -1;
-  let sectionEnd = lines.length;
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    if (trimmed === "[autonomy]") {
-      sectionStart = i;
+    const table = TOML_TABLE_LINE.exec(lines[i]);
+    if (table && table[1].length === table[3].length) {
+      const name = normalizeTomlName(table[2]);
+      const isArray = table[1].length === 2;
+      tables.push({ name, line: i, isArray });
+      section = isArray ? `[[${name}]]` : name;
       continue;
     }
-    if (sectionStart >= 0 && trimmed.startsWith("[")) {
-      sectionEnd = i;
-      break;
+    const entry = TOML_KEY_LINE.exec(lines[i]);
+    if (entry) {
+      const { end, comment } = scanTomlValue(lines, i, entry[3]);
+      entries.push({ section, key: normalizeTomlName(entry[2]), start: i, end, indent: entry[1], comment });
+      i = end;
+    }
+  }
+  return { tables, entries };
+}
+
+function tomlString(value: string): string {
+  let out = "";
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (ch === "\\") {
+      out += "\\\\";
+    } else if (ch === '"') {
+      out += '\\"';
+    } else if (ch === "\n") {
+      out += "\\n";
+    } else if (ch === "\r") {
+      out += "\\r";
+    } else if (ch === "\t") {
+      out += "\\t";
+    } else if (code < 0x20 || code === 0x7f) {
+      out += `\\u${code.toString(16).toUpperCase().padStart(4, "0")}`;
+    } else {
+      out += ch;
+    }
+  }
+  return `"${out}"`;
+}
+
+function tomlScalar(value: TomlScalar): string {
+  if (typeof value === "string") {
+    return tomlString(value);
+  }
+  if (typeof value === "boolean") {
+    return value ? "true" : "false";
+  }
+  if (!Number.isFinite(value)) {
+    throw new Error(`Cannot write ${value} to config.toml`);
+  }
+  return String(value);
+}
+
+function tomlValue(value: TomlValue): string {
+  return Array.isArray(value) ? `[${value.map(tomlScalar).join(", ")}]` : tomlScalar(value);
+}
+
+function assertTomlName(name: string, allowEmpty: boolean): void {
+  if (name === "" && allowEmpty) {
+    return;
+  }
+  if (!name.split(".").every((part) => BARE_TOML_NAME.test(part))) {
+    throw new Error(`Invalid config.toml name: ${name || "(empty)"}`);
+  }
+}
+
+function trimTrailingBlankLines(lines: string[]): void {
+  while (lines.length > 0 && lines[lines.length - 1].trim() === "") {
+    lines.pop();
+  }
+}
+
+function newTableIndex(layout: TomlLayout, section: string): number | null {
+  const parts = section.split(".");
+  for (let n = parts.length - 1; n >= 1; n--) {
+    const prefix = parts.slice(0, n).join(".");
+    const family = layout.tables.filter(
+      (table) => !table.isArray && (table.name === prefix || table.name.startsWith(`${prefix}.`))
+    );
+    const last = family[family.length - 1];
+    if (last) {
+      const lastEntry = layout.entries.filter((entry) => entry.section === last.name).pop();
+      return (lastEntry ? lastEntry.end : last.line) + 1;
+    }
+  }
+  return null;
+}
+
+function applyConfigEdit(lines: string[], edit: ConfigEdit): void {
+  const layout = scanTomlLayout(lines);
+  const existing = layout.entries.find((entry) => entry.section === edit.section && entry.key === edit.key);
+  if (edit.value === null) {
+    if (existing) {
+      lines.splice(existing.start, existing.end - existing.start + 1);
+    }
+    return;
+  }
+
+  const text = `${edit.key} = ${tomlValue(edit.value)}`;
+  if (existing) {
+    const comment = existing.comment ? ` ${existing.comment}` : "";
+    lines.splice(existing.start, existing.end - existing.start + 1, `${existing.indent}${text}${comment}`);
+    return;
+  }
+
+  const lastEntry = layout.entries.filter((entry) => entry.section === edit.section).pop();
+  if (lastEntry) {
+    lines.splice(lastEntry.end + 1, 0, `${lastEntry.indent}${text}`);
+    return;
+  }
+
+  if (edit.section === "") {
+    const firstTable = layout.tables[0];
+    if (!firstTable) {
+      trimTrailingBlankLines(lines);
+      lines.push(text);
+      return;
+    }
+    let at = firstTable.line;
+    while (at > 0 && lines[at - 1].trim().startsWith("#")) {
+      at--;
+    }
+    lines.splice(at, 0, text, "");
+    return;
+  }
+
+  const table = layout.tables.find((candidate) => !candidate.isArray && candidate.name === edit.section);
+  if (table) {
+    lines.splice(table.line + 1, 0, text);
+    return;
+  }
+
+  const at = newTableIndex(layout, edit.section);
+  if (at !== null) {
+    lines.splice(at, 0, "", `[${edit.section}]`, text);
+    return;
+  }
+  trimTrailingBlankLines(lines);
+  if (lines.length > 0) {
+    lines.push("");
+  }
+  lines.push(`[${edit.section}]`, text);
+}
+
+function removeTomlTable(lines: string[], section: string): void {
+  const layout = scanTomlLayout(lines);
+  const targets = layout.tables
+    .map((table, index) => ({ table, next: layout.tables[index + 1] }))
+    .filter(({ table }) => table.name === section || table.name.startsWith(`${section}.`))
+    .reverse();
+  for (const { table, next } of targets) {
+    let end = next ? next.line : lines.length;
+    for (let at = end; next && at > table.line + 1 && /^\s*(#.*)?$/.test(lines[at - 1]); at--) {
+      if (lines[at - 1].trim()) {
+        end = at - 1;
+      }
+    }
+    lines.splice(table.line, end - table.line);
+  }
+}
+
+function readTomlPath(root: unknown, path: string[]): unknown {
+  let node = root;
+  for (const part of path) {
+    if (!node || typeof node !== "object" || Array.isArray(node)) {
+      return undefined;
+    }
+    node = (node as Record<string, unknown>)[part];
+  }
+  return node;
+}
+
+function sameTomlValue(actual: unknown, expected: TomlValue | null): boolean {
+  if (expected === null) {
+    return actual === undefined;
+  }
+  if (Array.isArray(expected)) {
+    return (
+      Array.isArray(actual) &&
+      actual.length === expected.length &&
+      expected.every((item, index) => actual[index] === item)
+    );
+  }
+  return actual === expected;
+}
+
+export function writeConfigEdits(edits: ConfigEdit[], removeTables: string[] = []): void {
+  ensureK9Home();
+  for (const section of removeTables) {
+    assertTomlName(section, false);
+  }
+  for (const edit of edits) {
+    assertTomlName(edit.section, true);
+    assertTomlName(edit.key, false);
+  }
+
+  const target = realpathSync(CONFIG_PATH);
+  const raw = readFileSync(target, "utf8");
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const lines = raw.split(/\r?\n/);
+  for (const section of removeTables) {
+    removeTomlTable(lines, section);
+  }
+  for (const edit of edits) {
+    applyConfigEdit(lines, edit);
+  }
+  trimTrailingBlankLines(lines);
+  const next = `${lines.join(eol)}${eol}`;
+
+  let parsed: unknown;
+  try {
+    parsed = Bun.TOML.parse(next);
+  } catch (err) {
+    throw new Error(
+      `Refusing to write config.toml: the result would not parse (${err instanceof Error ? err.message : String(err)})`
+    );
+  }
+  for (const section of removeTables) {
+    const recreated = edits.some((edit) => edit.section === section || edit.section.startsWith(`${section}.`));
+    if (!recreated && readTomlPath(parsed, section.split(".")) !== undefined) {
+      throw new Error(`Refusing to write config.toml: [${section}] is still defined after removal`);
+    }
+  }
+  const expected = new Map<string, ConfigEdit>();
+  for (const edit of edits) {
+    expected.set(`${edit.section}\u0000${edit.key}`, edit);
+  }
+  for (const edit of expected.values()) {
+    const path = [...(edit.section ? edit.section.split(".") : []), edit.key];
+    if (!sameTomlValue(readTomlPath(parsed, path), edit.value)) {
+      throw new Error(`Refusing to write config.toml: ${path.join(".")} did not read back as written`);
     }
   }
 
-  const blockLines = ["[autonomy]", ...entries.map(([k, v]) => `${k} = ${v}`), ""];
-  if (sectionStart >= 0) {
-    lines.splice(sectionStart, sectionEnd - sectionStart, ...blockLines);
-  } else {
-    if (lines.length > 0 && lines[lines.length - 1].trim() !== "") {
-      lines.push("");
-    }
-    lines.push(...blockLines);
+  if (next === raw) {
+    return;
   }
-
-  writeFileSync(CONFIG_PATH, lines.join("\n"), "utf8");
-  return next;
+  const tempPath = join(dirname(target), `.${basename(target)}.${process.pid}.${Date.now()}.tmp`);
+  try {
+    writeFileSync(tempPath, next, { encoding: "utf8", mode: statSync(target).mode & 0o777 });
+    renameSync(tempPath, target);
+  } catch (err) {
+    try {
+      unlinkSync(tempPath);
+    } catch {}
+    throw err;
+  }
 }
 
 export function loadSecrets(): Record<string, string> {
