@@ -1041,6 +1041,16 @@ struct QualityGatesCardView: View {
                 }
                 .buttonStyle(.plain)
 
+                gateMicroButton(
+                    id: "slop",
+                    title: slop != nil ? String(localized: "Rescan") : String(localized: "Scan"),
+                    symbolName: "arrow.clockwise",
+                    isLoading: isScanningSlop,
+                    disabled: isScanningSlop || store.isPerformingAction || !store.connectionState.isConnected
+                ) {
+                    Task { await store.scanCommentSlop(task) }
+                }
+
                 if let slop, !slop.passed {
                     gateMicroButton(
                         id: "slop-fix",
@@ -1052,16 +1062,6 @@ struct QualityGatesCardView: View {
                         requestFix(commentCleanupRequest(slop))
                     }
                     .help(String(localized: "Ask the agent to remove the flagged items in a follow-up run"))
-                }
-
-                gateMicroButton(
-                    id: "slop",
-                    title: slop != nil ? String(localized: "Rescan") : String(localized: "Scan"),
-                    symbolName: "arrow.clockwise",
-                    isLoading: isScanningSlop,
-                    disabled: isScanningSlop || store.isPerformingAction || !store.connectionState.isConnected
-                ) {
-                    Task { await store.scanCommentSlop(task) }
                 }
             }
             .padding(.horizontal, 12)
@@ -1182,6 +1182,16 @@ struct QualityGatesCardView: View {
                 }
                 .buttonStyle(.plain)
 
+                gateMicroButton(
+                    id: "verify",
+                    title: verdict != nil ? String(localized: "Re-verify") : String(localized: "Verify"),
+                    symbolName: "checkmark.shield",
+                    isLoading: isVerifying || verifyRun != nil,
+                    disabled: isVerifying || verifyRun != nil || store.isPerformingAction || !store.connectionState.isConnected
+                ) {
+                    Task { await store.runIndependentVerify(task) }
+                }
+
                 if verdict == .fail, hasSummary, verifyRun == nil {
                     gateMicroButton(
                         id: "verify-fix",
@@ -1193,16 +1203,6 @@ struct QualityGatesCardView: View {
                         requestFix(verifierFixRequest(summaryText))
                     }
                     .help(String(localized: "Ask the agent to fix what the verifier reported in a follow-up run"))
-                }
-
-                gateMicroButton(
-                    id: "verify",
-                    title: verdict != nil ? String(localized: "Re-verify") : String(localized: "Verify"),
-                    symbolName: "checkmark.shield",
-                    isLoading: isVerifying || verifyRun != nil,
-                    disabled: isVerifying || verifyRun != nil || store.isPerformingAction || !store.connectionState.isConnected
-                ) {
-                    Task { await store.runIndependentVerify(task) }
                 }
             }
             .padding(.horizontal, 12)
@@ -1310,6 +1310,16 @@ struct QualityGatesCardView: View {
                 }
                 .buttonStyle(.plain)
 
+                gateMicroButton(
+                    id: "interrogate",
+                    title: report != nil ? String(localized: "Re-audit") : String(localized: "Audit"),
+                    symbolName: "magnifyingglass",
+                    isLoading: isInterrogating || interrogateRun != nil,
+                    disabled: isInterrogating || interrogateRun != nil || store.isPerformingAction || !store.connectionState.isConnected
+                ) {
+                    Task { await store.runInterrogate(task) }
+                }
+
                 if let report, !report.findings.isEmpty, interrogateRun == nil {
                     gateMicroButton(
                         id: "interrogate-fix",
@@ -1321,16 +1331,6 @@ struct QualityGatesCardView: View {
                         requestFix(interrogateFixRequest(report))
                     }
                     .help(String(localized: "Ask the agent to fix these findings in a follow-up run"))
-                }
-
-                gateMicroButton(
-                    id: "interrogate",
-                    title: report != nil ? String(localized: "Re-audit") : String(localized: "Audit"),
-                    symbolName: "magnifyingglass",
-                    isLoading: isInterrogating || interrogateRun != nil,
-                    disabled: isInterrogating || interrogateRun != nil || store.isPerformingAction || !store.connectionState.isConnected
-                ) {
-                    Task { await store.runInterrogate(task) }
                 }
             }
             .padding(.horizontal, 12)
