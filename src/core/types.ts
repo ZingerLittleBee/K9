@@ -15,6 +15,8 @@ export interface EngineConfig {
   prompt_mode: PromptMode;
 }
 
+export type AgentCli = "agy" | "claude" | "codex";
+
 export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface BuildCacheConfig {
@@ -58,6 +60,7 @@ export interface K9Config {
   repo: string;
   repo_path: string;
   worktree_root: string;
+  base_branch?: string;
   max_concurrency: number;
   poll_interval_seconds: number;
   stall_timeout_minutes: number;
@@ -323,7 +326,8 @@ export interface RunResult {
     | "pr_verify"
     | "pr_interrogate"
     | "pr_babysit_threads"
-    | "local_qa";
+    | "local_qa"
+    | "adhoc";
   engine?: string;
   status:
     | "ready_to_merge"
@@ -555,6 +559,8 @@ export interface IpcRequest {
     | "audit_disk"
     | "clean_disk"
     | "enqueue_local_branch"
+    | "create_issue"
+    | "dispatch_adhoc"
     | "scan_comment_slop"
     | "get_reflect_lessons"
     | "run_reflect"

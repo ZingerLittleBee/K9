@@ -15,8 +15,10 @@ import {
   checkArmedAutoMerges,
   cleanDiskAction,
   closeTaskAction,
+  createIssueAction,
   createPRFromIssueAction,
   dismissDraftAction,
+  dispatchAdhocTaskAction,
   dispatchQueuedTasks,
   enqueueIssue,
   enqueueLocalBranchAction,
@@ -76,7 +78,7 @@ import {
   formatRexTabLabel,
   listRexSessionsWithWindows,
 } from "./rex";
-import type { AutonomyConfig, AutonomyLevel, IpcEvent, IpcRequest, RexSessionInfo, ServerSnapshot } from "./types";
+import type { AgentCli, AutonomyConfig, AutonomyLevel, IpcEvent, IpcRequest, RexSessionInfo, ServerSnapshot } from "./types";
 
 export async function runServerDaemon(): Promise<void> {
   ensureK9Home();
@@ -957,6 +959,51 @@ export async function runServerDaemon(): Promise<void> {
               await refreshRexSessions();
               broadcastSnapshot();
               sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "create_issue": {
+              const cfg = loadConfig();
+              const title = String(req.payload?.title || "");
+              const body = String(req.payload?.body || "");
+              const labels = Array.isArray(req.payload?.labels)
+                ? req.payload.labels.filter((l: unknown): l is string => typeof l === "string")
+                : undefined;
+              const enqueue = req.payload?.enqueue !== false;
+              const implement = req.payload?.implement === true;
+              const rawCli = typeof req.payload?.agent_cli === "string" ? req.payload.agent_cli.trim() : "";
+              const agentCli: AgentCli | undefined =
+                rawCli === "agy" || rawCli === "claude" || rawCli === "codex" ? rawCli : undefined;
+              const note = typeof req.payload?.note === "string" ? req.payload.note : undefined;
+              const result = await createIssueAction(
+                cfg,
+                db,
+                { title, body, labels, enqueue, implement, agentCli, note },
+                log
+              );
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, result, undefined, buildSnapshot());
+              break;
+            }
+            case "dispatch_adhoc": {
+              const cfg = loadConfig();
+              const title = String(req.payload?.title || "");
+              const instructions = String(req.payload?.instructions || "");
+              const rawCli = typeof req.payload?.agent_cli === "string" ? req.payload.agent_cli.trim() : "";
+              const agentCli: AgentCli | undefined =
+                rawCli === "agy" || rawCli === "claude" || rawCli === "codex" ? rawCli : undefined;
+              const baseBranch =
+                typeof req.payload?.base_branch === "string" ? req.payload.base_branch : undefined;
+              const needSimulator = req.payload?.need_simulator === true;
+              const result = await dispatchAdhocTaskAction(
+                cfg,
+                db,
+                { title, instructions, agentCli, baseBranch, needSimulator },
+                log
+              );
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, result, undefined, buildSnapshot());
               break;
             }
             case "scan_comment_slop": {

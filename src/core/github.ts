@@ -1127,3 +1127,338 @@ export async function findExistingFixesForIssue(
 
   return null;
 }
+
+export interface CreatedGitHubIssue {
+  number: number;
+  url: string;
+  title: string;
+}
+
+export interface GitHubWorkflowRun {
+  databaseId: number;
+  name: string;
+  workflowName: string;
+  displayTitle: string;
+  status: string;
+  conclusion: string | null;
+  event: string;
+  headBranch: string;
+  headSha: string;
+  createdAt: string;
+  updatedAt: string;
+  startedAt: string | null;
+  url: string;
+  durationSeconds: number | null;
+}
+
+export interface ListWorkflowRunsOptions {
+  workflow?: string;
+  branch?: string;
+  event?: string;
+  status?: string;
+  limit?: number;
+}
+
+export interface GitHubWorkflowStep {
+  number: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  durationSeconds: number | null;
+}
+
+export interface GitHubWorkflowJob {
+  databaseId: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  durationSeconds: number | null;
+  url: string | null;
+  steps: GitHubWorkflowStep[];
+}
+
+export interface GitHubWorkflowRunDetails extends GitHubWorkflowRun {
+  jobs: GitHubWorkflowJob[];
+  failedLogs?: string;
+}
+
+function computeDurationSeconds(
+  startedAt?: string | null,
+  endedAt?: string | null,
+  status?: string | null
+): number | null {
+  const startMs = Date.parse(startedAt || "");
+  if (!Number.isFinite(startMs)) {
+    return null;
+  }
+  const endMs = Date.parse(endedAt || "");
+  if (Number.isFinite(endMs) && endMs >= startMs) {
+    return Math.round((endMs - startMs) / 1000);
+  }
+  const normalizedStatus = (status || "").trim().toLowerCase();
+  if (normalizedStatus === "in_progress") {
+    const nowMs = Date.now();
+    return nowMs >= startMs ? Math.round((nowMs - startMs) / 1000) : 0;
+  }
+  return null;
+}
+
+interface RawWorkflowStep {
+  number?: number;
+  name?: string;
+  status?: string;
+  conclusion?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+}
+
+interface RawWorkflowJob {
+  databaseId?: number;
+  name?: string;
+  status?: string;
+  conclusion?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  url?: string | null;
+  steps?: RawWorkflowStep[];
+}
+
+interface RawWorkflowRun {
+  databaseId?: number;
+  name?: string;
+  workflowName?: string;
+  displayTitle?: string;
+  status?: string;
+  conclusion?: string | null;
+  event?: string;
+  headBranch?: string;
+  headSha?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  startedAt?: string | null;
+  url?: string;
+  jobs?: RawWorkflowJob[];
+}
+
+function normalizeWorkflowRun(raw: RawWorkflowRun, jobs?: GitHubWorkflowJob[]): GitHubWorkflowRun {
+  const status = (raw.status || "").trim();
+  const normalizedStatus = status.toLowerCase();
+  const startedAt = raw.startedAt || null;
+  const createdAt = raw.createdAt || "";
+  const updatedAt = raw.updatedAt || "";
+  let durationSeconds: number | null = null;
+
+  if (jobs && jobs.length > 0 && normalizedStatus === "completed") {
+    const jobStarts = jobs
+      .map((j) => Date.parse(j.startedAt || ""))
+      .filter((t) => Number.isFinite(t));
+    const jobEnds = jobs
+      .map((j) => Date.parse(j.completedAt || ""))
+      .filter((t) => Number.isFinite(t));
+    const runStartMs = Date.parse(startedAt || "");
+    const effectiveStartMs = Number.isFinite(runStartMs)
+      ? runStartMs
+      : jobStarts.length > 0
+        ? Math.min(...jobStarts)
+        : Date.parse(createdAt);
+    const effectiveEndMs = jobEnds.length > 0 ? Math.max(...jobEnds) : Date.parse(updatedAt);
+    if (Number.isFinite(effectiveStartMs) && Number.isFinite(effectiveEndMs) && effectiveEndMs >= effectiveStartMs) {
+      durationSeconds = Math.round((effectiveEndMs - effectiveStartMs) / 1000);
+    }
+  }
+
+  if (durationSeconds === null) {
+    if (normalizedStatus === "completed") {
+      durationSeconds = computeDurationSeconds(startedAt || createdAt, updatedAt, status);
+    } else if (normalizedStatus === "in_progress") {
+      durationSeconds = computeDurationSeconds(startedAt || createdAt, null, status);
+    }
+  }
+
+  return {
+    databaseId: Number(raw.databaseId || 0),
+    name: raw.name || raw.workflowName || "",
+    workflowName: raw.workflowName || raw.name || "",
+    displayTitle: raw.displayTitle || raw.name || "",
+    status,
+    conclusion: raw.conclusion ? String(raw.conclusion) : null,
+    event: raw.event || "",
+    headBranch: raw.headBranch || "",
+    headSha: raw.headSha || "",
+    createdAt,
+    updatedAt,
+    startedAt,
+    url: raw.url || "",
+    durationSeconds,
+  };
+}
+
+export async function createIssue(
+  repo: string,
+  input: {
+    title: string;
+    body: string;
+    labels?: string[];
+  }
+): Promise<CreatedGitHubIssue> {
+  const title = (input.title || "").trim();
+  if (!title) {
+    throw new Error("Issue title is required");
+  }
+  const body = typeof input.body === "string" ? input.body : "";
+  const args = ["gh", "issue", "create", "--repo", repo, "--title", title, "--body", body];
+  const seenLabels = new Set<string>();
+  for (const rawLabel of input.labels || []) {
+    const label = typeof rawLabel === "string" ? rawLabel.trim() : "";
+    if (!label || seenLabels.has(label)) {
+      continue;
+    }
+    seenLabels.add(label);
+    args.push("--label", label);
+  }
+
+  const res = await runCommand(args, { timeoutMs: 30000 });
+  if (res.exitCode !== 0) {
+    const detail = res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
+    throw new Error(`gh issue create failed: ${detail}`);
+  }
+
+  const output = `${res.stdout}\n${res.stderr}`.trim();
+  const urlMatch = output.match(/https:\/\/github\.com\/[^\s]+\/issues\/(\d+)/);
+  if (!urlMatch || !urlMatch[1]) {
+    throw new Error(`gh issue create succeeded but could not parse issue URL from output: ${output}`);
+  }
+  return {
+    number: Number(urlMatch[1]),
+    url: urlMatch[0],
+    title,
+  };
+}
+
+export async function listWorkflowRuns(
+  repo: string,
+  options: ListWorkflowRunsOptions = {}
+): Promise<GitHubWorkflowRun[]> {
+  const limit = Math.min(50, Math.max(1, Math.trunc(options.limit ?? 20)));
+  const args = [
+    "gh",
+    "run",
+    "list",
+    "--repo",
+    repo,
+    "--json",
+    "databaseId,name,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,updatedAt,startedAt,url",
+    "--limit",
+    String(limit),
+  ];
+
+  const workflow = (options.workflow || "").trim();
+  if (workflow) {
+    args.push("--workflow", workflow);
+  }
+  const branch = (options.branch || "").trim();
+  if (branch) {
+    args.push("--branch", branch);
+  }
+  const event = (options.event || "").trim();
+  if (event) {
+    args.push("--event", event);
+  }
+  const status = (options.status || "").trim();
+  if (status) {
+    args.push("--status", status);
+  }
+
+  const res = await runCommand(args, { timeoutMs: 25000 });
+  if (res.exitCode !== 0) {
+    const detail = res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
+    throw new Error(`gh run list failed: ${detail}`);
+  }
+
+  const items = JSON.parse(res.stdout || "[]") as RawWorkflowRun[];
+  return items.map((item) => normalizeWorkflowRun(item));
+}
+
+const MAX_FAILED_WORKFLOW_LOG_CHARS = 12000;
+
+export async function getWorkflowRunDetails(
+  repo: string,
+  runId: number,
+  includeFailedLogs = false
+): Promise<GitHubWorkflowRunDetails> {
+  if (!Number.isInteger(runId) || runId <= 0) {
+    throw new Error(`Invalid workflow run ID: ${runId}`);
+  }
+
+  const res = await runCommand(
+    [
+      "gh",
+      "run",
+      "view",
+      String(runId),
+      "--repo",
+      repo,
+      "--json",
+      "databaseId,name,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,updatedAt,startedAt,url,jobs",
+    ],
+    { timeoutMs: 25000 }
+  );
+  if (res.exitCode !== 0) {
+    const detail = res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
+    throw new Error(`gh run view ${runId} failed: ${detail}`);
+  }
+
+  const raw = JSON.parse(res.stdout) as RawWorkflowRun;
+  const jobs: GitHubWorkflowJob[] = (Array.isArray(raw.jobs) ? raw.jobs : []).map((job) => {
+    const steps: GitHubWorkflowStep[] = (Array.isArray(job.steps) ? job.steps : []).map((step) => ({
+      number: Number(step.number || 0),
+      name: step.name || "",
+      status: step.status || "",
+      conclusion: step.conclusion ? String(step.conclusion) : null,
+      startedAt: step.startedAt || null,
+      completedAt: step.completedAt || null,
+      durationSeconds: computeDurationSeconds(step.startedAt, step.completedAt, step.status),
+    }));
+    return {
+      databaseId: Number(job.databaseId || 0),
+      name: job.name || "",
+      status: job.status || "",
+      conclusion: job.conclusion ? String(job.conclusion) : null,
+      startedAt: job.startedAt || null,
+      completedAt: job.completedAt || null,
+      durationSeconds: computeDurationSeconds(job.startedAt, job.completedAt, job.status),
+      url: job.url || null,
+      steps,
+    };
+  });
+
+  const base = normalizeWorkflowRun(raw, jobs);
+  const details: GitHubWorkflowRunDetails = {
+    ...base,
+    jobs,
+  };
+
+  if (includeFailedLogs) {
+    const logRes = await runCommand(
+      ["gh", "run", "view", String(runId), "--repo", repo, "--log-failed"],
+      { timeoutMs: 30000 }
+    );
+    if (logRes.exitCode === 0) {
+      const cleaned = logRes.stdout.replace(/\r/g, "").trim();
+      if (cleaned.length > MAX_FAILED_WORKFLOW_LOG_CHARS) {
+        details.failedLogs = `...[truncated earlier failed log output]...\n${cleaned.slice(-MAX_FAILED_WORKFLOW_LOG_CHARS)}`;
+      } else {
+        details.failedLogs = cleaned;
+      }
+    } else {
+      const detail = logRes.stderr.trim() || logRes.stdout.trim() || `exit ${logRes.exitCode}`;
+      details.failedLogs = `(Failed to fetch failed run logs: ${detail.slice(0, 400)})`;
+    }
+  }
+
+  return details;
+}

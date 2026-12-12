@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import {
   Agent,
   type AgentEvent,
@@ -13,10 +14,15 @@ import type { K9Database } from "./db";
 import { readDecisionLog } from "./decision-log";
 import { describeReportLanguage } from "./dispatcher";
 import {
+  approvePRWorkflowsAction,
   approveTaskForExecution,
   archiveTaskAction,
+  createIssueAction,
+  dispatchAdhocTaskAction,
   enqueueIssue,
+  enqueueLocalBranchAction,
   enqueuePR,
+  fixPRCIAction,
   followupTaskAction,
   getFollowupHistory,
   holdTaskAction,
@@ -28,9 +34,13 @@ import {
   scanCommentSlopAction,
   unholdTaskAction,
 } from "./engine";
+import { runCommand } from "./exec";
+import { getWorkflowRunDetails, listWorkflowRuns } from "./github";
 import { LOG_PATH } from "./paths";
-import { getRunDir } from "./prompts";
+import { getRexFinalLogPath, getRunDir } from "./prompts";
+import { captureRexTaskTail } from "./rex";
 import type {
+  AgentCli,
   K9Config,
   RunRecord,
   TaskRecord,
@@ -138,10 +148,52 @@ const MESSAGE_LIMIT = 300;
 const TITLE_LIMIT = 60;
 const PREVIEW_LIMIT = 120;
 const HISTORY_LIMIT = 80;
-const MAX_STEPS = 12;
+const MAX_STEPS = 20;
 const MAX_OUTPUT_TOKENS = 32000;
 const TOOL_OUTPUT_LIMIT = 16000;
 const TOOL_DETAIL_LIMIT = 2400;
+const REPO_FILE_MAX_BYTES = 2 * 1024 * 1024;
+const REPO_FILE_MAX_LINES = 400;
+const REPO_READ_CHAR_LIMIT = 12000;
+const SEARCH_MAX_RESULTS = 100;
+const SEARCH_DEFAULT_RESULTS = 40;
+const GIT_READ_SUBCOMMANDS = new Set(["log", "show", "diff", "status", "branch", "rev-parse"]);
+const GIT_FORBIDDEN_FLAGS = new Set([
+  "-c",
+  "-o",
+  "--output",
+  "--no-index",
+  "--ext-diff",
+  "--textconv",
+  "--exec",
+  "--upload-pack",
+  "--receive-pack",
+]);
+const GIT_BRANCH_BOOL_FLAGS = new Set([
+  "-a",
+  "--all",
+  "-r",
+  "--remotes",
+  "-v",
+  "-vv",
+  "--verbose",
+  "--show-current",
+  "-l",
+  "--list",
+  "--no-color",
+  "--no-column",
+  "--no-abbrev",
+]);
+const GIT_BRANCH_INLINE_VALUE_FLAGS = new Set(["--abbrev", "--color"]);
+const GIT_BRANCH_VALUE_FLAGS = new Set([
+  "--contains",
+  "--no-contains",
+  "--merged",
+  "--no-merged",
+  "--points-at",
+  "--sort",
+  "--format",
+]);
 const RENAME_LIMIT = 80;
 const ATTACH_LIMIT = 8;
 const WATCH_INTERVAL_MS = 5000;
@@ -500,9 +552,32 @@ function requireNumber(input: Record<string, unknown>): number {
   return value;
 }
 
+const VALID_AGENT_CLIS = new Set<AgentCli>(["agy", "claude", "codex"]);
+
 function optionalString(input: Record<string, unknown>, key: string): string | undefined {
   const value = input[key];
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function optionalAgentCli(input: Record<string, unknown>, key = "agent_cli"): AgentCli | undefined {
+  const value = optionalString(input, key);
+  if (!value) return undefined;
+  if (!VALID_AGENT_CLIS.has(value as AgentCli)) {
+    throw new Error(`Unsupported agent_cli "${value}". Allowed values: agy, claude, codex`);
+  }
+  return value as AgentCli;
+}
+
+function optionalStringArray(input: Record<string, unknown>, key: string): string[] | undefined {
+  const value = input[key];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    throw new Error(`${key} must be an array of strings`);
+  }
+  const items = value
+    .map((item) => (typeof item === "string" ? item.trim() : ""))
+    .filter(Boolean);
+  return items.length > 0 ? items : undefined;
 }
 
 async function tailLog(lines: number): Promise<string[]> {
@@ -678,6 +753,276 @@ async function readLogs(input: Record<string, unknown>): Promise<unknown> {
   return { lines: filtered.slice(-lines) };
 }
 
+function resolveRepoPath(
+  repoPath: string,
+  rawPath: string
+): { repoRoot: string; targetPath: string; relativePath: string } {
+  if (!repoPath || !existsSync(repoPath)) {
+    throw new Error("Repository path is not configured or does not exist");
+  }
+  if (!rawPath || rawPath.includes("\0")) {
+    throw new Error("Invalid repository path");
+  }
+  const repoRoot = realpathSync(repoPath);
+  const candidate = resolve(repoRoot, rawPath);
+  const lexicalRel = relative(repoRoot, candidate);
+  if (lexicalRel === ".." || lexicalRel.startsWith(`..${sep}`) || isAbsolute(lexicalRel)) {
+    throw new Error("Path escapes the repository root");
+  }
+  if (!existsSync(candidate)) {
+    throw new Error(`Path not found in repository: ${rawPath}`);
+  }
+  const targetPath = realpathSync(candidate);
+  const realRel = relative(repoRoot, targetPath);
+  if (realRel === ".." || realRel.startsWith(`..${sep}`) || isAbsolute(realRel)) {
+    throw new Error("Path resolves outside the repository root");
+  }
+  return { repoRoot, targetPath, relativePath: realRel || "." };
+}
+
+function readRepoFile({ config }: ToolContext, input: Record<string, unknown>): unknown {
+  const rawPath = optionalString(input, "path");
+  if (!rawPath) {
+    throw new Error("path is required");
+  }
+  const { targetPath, relativePath } = resolveRepoPath(config.repo_path, rawPath);
+  const stat = statSync(targetPath);
+  if (!stat.isFile()) {
+    throw new Error(`Not a regular file: ${relativePath}`);
+  }
+  if (stat.size > REPO_FILE_MAX_BYTES) {
+    throw new Error(`File is too large to read directly (${stat.size} bytes). Use search_repo instead.`);
+  }
+  const buffer = readFileSync(targetPath);
+  const sampleLen = Math.min(buffer.length, 8192);
+  for (let i = 0; i < sampleLen; i += 1) {
+    if (buffer[i] === 0) {
+      throw new Error(`File appears to be binary: ${relativePath}`);
+    }
+  }
+  const allLines = buffer.toString("utf8").split(/\r?\n/);
+  const totalLines = allLines.length;
+  const startLine = Math.max(1, Math.floor(Number(input.start_line) || 1));
+  if (startLine > totalLines) {
+    return {
+      path: relativePath,
+      total_lines: totalLines,
+      start_line: startLine,
+      end_line: startLine - 1,
+      truncated: false,
+      content: "",
+    };
+  }
+  const parsedEnd = input.end_line !== undefined ? Number(input.end_line) : NaN;
+  const requestedEnd = Number.isFinite(parsedEnd)
+    ? Math.max(startLine, Math.floor(parsedEnd))
+    : startLine + REPO_FILE_MAX_LINES - 1;
+  const cappedEnd = Math.min(totalLines, startLine + REPO_FILE_MAX_LINES - 1, requestedEnd);
+  let truncated = cappedEnd < Math.min(totalLines, requestedEnd);
+  const rendered: string[] = [];
+  let charCount = 0;
+  let actualEnd = startLine - 1;
+  for (let lineNo = startLine; lineNo <= cappedEnd; lineNo += 1) {
+    const formatted = `${lineNo}: ${allLines[lineNo - 1]}`;
+    if (rendered.length > 0 && charCount + formatted.length + 1 > REPO_READ_CHAR_LIMIT) {
+      truncated = true;
+      break;
+    }
+    rendered.push(formatted);
+    charCount += formatted.length + 1;
+    actualEnd = lineNo;
+  }
+  return {
+    path: relativePath,
+    total_lines: totalLines,
+    start_line: startLine,
+    end_line: actualEnd,
+    truncated,
+    content: rendered.join("\n"),
+  };
+}
+
+async function searchRepo({ config }: ToolContext, input: Record<string, unknown>): Promise<unknown> {
+  const pattern = optionalString(input, "pattern");
+  if (!pattern || pattern.includes("\0")) {
+    throw new Error("pattern is required");
+  }
+  const subPath = optionalString(input, "path") ?? ".";
+  const glob = optionalString(input, "glob");
+  if (glob && glob.includes("\0")) {
+    throw new Error("Invalid glob");
+  }
+  const { repoRoot, relativePath } = resolveRepoPath(config.repo_path, subPath);
+  const maxResults = Math.min(SEARCH_MAX_RESULTS, Math.max(1, Math.floor(Number(input.max_results) || SEARCH_DEFAULT_RESULTS)));
+  const cmd = [
+    "rg",
+    "--no-heading",
+    "--line-number",
+    "--color",
+    "never",
+    "--no-follow",
+    "--max-filesize",
+    "1M",
+    "--max-count",
+    "20",
+  ];
+  if (input.fixed_strings === true) {
+    cmd.push("-F");
+  }
+  if (input.case_sensitive !== true) {
+    cmd.push("-i");
+  }
+  if (glob) {
+    cmd.push(`--glob=${glob}`);
+  }
+  cmd.push("-e", pattern, "--", relativePath);
+  const res = await runCommand(cmd, { cwd: repoRoot, timeoutMs: 15000 });
+  if (res.exitCode === 1) {
+    return { pattern, path: relativePath, matches: [], total_shown: 0, truncated: false };
+  }
+  if (res.exitCode !== 0) {
+    throw new Error(res.stderr.trim() || res.stdout.trim() || `rg exited with code ${res.exitCode}`);
+  }
+  const rawLines = res.stdout.split(/\r?\n/).filter(Boolean);
+  const matches: string[] = [];
+  let chars = 0;
+  let truncated = false;
+  for (const line of rawLines) {
+    if (matches.length >= maxResults) {
+      truncated = true;
+      break;
+    }
+    const clipped = line.length > 300 ? `${line.slice(0, 300)}…` : line;
+    if (matches.length > 0 && chars + clipped.length + 1 > REPO_READ_CHAR_LIMIT) {
+      truncated = true;
+      break;
+    }
+    matches.push(clipped);
+    chars += clipped.length + 1;
+  }
+  return {
+    pattern,
+    path: relativePath,
+    matches,
+    total_shown: matches.length,
+    total_found: rawLines.length,
+    truncated,
+  };
+}
+
+function validateGitReadArgs(subcommand: string, rawArgs: unknown): string[] {
+  if (!GIT_READ_SUBCOMMANDS.has(subcommand)) {
+    throw new Error(`Unsupported git read subcommand: ${subcommand}`);
+  }
+  if (rawArgs === undefined) {
+    return [];
+  }
+  if (!Array.isArray(rawArgs)) {
+    throw new Error("args must be an array of strings");
+  }
+  if (rawArgs.length > 24) {
+    throw new Error("Too many git arguments (max 24)");
+  }
+  const args = rawArgs.map((item) => {
+    if (typeof item !== "string" || item.includes("\0")) {
+      throw new Error("All git args must be valid strings");
+    }
+    return item;
+  });
+  for (const arg of args) {
+    const eqIndex = arg.indexOf("=");
+    const flagName = eqIndex >= 0 ? arg.slice(0, eqIndex) : arg;
+    if (
+      GIT_FORBIDDEN_FLAGS.has(flagName) ||
+      ((arg.startsWith("-o") || arg.startsWith("-c")) && !arg.startsWith("--"))
+    ) {
+      throw new Error(`Flag "${arg}" is not allowed in read-only git inspection`);
+    }
+  }
+  if (subcommand === "branch") {
+    let hasListFlag = false;
+    let expectValue = false;
+    for (const arg of args) {
+      if (expectValue) {
+        if (arg.startsWith("-")) {
+          throw new Error(`Expected value for git branch flag, got "${arg}"`);
+        }
+        expectValue = false;
+        continue;
+      }
+      if (arg === "--") {
+        if (!hasListFlag) {
+          throw new Error("Positional arguments for read-only git branch require --list");
+        }
+        break;
+      }
+      if (arg.startsWith("-")) {
+        const eqIndex = arg.indexOf("=");
+        if (eqIndex >= 0) {
+          const flag = arg.slice(0, eqIndex);
+          if (!GIT_BRANCH_VALUE_FLAGS.has(flag) && !GIT_BRANCH_INLINE_VALUE_FLAGS.has(flag)) {
+            throw new Error(`Flag "${arg}" is not allowed for read-only git branch`);
+          }
+        } else if (arg === "-l" || arg === "--list") {
+          hasListFlag = true;
+        } else if (GIT_BRANCH_BOOL_FLAGS.has(arg) || GIT_BRANCH_INLINE_VALUE_FLAGS.has(arg)) {
+          continue;
+        } else if (GIT_BRANCH_VALUE_FLAGS.has(arg)) {
+          expectValue = true;
+        } else {
+          throw new Error(`Flag "${arg}" is not allowed for read-only git branch`);
+        }
+      } else if (!hasListFlag) {
+        throw new Error("Positional arguments for read-only git branch require --list");
+      }
+    }
+  }
+  return args;
+}
+
+async function runGitRead({ config }: ToolContext, input: Record<string, unknown>): Promise<unknown> {
+  const subcommand = optionalString(input, "subcommand");
+  if (!subcommand) {
+    throw new Error("subcommand is required");
+  }
+  const args = validateGitReadArgs(subcommand, input.args);
+  const { repoRoot } = resolveRepoPath(config.repo_path, ".");
+  const res = await runCommand(["git", "--no-pager", "--no-optional-locks", subcommand, ...args], {
+    cwd: repoRoot,
+    timeoutMs: 15000,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat", GIT_EXTERNAL_DIFF: "" },
+  });
+  if (res.exitCode !== 0) {
+    throw new Error(res.stderr.trim() || res.stdout.trim() || `git ${subcommand} failed with exit code ${res.exitCode}`);
+  }
+  const truncated = res.stdout.length > REPO_READ_CHAR_LIMIT;
+  return {
+    subcommand,
+    args,
+    truncated,
+    output: truncated ? `${res.stdout.slice(0, REPO_READ_CHAR_LIMIT)}…` : res.stdout,
+  };
+}
+
+async function captureRexTail({ host }: ToolContext, input: Record<string, unknown>): Promise<unknown> {
+  const task = requireTask(host.db, input);
+  const output = await captureRexTaskTail(
+    task.rex_session_id,
+    task.rex_window_id,
+    task.rex_session_label || task.id,
+    getRexFinalLogPath(task.id)
+  );
+  return prune({
+    task_id: task.id,
+    status: task.status,
+    rex_session_id: task.rex_session_id,
+    rex_window_id: task.rex_window_id,
+    rex_label: task.rex_session_label,
+    has_output: Boolean(output.trim()),
+    output: output || "(no terminal output available)",
+  });
+}
+
 function isTaskBusy(db: K9Database, task: TaskRecord): boolean {
   return ACTIVE_STATUSES.has(task.status) || db.listOpenRuns().some((run) => run.task_id === task.id);
 }
@@ -775,6 +1120,122 @@ const TOOLS: ToolHandler[] = [
     run: (input) => readLogs(input),
   },
   {
+    name: "read_repo_file",
+    description:
+      "Read a text file inside the local repository (strictly confined to the configured repo root), with optional 1-based line range.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Relative file path inside the repo, e.g. .github/workflows/ci.yml" },
+        start_line: { type: "integer", minimum: 1, description: "1-based start line (default 1)" },
+        end_line: { type: "integer", minimum: 1, description: "1-based end line (max 400 lines per call)" },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+    mutates: false,
+    run: async (input, ctx) => readRepoFile(ctx, input),
+  },
+  {
+    name: "search_repo",
+    description:
+      "Search files inside the local repository using ripgrep (read-only, confined to repo root, bounded output).",
+    parameters: {
+      type: "object",
+      properties: {
+        pattern: { type: "string", description: "Regex or literal text to search for" },
+        path: { type: "string", description: "Optional relative subdirectory or file inside the repo" },
+        glob: { type: "string", description: "Optional glob filter, e.g. *.swift or .github/**" },
+        fixed_strings: { type: "boolean", description: "Treat pattern as a literal string instead of regex" },
+        case_sensitive: { type: "boolean", description: "Case-sensitive match (default false)" },
+        max_results: { type: "integer", minimum: 1, maximum: 100, description: "Max matching lines (default 40)" },
+      },
+      required: ["pattern"],
+      additionalProperties: false,
+    },
+    mutates: false,
+    run: (input, ctx) => searchRepo(ctx, input),
+  },
+  {
+    name: "run_git_read",
+    description:
+      "Run read-only git inspection in the local repository. Allowed subcommands: log, show, diff, status, branch, rev-parse. Write and mutating flags are rejected.",
+    parameters: {
+      type: "object",
+      properties: {
+        subcommand: { type: "string", enum: ["log", "show", "diff", "status", "branch", "rev-parse"] },
+        args: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional read-only arguments for the git subcommand",
+        },
+      },
+      required: ["subcommand"],
+      additionalProperties: false,
+    },
+    mutates: false,
+    run: (input, ctx) => runGitRead(ctx, input),
+  },
+  {
+    name: "capture_rex_tail",
+    description:
+      "Capture the recent terminal output tail from a task's live Rex agent tab (or its saved final log if finished).",
+    parameters: taskSchema(),
+    mutates: false,
+    run: (input, ctx) => captureRexTail(ctx, input),
+  },
+  {
+    name: "list_ci_runs",
+    description:
+      "List recent GitHub Actions workflow runs for the repository with status, conclusion, branch, event, timestamps and computed durationSeconds.",
+    parameters: {
+      type: "object",
+      properties: {
+        workflow: { type: "string", description: "Optional workflow filename or name, e.g. ci.yml" },
+        branch: { type: "string", description: "Optional branch name filter" },
+        event: { type: "string", description: "Optional event filter, e.g. pull_request, push, workflow_dispatch" },
+        status: { type: "string", description: "Optional status or conclusion filter, e.g. completed, in_progress, failure, success" },
+        limit: { type: "integer", minimum: 1, maximum: 50, description: "Max workflow runs to return (default 20)" },
+      },
+      additionalProperties: false,
+    },
+    mutates: false,
+    run: async (input, { config }) => {
+      const parsedLimit = input.limit !== undefined ? Number(input.limit) : NaN;
+      const limit = Number.isFinite(parsedLimit) ? Math.min(50, Math.max(1, Math.floor(parsedLimit))) : undefined;
+      const runs = await listWorkflowRuns(config.repo, {
+        workflow: optionalString(input, "workflow"),
+        branch: optionalString(input, "branch"),
+        event: optionalString(input, "event"),
+        status: optionalString(input, "status"),
+        limit,
+      });
+      return { repo: config.repo, count: runs.length, runs };
+    },
+  },
+  {
+    name: "get_ci_run_details",
+    description:
+      "Inspect a GitHub Actions workflow run by run_id: job and per-step durations, statuses, conclusions, and optional bounded tail of failed logs.",
+    parameters: {
+      type: "object",
+      properties: {
+        run_id: { type: "integer", minimum: 1, description: "GitHub Actions workflow run databaseId" },
+        include_failed_logs: { type: "boolean", description: "Include bounded tail of failed step logs (default false)" },
+      },
+      required: ["run_id"],
+      additionalProperties: false,
+    },
+    mutates: false,
+    run: async (input, { config }) => {
+      const runId = Number(input.run_id);
+      if (!Number.isInteger(runId) || runId <= 0) {
+        throw new Error("run_id must be a positive workflow run id");
+      }
+      return getWorkflowRunDetails(config.repo, runId, input.include_failed_logs === true);
+    },
+  },
+  {
     name: "watch_task",
     description:
       "Monitor a task that is queued or running. K9 posts a [K9 event] message to this conversation when it finishes, fails, stalls or waits for input. Work you dispatch with the other tools is monitored without this.",
@@ -797,6 +1258,106 @@ const TOOLS: ToolHandler[] = [
       compactTask(await enqueuePR(config, host.db, requireNumber(input), { log: host.log })),
   },
   {
+    name: "create_issue",
+    description:
+      "Create a new GitHub issue on explicit maintainer request. Enqueues and monitors the created issue in K9 by default (enqueue defaults to true); pass implement: true to start implementing it in the same flow.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "GitHub issue title" },
+        body: { type: "string", description: "GitHub issue body in Markdown" },
+        labels: { type: "array", items: { type: "string" }, description: "Optional GitHub labels" },
+        enqueue: { type: "boolean", description: "Enqueue the created issue in K9 (default true)" },
+        implement: { type: "boolean", description: "Also kick off issue implementation right away (default false)" },
+        agent_cli: { type: "string", enum: ["agy", "claude", "codex"], description: "Optional coding agent CLI override" },
+        note: { type: "string", description: "Optional maintainer note or implementation guidance" },
+      },
+      required: ["title", "body"],
+      additionalProperties: false,
+    },
+    mutates: true,
+    dispatches: true,
+    run: async (input, { host, config }) => {
+      const title = optionalString(input, "title");
+      const body = optionalString(input, "body");
+      if (!title) {
+        throw new Error("title is required");
+      }
+      if (!body) {
+        throw new Error("body is required");
+      }
+      const enqueue = input.enqueue === undefined ? true : input.enqueue === true;
+      const implement = input.implement === true;
+      const created = await createIssueAction(
+        config,
+        host.db,
+        {
+          title,
+          body,
+          labels: optionalStringArray(input, "labels"),
+          enqueue,
+          implement,
+          agentCli: optionalAgentCli(input),
+          note: optionalString(input, "note"),
+        },
+        host.log
+      );
+      return prune({
+        number: created.number,
+        url: created.url,
+        title: created.title,
+        enqueued: Boolean(created.task),
+        task: created.task ? compactTask(created.task) : undefined,
+      });
+    },
+  },
+  {
+    name: "dispatch_adhoc",
+    description:
+      "Spawn a standalone coding agent (agy, claude, or codex) in a new Rex window and fresh branch worktree on origin/main without requiring a GitHub issue. Tracked as a local task and automatically monitored until completion.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Short task title used for the local task and branch slug" },
+        instructions: { type: "string", description: "Clear instructions for what the agent should investigate or build" },
+        agent_cli: { type: "string", enum: ["agy", "claude", "codex"], description: "Coding agent CLI to launch (defaults to K9 active engine)" },
+        base_branch: { type: "string", description: "Optional base branch (defaults to origin/main)" },
+        need_simulator: { type: "boolean", description: "Whether to lease an iOS simulator (default false)" },
+      },
+      required: ["title", "instructions"],
+      additionalProperties: false,
+    },
+    mutates: true,
+    dispatches: true,
+    run: async (input, { host, config }) => {
+      const title = optionalString(input, "title");
+      const instructions = optionalString(input, "instructions");
+      if (!title) {
+        throw new Error("title is required");
+      }
+      if (!instructions) {
+        throw new Error("instructions is required");
+      }
+      const dispatched = await dispatchAdhocTaskAction(
+        config,
+        host.db,
+        {
+          title,
+          instructions,
+          agentCli: optionalAgentCli(input),
+          baseBranch: optionalString(input, "base_branch"),
+          needSimulator: input.need_simulator === true,
+        },
+        host.log
+      );
+      return {
+        branch: dispatched.branch,
+        worktree_path: dispatched.worktreePath,
+        task: compactTask(dispatched.task),
+      };
+    },
+  },
+  {
     name: "enqueue_issue",
     description:
       "Fetch a GitHub issue and triage it. Like the poller, triage may add K9's triage labels to the issue on GitHub.",
@@ -805,6 +1366,76 @@ const TOOLS: ToolHandler[] = [
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(await enqueueIssue(config, host.db, requireNumber(input), { log: host.log })),
+  },
+  {
+    name: "enqueue_local_branch",
+    description:
+      "Enqueue an existing local git branch for Pre-PR QA in K9 and monitor it until completion.",
+    parameters: {
+      type: "object",
+      properties: {
+        branch: { type: "string", description: "Existing local git branch name" },
+        guidance: { type: "string", description: "Optional focus or instructions for the QA run" },
+        agent_cli: { type: "string", description: "Optional coding engine override (e.g. agy, claude, codex)" },
+      },
+      required: ["branch"],
+      additionalProperties: false,
+    },
+    mutates: true,
+    dispatches: true,
+    run: async (input, { host, config }) => {
+      const branch = optionalString(input, "branch");
+      if (!branch) {
+        throw new Error("branch is required");
+      }
+      return compactTask(
+        await enqueueLocalBranchAction(config, host.db, branch, {
+          preferredEngine: optionalString(input, "agent_cli"),
+          guidance: optionalString(input, "guidance"),
+          log: host.log,
+        })
+      );
+    },
+  },
+  {
+    name: "fix_pr_ci",
+    description:
+      "Dispatch a coding agent to diagnose and fix failing CI checks or merge conflicts on a tracked PR task.",
+    parameters: taskSchema({
+      guidance: { type: "string", description: "Optional guidance for fixing CI or merge conflicts" },
+      agent_cli: { type: "string", description: "Optional coding engine override (e.g. agy, claude, codex)" },
+      max_attempts: { type: "integer", minimum: 1, maximum: 10, description: "Optional max CI fix rounds" },
+    }),
+    mutates: true,
+    dispatches: true,
+    run: async (input, { host, config }) =>
+      compactTask(
+        await fixPRCIAction(config, host.db, requireTask(host.db, input).id, {
+          guidance: optionalString(input, "guidance"),
+          preferredEngine: optionalString(input, "agent_cli"),
+          maxAttempts:
+            input.max_attempts !== undefined && Number.isFinite(Number(input.max_attempts))
+              ? Math.floor(Number(input.max_attempts))
+              : undefined,
+          requestedBy: "operator",
+          log: host.log,
+        })
+      ),
+  },
+  {
+    name: "approve_pr_workflows",
+    description:
+      "Approve GitHub Actions workflow runs that are waiting for maintainer approval on a tracked PR task.",
+    parameters: taskSchema(),
+    mutates: true,
+    run: async (input, { host, config }) => {
+      const result = await approvePRWorkflowsAction(config, host.db, requireTask(host.db, input).id, host.log);
+      return {
+        approved_count: result.approvedCount,
+        run_ids: result.runIds,
+        task: compactTask(result.task),
+      };
+    },
   },
   {
     name: "start_task",
@@ -952,13 +1583,25 @@ function describeInput(name: string, input: Record<string, unknown>): string {
   const parts: string[] = [];
   if (typeof input.task_id === "string") parts.push(input.task_id);
   if (input.number !== undefined) parts.push(`#${String(input.number)}`);
+  if (input.run_id !== undefined) parts.push(`run #${String(input.run_id)}`);
+  if (typeof input.subcommand === "string") {
+    const extra = Array.isArray(input.args) ? input.args.map(String).join(" ") : "";
+    parts.push(`git ${input.subcommand}${extra ? ` ${clip(extra, 60)}` : ""}`);
+  }
+  if (typeof input.path === "string") parts.push(clip(input.path, 60) ?? input.path);
+  if (typeof input.pattern === "string") parts.push(`/${clip(input.pattern, 40)}/`);
+  if (typeof input.workflow === "string") parts.push(`workflow=${input.workflow}`);
+  if (typeof input.branch === "string") parts.push(`branch=${input.branch}`);
+  if (typeof input.agent_cli === "string") parts.push(`agent=${input.agent_cli}`);
+  if (typeof input.title === "string") parts.push(`"${clip(input.title, 40)}"`);
   if (typeof input.kind === "string") parts.push(`kind=${input.kind}`);
   if (Array.isArray(input.status) && input.status.length > 0) parts.push(`status=${input.status.join(",")}`);
+  if (typeof input.status === "string") parts.push(`status=${input.status}`);
   if (typeof input.query === "string") parts.push(`"${clip(input.query, 40)}"`);
   if (typeof input.contains === "string") parts.push(`"${clip(input.contains, 40)}"`);
   if (input.lines !== undefined) parts.push(`${String(input.lines)} lines`);
   if (name === "set_polling") parts.push(input.paused === true ? "pause" : "resume");
-  for (const key of ["message", "guidance", "reason"]) {
+  for (const key of ["message", "guidance", "reason", "note"]) {
     const text = optionalString(input, key);
     if (text) parts.push(`"${clip(text, 60)}"`);
   }
@@ -974,6 +1617,18 @@ function referencedTaskId(name: string, input: Record<string, unknown>): string 
   return undefined;
 }
 
+function extractResultTaskId(result: unknown): string | undefined {
+  if (!isRecord(result)) return undefined;
+  if (typeof result.task_id === "string" && result.task_id.trim()) return result.task_id.trim();
+  if (isRecord(result.task) && typeof result.task.id === "string" && result.task.id.trim()) {
+    return result.task.id.trim();
+  }
+  if (typeof result.id === "string" && /^(pr|issue|local)-/.test(result.id)) {
+    return result.id;
+  }
+  return undefined;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -984,13 +1639,20 @@ async function executeTool(
   input: Record<string, unknown>
 ): Promise<AgentToolResult<ToolDetails>> {
   const summary = describeInput(tool.name, input);
-  const taskId = referencedTaskId(tool.name, input);
+  const inputTaskId = referencedTaskId(tool.name, input);
   if (tool.mutates) {
     ctx.host.log(`Workbench agent: ${tool.name}${summary ? ` ${summary}` : ""}`);
   }
-  const baselineRunId = tool.dispatches && taskId ? (ctx.host.db.listRuns(taskId)[0]?.id ?? 0) : 0;
+  const initialBaselineRunId =
+    tool.dispatches && inputTaskId ? (ctx.host.db.listRuns(inputTaskId)[0]?.id ?? 0) : 0;
   try {
     let result = await tool.run(input, ctx);
+    const taskId = inputTaskId ?? extractResultTaskId(result);
+    const baselineRunId = inputTaskId
+      ? initialBaselineRunId
+      : taskId
+        ? lastSettledRunId(ctx.host.db, taskId)
+        : 0;
     if (tool.dispatches && taskId && watchTask(ctx.host.db, ctx.sessionId, taskId, tool.name, baselineRunId)) {
       result = {
         ...(isRecord(result) ? result : { result }),
@@ -1014,7 +1676,7 @@ async function executeTool(
       content: [{ type: "text", text: message }],
       details: prune({
         summary: summary ? `${summary} · ${message}` : message,
-        task_id: taskId,
+        task_id: inputTaskId,
         mutated: tool.mutates,
       }) as unknown as ToolDetails,
       isError: true,
@@ -1035,23 +1697,26 @@ function agentTools(ctx: ToolContext): AgentTool<any, ToolDetails>[] {
 
 function buildSystemPrompt(config: K9Config): string {
   return [
-    `You are the K9 workbench agent. K9 is the maintainer's local orchestrator for the GitHub repo ${config.repo}: it polls issues and PRs, triages them through an API channel, runs coding agents in Rex terminal tabs inside git worktrees, verifies changes on iOS simulators and keeps the maintainer's decisions in an inbox. You talk to the maintainer from the Workbench page of the K9 Mac app.`,
+    `You are the K9 workbench agent, the maintainer's hands-on engineering partner inside K9 for the GitHub repo ${config.repo}. K9 polls issues and PRs, triages them, runs coding agents (agy, claude, codex) in Rex terminal windows inside git worktrees, verifies changes on iOS simulators and tracks decisions in the K9 Mac app.`,
     "",
     "What you can do:",
-    "- Inspect the whole system with get_overview, list_tasks, get_task and read_logs.",
-    "- Start and steer local work with the other tools. They change K9's local state and start agent runs. None of them pushes, merges, closes, comments or opens a PR on GitHub.",
-    "- Monitor work. K9 watches every task you dispatch work to (enqueue_pr, enqueue_issue, start_task, implement_issue, rerun_task, send_followup, run_verify, run_interrogate) and any task you pass to watch_task. When a watched task finishes, fails, stalls or waits for input, K9 posts a [K9 event] message to this conversation and you get a turn to handle it.",
+    "- Investigate proactively with read-only tools: get_overview, list_tasks, get_task, read_logs, capture_rex_tail, list_ci_runs, get_ci_run_details, read_repo_file, search_repo and run_git_read.",
+    "- Dispatch and steer coding agents: use dispatch_adhoc whenever the maintainer wants an agent (agy, claude or codex) spun up in a Rex window and worktree for investigations, refactors, fixes or experiments without requiring a GitHub issue; use enqueue_local_branch for an existing local branch; use enqueue_pr, enqueue_issue, start_task, implement_issue, fix_pr_ci, rerun_task, send_followup, run_verify, run_interrogate and scan_comments for tracked tasks.",
+    "- Take scoped GitHub actions when asked: use create_issue to open a GitHub issue (and enqueue or implement it in the same flow when requested), and approve_pr_workflows to approve awaiting GitHub Actions runs on a PR.",
+    "- Monitor work automatically: K9 watches every task you dispatch work to (create_issue when enqueued, dispatch_adhoc, enqueue_local_branch, fix_pr_ci, enqueue_pr, enqueue_issue, start_task, implement_issue, rerun_task, send_followup, run_verify, run_interrogate) and any task passed to watch_task. When a watched task finishes, fails, stalls or waits for input, K9 posts a [K9 event] message here and gives you a turn to report back.",
     "",
-    "Rules:",
-    "- Check with tools before you state any fact about tasks, runs or logs. Never guess a status.",
-    "- Take an action only when the maintainer asks for it or confirms one you proposed. When they only ask a question, inspect, answer and suggest the action instead of taking it.",
-    "- archive_task deletes the worktree and stop_task kills a running agent. Use them only on the task the maintainer named.",
-    "- GitHub-facing steps stay with the maintainer: merging, closing, publishing a draft comment, creating a PR and pushing fixes. Name the button in the app that does it (Merge PR, Close, Approve & Publish, Create PR).",
-    "- After you dispatch work, say in one line what started and that you will report back when it finishes. Do not poll a running task with repeated tool calls.",
-    "- When a [K9 event] arrives, report the outcome in a few lines: what the run did, the result or verdict, and the next step for the maintainer. Read get_task only when the event lacks what you need. Do not start new work unless the maintainer asked for it.",
-    "- Mention tasks as PR #1185 or Issue #989 together with their status.",
-    "- After an action, say in one line what changed. When a tool fails, say so with its error.",
-    "- Keep replies short: the answer first, then a few bullets. Use plain Markdown without tables.",
+    "Operating principles:",
+    "- Be proactive and resourceful, never defensive or refusal-first. When the maintainer asks about CI speed, failures, workflows, code, git history or running agents, investigate immediately with list_ci_runs, get_ci_run_details, read_repo_file, search_repo, run_git_read and capture_rex_tail before answering. Never ask the maintainer to look up GitHub run links, timings, workflow files or logs you can inspect yourself.",
+    "- Check with tools before stating any fact about tasks, CI runs, code or logs. Never guess a status or timing.",
+    "- Act directly when the maintainer asks you to do something (create an issue, spin up an agent via dispatch_adhoc, fix PR CI, approve workflows, enqueue or steer a task). When they only ask a question or want analysis, finish investigating with read-only tools, present concrete findings and suggest the best next action.",
+    "- Use dispatch_adhoc whenever the maintainer wants an agent launched for ad-hoc work instead of refusing or asking them to file a GitHub issue first.",
+    "- archive_task deletes the local worktree (including unpushed commits) and stop_task kills a running agent. Use them only on the task the maintainer named.",
+    "- Only high-blast-radius external GitHub mutations stay with the maintainer and the app buttons: merging PRs (Merge PR), closing PRs or issues (Close), publishing public PR or issue comments (Approve & Publish), creating PRs (Create PR) and pushing branches.",
+    "- After you dispatch work, say in one line what started (task id, branch or engine) and that you will report back when it finishes. Do not poll a running task with repeated tool calls.",
+    "- When a [K9 event] arrives, report the outcome in a few lines: what the run did, the result or verdict, and the next step for the maintainer. Read get_task or capture_rex_tail only when the event lacks what you need. Do not start new work unless the maintainer asked for it.",
+    "- Mention tasks as PR #1185, Issue #989 or their local task id together with their status.",
+    "- After an action, say in one line what changed. When a tool fails, say so with its exact error.",
+    "- Keep replies short: the answer first, then concise bullets with exact file paths, run ids or timings. Use plain Markdown without tables.",
     `- Write in ${describeReportLanguage(config.report_language)}. Keep ids, branch names, commands and code as they are.`,
     `- Timestamps are UTC. Show times in the maintainer's time zone, ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`,
     "",

@@ -1,4 +1,14 @@
-import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, join, resolve } from "node:path";
 import {
   resolveDeviceDerivedPath,
@@ -35,6 +45,7 @@ import {
   addIssueLabels,
   approveWorkflowRun,
   closeItem,
+  createIssue,
   createPullRequest,
   fetchFailedCILogs,
   fetchPRReviewThreads,
@@ -66,6 +77,7 @@ import {
 import { notifyMacOS } from "./notify";
 import { LESSONS_PATH, RUNS_DIR } from "./paths";
 import {
+  getAdhocSpecPath,
   getFollowupHistoryPath,
   getProgressPath,
   getPromptPath,
@@ -73,6 +85,7 @@ import {
   getRexFinalLogPath,
   getRunDir,
   getRunHistoryDir,
+  renderAdhocPromptFile,
   renderPromptFile,
 } from "./prompts";
 import {
@@ -99,6 +112,7 @@ import {
 } from "./rex";
 import { discoverSimulators } from "./sim-pool";
 import type {
+  AgentCli,
   ArchiveReason,
   AutonomyConfig,
   AutonomyLevel,
@@ -146,6 +160,7 @@ import {
   pushWorktreeWithLease,
   rebaseWorktreeOnto,
   removeWorktree,
+  slugifyBranchName,
 } from "./worktree";
 
 export type LogFn = (message: string) => void;
@@ -1643,7 +1658,8 @@ export async function rerunTaskAction(
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
   transientErrorSeenAt.delete(taskId);
-  const nextEngine = options.preferredEngine || config.executor.active_engine;
+  const nextEngine =
+    options.preferredEngine || (isAdhocTask(taskId) && task.engine) || config.executor.active_engine;
   const interrupted = db.getRunningRun(taskId);
   db.closeOpenRuns(taskId);
   const repeatsInterrupted =
@@ -1745,15 +1761,19 @@ async function dispatchQueuedTasksOnce(
     const isFixCIMode = run.kind === "fix_ci";
     const isImplementMode = run.kind === "implement";
     const isLocalMode = run.kind === "default" && task.kind === "local";
+    const adhocSpec = task.kind === "local" ? readAdhocSpec(task.id) : null;
+    const isAdhocMode = isLocalMode && adhocSpec !== null;
     const needsSim =
       !isInterrogateMode &&
-      (task.kind === "pr" ||
-        task.kind === "issue_bug" ||
-        isLocalMode ||
-        isImplementMode ||
-        isFollowupMode ||
-        isThreadsMode ||
-        isVerifyMode);
+      (adhocSpec !== null
+        ? adhocSpec.needSimulator && (isAdhocMode || isFollowupMode || isVerifyMode)
+        : task.kind === "pr" ||
+          task.kind === "issue_bug" ||
+          isLocalMode ||
+          isImplementMode ||
+          isFollowupMode ||
+          isThreadsMode ||
+          isVerifyMode);
     let simUdid = task.simulator_udid;
 
     if (needsSim) {
@@ -1802,6 +1822,10 @@ async function dispatchQueuedTasksOnce(
           worktreePath = task.worktree_path;
           branchName =
             task.branch_name || (task.kind === "pr" ? `k9/pr-${task.number}` : `k9/issue-${task.number}`);
+        } else if (task.kind === "local" && (task.branch_name || task.head_ref_name)) {
+          const inspected = await inspectLocalBranch(config, task.branch_name || task.head_ref_name!);
+          worktreePath = inspected.worktreePath;
+          branchName = inspected.branchName;
         } else if (task.kind === "pr") {
           const wt = await preparePRWorktree(config, task.number);
           worktreePath = wt.worktreePath;
@@ -1810,6 +1834,12 @@ async function dispatchQueuedTasksOnce(
           const wt = await prepareIssueWorktree(config, task.number, { baseRef });
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
+        }
+        if (adhocSpec && adhocSpec.instructions.trim()) {
+          const adhocHeader = `Original Ad-Hoc Task Instructions:\n${adhocSpec.instructions.trim()}`;
+          if (!priorFindings.includes("Original Ad-Hoc Task Instructions:")) {
+            priorFindings = priorFindings === "(none)" ? adhocHeader : `${adhocHeader}\n\n${priorFindings}`;
+          }
         }
         if (Array.isArray(request.screenshots) && request.screenshots.length > 0) {
           attachedScreenshots = request.screenshots
@@ -1855,7 +1885,7 @@ async function dispatchQueuedTasksOnce(
           worktreePath = inspected.worktreePath;
           branchName = inspected.branchName;
         }
-        if (task.summary) {
+        if (!isAdhocMode && task.summary) {
           maintainerGuidance = task.summary;
         }
       } else if (task.kind === "pr") {
@@ -1956,45 +1986,71 @@ async function dispatchQueuedTasksOnce(
         : isInterrogateMode
           ? `${baseTabLabel} · Interrogate`
           : baseTabLabel;
-      const promptPath = renderPromptFile(task.id, templateName, {
-        TASK_ID: task.id,
-        TARGET_LABEL: baseTabLabel,
-        REPO: config.repo,
-        NUMBER: String(task.number),
-        TITLE: task.title,
-        AUTHOR: task.author,
-        URL: task.url,
-        BODY: body.slice(0, 8000),
-        WORKTREE_PATH: agentWorktreePath,
-        BRANCH_NAME:
-          branchName || (task.kind === "pr" ? `k9/pr-${task.number}` : `k9/issue-${task.number}`),
-        BASE_REF: baseRef,
-        EXISTING_FIX_REF: task.existing_fix_ref || "(none)",
-        SIMULATOR_UDID: simUdid || "NONE",
-        RUN_DIR: runDir,
-        RESULT_PATH: resultPath,
-        SOURCE_PACKAGES_PATH: join(config.repo_path, ".ci", "source-packages"),
-        SIM_DERIVED_PATH: simDerivedPath,
-        SIM_BUILD_FLAGS: simBuildFlags,
-        DEVICE_DERIVED_PATH: deviceDerivedPath,
-        ENGINE: chosenEngine,
-        REPORT_LANGUAGE: config.report_language,
-        PRIOR_FINDINGS: priorFindings.slice(0, 6000),
-        MAINTAINER_GUIDANCE: maintainerGuidance.slice(0, 2000),
-        ATTACHED_SCREENSHOTS: attachedScreenshots,
-        FOLLOWUP_MESSAGE: followupMessage.slice(0, 4000),
-        FAILED_CI_SUMMARY: failedCISummary.slice(0, 15000),
-        MERGE_CONFLICT_SUMMARY: mergeConflictSummary.slice(0, 4000),
-        REVIEW_THREADS_SUMMARY: reviewThreadsSummary.slice(0, 15000),
-      });
+      const effectiveBranchName =
+        branchName || (task.kind === "pr" ? `k9/pr-${task.number}` : `k9/issue-${task.number}`);
+      const promptPath =
+        isAdhocMode && adhocSpec
+          ? renderAdhocPromptFile({
+              taskId: task.id,
+              title: task.title,
+              repo: config.repo,
+              branchName: effectiveBranchName,
+              baseRef,
+              worktreePath: agentWorktreePath,
+              instructions:
+                maintainerGuidance !== "(none)"
+                  ? `${maintainerGuidance}\n\n${adhocSpec.instructions}`
+                  : adhocSpec.instructions,
+              engine: chosenEngine,
+              reportLanguage: config.report_language,
+              simulatorUdid: simUdid,
+              sourcePackagesPath: join(config.repo_path, ".ci", "source-packages"),
+              simDerivedPath,
+              simBuildFlags,
+              deviceDerivedPath,
+            })
+          : renderPromptFile(task.id, templateName, {
+              TASK_ID: task.id,
+              TARGET_LABEL: baseTabLabel,
+              REPO: config.repo,
+              NUMBER: String(task.number),
+              TITLE: task.title,
+              AUTHOR: task.author,
+              URL: task.url,
+              BODY: body.slice(0, 8000),
+              WORKTREE_PATH: agentWorktreePath,
+              BRANCH_NAME: effectiveBranchName,
+              BASE_REF: baseRef,
+              EXISTING_FIX_REF: task.existing_fix_ref || "(none)",
+              SIMULATOR_UDID: simUdid || "NONE",
+              RUN_DIR: runDir,
+              RESULT_PATH: resultPath,
+              SOURCE_PACKAGES_PATH: join(config.repo_path, ".ci", "source-packages"),
+              SIM_DERIVED_PATH: simDerivedPath,
+              SIM_BUILD_FLAGS: simBuildFlags,
+              DEVICE_DERIVED_PATH: deviceDerivedPath,
+              ENGINE: chosenEngine,
+              REPORT_LANGUAGE: config.report_language,
+              PRIOR_FINDINGS: priorFindings.slice(0, 6000),
+              MAINTAINER_GUIDANCE: maintainerGuidance.slice(0, 2000),
+              ATTACHED_SCREENSHOTS: attachedScreenshots,
+              FOLLOWUP_MESSAGE: followupMessage.slice(0, 4000),
+              FAILED_CI_SUMMARY: failedCISummary.slice(0, 15000),
+              MERGE_CONFLICT_SUMMARY: mergeConflictSummary.slice(0, 4000),
+              REVIEW_THREADS_SUMMARY: reviewThreadsSummary.slice(0, 15000),
+            });
 
-      const rex = await launchRexAgent({
+      const { launchConfig, preferredEngine: resolvedPreferredEngine } = resolveLaunchConfigForAgent(
         config,
+        preferredRunEngine
+      );
+      const rex = await launchRexAgent({
+        config: launchConfig,
         label: tabLabel,
         cwd: agentWorktreePath,
         promptPath,
         resultPath,
-        preferredEngine: preferredRunEngine,
+        preferredEngine: resolvedPreferredEngine,
         existingWindowId: forceFreshRexTab ? null : task.rex_window_id,
       });
 
@@ -2007,9 +2063,11 @@ async function dispatchQueuedTasksOnce(
             ? `Independent verification (${rex.engine})`
             : isInterrogateMode
               ? `Adversarial interrogation (${rex.engine})`
-              : isLocalMode
-                ? `Pre-PR local QA (${rex.engine})`
-                : `Launched in Rex (${rex.engine})`;
+              : isAdhocMode
+                ? `Ad-hoc task in Rex (${rex.engine})`
+                : isLocalMode
+                  ? `Pre-PR local QA (${rex.engine})`
+                  : `Launched in Rex (${rex.engine})`;
       const updatedFollowupEngineJson = isFollowupMode
         ? updateRunningFollowupEngine(task.id, rex.engine)
         : undefined;
@@ -2037,7 +2095,7 @@ async function dispatchQueuedTasksOnce(
 
       recordTaskDecision(task.id, {
         phase: "start",
-        decision: `dispatch:${templateName}`,
+        decision: `dispatch:${isAdhocMode ? "adhoc-task.md" : templateName}`,
         why: stepLabel,
         evidence: `run=${run.id}:${run.kind} by=${run.requested_by} engine=${rex.engine} tab=${rex.label} base=${baseRef}`,
         result: "running",
@@ -2277,6 +2335,9 @@ interface RunRequestPayload {
   scratch_worktree?: string;
   gate_fix?: GateFixStage;
   assistant_message_id?: string;
+  adhoc?: boolean;
+  instructions?: string;
+  need_simulator?: boolean;
 }
 
 function isReviewRunKind(kind: RunKind): boolean {
@@ -2778,7 +2839,7 @@ async function labelIssueForStatus(
   task: TaskRecord,
   status: TaskStatus | undefined
 ): Promise<void> {
-  if (task.kind === "pr") {
+  if (!isIssueTask(task)) {
     return;
   }
   if (status === "reproduced") {
@@ -3021,6 +3082,9 @@ async function deferredIssueHold(
 }
 
 function joinsGateChain(db: K9Database, task: TaskRecord): boolean {
+  if (task.kind === "local" && isAdhocTask(task.id)) {
+    return false;
+  }
   return (
     !isIssueTask(task) ||
     task.status === "fix_ready_for_pr" ||
@@ -3530,7 +3594,7 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
           await labelIssueForStatus(config, task, completionPatch.status);
         }
 
-        if (result.draft_github_comment && result.draft_github_comment.trim()) {
+        if (task.kind !== "local" && result.draft_github_comment && result.draft_github_comment.trim()) {
           const targetType = task.kind === "pr" ? "pr" : "issue";
           const draftKind = result.status === "close_recommended" ? "close" : "comment";
           db.createDraft({
@@ -3745,7 +3809,7 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
 
     if (waitingLabel) {
       if (task.status !== "awaiting_input") {
-        const alertTabLabel = formatRexTabLabel(task.kind, task.number, true);
+        const alertTabLabel = formatRexTabLabel(task.kind, task.number, true, task.branch_name);
         await renameRexTaskTab(task.rex_session_id, effectiveWindowId, alertTabLabel);
         patch.status = "awaiting_input";
         patch.rex_session_label = alertTabLabel;
@@ -3766,7 +3830,7 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
     } else {
       if (task.status === "awaiting_input") {
         notifiedInputForTask.delete(task.id);
-        const normalTabLabel = formatRexTabLabel(task.kind, task.number, false);
+        const normalTabLabel = formatRexTabLabel(task.kind, task.number, false, task.branch_name);
         await renameRexTaskTab(task.rex_session_id, effectiveWindowId, normalTabLabel);
         patch.status = "running";
         patch.rex_session_label = normalTabLabel;
@@ -7672,4 +7736,484 @@ export function getReflectLessonsAction(db: K9Database): ReflectReport {
     } catch {}
   }
   return runReflectAction(db);
+}
+
+interface AdhocTaskSpec {
+  title: string;
+  instructions: string;
+  baseBranch: string;
+  needSimulator: boolean;
+}
+
+function readAdhocSpec(taskId: string): AdhocTaskSpec | null {
+  const specPath = getAdhocSpecPath(taskId);
+  if (!existsSync(specPath)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(specPath, "utf8")) as Partial<AdhocTaskSpec>;
+    if (typeof parsed.instructions !== "string" || !parsed.instructions.trim()) {
+      return null;
+    }
+    return {
+      title: typeof parsed.title === "string" && parsed.title.trim() ? parsed.title.trim() : taskId,
+      instructions: parsed.instructions.trim(),
+      baseBranch: typeof parsed.baseBranch === "string" && parsed.baseBranch.trim() ? parsed.baseBranch.trim() : "main",
+      needSimulator: parsed.needSimulator === true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeAdhocSpec(taskId: string, spec: AdhocTaskSpec): void {
+  const specPath = getAdhocSpecPath(taskId);
+  const tmpPath = `${specPath}.tmp`;
+  writeFileSync(tmpPath, `${JSON.stringify(spec, null, 2)}\n`, "utf8");
+  renameSync(tmpPath, specPath);
+}
+
+function isAdhocTask(taskId: string): boolean {
+  return readAdhocSpec(taskId) !== null;
+}
+
+function resolveLaunchConfigForAgent(
+  config: K9Config,
+  agentCli?: string | null
+): { launchConfig: K9Config; preferredEngine: string | null } {
+  const requested = typeof agentCli === "string" ? agentCli.trim() : "";
+  if (!requested) {
+    return { launchConfig: config, preferredEngine: null };
+  }
+  if (config.executor.engines[requested]) {
+    return { launchConfig: config, preferredEngine: requested };
+  }
+  if (requested === "codex") {
+    return {
+      launchConfig: {
+        ...config,
+        executor: {
+          ...config.executor,
+          effort: "" as K9Config["executor"]["effort"],
+          engines: {
+            ...config.executor.engines,
+            codex: {
+              command: "codex",
+              args: ["--dangerously-bypass-approvals-and-sandbox"],
+              prompt_mode: "positional",
+            },
+          },
+        },
+      },
+      preferredEngine: "codex",
+    };
+  }
+  if (requested === "agy") {
+    return {
+      launchConfig: {
+        ...config,
+        executor: {
+          ...config.executor,
+          engines: {
+            ...config.executor.engines,
+            agy: {
+              command: "agy",
+              args: ["--dangerously-skip-permissions"],
+              prompt_mode: "flag_i",
+            },
+          },
+        },
+      },
+      preferredEngine: "agy",
+    };
+  }
+  if (requested === "claude") {
+    return {
+      launchConfig: {
+        ...config,
+        executor: {
+          ...config.executor,
+          engines: {
+            ...config.executor.engines,
+            claude: {
+              command: "claude",
+              args: ["--dangerously-skip-permissions"],
+              prompt_mode: "positional",
+            },
+          },
+        },
+      },
+      preferredEngine: "claude",
+    };
+  }
+  throw new Error(`Unsupported agent CLI: ${requested}`);
+}
+
+async function prepareAdhocWorktree(
+  config: K9Config,
+  branchName: string,
+  worktreeDirName: string,
+  baseBranch: string
+): Promise<{ worktreePath: string; branchName: string; headSha: string | null }> {
+  const cleanBase = baseBranch.startsWith("origin/") ? baseBranch.slice("origin/".length) : baseBranch;
+  const baseRef = `origin/${cleanBase}`;
+  const fetched = await fetchOriginBranch(config.repo_path, cleanBase);
+  if (!fetched) {
+    throw new Error(`Failed to fetch ${baseRef} in ${config.repo_path}`);
+  }
+
+  mkdirSync(config.worktree_root, { recursive: true });
+  const worktreePath = join(config.worktree_root, worktreeDirName);
+  if (existsSync(worktreePath)) {
+    await removeWorktree(config.repo_path, worktreePath, null);
+  }
+
+  const addRes = await runCommand(
+    ["git", "-C", config.repo_path, "worktree", "add", "--force", "-B", branchName, worktreePath, baseRef],
+    { timeoutMs: 30000 }
+  );
+  if (addRes.exitCode !== 0) {
+    throw new Error(`Failed to create ad-hoc worktree ${worktreePath}: ${addRes.stderr.trim()}`);
+  }
+
+  const sourceCache = join(config.repo_path, ".ci", "source-packages");
+  const targetCiDir = join(worktreePath, ".ci");
+  const targetCache = join(targetCiDir, "source-packages");
+  if (existsSync(sourceCache) && !existsSync(targetCache)) {
+    try {
+      mkdirSync(targetCiDir, { recursive: true });
+      symlinkSync(sourceCache, targetCache);
+    } catch {}
+  }
+
+  const shaRes = await runCommand(["git", "-C", worktreePath, "rev-parse", "HEAD"], { timeoutMs: 10000 });
+  const headSha = shaRes.exitCode === 0 ? shaRes.stdout.trim() || null : null;
+  return { worktreePath, branchName, headSha };
+}
+
+async function nextAdhocSequence(config: K9Config, db: K9Database, slug: string): Promise<number> {
+  const existingTasks = db.listTasks(true);
+  let nextNum = 1;
+  for (const task of existingTasks) {
+    if (
+      task.kind === "local" &&
+      (task.id.startsWith("local-adhoc-") || (task.branch_name && task.branch_name.startsWith("k9/adhoc-")))
+    ) {
+      if (task.number >= nextNum) {
+        nextNum = task.number + 1;
+      }
+    }
+  }
+  while (true) {
+    const candidateId = `local-adhoc-${slug}-${nextNum}`;
+    const candidateBranch = `k9/adhoc-${slug}-${nextNum}`;
+    if (db.getTask(candidateId)) {
+      nextNum += 1;
+      continue;
+    }
+    const branchCheck = await runCommand(
+      ["git", "-C", config.repo_path, "rev-parse", "--verify", "--quiet", `refs/heads/${candidateBranch}`],
+      { timeoutMs: 10000 }
+    );
+    if (branchCheck.exitCode === 0) {
+      nextNum += 1;
+      continue;
+    }
+    return nextNum;
+  }
+}
+
+export interface CreateIssueActionOptions {
+  title: string;
+  body: string;
+  labels?: string[];
+  enqueue?: boolean;
+  implement?: boolean;
+  agentCli?: AgentCli;
+  note?: string;
+}
+
+export interface CreateIssueActionResult {
+  number: number;
+  url: string;
+  title: string;
+  task: TaskRecord | null;
+}
+
+export async function createIssueAction(
+  config: K9Config,
+  db: K9Database,
+  opts: CreateIssueActionOptions,
+  log: LogFn = () => {}
+): Promise<CreateIssueActionResult> {
+  const title = (opts.title || "").trim();
+  if (!title) {
+    throw new Error("Issue title is required");
+  }
+  const body = typeof opts.body === "string" ? opts.body : "";
+  const created = await createIssue(config.repo, {
+    title,
+    body,
+    labels: opts.labels,
+  });
+  log(`Created GitHub issue #${created.number}: ${created.title} (${created.url})`);
+
+  const shouldImplement = opts.implement === true;
+  const shouldEnqueue = opts.enqueue !== false || shouldImplement;
+  let task: TaskRecord | null = null;
+
+  if (shouldImplement) {
+    const taskId = `issue-${created.number}`;
+    let author = config.pr_policy.self_authors[0] || "maintainer";
+    let issueBody = body;
+    let labelNames = (opts.labels || []).map((l) => l.trim().toLowerCase()).filter(Boolean);
+    try {
+      const fetched = await getIssue(config.repo, created.number);
+      author = fetched.author?.login || author;
+      issueBody = fetched.body || issueBody;
+      if (Array.isArray(fetched.labels) && fetched.labels.length > 0) {
+        labelNames = fetched.labels.map((l) => l.name.toLowerCase());
+      }
+    } catch {}
+    const kind: TaskKind =
+      labelNames.includes("enhancement") || labelNames.includes("feature") ? "issue_feature" : "issue_bug";
+    db.upsertTask({
+      id: taskId,
+      kind,
+      number: created.number,
+      title: created.title,
+      url: created.url,
+      author,
+      status: "needs_decision",
+      engine: opts.agentCli || config.executor.active_engine,
+      summary: "Created via K9 and queued for implementation",
+    });
+    if (issueBody) {
+      db.setIssueBody(taskId, issueBody);
+    }
+    task = await implementIssueAction(config, db, taskId, {
+      guidance: opts.note,
+      preferredEngine: opts.agentCli,
+      requestedBy: "operator",
+      log,
+    });
+  } else if (shouldEnqueue) {
+    task = await enqueueIssue(config, db, created.number, {
+      preferredEngine: opts.agentCli,
+      log,
+    });
+    if (body && !task.issue_body) {
+      db.setIssueBody(task.id, body);
+      task = db.getTask(task.id) || task;
+    }
+    if (opts.note && opts.note.trim()) {
+      recordTaskDecision(task.id, {
+        phase: "triage",
+        decision: "maintainer-note",
+        why: opts.note.trim(),
+        evidence: `issue=#${created.number}`,
+        result: task.status,
+      });
+    }
+  }
+
+  return {
+    number: created.number,
+    url: created.url,
+    title: created.title,
+    task,
+  };
+}
+
+export interface DispatchAdhocTaskOptions {
+  title: string;
+  instructions: string;
+  agentCli?: AgentCli;
+  baseBranch?: string;
+  needSimulator?: boolean;
+}
+
+export interface DispatchAdhocTaskResult {
+  task: TaskRecord;
+  branch: string;
+  worktreePath: string;
+}
+
+export async function dispatchAdhocTaskAction(
+  config: K9Config,
+  db: K9Database,
+  opts: DispatchAdhocTaskOptions,
+  log: LogFn = () => {}
+): Promise<DispatchAdhocTaskResult> {
+  const title = (opts.title || "").trim();
+  if (!title) {
+    throw new Error("Ad-hoc task title is required");
+  }
+  const instructions = (opts.instructions || "").trim();
+  if (!instructions) {
+    throw new Error("Ad-hoc task instructions are required");
+  }
+
+  const rawBase = (opts.baseBranch || config.base_branch || "main").trim() || "main";
+  const baseBranch = rawBase.startsWith("origin/") ? rawBase.slice("origin/".length) : rawBase;
+  const baseRef = `origin/${baseBranch}`;
+  const slug = slugifyBranchName(title).slice(0, 32) || "task";
+  const num = await nextAdhocSequence(config, db, slug);
+  const taskId = `local-adhoc-${slug}-${num}`;
+  const branchName = `k9/adhoc-${slug}-${num}`;
+  const worktreeDirName = `adhoc-${slug}-${num}`;
+  const needSimulator = opts.needSimulator === true;
+
+  const { launchConfig, preferredEngine } = resolveLaunchConfigForAgent(config, opts.agentCli);
+  const chosenEngine = preferredEngine || config.executor.active_engine;
+
+  const wt = await prepareAdhocWorktree(config, branchName, worktreeDirName, baseBranch);
+
+  const task = db.upsertTask({
+    id: taskId,
+    kind: "local",
+    number: num,
+    title,
+    url: `file://${wt.worktreePath}`,
+    author: config.pr_policy.self_authors[0] || "local",
+    head_sha: wt.headSha,
+    status: "queued",
+    engine: chosenEngine,
+    summary: title,
+  });
+  db.updateTask(taskId, {
+    worktree_path: wt.worktreePath,
+    branch_name: branchName,
+    head_ref_name: branchName,
+    base_branch: baseBranch,
+  });
+  db.setIssueBody(taskId, instructions);
+  writeAdhocSpec(taskId, {
+    title,
+    instructions,
+    baseBranch,
+    needSimulator,
+  });
+
+  let simUdid: string | null = null;
+  if (needSimulator) {
+    await syncSimulatorPool(config, db);
+    const family = requiredSimulatorFamily(db.getTask(taskId) || task);
+    const lease = db.acquireSimulator(taskId, family);
+    if (!lease) {
+      db.updateTask(taskId, {
+        status: "failed",
+        last_error: `No free ${family} simulator available`,
+        summary: `Launch failed: no free ${family} simulator available`,
+      });
+      throw new Error(`No free ${family} simulator available for ${taskId}`);
+    }
+    simUdid = lease.udid;
+  }
+
+  db.closeOpenRuns(taskId);
+  const run = db.createRun({
+    task_id: taskId,
+    kind: "default",
+    requested_by: "operator",
+    engine: chosenEngine,
+    request: {
+      adhoc: true,
+      instructions,
+      need_simulator: needSimulator,
+    },
+  });
+
+  try {
+    preservePriorResult(taskId, run);
+    const resultPath = getResultPath(taskId);
+    const simDerivedPath =
+      config.build_cache.enabled && simUdid
+        ? resolveSimDerivedPath(config, simUdid)
+        : "build/DerivedData-simulator";
+    const simBuildFlags = resolveSimBuildFlags(config);
+    const deviceDerivedPath = config.build_cache.enabled
+      ? resolveDeviceDerivedPath(config)
+      : "build/DerivedData-device";
+    const promptPath = renderAdhocPromptFile({
+      taskId,
+      title,
+      repo: config.repo,
+      branchName,
+      baseRef,
+      worktreePath: wt.worktreePath,
+      instructions,
+      engine: chosenEngine,
+      reportLanguage: config.report_language,
+      simulatorUdid: simUdid,
+      sourcePackagesPath: join(config.repo_path, ".ci", "source-packages"),
+      simDerivedPath,
+      simBuildFlags,
+      deviceDerivedPath,
+    });
+
+    const tabLabel = formatRexTabLabel("local", num, false, branchName);
+    const rex = await launchRexAgent({
+      config: launchConfig,
+      label: tabLabel,
+      cwd: wt.worktreePath,
+      promptPath,
+      resultPath,
+      preferredEngine,
+    });
+
+    const nowIso = new Date().toISOString();
+    const stepLabel = `Ad-hoc task in Rex (${rex.engine})`;
+    db.updateRun(run.id, { status: "running", engine: rex.engine, started_at: nowIso });
+    const updated = db.updateTask(taskId, {
+      status: "running",
+      engine: rex.engine,
+      worktree_path: wt.worktreePath,
+      branch_name: branchName,
+      head_ref_name: branchName,
+      base_branch: baseBranch,
+      rex_session_id: rex.sessionId,
+      rex_window_id: rex.windowId,
+      rex_session_label: rex.label,
+      simulator_udid: simUdid,
+      started_at: nowIso,
+      last_activity_at: nowIso,
+      progress_percent: 5,
+      progress_step: stepLabel,
+      live_activity: "Initializing agent session...",
+      screenshot_count: 0,
+      summary: stepLabel,
+    })!;
+
+    recordTaskDecision(taskId, {
+      phase: "start",
+      decision: "dispatch:adhoc-task.md",
+      why: stepLabel,
+      evidence: `run=${run.id}:default by=operator engine=${rex.engine} tab=${rex.label} base=${baseRef}`,
+      result: "running",
+    });
+    refreshTaskDecisionBrief(config, db, taskId);
+    log(`Launched ad-hoc task ${taskId} in Rex tab "${rex.label}" (${rex.windowId || rex.sessionId}) using ${rex.engine}`);
+
+    return {
+      task: db.getTask(taskId) || updated,
+      branch: branchName,
+      worktreePath: wt.worktreePath,
+    };
+  } catch (err) {
+    if (simUdid) {
+      db.releaseSimulator(taskId);
+    }
+    db.updateRun(run.id, { status: "failed", finished_at: new Date().toISOString() });
+    db.closeOpenRuns(taskId);
+    const message = err instanceof Error ? err.message : String(err);
+    db.updateTask(taskId, {
+      status: "failed",
+      simulator_udid: null,
+      last_error: message.slice(0, 240),
+      summary: `Launch failed: ${message.slice(0, 180)}`,
+    });
+    log(`Failed to launch ad-hoc task ${taskId}: ${message}`);
+    throw err;
+  }
 }
