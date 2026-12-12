@@ -1823,8 +1823,8 @@ public enum DecisionRiskLevel: String, Codable, CaseIterable, Hashable, Sendable
 }
 
 public enum PRMergeMethod: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
-    case merge = "merge"
     case squash = "squash"
+    case merge = "merge"
     case rebase = "rebase"
 
     public var id: String { rawValue }

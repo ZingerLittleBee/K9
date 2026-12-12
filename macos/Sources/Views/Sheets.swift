@@ -253,20 +253,15 @@ struct DraftPublishConfirmationSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                K9SheetHeaderIcon(
-                    symbolName: "paperplane.fill",
-                    color: Color.accentColor
-                )
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(String(localized: "Publish Draft #\(String(draft.id)) to GitHub?"))
-                        .font(K9Type.heroTitle)
-                    Text("\(draft.targetLabel) · \(draft.kind.rawValue.capitalized)")
-                        .font(K9Type.code)
-                        .foregroundStyle(K9TextColor.secondary)
-                }
-                Spacer(minLength: 8)
-                K9SheetCloseButton { dismiss() }
+            K9SheetHeader(
+                symbolName: "paperplane.fill",
+                color: Color.accentColor,
+                title: String(localized: "Publish Draft #\(String(draft.id)) to GitHub?"),
+                onClose: { dismiss() }
+            ) {
+                Text("\(draft.targetLabel) · \(draft.kind.rawValue.capitalized)")
+                    .font(K9Type.code)
+                    .foregroundStyle(K9TextColor.secondary)
             }
 
             if let relatedTask {
@@ -409,25 +404,18 @@ struct MergePRSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            HStack(alignment: .top, spacing: 12) {
-                K9SheetHeaderIcon(
-                    symbolName: context.pushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge",
-                    color: K9Hue.green.symbolColor
-                )
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(
-                        context.pushFixes
-                            ? String(localized: "Push Fixes & Merge PR #\(String(context.task.number))")
-                            : String(localized: "Merge PR #\(String(context.task.number))")
-                    )
-                    .font(K9Type.heroTitle)
-                    Text(context.task.title)
-                        .font(K9Type.subhead)
-                        .foregroundStyle(K9TextColor.secondary)
-                        .lineLimit(2)
-                }
-                Spacer(minLength: 8)
-                K9SheetCloseButton { dismiss() }
+            K9SheetHeader(
+                symbolName: context.pushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge",
+                color: K9Hue.green.symbolColor,
+                title: context.pushFixes
+                    ? String(localized: "Push Fixes & Merge PR #\(String(context.task.number))")
+                    : String(localized: "Merge PR #\(String(context.task.number))"),
+                onClose: { dismiss() }
+            ) {
+                Text(context.task.title)
+                    .font(K9Type.subhead)
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(2)
             }
 
             HStack(alignment: .center, spacing: 6) {
@@ -496,7 +484,7 @@ struct MergePRSheet: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: .infinity)
+                .fixedSize()
             }
 
             if context.pushFixes {
@@ -900,22 +888,17 @@ struct CreatePRSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                K9SheetHeaderIcon(
-                    symbolName: "arrow.up.doc.fill",
-                    color: K9Hue.green.symbolColor
-                )
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(String(localized: "Create Pull Request · Issue #\(String(context.task.number))"))
-                        .font(K9Type.heroTitle)
-                    Text("\(context.branchName) → main")
-                        .font(K9Type.code)
-                        .foregroundStyle(K9TextColor.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 8)
-                K9SheetCloseButton { dismiss() }
+            K9SheetHeader(
+                symbolName: "arrow.up.doc.fill",
+                color: K9Hue.green.symbolColor,
+                title: String(localized: "Create Pull Request · Issue #\(String(context.task.number))"),
+                onClose: { dismiss() }
+            ) {
+                Text("\(context.branchName) → main")
+                    .font(K9Type.code)
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
 
             HStack(alignment: .center, spacing: 6) {
@@ -1172,25 +1155,18 @@ struct CloseTaskSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                K9SheetHeaderIcon(
-                    symbolName: "xmark.octagon.fill",
-                    color: K9Hue.red.symbolColor
-                )
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(
-                        context.task.isPR
-                            ? String(localized: "Close PR #\(String(context.task.number)) on GitHub?")
-                            : String(localized: "Close Issue #\(String(context.task.number)) on GitHub?")
-                    )
-                    .font(K9Type.heroTitle)
-                    Text(context.task.title)
-                        .font(K9Type.subhead)
-                        .foregroundStyle(K9TextColor.secondary)
-                        .lineLimit(2)
-                }
-                Spacer(minLength: 8)
-                K9SheetCloseButton { dismiss() }
+            K9SheetHeader(
+                symbolName: "xmark.octagon.fill",
+                color: K9Hue.red.symbolColor,
+                title: context.task.isPR
+                    ? String(localized: "Close PR #\(String(context.task.number)) on GitHub?")
+                    : String(localized: "Close Issue #\(String(context.task.number)) on GitHub?"),
+                onClose: { dismiss() }
+            ) {
+                Text(context.task.title)
+                    .font(K9Type.subhead)
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(2)
             }
 
             VStack(alignment: .leading, spacing: 6) {

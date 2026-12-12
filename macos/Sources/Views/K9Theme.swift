@@ -246,6 +246,41 @@ struct K9LineAlignedIcon: View {
     }
 }
 
+extension VerticalAlignment {
+    private enum K9SheetTitleCenter: AlignmentID {
+        static func defaultValue(in dimensions: ViewDimensions) -> CGFloat {
+            dimensions[VerticalAlignment.center]
+        }
+    }
+
+    static let k9SheetTitleCenter = VerticalAlignment(K9SheetTitleCenter.self)
+}
+
+struct K9SheetHeader<Subtitle: View>: View {
+    let symbolName: String
+    let color: Color
+    let title: String
+    let onClose: () -> Void
+    @ViewBuilder let subtitle: () -> Subtitle
+
+    var body: some View {
+        HStack(alignment: .k9SheetTitleCenter, spacing: 12) {
+            K9SheetHeaderIcon(symbolName: symbolName, color: color)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(K9Type.heroTitle)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .alignmentGuide(.k9SheetTitleCenter) { dimensions in
+                        dimensions[VerticalAlignment.center]
+                    }
+                subtitle()
+            }
+            Spacer(minLength: 8)
+            K9SheetCloseButton(action: onClose)
+        }
+    }
+}
+
 @propertyWrapper
 struct K9StoredExpansion: DynamicProperty {
     private let key: String
