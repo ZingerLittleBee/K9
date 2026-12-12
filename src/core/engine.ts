@@ -74,6 +74,7 @@ import {
   distillLessons,
   scanDiffForCommentSlop,
   scanDiffForGateLoosening,
+  type CommentSlopFinding,
   type CommentSlopReport,
   type GateLooseningFinding,
   type ReflectReport,
@@ -2255,6 +2256,7 @@ interface RunRequestPayload {
   prior_summary?: string | null;
   prior_findings?: string;
   scratch_worktree?: string;
+  gate_fix?: GateFixStage;
 }
 
 function isReviewRunKind(kind: RunKind): boolean {
@@ -2663,7 +2665,12 @@ function applyInterrogationOutcome(
   });
   if (run) {
     db.updateRun(run.id, {
-      result_json: JSON.stringify({ ...result, status, interrogate_findings: outcome.reproduced }),
+      result_json: JSON.stringify({
+        ...result,
+        status,
+        interrogate_findings: outcome.reproduced,
+        findings_reproduced: outcome.rerun,
+      }),
       verdict: blocking ? "FAIL" : outcome.reproduced.length > 0 ? "PASS+NOTES" : "PASS",
     });
   }
@@ -2736,6 +2743,9 @@ async function reproduceInterrogateFindings(
   const task = db.getTask(taskId);
   if (task) {
     await labelIssueForStatus(config, task, status);
+    if (outcome.rerun && outcome.reproduced.length > 0) {
+      await queueGateFix(config, db, task, await resolveTaskChange(task), "findings", log);
+    }
   }
   if (config.notifications.macos_popup && outcome.reproduced.length > 0) {
     notifyMacOS(
@@ -2768,6 +2778,178 @@ async function labelIssueForStatus(
 const READY_STATUSES: TaskStatus[] = ["ready_to_merge", "took_over_and_fixed", "fix_ready_for_pr"];
 
 const REVIEWABLE_STATUSES: TaskStatus[] = [...READY_STATUSES, "needs_review", "needs_device"];
+
+type GateFixStage = "cleanup" | "findings";
+
+const GATE_FIX_MAX_ROUNDS = 2;
+const GATE_FIX_SLOP_LIMIT = 40;
+const AUTHORING_RUN_KINDS: RunKind[] = ["default", "followup", "threads", "fix_ci", "implement"];
+
+interface GateFixCycle {
+  startRunId: number;
+  cleanups: number;
+  rounds: number;
+}
+
+interface GateFixFindings {
+  slop: CommentSlopFinding[];
+  verifierSummary: string | null;
+  interrogate: InterrogateFinding[];
+}
+
+function readGateFixCycle(db: K9Database, taskId: string): GateFixCycle {
+  const cycle: GateFixCycle = { startRunId: 0, cleanups: 0, rounds: 0 };
+  for (const run of db.listRuns(taskId)) {
+    if (!AUTHORING_RUN_KINDS.includes(run.kind)) {
+      continue;
+    }
+    const stage =
+      run.kind === "followup" && run.requested_by === "autonomy"
+        ? parseJsonSafe<RunRequestPayload>(run.request_json, {}).gate_fix
+        : undefined;
+    if (!stage) {
+      cycle.startRunId = run.id;
+      break;
+    }
+    if (stage === "cleanup") {
+      cycle.cleanups += 1;
+    } else {
+      cycle.rounds += 1;
+    }
+  }
+  return cycle;
+}
+
+function collectGateFixFindings(
+  db: K9Database,
+  task: TaskRecord,
+  change: ChangeIdentity,
+  stage: GateFixStage
+): GateFixFindings {
+  const slopReport = parseJsonSafe<CommentSlopReport | null>(task.comment_slop_json, null);
+  const slop =
+    slopReport && !slopReport.passed
+      ? slopReport.findings.filter((finding) => finding.severity === "must_kill")
+      : [];
+  if (stage === "cleanup") {
+    return { slop, verifierSummary: null, interrogate: [] };
+  }
+  const verifyRun = findCoveringRun(db, task.id, "verify", change);
+  const verifierSummary =
+    verifyRun?.verdict === "FAIL"
+      ? parseJsonSafe<RunResult | null>(verifyRun.result_json, null)?.summary?.trim() || null
+      : null;
+  const interrogation = parseJsonSafe<{
+    interrogate_findings?: unknown;
+    findings_reproduced?: boolean;
+  } | null>(findCoveringRun(db, task.id, "interrogate", change)?.result_json, null);
+  const interrogate = interrogation?.findings_reproduced
+    ? normalizeInterrogateFindings(interrogation.interrogate_findings)
+    : [];
+  return { slop, verifierSummary, interrogate };
+}
+
+function formatGateFixMessage(stage: GateFixStage, findings: GateFixFindings): string {
+  const sections = [
+    stage === "cleanup"
+      ? "K9's comment hygiene scan flagged the items below. Clean them up before independent verification runs, then commit locally."
+      : "K9's quality gates failed on this change. Fix each problem below with the smallest change that resolves it, then commit locally. If a point is wrong, say why instead of changing code.",
+  ];
+  if (findings.verifierSummary) {
+    sections.push(`## Independent verification failed\n\n${findings.verifierSummary}`);
+  }
+  if (findings.interrogate.length > 0) {
+    const lines = [`## Adversarial review: ${findings.interrogate.length} finding(s) reproduced by K9`, ""];
+    for (const finding of findings.interrogate) {
+      const severity = finding.severity ? `[${finding.severity.toUpperCase()}] ` : "";
+      const location = finding.file ? ` (${finding.file}${finding.line ? `:${finding.line}` : ""})` : "";
+      lines.push(`- ${severity}${finding.title}${location}`, `  Reproduce: \`${finding.command}\``);
+      if (finding.recommendation) {
+        lines.push(`  ${finding.recommendation}`);
+      }
+    }
+    sections.push(lines.join("\n"));
+  }
+  if (findings.slop.length > 0) {
+    const lines = [
+      `## Comment hygiene: ${findings.slop.length} item(s)`,
+      "",
+      "Remove the added comments, lint suppressions and TODO markers below without changing behavior. If removing a suppression needs a code fix, make that fix.",
+      "",
+      ...findings.slop
+        .slice(0, GATE_FIX_SLOP_LIMIT)
+        .map((finding) => `- ${finding.file}:${finding.line} [${finding.rule}] ${finding.snippet}`),
+    ];
+    if (findings.slop.length > GATE_FIX_SLOP_LIMIT) {
+      lines.push(`- … +${findings.slop.length - GATE_FIX_SLOP_LIMIT} more of the same kind in the diff`);
+    }
+    sections.push(lines.join("\n"));
+  }
+  return sections.join("\n\n");
+}
+
+async function queueGateFix(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  change: ChangeIdentity,
+  stage: GateFixStage,
+  log: LogFn
+): Promise<boolean> {
+  if (
+    !config.autonomy.auto_fix_gate_findings ||
+    effectiveAutonomyLevel(config, task) === "manual" ||
+    (task.kind !== "pr" && task.kind !== "local") ||
+    task.ci_fix_loop_active === 1 ||
+    !REVIEWABLE_STATUSES.includes(task.status) ||
+    db.nextPendingRun(task.id)
+  ) {
+    return false;
+  }
+  const cycle = readGateFixCycle(db, task.id);
+  if (stage === "cleanup" && cycle.cleanups > 0) {
+    return false;
+  }
+  const findings = collectGateFixFindings(db, task, change, stage);
+  if (findings.slop.length === 0 && !findings.verifierSummary && findings.interrogate.length === 0) {
+    return false;
+  }
+  const evidence = `head=${(change.headSha || "").slice(0, 7)} slop=${findings.slop.length} verify=${findings.verifierSummary ? "FAIL" : "-"} interrogate=${findings.interrogate.length}`;
+  if (stage === "findings" && cycle.rounds >= GATE_FIX_MAX_ROUNDS) {
+    log(`Left gate findings on ${task.id} for review: ${GATE_FIX_MAX_ROUNDS} auto-fix rounds already ran`);
+    recordTaskDecision(task.id, {
+      phase: "autonomy",
+      decision: "auto-fix-gates:limit",
+      why: `${GATE_FIX_MAX_ROUNDS} automatic fix rounds did not clear the quality gates, so the rest waits for a maintainer`,
+      evidence,
+      result: "held",
+    });
+    return false;
+  }
+  log(`Auto-queuing gate ${stage} for ${task.id} (${evidence})`);
+  recordTaskDecision(task.id, {
+    phase: "autonomy",
+    decision: `auto-fix-gates:${stage}`,
+    why:
+      stage === "cleanup"
+        ? "Cleaning flagged comment hygiene items before independent verification"
+        : `Fixing quality gate findings, round ${cycle.rounds + 1} of ${GATE_FIX_MAX_ROUNDS}`,
+    evidence,
+    result: "queued",
+  });
+  try {
+    await followupTaskAction(config, db, task.id, {
+      message: formatGateFixMessage(stage, findings),
+      requestedBy: "autonomy",
+      gateFix: stage,
+      log,
+    });
+    return true;
+  } catch (err) {
+    log(`Gate ${stage} for ${task.id} was not queued: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+}
 
 async function runPostRunAutonomy(
   config: K9Config,
@@ -2816,11 +2998,20 @@ async function runPostRunAutonomy(
   const docsOnly = await isDocsOnlyWorktreeDiff(task.worktree_path, resolveBaseRef(task));
 
   if (runKind === "verify") {
+    if (verified?.verdict === "FAIL") {
+      await queueGateFix(config, db, task, change, "findings", log);
+    }
     if (!isPassingVerdict(verified?.verdict)) {
       return;
     }
   } else {
     if (!REVIEWABLE_STATUSES.includes(task.status)) {
+      return;
+    }
+    if (await queueGateFix(config, db, task, change, "cleanup", log)) {
+      return;
+    }
+    if (verified?.verdict === "FAIL") {
       return;
     }
     const wantsAutoVerify =
@@ -2857,11 +3048,13 @@ async function runPostRunAutonomy(
   }
 
   const riskLabel = resolveEffectiveRiskLevel(task, result);
+  const cycleStartRunId = readGateFixCycle(db, taskId).startRunId;
   if (
     config.autonomy.auto_interrogate_high_risk &&
     !docsOnly &&
     (riskLabel === "medium" || riskLabel === "high") &&
-    !findCoveringRun(db, taskId, "interrogate", change)
+    !findCoveringRun(db, taskId, "interrogate", change) &&
+    !db.listRuns(taskId, { kind: "interrogate", status: "done" }).some((run) => run.id > cycleStartRunId)
   ) {
     log(`Auto-triggering adversarial interrogation for ${taskId} after ${runKind} run (risk=${riskLabel})`);
     recordTaskDecision(taskId, {
@@ -4725,6 +4918,8 @@ export async function followupTaskAction(
     screenshots?: string[];
     openInRex?: boolean;
     preferredEngine?: string | null;
+    requestedBy?: RunRequester;
+    gateFix?: GateFixStage;
     log?: LogFn;
   }
 ): Promise<TaskRecord> {
@@ -4836,13 +5031,14 @@ export async function followupTaskAction(
   );
   return requestRun(config, db, task, {
     kind: "followup",
-    requestedBy: "operator",
+    requestedBy: options.requestedBy || "operator",
     request: {
       message: trimmedMessage,
       screenshots: resolvedScreenshots,
       conversation,
       open_in_rex: Boolean(options.openInRex),
       head_sha_before: headShaBefore,
+      gate_fix: options.gateFix,
     },
     runEngine: nextEngine,
     queuedStep: RUN_QUEUE_STEP.followup,

@@ -10,6 +10,7 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   auto_advance_reproduced_issue: false,
   auto_verify_after_qa: true,
   auto_interrogate_high_risk: true,
+  auto_fix_gate_findings: true,
   require_independent_verifier: false,
   verifier_harness: "claude",
   auto_restack_children: true,
@@ -54,6 +55,7 @@ auto_triage_review_threads = true
 auto_advance_reproduced_issue = false
 auto_verify_after_qa = true
 auto_interrogate_high_risk = true
+auto_fix_gate_findings = true
 require_independent_verifier = false
 verifier_harness = "claude"
 auto_restack_children = true
@@ -178,6 +180,10 @@ export function loadConfig(): K9Config {
       parsed.autonomy?.auto_interrogate_high_risk !== undefined
         ? parsed.autonomy.auto_interrogate_high_risk === true
         : DEFAULT_AUTONOMY_CONFIG.auto_interrogate_high_risk,
+    auto_fix_gate_findings:
+      parsed.autonomy?.auto_fix_gate_findings !== undefined
+        ? parsed.autonomy.auto_fix_gate_findings === true
+        : DEFAULT_AUTONOMY_CONFIG.auto_fix_gate_findings,
     require_independent_verifier:
       parsed.autonomy?.require_independent_verifier !== undefined
         ? parsed.autonomy.require_independent_verifier === true
@@ -366,6 +372,10 @@ export function updateAutonomyConfig(patch: Partial<AutonomyConfig>): AutonomyCo
       typeof patch.auto_interrogate_high_risk === "boolean"
         ? patch.auto_interrogate_high_risk
         : current.auto_interrogate_high_risk,
+    auto_fix_gate_findings:
+      typeof patch.auto_fix_gate_findings === "boolean"
+        ? patch.auto_fix_gate_findings
+        : current.auto_fix_gate_findings,
     require_independent_verifier:
       typeof patch.require_independent_verifier === "boolean"
         ? patch.require_independent_verifier
@@ -389,6 +399,7 @@ export function updateAutonomyConfig(patch: Partial<AutonomyConfig>): AutonomyCo
     ["auto_advance_reproduced_issue", String(next.auto_advance_reproduced_issue)],
     ["auto_verify_after_qa", String(next.auto_verify_after_qa)],
     ["auto_interrogate_high_risk", String(next.auto_interrogate_high_risk)],
+    ["auto_fix_gate_findings", String(next.auto_fix_gate_findings)],
     ["require_independent_verifier", String(next.require_independent_verifier)],
     ["verifier_harness", `"${next.verifier_harness.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`],
     ["auto_restack_children", String(next.auto_restack_children)],
