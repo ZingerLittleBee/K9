@@ -201,6 +201,7 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN risk_floor TEXT",
       "ALTER TABLE tasks ADD COLUMN issue_body TEXT",
       "ALTER TABLE tasks ADD COLUMN issue_brief_json TEXT",
+      "ALTER TABLE tasks ADD COLUMN archive_reason TEXT",
     ];
     for (const sql of additions) {
       try {
@@ -217,6 +218,17 @@ export class K9Database {
             ELSE COALESCE(NULLIF(hold_reason, ''), NULLIF(summary, ''), 'Automatically placed on hold by AI')
           END
       WHERE status = 'skipped';
+    `);
+
+    this.db.exec(`
+      UPDATE tasks
+      SET archive_reason = CASE
+        WHEN summary IN ('已关闭，已自动归档并清理', 'Cleaned up (CLOSED)') THEN 'external_closed'
+        ELSE 'closed_k9'
+      END
+      WHERE status = 'archived'
+        AND archive_reason IS NULL
+        AND summary IN ('已关闭，已自动归档并清理', 'Cleaned up (CLOSED)', '已通过 K9 关闭，已自动归档并清理', 'Closed via K9');
     `);
   }
 

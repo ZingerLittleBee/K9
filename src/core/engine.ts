@@ -92,6 +92,7 @@ import {
 } from "./rex";
 import { discoverSimulators } from "./sim-pool";
 import type {
+  ArchiveReason,
   AutonomyConfig,
   AutonomyLevel,
   BlockerTier,
@@ -1548,6 +1549,7 @@ export async function skipTaskAction(
   lastTailHash.delete(taskId);
   const updated = db.updateTask(taskId, {
     status: "archived",
+    archive_reason: "skipped",
     rex_session_id: null,
     rex_window_id: null,
     rex_session_label: null,
@@ -3538,9 +3540,41 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
   return changed;
 }
 
-function formatAutoArchiveSummary(
+type ArchiveOutcome = { reason: ArchiveReason; summary: string };
+
+const REOPENABLE_ARCHIVE_REASONS: ReadonlySet<ArchiveReason> = new Set(["external_closed", "closed_k9"]);
+
+function wasArchivedAsClosed(task: TaskRecord | null): task is TaskRecord {
+  return (
+    task !== null &&
+    task.status === "archived" &&
+    task.archive_reason !== null &&
+    REOPENABLE_ARCHIVE_REASONS.has(task.archive_reason)
+  );
+}
+
+function recordReopened(taskId: string, kind: "PR" | "Issue", number: number, log: LogFn): void {
+  recordTaskDecision(taskId, {
+    phase: "triage",
+    decision: "reopened",
+    why: `${kind} #${number} was reopened on GitHub after K9 archived it as closed`,
+    evidence: "state=OPEN",
+    result: "requeued",
+  });
+  log(`Revived ${taskId}: reopened on GitHub after it was archived as closed`);
+}
+
+function autoArchive(
   config: K9Config,
-  reason: "merged_k9" | "auto_merged_k9" | "closed_k9" | "external_merged" | "external_closed" | "linked_pr_merged",
+  reason: Exclude<ArchiveReason, "manual" | "skipped">,
+  detail?: string
+): ArchiveOutcome {
+  return { reason, summary: autoArchiveSummary(config, reason, detail) };
+}
+
+function autoArchiveSummary(
+  config: K9Config,
+  reason: Exclude<ArchiveReason, "manual" | "skipped">,
   detail?: string
 ): string {
   const isZh = (config.report_language || "zh-CN").toLowerCase().startsWith("zh");
@@ -3579,7 +3613,7 @@ async function archiveLinkedIssuesForMergedPR(
         config,
         db,
         candidate,
-        formatAutoArchiveSummary(config, "linked_pr_merged", String(prNumber)),
+        autoArchive(config, "linked_pr_merged", String(prNumber)),
         log
       );
       log(`Auto-archived linked ${candidate.id} after PR #${prNumber} merged`);
@@ -3620,7 +3654,7 @@ export async function runGC(
         config,
         db,
         task,
-        formatAutoArchiveSummary(config, state === "MERGED" ? "external_merged" : "external_closed"),
+        autoArchive(config, state === "MERGED" ? "external_merged" : "external_closed"),
         log
       );
       if (task.kind === "pr" && state === "MERGED") {
@@ -3732,11 +3766,15 @@ export async function pollGitHubNewItems(
         await syncPRMergeState(config, db, taskId, pr);
         await syncPRWatchMetadata(config, db, taskId, pr, { log });
       }
-      if (existing?.status === "archived") {
-        continue;
-      }
       const isSelfPR = isSelfAuthoredPR(config, pr.author?.login);
       const selfMode = config.pr_policy.self_pr_mode;
+      if (existing?.status === "archived") {
+        if (wasArchivedAsClosed(existing) && !(isSelfPR && selfMode === "ignore")) {
+          recordReopened(taskId, "PR", pr.number, log);
+          await enqueuePR(config, db, pr.number, { fromPoll: true, log });
+        }
+        continue;
+      }
       if (isSelfPR && selfMode === "ignore") {
         if (existing) {
           const patch: Partial<TaskRecord> = {};
@@ -3876,7 +3914,10 @@ export async function pollGitHubNewItems(
         }
         continue;
       }
-      if (!existing) {
+      if (wasArchivedAsClosed(existing)) {
+        recordReopened(taskId, "Issue", issue.number, log);
+        await enqueueIssue(config, db, issue.number, { log });
+      } else if (!existing) {
         await enqueueIssue(config, db, issue.number, { log });
       }
     }
@@ -4005,7 +4046,7 @@ export async function archiveTaskAction(
     ? "已手动归档（未关闭 GitHub 条目）"
     : "Manually archived (GitHub item left open)";
   const finalSummary = reason?.trim() || defaultSummary;
-  const updated = await cleanupAndArchiveTask(config, db, task, finalSummary, log);
+  const updated = await cleanupAndArchiveTask(config, db, task, { reason: "manual", summary: finalSummary }, log);
   log(`Archived ${taskId}`);
   return updated;
 }
@@ -4071,7 +4112,7 @@ export async function approveDraftAction(
         config,
         db,
         task,
-        formatAutoArchiveSummary(config, "closed_k9"),
+        autoArchive(config, "closed_k9"),
         log
       );
     }
@@ -4805,7 +4846,7 @@ async function cleanupAndArchiveTask(
   config: K9Config,
   db: K9Database,
   task: TaskRecord,
-  summary: string,
+  { reason, summary }: ArchiveOutcome,
   log: LogFn
 ): Promise<TaskRecord> {
   await stopOwnedRexSession(task);
@@ -4828,6 +4869,7 @@ async function cleanupAndArchiveTask(
   const failedFollowupJson = failPendingFollowupMessages(task.id, summary || "Task archived");
   const updated = db.updateTask(task.id, {
     status: "archived",
+    archive_reason: reason,
     rex_session_id: null,
     rex_window_id: null,
     rex_session_label: null,
@@ -5212,7 +5254,7 @@ export async function checkActiveCIFixLoops(
         config,
         db,
         task,
-        formatAutoArchiveSummary(config, pr.state === "MERGED" ? "external_merged" : "external_closed"),
+        autoArchive(config, pr.state === "MERGED" ? "external_merged" : "external_closed"),
         log
       );
       if (pr.state === "MERGED") {
@@ -5606,7 +5648,7 @@ export async function mergePRAction(
     config,
     db,
     task,
-    formatAutoArchiveSummary(config, "merged_k9", method),
+    autoArchive(config, "merged_k9", method),
     log
   );
   await archiveLinkedIssuesForMergedPR(config, db, task.number, log);
@@ -5664,7 +5706,7 @@ export async function checkArmedAutoMerges(
         config,
         db,
         task,
-        formatAutoArchiveSummary(config, pr.state === "MERGED" ? "external_merged" : "external_closed"),
+        autoArchive(config, pr.state === "MERGED" ? "external_merged" : "external_closed"),
         log
       );
       if (pr.state === "MERGED") {
@@ -5771,7 +5813,7 @@ export async function checkArmedAutoMerges(
           config,
           db,
           task,
-          formatAutoArchiveSummary(config, "auto_merged_k9", method),
+          autoArchive(config, "auto_merged_k9", method),
           log
         );
         await archiveLinkedIssuesForMergedPR(config, db, task.number, log);
@@ -5818,7 +5860,7 @@ export async function closeTaskAction(
     config,
     db,
     task,
-    formatAutoArchiveSummary(config, "closed_k9"),
+    autoArchive(config, "closed_k9"),
     log
   );
   if (config.notifications.macos_popup) {

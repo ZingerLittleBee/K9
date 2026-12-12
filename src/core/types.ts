@@ -145,6 +145,16 @@ export interface IssueBrief {
   generated_at: string;
 }
 
+export type ArchiveReason =
+  | "manual"
+  | "skipped"
+  | "closed_k9"
+  | "external_closed"
+  | "merged_k9"
+  | "auto_merged_k9"
+  | "external_merged"
+  | "linked_pr_merged";
+
 export interface TaskRecord {
   id: string;
   kind: TaskKind;
@@ -190,6 +200,7 @@ export interface TaskRecord {
   hold_reason: string | null;
   hold_previous_status: string | null;
   hold_comment_count: number | null;
+  archive_reason: ArchiveReason | null;
   linked_pr_number: number | null;
   linked_pr_url: string | null;
   base_branch: string | null;
