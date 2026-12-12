@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { ensureK9Home, loadConfig } from "./config";
+import { getTaskConversation } from "./conversation";
 import { K9Database } from "./db";
 import {
   approveDraftAction,
@@ -26,7 +27,6 @@ import {
   fixPRCIAction,
   followupTaskAction,
   getDecisionLogAction,
-  getFollowupHistory,
   getReflectLessonsAction,
   holdTaskAction,
   implementIssueAction,
@@ -73,6 +73,7 @@ import {
   setWorkbenchSessionArchived,
   startWorkbenchMonitor,
   stopWorkbenchSession,
+  watchTaskForSession,
   workbenchSnapshot,
   type WorkbenchHost,
 } from "./workbench";
@@ -722,6 +723,8 @@ export async function runServerDaemon(): Promise<void> {
               const openInRex = Boolean(req.payload?.open_in_rex ?? req.payload?.open_rex);
               const preferredEngine =
                 typeof req.payload?.engine === "string" ? req.payload.engine : null;
+              const workbenchSessionId =
+                typeof req.payload?.workbench_session_id === "string" ? req.payload.workbench_session_id.trim() : "";
               const task = await followupTaskAction(cfg, db, taskId, {
                 message,
                 screenshots,
@@ -731,19 +734,21 @@ export async function runServerDaemon(): Promise<void> {
                 log,
               });
               const queued = db.findPendingRun(taskId, "followup") !== null;
-              const messages = getFollowupHistory(taskId);
+              if (workbenchSessionId) {
+                watchTaskForSession(db, workbenchSessionId, taskId, "maintainer_followup");
+              }
+              const messages = getTaskConversation(db, taskId);
               await refreshRexSessions();
               broadcastSnapshot();
               sendResp(true, { task, messages, queued }, undefined, buildSnapshot());
               break;
             }
-            case "get_followup_history": {
+            case "get_task_conversation": {
               const taskId = String(req.payload?.task_id || "").trim();
               if (!taskId) {
                 throw new Error("task_id is required");
               }
-              const messages = getFollowupHistory(taskId);
-              sendResp(true, { task_id: taskId, messages });
+              sendResp(true, { task_id: taskId, messages: getTaskConversation(db, taskId) });
               break;
             }
             case "get_followup_transcript": {

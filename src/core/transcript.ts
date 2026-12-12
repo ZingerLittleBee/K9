@@ -1,4 +1,4 @@
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { K9Database } from "./db";
@@ -61,8 +61,30 @@ const OUTPUT_MAX_LINES = 60;
 const THINKING_MAX_CHARS = 6000;
 const ANSI_PATTERN = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*\u0007/g;
 
-const locatedByRunId = new Map<number, { engine: TranscriptEngine; path: string }>();
-const parsedByPath = new Map<string, { size: number; mtimeMs: number; rows: TranscriptRow[] }>();
+const FINGERPRINT_BYTES = 64;
+const NEWLINE = 0x0a;
+
+interface TranscriptReducer {
+  push(record: Record<string, unknown>): void;
+  rows(): TranscriptRow[];
+  clone(): TranscriptReducer;
+}
+
+interface ParsedTranscript {
+  engine: TranscriptEngine;
+  worktreePath: string | null;
+  dev: number;
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  offset: number;
+  fingerprint: Buffer;
+  reducer: TranscriptReducer;
+  rows: TranscriptRow[];
+}
+
+const locatedByRunId = new Map<number, { engine: TranscriptEngine; path: string; startedAt: string }>();
+const parsedByPath = new Map<string, ParsedTranscript>();
 
 export function getFollowupTranscript(
   config: K9Config,
@@ -75,7 +97,7 @@ export function getFollowupTranscript(
   if (!task) {
     return empty;
   }
-  const run = followupRunForMessage(db, taskId, messageId);
+  const run = runForMessage(db, taskId, messageId);
   if (!run) {
     return empty;
   }
@@ -102,7 +124,12 @@ export function getFollowupTranscript(
   };
 }
 
-function followupRunForMessage(db: K9Database, taskId: string, messageId: string): RunRecord | null {
+function runForMessage(db: K9Database, taskId: string, messageId: string): RunRecord | null {
+  if (messageId.startsWith("run-")) {
+    const runId = Number(messageId.match(/^run-(\d+)$/)?.[1]);
+    const run = Number.isSafeInteger(runId) && runId > 0 ? db.getRun(runId) : null;
+    return run && run.task_id === taskId ? run : null;
+  }
   const runs = db.listRuns(taskId, { kind: "followup" });
   const direct = runs.find((run) => requestField(run, "assistant_message_id") === messageId);
   if (direct) {
@@ -146,9 +173,10 @@ function locateRunTranscript(
   run: RunRecord
 ): { engine: TranscriptEngine; path: string } | null {
   const cached = locatedByRunId.get(run.id);
-  if (cached) {
-    return cached;
+  if (cached && cached.startedAt === run.started_at) {
+    return { engine: cached.engine, path: cached.path };
   }
+  locatedByRunId.delete(run.id);
   if (!run.started_at) {
     return null;
   }
@@ -169,9 +197,8 @@ function locateRunTranscript(
     const path =
       engine === "agy" ? locateAgyTranscript(startMs, instructions) : locateClaudeTranscript(startMs, instructions);
     if (path) {
-      const located = { engine, path };
-      locatedByRunId.set(run.id, located);
-      return located;
+      locatedByRunId.set(run.id, { engine, path, startedAt: run.started_at });
+      return { engine, path };
     }
   }
   return null;
@@ -255,7 +282,7 @@ function readHead(path: string): string {
 }
 
 function readTranscriptRows(engine: TranscriptEngine, path: string, task: TaskRecord): TranscriptRow[] {
-  let stats: { size: number; mtimeMs: number };
+  let stats: Stats;
   try {
     stats = statSync(path);
   } catch {
@@ -265,12 +292,101 @@ function readTranscriptRows(engine: TranscriptEngine, path: string, task: TaskRe
   if (cached && cached.size === stats.size && cached.mtimeMs === stats.mtimeMs) {
     return cached.rows;
   }
-  let text = "";
-  try {
-    text = readFileSync(path, "utf8");
-  } catch {
+  const parsed =
+    (cached && cached.engine === engine && cached.worktreePath === task.worktree_path
+      ? parseAppended(path, cached, stats)
+      : null) ?? parseFull(engine, path, task.worktree_path, stats);
+  if (!parsed) {
     return cached?.rows || [];
   }
+  parsedByPath.delete(path);
+  parsedByPath.set(path, parsed);
+  if (parsedByPath.size > 24) {
+    const oldest = parsedByPath.keys().next().value;
+    if (oldest) parsedByPath.delete(oldest);
+  }
+  return parsed.rows;
+}
+
+function parseFull(
+  engine: TranscriptEngine,
+  path: string,
+  worktreePath: string | null,
+  stats: Stats
+): ParsedTranscript | null {
+  let data: Buffer;
+  try {
+    data = readFileSync(path);
+  } catch {
+    return null;
+  }
+  const display = pathDisplay(worktreePath);
+  const reducer = engine === "agy" ? agyReducer(display) : claudeReducer(display);
+  return consumeTranscript({ engine, worktreePath, stats, reducer, data, base: 0, offset: 0 });
+}
+
+function parseAppended(path: string, cached: ParsedTranscript, stats: Stats): ParsedTranscript | null {
+  if (cached.dev !== stats.dev || cached.ino !== stats.ino || stats.size < cached.offset) {
+    return null;
+  }
+  const base = cached.offset - cached.fingerprint.length;
+  const data = readRange(path, base, stats.size - base);
+  if (!data || data.length < cached.fingerprint.length) {
+    return null;
+  }
+  if (!data.subarray(0, cached.fingerprint.length).equals(cached.fingerprint)) {
+    return null;
+  }
+  return consumeTranscript({
+    engine: cached.engine,
+    worktreePath: cached.worktreePath,
+    stats,
+    reducer: cached.reducer,
+    data,
+    base,
+    offset: cached.offset,
+  });
+}
+
+function consumeTranscript(input: {
+  engine: TranscriptEngine;
+  worktreePath: string | null;
+  stats: Stats;
+  reducer: TranscriptReducer;
+  data: Buffer;
+  base: number;
+  offset: number;
+}): ParsedTranscript {
+  const { reducer, data, base, offset } = input;
+  const chunk = data.subarray(offset - base);
+  const complete = chunk.lastIndexOf(NEWLINE) + 1;
+  for (const record of parseRecords(chunk.subarray(0, complete).toString("utf8"))) {
+    reducer.push(record);
+  }
+  const tail = parseRecords(chunk.subarray(complete).toString("utf8"));
+  let rows = reducer.rows();
+  if (tail.length > 0) {
+    const preview = reducer.clone();
+    for (const record of tail) preview.push(record);
+    rows = preview.rows();
+  }
+  const consumed = offset + complete;
+  const fingerprintEnd = consumed - base;
+  return {
+    engine: input.engine,
+    worktreePath: input.worktreePath,
+    dev: input.stats.dev,
+    ino: input.stats.ino,
+    size: input.stats.size,
+    mtimeMs: input.stats.mtimeMs,
+    offset: consumed,
+    fingerprint: Buffer.from(data.subarray(Math.max(0, fingerprintEnd - FINGERPRINT_BYTES), fingerprintEnd)),
+    reducer,
+    rows,
+  };
+}
+
+function parseRecords(text: string): Record<string, unknown>[] {
   const records: Record<string, unknown>[] = [];
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
@@ -281,70 +397,95 @@ function readTranscriptRows(engine: TranscriptEngine, path: string, task: TaskRe
       }
     } catch {}
   }
-  const display = pathDisplay(task.worktree_path);
-  const rows = engine === "agy" ? reduceAgy(records, display) : reduceClaude(records, display);
-  parsedByPath.set(path, { size: stats.size, mtimeMs: stats.mtimeMs, rows });
-  if (parsedByPath.size > 24) {
-    const oldest = parsedByPath.keys().next().value;
-    if (oldest) parsedByPath.delete(oldest);
-  }
-  return rows;
+  return records;
 }
 
-function reduceAgy(records: Record<string, unknown>[], display: (path: string) => string): TranscriptRow[] {
-  const rows: TranscriptRow[] = [];
-  let pending: number[] = [];
-  let seenInstruction = false;
+function readRange(path: string, position: number, length: number): Buffer | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(path, "r");
+    const buffer = Buffer.alloc(Math.max(0, length));
+    let filled = 0;
+    while (filled < buffer.length) {
+      const bytes = readSync(fd, buffer, filled, buffer.length - filled, position + filled);
+      if (bytes <= 0) break;
+      filled += bytes;
+    }
+    return buffer.subarray(0, filled);
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
+
+interface AgyReducerState {
+  rows: TranscriptRow[];
+  pending: number[];
+  seenInstruction: boolean;
+}
+
+function agyReducer(
+  display: (path: string) => string,
+  state: AgyReducerState = { rows: [], pending: [], seenInstruction: false }
+): TranscriptReducer {
+  return {
+    push: (record) => pushAgyRecord(state, record, display),
+    rows: () => state.rows.slice(),
+    clone: () =>
+      agyReducer(display, { rows: state.rows.slice(), pending: state.pending.slice(), seenInstruction: state.seenInstruction }),
+  };
+}
+
+function pushAgyRecord(state: AgyReducerState, record: Record<string, unknown>, display: (path: string) => string): void {
+  const { rows } = state;
   const settlePending = () => {
-    for (const index of pending) {
+    for (const index of state.pending) {
       if (rows[index].status === "running") rows[index] = { ...rows[index], status: "no_result" };
     }
-    pending = [];
+    state.pending = [];
   };
-  for (const record of records) {
-    const type = str(record.type);
-    const step = record.step_index ?? rows.length;
-    const at = str(record.created_at);
-    if (type === "USER_INPUT") {
-      settlePending();
-      if (!seenInstruction) {
-        seenInstruction = true;
-        continue;
-      }
-      const request = agyUserRequest(str(record.content) || "");
-      if (request) rows.push({ id: `agy:${step}:user`, type: "user", text: request, at });
-      continue;
+  const type = str(record.type);
+  const step = record.step_index ?? rows.length;
+  const at = str(record.created_at);
+  if (type === "USER_INPUT") {
+    settlePending();
+    if (!state.seenInstruction) {
+      state.seenInstruction = true;
+      return;
     }
-    if (type === "PLANNER_RESPONSE") {
-      settlePending();
-      const thinking = str(record.thinking)?.trim();
-      if (thinking) {
-        rows.push({ id: `agy:${step}:thinking`, type: "thinking", text: thinking.slice(0, THINKING_MAX_CHARS), at });
-      }
-      const content = str(record.content)?.trim();
-      if (content) {
-        rows.push({ id: `agy:${step}:text`, type: "text", text: content, at });
-      }
-      const calls = Array.isArray(record.tool_calls) ? record.tool_calls : [];
-      calls.forEach((raw, position) => {
-        const call = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-        const name = str(call.name) || "tool";
-        const args = (call.args && typeof call.args === "object" ? call.args : {}) as Record<string, unknown>;
-        pending.push(rows.length);
-        rows.push({ id: `agy:${step}:tool:${position}`, type: "tool", ...agyToolTitles(name, args, display), name, status: "running", exit_code: null, output: null, output_truncated: false, at });
-      });
-      continue;
-    }
-    if (type === "GENERIC") {
-      const index = pending.shift();
-      if (index === undefined) continue;
-      const exitCode = typeof record.exit_code === "number" ? record.exit_code : null;
-      const failed = str(record.status) === "ERROR" || (exitCode !== null && exitCode !== 0);
-      const preview = outputPreview(agyResultBody(str(record.content) || ""));
-      rows[index] = { ...rows[index], status: failed ? "failed" : "done", exit_code: exitCode, ...preview };
-    }
+    const request = agyUserRequest(str(record.content) || "");
+    if (request) rows.push({ id: `agy:${step}:user`, type: "user", text: request, at });
+    return;
   }
-  return rows;
+  if (type === "PLANNER_RESPONSE") {
+    settlePending();
+    const thinking = str(record.thinking)?.trim();
+    if (thinking) {
+      rows.push({ id: `agy:${step}:thinking`, type: "thinking", text: thinking.slice(0, THINKING_MAX_CHARS), at });
+    }
+    const content = str(record.content)?.trim();
+    if (content) {
+      rows.push({ id: `agy:${step}:text`, type: "text", text: content, at });
+    }
+    const calls = Array.isArray(record.tool_calls) ? record.tool_calls : [];
+    calls.forEach((raw, position) => {
+      const call = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+      const name = str(call.name) || "tool";
+      const args = (call.args && typeof call.args === "object" ? call.args : {}) as Record<string, unknown>;
+      state.pending.push(rows.length);
+      rows.push({ id: `agy:${step}:tool:${position}`, type: "tool", ...agyToolTitles(name, args, display), name, status: "running", exit_code: null, output: null, output_truncated: false, at });
+    });
+    return;
+  }
+  if (type === "GENERIC") {
+    const index = state.pending.shift();
+    if (index === undefined) return;
+    const exitCode = typeof record.exit_code === "number" ? record.exit_code : null;
+    const failed = str(record.status) === "ERROR" || (exitCode !== null && exitCode !== 0);
+    const preview = outputPreview(agyResultBody(str(record.content) || ""));
+    rows[index] = { ...rows[index], status: failed ? "failed" : "done", exit_code: exitCode, ...preview };
+  }
 }
 
 function agyUserRequest(content: string): string {
@@ -430,69 +571,97 @@ function agyToolTitles(
   }
 }
 
-function reduceClaude(records: Record<string, unknown>[], display: (path: string) => string): TranscriptRow[] {
-  const rows: TranscriptRow[] = [];
-  const toolIndexById = new Map<string, number>();
-  let seenInstruction = false;
-  for (const record of records) {
-    const type = str(record.type);
-    if (type !== "user" && type !== "assistant") continue;
-    if (record.isSidechain === true || record.isMeta === true) continue;
-    const message = (record.message && typeof record.message === "object" ? record.message : {}) as Record<string, unknown>;
-    const at = str(record.timestamp);
-    const uuid = str(record.uuid) || String(rows.length);
-    const blocks: Record<string, unknown>[] =
-      typeof message.content === "string"
-        ? [{ type: "text", text: message.content }]
-        : Array.isArray(message.content)
-          ? message.content.filter((block): block is Record<string, unknown> => Boolean(block) && typeof block === "object")
-          : [];
-    if (type === "assistant") {
-      blocks.forEach((block, position) => {
-        const blockType = str(block.type);
-        if (blockType === "text") {
-          const text = str(block.text)?.trim();
-          if (text) rows.push({ id: `claude:${uuid}:${position}`, type: "text", text, at });
-        } else if (blockType === "thinking") {
-          const text = str(block.thinking)?.trim();
-          if (text) rows.push({ id: `claude:${uuid}:${position}`, type: "thinking", text: text.slice(0, THINKING_MAX_CHARS), at });
-        } else if (blockType === "tool_use") {
-          const name = str(block.name) || "tool";
-          const input = (block.input && typeof block.input === "object" ? block.input : {}) as Record<string, unknown>;
-          const id = str(block.id) || `${uuid}:${position}`;
-          toolIndexById.set(id, rows.length);
-          rows.push({ id: `claude:${id}`, type: "tool", ...claudeToolTitles(name, input, display), name, status: "running", exit_code: null, output: null, output_truncated: false, at });
-        }
-      });
-      continue;
-    }
-    for (const block of blocks) {
+interface ClaudeReducerState {
+  rows: TranscriptRow[];
+  toolIndexById: Map<string, number>;
+  seenInstruction: boolean;
+}
+
+function claudeReducer(
+  display: (path: string) => string,
+  state: ClaudeReducerState = { rows: [], toolIndexById: new Map(), seenInstruction: false }
+): TranscriptReducer {
+  return {
+    push: (record) => pushClaudeRecord(state, record, display),
+    rows: () => state.rows.slice(),
+    clone: () =>
+      claudeReducer(display, {
+        rows: state.rows.slice(),
+        toolIndexById: new Map(state.toolIndexById),
+        seenInstruction: state.seenInstruction,
+      }),
+  };
+}
+
+function pushClaudeRecord(
+  state: ClaudeReducerState,
+  record: Record<string, unknown>,
+  display: (path: string) => string
+): void {
+  const { rows, toolIndexById } = state;
+  const type = str(record.type);
+  if (type !== "user" && type !== "assistant") return;
+  if (
+    record.isSidechain === true ||
+    record.isMeta === true ||
+    record.isCompactSummary === true ||
+    record.isVisibleInTranscriptOnly === true
+  ) {
+    return;
+  }
+  const message = (record.message && typeof record.message === "object" ? record.message : {}) as Record<string, unknown>;
+  const at = str(record.timestamp);
+  const uuid = str(record.uuid) || String(rows.length);
+  const blocks: Record<string, unknown>[] =
+    typeof message.content === "string"
+      ? [{ type: "text", text: message.content }]
+      : Array.isArray(message.content)
+        ? message.content.filter((block): block is Record<string, unknown> => Boolean(block) && typeof block === "object")
+        : [];
+  if (type === "assistant") {
+    blocks.forEach((block, position) => {
       const blockType = str(block.type);
-      if (blockType === "tool_result") {
-        const index = toolIndexById.get(str(block.tool_use_id) || "");
-        if (index === undefined) continue;
-        const body = claudeResultText(block.content);
-        const exitCode = Number(body.match(/^Exit code (\d+)/)?.[1] ?? Number.NaN);
-        const failed = block.is_error === true;
-        rows[index] = {
-          ...rows[index],
-          status: failed ? "failed" : "done",
-          exit_code: Number.isFinite(exitCode) ? exitCode : null,
-          ...outputPreview(body),
-        };
-      } else if (blockType === "text") {
+      if (blockType === "text") {
         const text = str(block.text)?.trim();
-        if (!text) continue;
-        if (!seenInstruction) {
-          seenInstruction = true;
-          continue;
-        }
-        if (text.startsWith("<") || text.startsWith("[Request interrupted")) continue;
-        rows.push({ id: `claude:${uuid}:user`, type: "user", text, at });
+        if (text) rows.push({ id: `claude:${uuid}:${position}`, type: "text", text, at });
+      } else if (blockType === "thinking") {
+        const text = str(block.thinking)?.trim();
+        if (text) rows.push({ id: `claude:${uuid}:${position}`, type: "thinking", text: text.slice(0, THINKING_MAX_CHARS), at });
+      } else if (blockType === "tool_use") {
+        const name = str(block.name) || "tool";
+        const input = (block.input && typeof block.input === "object" ? block.input : {}) as Record<string, unknown>;
+        const id = str(block.id) || `${uuid}:${position}`;
+        toolIndexById.set(id, rows.length);
+        rows.push({ id: `claude:${id}`, type: "tool", ...claudeToolTitles(name, input, display), name, status: "running", exit_code: null, output: null, output_truncated: false, at });
       }
+    });
+    return;
+  }
+  for (const block of blocks) {
+    const blockType = str(block.type);
+    if (blockType === "tool_result") {
+      const index = toolIndexById.get(str(block.tool_use_id) || "");
+      if (index === undefined) continue;
+      const body = claudeResultText(block.content);
+      const exitCode = Number(body.match(/^Exit code (\d+)/)?.[1] ?? Number.NaN);
+      const failed = block.is_error === true;
+      rows[index] = {
+        ...rows[index],
+        status: failed ? "failed" : "done",
+        exit_code: Number.isFinite(exitCode) ? exitCode : null,
+        ...outputPreview(body),
+      };
+    } else if (blockType === "text") {
+      const text = str(block.text)?.trim();
+      if (!text) continue;
+      if (!state.seenInstruction) {
+        state.seenInstruction = true;
+        continue;
+      }
+      if (text.startsWith("<") || text.startsWith("[Request interrupted")) continue;
+      rows.push({ id: `claude:${uuid}:user`, type: "user", text, at });
     }
   }
-  return rows;
 }
 
 function claudeResultText(content: unknown): string {

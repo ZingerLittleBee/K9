@@ -796,7 +796,13 @@ export async function enqueuePR(
   config: K9Config,
   db: K9Database,
   prNumber: number,
-  options: { preferredEngine?: string | null; force?: boolean; fromPoll?: boolean; log?: LogFn } = {}
+  options: {
+    preferredEngine?: string | null;
+    force?: boolean;
+    fromPoll?: boolean;
+    requestedBy?: RunRequester;
+    log?: LogFn;
+  } = {}
 ): Promise<TaskRecord> {
   const log = options.log || (() => {});
   const pr = await getPR(config.repo, prNumber);
@@ -1070,7 +1076,7 @@ export async function enqueuePR(
   db.createRun({
     task_id: taskId,
     kind: "default",
-    requested_by: options.fromPoll ? "system" : "operator",
+    requested_by: options.requestedBy || (options.fromPoll ? "system" : "operator"),
   });
   db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
   await fetchOriginMain(config.repo_path);
@@ -1103,7 +1109,7 @@ export async function enqueueIssue(
   config: K9Config,
   db: K9Database,
   issueNumber: number,
-  options: { preferredEngine?: string | null; force?: boolean; log?: LogFn } = {}
+  options: { preferredEngine?: string | null; force?: boolean; requestedBy?: RunRequester; log?: LogFn } = {}
 ): Promise<TaskRecord> {
   const log = options.log || (() => {});
   const issue = await getIssue(config.repo, issueNumber);
@@ -1269,7 +1275,7 @@ export async function enqueueIssue(
   }
 
   db.closeOpenRuns(taskId);
-  db.createRun({ task_id: taskId, kind: "default", requested_by: "system" });
+  db.createRun({ task_id: taskId, kind: "default", requested_by: options.requestedBy || "system" });
   const task = db.upsertTask({
     id: taskId,
     kind,
@@ -1302,7 +1308,7 @@ export async function approveTaskForExecution(
   config: K9Config,
   db: K9Database,
   taskId: string,
-  options: { preferredEngine?: string | null; log?: LogFn } = {}
+  options: { preferredEngine?: string | null; requestedBy?: RunRequester; log?: LogFn } = {}
 ): Promise<TaskRecord> {
   const log = options.log || (() => {});
   const task = db.getTask(taskId);
@@ -1324,7 +1330,7 @@ export async function approveTaskForExecution(
   transientErrorSeenAt.delete(taskId);
   autoWorkflowApprovalAttempts.delete(taskId);
   db.closeOpenRuns(taskId);
-  db.createRun({ task_id: taskId, kind: "default", requested_by: "operator" });
+  db.createRun({ task_id: taskId, kind: "default", requested_by: options.requestedBy || "operator" });
   db.updateTask(taskId, {
     status: "queued",
     engine: options.preferredEngine || task.engine || null,
@@ -1368,6 +1374,7 @@ const ALLOWED_FOLLOWUP_ATTACHMENT_EXTENSIONS = new Set([
   ".gif",
   ".tiff",
 ]);
+const RUN_REQUESTERS: ReadonlySet<string> = new Set<RunRequester>(["operator", "autonomy", "system", "k9_agent"]);
 
 function defaultImageOnlyFollowupPrompt(count: number): string {
   return count === 1
@@ -1540,6 +1547,15 @@ function normalizeFollowupMessage(raw: unknown): FollowupMessage | null {
   if (item.engine !== undefined) {
     msg.engine = typeof item.engine === "string" && item.engine.trim() ? item.engine.trim() : null;
   }
+  if (typeof item.source === "string" && RUN_REQUESTERS.has(item.source)) {
+    msg.source = item.source as RunRequester;
+  }
+  if (typeof item.runId === "number" && Number.isInteger(item.runId) && item.runId > 0) {
+    msg.runId = item.runId;
+  }
+  if (typeof item.runKind === "string" && item.runKind.trim()) {
+    msg.runKind = item.runKind.trim();
+  }
   return msg;
 }
 
@@ -1580,7 +1596,7 @@ function serializeSnapshotFollowupMessages(messages: FollowupMessage[]): string 
   return JSON.stringify(messages.slice(-MAX_SNAPSHOT_FOLLOWUP_MESSAGES));
 }
 
-function extractFollowupReply(result: RunResult): string {
+export function runReplyText(result: Partial<RunResult>): string {
   const candidates = [
     result.reply,
     result.summary,
@@ -1593,7 +1609,11 @@ function extractFollowupReply(result: RunResult): string {
       return candidate.trim();
     }
   }
-  return `Finished (${result.status})`;
+  return "";
+}
+
+function extractFollowupReply(result: RunResult): string {
+  return runReplyText(result) || `Finished (${result.status})`;
 }
 
 function extractFollowupScreenshots(taskId: string, result: RunResult): string[] {
@@ -1731,6 +1751,8 @@ function activateFollowupAssistantMessage(
   if (
     existing.status === "running" &&
     existing.engine === nextEngine &&
+    existing.runId === runId &&
+    existing.runKind === "followup" &&
     existing.createdAt === nextCreatedAt
   ) {
     return undefined;
@@ -1739,6 +1761,8 @@ function activateFollowupAssistantMessage(
     ...existing,
     status: "running",
     engine: nextEngine,
+    runId,
+    runKind: "followup",
     createdAt: nextCreatedAt,
   };
   writeFollowupHistory(taskId, history);
@@ -1889,7 +1913,7 @@ export async function rerunTaskAction(
   config: K9Config,
   db: K9Database,
   taskId: string,
-  options: { preferredEngine?: string | null; log?: LogFn } = {}
+  options: { preferredEngine?: string | null; requestedBy?: RunRequester; log?: LogFn } = {}
 ): Promise<TaskRecord> {
   const log = options.log || (() => {});
   const task = db.getTask(taskId);
@@ -1911,7 +1935,7 @@ export async function rerunTaskAction(
   db.createRun({
     task_id: taskId,
     kind: repeatsInterrupted ? interrupted.kind : "default",
-    requested_by: "operator",
+    requested_by: options.requestedBy || "operator",
     engine: repeatsInterrupted && isReviewRunKind(interrupted.kind) ? interrupted.engine : nextEngine,
     request: repeatsInterrupted
       ? parseJsonSafe<RunRequestPayload>(interrupted.request_json, {})
@@ -5951,6 +5975,7 @@ export async function followupTaskAction(
     content: trimmedMessage,
     attachments: resolvedScreenshots.map((s) => s.filename),
     createdAt: nowIso,
+    source: requestedBy,
   };
   const assistantPlaceholder: FollowupMessage = reusedAssistant || {
     id: makeFollowupMessageId("a"),
@@ -8480,14 +8505,20 @@ export async function enqueueLocalBranchAction(
   config: K9Config,
   db: K9Database,
   branchName: string,
-  options: { preferredEngine?: string | null; guidance?: string | null; log?: LogFn } = {}
+  options: { preferredEngine?: string | null; guidance?: string | null; requestedBy?: RunRequester; log?: LogFn } = {}
 ): Promise<TaskRecord> {
   const log = options.log || (() => {});
   const inspected = await inspectLocalBranch(config, branchName);
   const taskId = `local-${inspected.slug}`;
 
   db.closeOpenRuns(taskId);
-  db.createRun({ task_id: taskId, kind: "default", requested_by: "operator" });
+  const guidance = options.guidance?.trim();
+  db.createRun({
+    task_id: taskId,
+    kind: "default",
+    requested_by: options.requestedBy || "operator",
+    request: guidance ? { guidance } : undefined,
+  });
   const task = db.upsertTask({
     id: taskId,
     kind: "local",
@@ -8599,14 +8630,14 @@ export function getReflectLessonsAction(db: K9Database): ReflectReport {
   return runReflectAction(db);
 }
 
-interface AdhocTaskSpec {
+export interface AdhocTaskSpec {
   title: string;
   instructions: string;
   baseBranch: string;
   needSimulator: boolean;
 }
 
-function readAdhocSpec(taskId: string): AdhocTaskSpec | null {
+export function readAdhocSpec(taskId: string): AdhocTaskSpec | null {
   const specPath = getAdhocSpecPath(taskId);
   if (!existsSync(specPath)) {
     return null;
@@ -8792,6 +8823,7 @@ export interface CreateIssueActionOptions {
   implement?: boolean;
   agentCli?: AgentCli;
   note?: string;
+  requestedBy?: RunRequester;
 }
 
 export interface CreateIssueActionResult {
@@ -8855,12 +8887,13 @@ export async function createIssueAction(
     task = await implementIssueAction(config, db, taskId, {
       guidance: opts.note,
       preferredEngine: opts.agentCli,
-      requestedBy: "operator",
+      requestedBy: opts.requestedBy || "operator",
       log,
     });
   } else if (shouldEnqueue) {
     task = await enqueueIssue(config, db, created.number, {
       preferredEngine: opts.agentCli,
+      requestedBy: opts.requestedBy,
       log,
     });
     if (body && !task.issue_body) {
@@ -8892,6 +8925,7 @@ export interface DispatchAdhocTaskOptions {
   agentCli?: AgentCli;
   baseBranch?: string;
   needSimulator?: boolean;
+  requestedBy?: RunRequester;
 }
 
 export interface DispatchAdhocTaskResult {
@@ -8924,6 +8958,7 @@ export async function dispatchAdhocTaskAction(
   const branchName = `k9/adhoc-${slug}-${num}`;
   const worktreeDirName = `adhoc-${slug}-${num}`;
   const needSimulator = opts.needSimulator === true;
+  const requestedBy = opts.requestedBy || "operator";
 
   const { launchConfig, preferredEngine } = resolveLaunchConfigForAgent(config, opts.agentCli);
   const chosenEngine = preferredEngine || config.executor.active_engine;
@@ -8976,7 +9011,7 @@ export async function dispatchAdhocTaskAction(
   const run = db.createRun({
     task_id: taskId,
     kind: "default",
-    requested_by: "operator",
+    requested_by: requestedBy,
     engine: chosenEngine,
     request: {
       adhoc: true,
@@ -9050,7 +9085,7 @@ export async function dispatchAdhocTaskAction(
       phase: "start",
       decision: "dispatch:adhoc-task.md",
       why: stepLabel,
-      evidence: `run=${run.id}:default by=operator engine=${rex.engine} tab=${rex.label} base=${baseRef}`,
+      evidence: `run=${run.id}:default by=${requestedBy} engine=${rex.engine} tab=${rex.label} base=${baseRef}`,
       result: "running",
     });
     refreshTaskDecisionBrief(config, db, taskId);

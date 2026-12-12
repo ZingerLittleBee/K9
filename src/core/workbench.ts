@@ -1048,6 +1048,14 @@ function watchTask(db: K9Database, sessionId: string, taskId: string, tool: stri
   return true;
 }
 
+export function watchTaskForSession(db: K9Database, sessionId: string, taskId: string, tool: string): boolean {
+  const session = db.getWorkbenchSession(sessionId);
+  if (!session || session.status === "archived") {
+    return false;
+  }
+  return watchTask(db, sessionId, taskId, tool, lastSettledRunId(db, taskId));
+}
+
 const TASK_ID_PROPERTY = {
   type: "string",
   description: "Task id, e.g. pr-1185, issue-989 or local-<branch>",
@@ -1243,7 +1251,7 @@ const TOOLS: ToolHandler[] = [
     mutates: false,
     run: async (input, { host, sessionId }) => {
       const task = requireTask(host.db, input);
-      const watching = watchTask(host.db, sessionId, task.id, "watch_task", lastSettledRunId(host.db, task.id));
+      const watching = watchTaskForSession(host.db, sessionId, task.id, "watch_task");
       return { monitoring: watching, task: compactTask(task) };
     },
   },
@@ -1255,7 +1263,7 @@ const TOOLS: ToolHandler[] = [
     mutates: true,
     dispatches: true,
     run: async (input, { host, config }) =>
-      compactTask(await enqueuePR(config, host.db, requireNumber(input), { log: host.log })),
+      compactTask(await enqueuePR(config, host.db, requireNumber(input), { requestedBy: "k9_agent", log: host.log })),
   },
   {
     name: "create_issue",
@@ -1299,6 +1307,7 @@ const TOOLS: ToolHandler[] = [
           implement,
           agentCli: optionalAgentCli(input),
           note: optionalString(input, "note"),
+          requestedBy: "k9_agent",
         },
         host.log
       );
@@ -1347,6 +1356,7 @@ const TOOLS: ToolHandler[] = [
           agentCli: optionalAgentCli(input),
           baseBranch: optionalString(input, "base_branch"),
           needSimulator: input.need_simulator === true,
+          requestedBy: "k9_agent",
         },
         host.log
       );
@@ -1365,7 +1375,7 @@ const TOOLS: ToolHandler[] = [
     mutates: true,
     dispatches: true,
     run: async (input, { host, config }) =>
-      compactTask(await enqueueIssue(config, host.db, requireNumber(input), { log: host.log })),
+      compactTask(await enqueueIssue(config, host.db, requireNumber(input), { requestedBy: "k9_agent", log: host.log })),
   },
   {
     name: "enqueue_local_branch",
@@ -1392,6 +1402,7 @@ const TOOLS: ToolHandler[] = [
         await enqueueLocalBranchAction(config, host.db, branch, {
           preferredEngine: optionalString(input, "agent_cli"),
           guidance: optionalString(input, "guidance"),
+          requestedBy: "k9_agent",
           log: host.log,
         })
       );
@@ -1417,7 +1428,7 @@ const TOOLS: ToolHandler[] = [
             input.max_attempts !== undefined && Number.isFinite(Number(input.max_attempts))
               ? Math.floor(Number(input.max_attempts))
               : undefined,
-          requestedBy: "operator",
+          requestedBy: "k9_agent",
           log: host.log,
         })
       ),
@@ -1445,7 +1456,12 @@ const TOOLS: ToolHandler[] = [
     mutates: true,
     dispatches: true,
     run: async (input, { host, config }) =>
-      compactTask(await approveTaskForExecution(config, host.db, requireTask(host.db, input).id, { log: host.log })),
+      compactTask(
+        await approveTaskForExecution(config, host.db, requireTask(host.db, input).id, {
+          requestedBy: "k9_agent",
+          log: host.log,
+        })
+      ),
   },
   {
     name: "implement_issue",
@@ -1460,6 +1476,7 @@ const TOOLS: ToolHandler[] = [
       compactTask(
         await implementIssueAction(config, host.db, requireTask(host.db, input).id, {
           guidance: optionalString(input, "guidance"),
+          requestedBy: "k9_agent",
           log: host.log,
         })
       ),
@@ -1471,7 +1488,9 @@ const TOOLS: ToolHandler[] = [
     mutates: true,
     dispatches: true,
     run: async (input, { host, config }) =>
-      compactTask(await rerunTaskAction(config, host.db, requireTask(host.db, input).id, { log: host.log })),
+      compactTask(
+        await rerunTaskAction(config, host.db, requireTask(host.db, input).id, { requestedBy: "k9_agent", log: host.log })
+      ),
   },
   {
     name: "send_followup",
@@ -1484,6 +1503,7 @@ const TOOLS: ToolHandler[] = [
       compactTask(
         await followupTaskAction(config, host.db, requireTask(host.db, input).id, {
           message: optionalString(input, "message") ?? "",
+          requestedBy: "k9_agent",
           log: host.log,
         })
       ),
@@ -1495,7 +1515,12 @@ const TOOLS: ToolHandler[] = [
     mutates: true,
     dispatches: true,
     run: async (input, { host, config }) =>
-      compactTask(await runIndependentVerifyAction(config, host.db, requireTask(host.db, input).id, { log: host.log })),
+      compactTask(
+        await runIndependentVerifyAction(config, host.db, requireTask(host.db, input).id, {
+          requestedBy: "k9_agent",
+          log: host.log,
+        })
+      ),
   },
   {
     name: "run_interrogate",
@@ -1504,7 +1529,12 @@ const TOOLS: ToolHandler[] = [
     mutates: true,
     dispatches: true,
     run: async (input, { host, config }) =>
-      compactTask(await runInterrogateAction(config, host.db, requireTask(host.db, input).id, { log: host.log })),
+      compactTask(
+        await runInterrogateAction(config, host.db, requireTask(host.db, input).id, {
+          requestedBy: "k9_agent",
+          log: host.log,
+        })
+      ),
   },
   {
     name: "scan_comments",

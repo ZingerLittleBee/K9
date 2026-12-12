@@ -132,10 +132,13 @@ export interface FollowupMessage {
   content: string;
   attachments: string[];
   createdAt: string;
-  status?: "queued" | "running" | "done" | "failed";
+  status?: "queued" | "running" | "done" | "failed" | "cancelled";
   commitSha?: string | null;
   newScreenshots?: string[];
   engine?: string | null;
+  source?: RunRequester;
+  runId?: number;
+  runKind?: string;
 }
 
 export interface IssueBrief {
@@ -378,7 +381,7 @@ export type RunKind =
 
 export type RunStatus = "pending" | "running" | "done" | "failed" | "cancelled";
 
-export type RunRequester = "operator" | "autonomy" | "system";
+export type RunRequester = "operator" | "autonomy" | "system" | "k9_agent";
 
 export interface RunRecord {
   id: number;
@@ -536,7 +539,7 @@ export interface IpcRequest {
     | "implement_issue"
     | "create_pr_from_issue"
     | "followup_task"
-    | "get_followup_history"
+    | "get_task_conversation"
     | "get_followup_transcript"
     | "fix_ci"
     | "cancel_fix_ci"
