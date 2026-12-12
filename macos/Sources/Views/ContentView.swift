@@ -71,9 +71,9 @@ struct ContentView: View {
             return store.activeActionLabel ?? String(localized: "Working...")
         }
         if store.selectedTab == .settings {
-            return [shortRepoName, String(localized: "Changes apply immediately")].joined(separator: " · ")
+            return [store.scopeTitle ?? shortRepoName, String(localized: "Changes apply immediately")].joined(separator: " · ")
         }
-        var parts: [String] = [shortRepoName]
+        var parts: [String] = [store.scopeTitle ?? shortRepoName]
         if isServerStopped {
             parts.append(String(localized: "Server Stopped"))
         } else if store.snapshot?.paused == true {
@@ -89,6 +89,13 @@ struct ContentView: View {
         }
         if store.awaitingInputCount > 0 {
             parts.append(String(localized: "\(String(store.awaitingInputCount)) Input Needed"))
+        }
+        if let problemCount = store.snapshot?.configProblems.count, problemCount > 0 {
+            parts.append(
+                problemCount == 1
+                    ? String(localized: "1 configuration problem")
+                    : String(localized: "\(String(problemCount)) configuration problems")
+            )
         }
         return parts.joined(separator: " · ")
     }
@@ -147,6 +154,7 @@ struct ContentView: View {
             DraftPublishConfirmationSheet(
                 draft: draft,
                 relatedTask: store.task(for: draft.taskId),
+                repoSlug: store.repoSlug(for: store.task(for: draft.taskId)),
                 onConfirm: { editedBody in
                     Task { await store.approveDraft(draft, editedBody: editedBody) }
                 }
@@ -164,6 +172,9 @@ struct ContentView: View {
         .sheet(item: $closeTaskContext) { context in
             CloseTaskSheet(store: store, context: context)
                 .k9PreventInitialAutoFocus()
+        }
+        .sheet(item: $store.editingDocumentProject) { project in
+            ProjectDocumentEditor(store: store, project: project)
         }
         .task(id: store.noticeMessage) {
             guard store.noticeMessage != nil else { return }

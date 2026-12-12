@@ -194,6 +194,7 @@ struct TaskListView: View {
                                     item: item,
                                     isSelected: isSelected,
                                     isWindowKey: windowKey,
+                                    repoTag: store.repoTag(for: item.task),
                                     colorScheme: scheme,
                                     onSelect: {
                                         isSearchFocused = false
@@ -251,6 +252,7 @@ struct TaskListView: View {
                                     isWindowKey: windowKey,
                                     pendingDraftCount: store.pendingDraftCount(for: task.id),
                                     linkedIssues: task.isPR ? store.linkedIssues(for: task) : [],
+                                    repoTag: store.repoTag(for: task),
                                     colorScheme: scheme,
                                     store: store,
                                     onSelect: {
@@ -463,6 +465,7 @@ private struct TaskRowView: View, Equatable {
     let isWindowKey: Bool
     let pendingDraftCount: Int
     let linkedIssues: [TaskRecord]
+    let repoTag: String?
     let colorScheme: ColorScheme
     let store: K9Store
     let onSelect: () -> Void
@@ -475,6 +478,7 @@ private struct TaskRowView: View, Equatable {
             && lhs.isWindowKey == rhs.isWindowKey
             && lhs.pendingDraftCount == rhs.pendingDraftCount
             && lhs.linkedIssues == rhs.linkedIssues
+            && lhs.repoTag == rhs.repoTag
             && lhs.colorScheme == rhs.colorScheme
     }
 
@@ -544,6 +548,15 @@ private struct TaskRowView: View, Equatable {
 
                     Spacer(minLength: 4)
 
+                    if let repoTag {
+                        rowMiniPill(
+                            text: repoTag,
+                            symbol: "shippingbox",
+                            hue: task.repoConfigured ? nil : .amber,
+                            inverted: isEmphasized
+                        )
+                    }
+
                     if task.status == .onHold {
                         rowMiniPill(
                             text: task.isAIHeld ? String(localized: "AI Held") : String(localized: "Manual"),
@@ -590,7 +603,7 @@ private struct TaskRowView: View, Equatable {
                             hue: .indigo,
                             inverted: isEmphasized
                         )
-                        .help(String(localized: "Stacked PR \(stackLabel) on \(task.baseBranch ?? "main")"))
+                        .help(String(localized: "Stacked PR \(stackLabel) on \(task.effectiveBaseBranch)"))
                     }
 
                     if let tier = task.blockerTierEnum, tier.isBlocked {
@@ -781,9 +794,9 @@ private struct TaskRowView: View, Equatable {
         switch state {
         case .conflicting:
             if !task.conflictFiles.isEmpty {
-                return String(localized: "Merge conflict with origin/main (\(String(task.conflictFiles.count)) files)")
+                return String(localized: "Merge conflict with \(task.baseRef) (\(String(task.conflictFiles.count)) files)")
             }
-            return String(localized: "Merge conflict with origin/main")
+            return String(localized: "Merge conflict with \(task.baseRef)")
         case .resolvedLocally:
             return String(localized: "Remote conflict resolved cleanly in local worktree")
         case .clean:
@@ -933,6 +946,7 @@ private struct InboxRowView: View, Equatable {
     let item: K9InboxItem
     let isSelected: Bool
     let isWindowKey: Bool
+    let repoTag: String?
     let colorScheme: ColorScheme
     let onSelect: () -> Void
 
@@ -942,6 +956,7 @@ private struct InboxRowView: View, Equatable {
         lhs.item == rhs.item
             && lhs.isSelected == rhs.isSelected
             && lhs.isWindowKey == rhs.isWindowKey
+            && lhs.repoTag == rhs.repoTag
             && lhs.colorScheme == rhs.colorScheme
     }
 
@@ -960,6 +975,9 @@ private struct InboxRowView: View, Equatable {
                         Text("\(task.kind.shortLabel) #\(String(task.number))")
                             .font(K9Type.code)
                             .foregroundStyle(isEmphasized ? Color.white.opacity(0.9) : K9TextColor.secondary)
+                        if let repoTag {
+                            K9MetaTag(text: repoTag)
+                        }
                         Spacer()
                         K9StatusBadge(text: String(localized: "Decision"), tone: .purple, inverted: isEmphasized)
                     }
@@ -978,9 +996,12 @@ private struct InboxRowView: View, Equatable {
                             .font(.system(size: K9IconSize.compact, weight: .semibold))
                             .foregroundStyle(isEmphasized ? Color.white : K9Hue.amber.symbolColor)
                             .frame(width: 14, height: 14, alignment: .center)
-                        Text(String(localized: "Draft #\(String(draft.id)) · \(draft.targetLabel)"))
+                        Text(String(localized: "Draft #\(String(draft.id)) · \(draft.targetLabel + (relatedTask?.repoLabelSuffix ?? ""))"))
                             .font(K9Type.code)
                             .foregroundStyle(isEmphasized ? Color.white.opacity(0.9) : K9TextColor.secondary)
+                        if let repoTag {
+                            K9MetaTag(text: repoTag)
+                        }
                         Spacer()
                         K9StatusBadge(text: localizedDraftKind(draft.kind), tone: .amber, inverted: isEmphasized)
                     }

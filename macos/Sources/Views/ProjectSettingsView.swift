@@ -1,0 +1,340 @@
+import SwiftUI
+
+struct ProjectSettingsView: View {
+    @Bindable var store: K9Store
+
+    @State private var projectEditor: ProjectEditorContext?
+    @State private var repoEditor: RepoEditorContext?
+    @State private var repoRemoval: RepoSummary?
+    @State private var showsRepoRemoval: Bool = false
+    @State private var projectRemoval: ProjectSummary?
+    @State private var showsProjectRemoval: Bool = false
+    @State private var rowErrors: [String: String] = [:]
+    @State private var isRemoving: Bool = false
+
+    private var isConnected: Bool {
+        store.connectionState.isConnected
+    }
+
+    private var canWrite: Bool {
+        isConnected && !isRemoving
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let settings = store.settings, let projects = settings.projects {
+                if let problems = settings.configProblems, !problems.isEmpty {
+                    problemsCard(problems)
+                }
+                if projects.isEmpty {
+                    messageCard(String(localized: "No projects yet. Add a project, then add its repositories."))
+                }
+                ForEach(projects) { project in
+                    projectCard(project)
+                }
+                SettingsActionButton(title: String(localized: "Add Project"), symbolName: "plus", isEnabled: canWrite) {
+                    projectEditor = ProjectEditorContext(project: nil)
+                }
+            } else {
+                messageCard(String(localized: "Restart the K9 server to manage projects."))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .sheet(item: $projectEditor) { context in
+            ProjectEditorSheet(store: store, project: context.project)
+        }
+        .sheet(item: $repoEditor) { context in
+            RepoEditorSheet(store: store, project: context.project, repo: context.repo)
+        }
+        .confirmationDialog(
+            String(localized: "Remove \(repoRemoval?.key ?? "")?"),
+            isPresented: $showsRepoRemoval,
+            presenting: repoRemoval
+        ) { repo in
+            if (repo.openTaskCount ?? 0) > 0 {
+                Button(String(localized: "Archive Tasks and Remove"), role: .destructive) {
+                    removeRepo(repo, archiveOpenTasks: true)
+                }
+                Button(String(localized: "Show Tasks")) {
+                    store.showTasks(forRepoKey: repo.key)
+                }
+            } else {
+                Button(String(localized: "Remove"), role: .destructive) {
+                    removeRepo(repo, archiveOpenTasks: false)
+                }
+            }
+        } message: { repo in
+            Text(repoRemovalMessage(repo))
+        }
+        .confirmationDialog(
+            String(localized: "Remove \(projectRemoval?.name ?? "")?"),
+            isPresented: $showsProjectRemoval,
+            presenting: projectRemoval
+        ) { project in
+            if openTaskCount(project) > 0 {
+                Button(String(localized: "Archive Tasks and Remove"), role: .destructive) {
+                    removeProject(project, archiveOpenTasks: true)
+                }
+            } else {
+                Button(String(localized: "Remove"), role: .destructive) {
+                    removeProject(project, archiveOpenTasks: false)
+                }
+            }
+        } message: { project in
+            Text(projectRemovalMessage(project))
+        }
+    }
+
+    private func messageCard(_ message: String) -> some View {
+        SettingsCard(kind: .projects) {
+            Text(message)
+                .font(.system(size: 12))
+                .foregroundStyle(K9TextColor.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func problemsCard(_ problems: [String]) -> some View {
+        K9SectionCard(title: String(localized: "Configuration Problems"), symbolName: "exclamationmark.triangle") {
+            SettingsActionButton(title: String(localized: "Open"), symbolName: "doc", isEnabled: isConnected) {
+                store.openConfigFile()
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("K9 found these problems while loading config.toml. Fix them in the file.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(Array(problems.enumerated()), id: \.offset) { _, problem in
+                    HStack(alignment: .top, spacing: 7) {
+                        K9LineAlignedIcon(
+                            symbolName: "exclamationmark.triangle.fill",
+                            color: K9Hue.amber.symbolColor,
+                            iconSize: 12,
+                            boxWidth: 15,
+                            lineHeight: 16
+                        )
+                        Text(verbatim: problem)
+                            .font(.system(size: 11.5))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func projectCard(_ project: ProjectSummary) -> some View {
+        K9SectionCard(title: project.name, symbolName: "square.stack.3d.up") {
+            K9MetaTag(text: project.id, monospaced: true)
+        } content: {
+            VStack(alignment: .leading, spacing: 0) {
+                descriptionRow(project)
+                Divider()
+                    .padding(.leading, 14)
+                documentRow(project)
+                ForEach(project.repos) { repo in
+                    Divider()
+                        .padding(.leading, 14)
+                    repoRow(repo, in: project)
+                }
+                Divider()
+                footerRow(project)
+            }
+        }
+    }
+
+    private func descriptionRow(_ project: ProjectSummary) -> some View {
+        Text(
+            project.description.isEmpty
+                ? String(localized: "No description yet. Agents and triage read this line.")
+                : project.description
+        )
+        .font(.system(size: 12))
+        .foregroundStyle(project.description.isEmpty ? K9TextColor.tertiary : Color.primary)
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func documentRow(_ project: ProjectSummary) -> some View {
+        let warning = project.instructionsError ?? ""
+        return SettingsRow(
+            title: String(localized: "Shared Document"),
+            detail: warning.isEmpty ? documentDetail(project) : nil
+        ) {
+            SettingsActionButton(title: String(localized: "Edit Document"), isEnabled: canWrite) {
+                store.editingDocumentProject = project
+            }
+            SettingsActionButton(
+                title: String(localized: "Open in Editor"),
+                symbolName: "arrow.up.forward.square",
+                isEnabled: isConnected
+            ) {
+                showDocument(project, reveal: false)
+            }
+            .help(project.instructionsPath)
+            SettingsActionButton(title: String(localized: "Reveal"), symbolName: "folder", isEnabled: isConnected) {
+                showDocument(project, reveal: true)
+            }
+            .help(project.instructionsPath)
+        } footer: {
+            if !warning.isEmpty {
+                Text(verbatim: warning)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(K9Hue.amber.textColor)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func documentDetail(_ project: ProjectSummary) -> String {
+        let count = project.instructionsChars ?? 0
+        return count == 0
+            ? String(localized: "Not written yet")
+            : String(localized: "\(String(count)) characters")
+    }
+
+    private func repoRow(_ repo: RepoSummary, in project: ProjectSummary) -> some View {
+        var chips = [
+            SettingsChip(
+                text: repo.isIOS ? "iOS" : String(localized: "Generic"),
+                tone: repo.isIOS ? .blue : .gray,
+                style: .badge
+            )
+        ]
+        if !repo.role.isEmpty {
+            chips.append(SettingsChip(text: repo.role, tone: .gray))
+        }
+        let openTasks = repo.openTaskCount ?? 0
+        if openTasks > 0 {
+            chips.append(SettingsChip(
+                text: openTasks == 1
+                    ? String(localized: "1 open task")
+                    : String(localized: "\(String(openTasks)) open tasks"),
+                tone: .gray
+            ))
+        }
+        let detail = [repo.repo, repo.baseBranch, repo.repoPath]
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+        let missingClone = repo.repoPathOk == false ? String(localized: "Local clone not found") : nil
+        return SettingsRow(
+            title: repo.key,
+            detail: detail,
+            chips: chips,
+            error: rowErrors[repoRowID(repo.key)] ?? missingClone
+        ) {
+            SettingsActionButton(title: String(localized: "Edit…"), isEnabled: canWrite) {
+                repoEditor = RepoEditorContext(project: project, repo: repo)
+            }
+            SettingsActionButton(title: String(localized: "Remove"), isEnabled: canWrite) {
+                repoRemoval = repo
+                showsRepoRemoval = true
+            }
+        }
+    }
+
+    private func footerRow(_ project: ProjectSummary) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let error = rowErrors[projectRowID(project.id)] {
+                Text(verbatim: error)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(K9Hue.red.textColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(alignment: .center, spacing: 8) {
+                SettingsActionButton(title: String(localized: "Add Repository"), symbolName: "plus", isEnabled: canWrite) {
+                    repoEditor = RepoEditorContext(project: project, repo: nil)
+                }
+                Spacer(minLength: 8)
+                SettingsActionButton(title: String(localized: "Edit Project"), isEnabled: canWrite) {
+                    projectEditor = ProjectEditorContext(project: project)
+                }
+                SettingsActionButton(title: String(localized: "Remove Project"), isEnabled: canWrite) {
+                    projectRemoval = project
+                    showsProjectRemoval = true
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func repoRowID(_ key: String) -> String {
+        "repo:\(key)"
+    }
+
+    private func projectRowID(_ id: String) -> String {
+        "project:\(id)"
+    }
+
+    private func openTaskCount(_ project: ProjectSummary) -> Int {
+        project.repos.reduce(0) { $0 + ($1.openTaskCount ?? 0) }
+    }
+
+    private func archiveLine(_ count: Int) -> String {
+        count == 1
+            ? String(localized: "1 open task will be archived.")
+            : String(localized: "\(String(count)) open tasks will be archived.")
+    }
+
+    private func repoRemovalMessage(_ repo: RepoSummary) -> String {
+        let target = repo.repo.isEmpty ? repo.key : repo.repo
+        let message = String(localized: "K9 stops watching \(target). The local clone, worktrees and task history stay on disk.")
+        let count = repo.openTaskCount ?? 0
+        return count > 0 ? "\(message)\n\(archiveLine(count))" : message
+    }
+
+    private func projectRemovalMessage(_ project: ProjectSummary) -> String {
+        let message = String(localized: "K9 stops watching \(project.name) and all of its repositories. The shared document and all local clones stay on disk.")
+        let count = openTaskCount(project)
+        return count > 0 ? "\(message)\n\(archiveLine(count))" : message
+    }
+
+    private func showDocument(_ project: ProjectSummary, reveal: Bool) {
+        Task {
+            guard let document = await store.loadProjectDocument(projectId: project.id) else { return }
+            ProjectDocumentFile.show(document, in: store, reveal: reveal)
+        }
+    }
+
+    private func removeRepo(_ repo: RepoSummary, archiveOpenTasks: Bool) {
+        guard !isRemoving else { return }
+        let rowID = repoRowID(repo.key)
+        rowErrors[rowID] = nil
+        isRemoving = true
+        Task {
+            let ok = await store.removeRepo(key: repo.key, archiveOpenTasks: archiveOpenTasks)
+            isRemoving = false
+            if !ok {
+                rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Failed to remove repository"))
+                await store.loadSettings()
+            }
+        }
+    }
+
+    private func removeProject(_ project: ProjectSummary, archiveOpenTasks: Bool) {
+        guard !isRemoving else { return }
+        let rowID = projectRowID(project.id)
+        rowErrors[rowID] = nil
+        isRemoving = true
+        Task {
+            let ok = await store.removeProject(id: project.id, archiveOpenTasks: archiveOpenTasks)
+            isRemoving = false
+            if !ok {
+                rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Failed to remove project"))
+                await store.loadSettings()
+            }
+        }
+    }
+}

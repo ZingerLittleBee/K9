@@ -828,7 +828,7 @@ public final class K9TerminalManager {
 
     public func descriptors(from store: K9Store) -> [K9TerminalDescriptor] {
         var result: [K9TerminalDescriptor] = []
-        let tasks = store.tasks
+        let tasks = store.allTasks
 
         let sortedSessions = store.rexSessions.sorted { lhs, rhs in
             if lhs.label == "k9" && rhs.label != "k9" { return true }

@@ -36,7 +36,7 @@ struct LiveRexView: View {
     }
 
     private var worktreeTasks: [TaskRecord] {
-        store.tasks.filter { task in
+        store.allTasks.filter { task in
             task.status != .archived
                 && (task.worktreePath.map { FileManager.default.fileExists(atPath: $0) } ?? false)
         }
@@ -49,9 +49,10 @@ struct LiveRexView: View {
         {
             return wt
         }
-        let heelerPath = "\(NSHomeDirectory())/Documents/Heeler"
-        if FileManager.default.fileExists(atPath: heelerPath) {
-            return heelerPath
+        let repoPath = store.scopeRepos.first?.repoPath ?? store.settings?.values.repoPath ?? ""
+        let expandedRepoPath = (repoPath as NSString).expandingTildeInPath
+        if !repoPath.isEmpty, FileManager.default.fileExists(atPath: expandedRepoPath) {
+            return expandedRepoPath
         }
         return NSHomeDirectory()
     }

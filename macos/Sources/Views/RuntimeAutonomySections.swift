@@ -101,6 +101,18 @@ struct DiskAuditCardView: View {
                         )
                     }
 
+                    let repoErrors = (report.repos ?? []).filter { !($0.error ?? "").isEmpty }
+                    if !repoErrors.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(repoErrors, id: \.key) { repo in
+                                Text(verbatim: "\(repo.key): \(repo.error ?? "")")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(K9Hue.amber.textColor)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+
                     if let cleanup = store.lastDiskCleanupResult {
                         HStack(alignment: .center, spacing: 6) {
                             Image(systemName: "checkmark.circle.fill")
@@ -122,7 +134,7 @@ struct DiskAuditCardView: View {
                                 ForEach(report.worktrees.filter { $0.bucket == .safe }) { item in
                                     auditItemRow(
                                         category: String(localized: "Worktree Dir"),
-                                        name: item.branch ?? URL(fileURLWithPath: item.path).lastPathComponent,
+                                        name: worktreeRowName(item, report: report),
                                         reason: item.reason,
                                         bytes: item.sizeBytes
                                     )
@@ -211,6 +223,14 @@ struct DiskAuditCardView: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(K9Surface.subtleFill(colorScheme))
         )
+    }
+
+    private func worktreeRowName(_ item: WorktreeAuditItem, report: DiskAuditReport) -> String {
+        let name = item.branch ?? URL(fileURLWithPath: item.path).lastPathComponent
+        if (report.repos?.count ?? 0) > 1, let repoKey = item.repoKey, !repoKey.isEmpty {
+            return "\(repoKey) · \(name)"
+        }
+        return name
     }
 
     private func auditItemRow(category: String, name: String, reason: String, bytes: Int64) -> some View {

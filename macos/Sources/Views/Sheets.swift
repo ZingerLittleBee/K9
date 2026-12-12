@@ -10,6 +10,7 @@ struct EnqueueTaskSheet: View {
     @State private var branchText: String = ""
     @State private var guidanceText: String = ""
     @State private var selectedEngine: String = ""
+    @State private var repoKey: String?
     @State private var validationError: String?
     @State private var isSubmitting: Bool = false
 
@@ -39,6 +40,39 @@ struct EnqueueTaskSheet: View {
             initial = .pr
         }
         _targetKind = State(initialValue: initial)
+        _repoKey = State(initialValue: store.defaultEnqueueRepoKey)
+    }
+
+    private var showsRepoPicker: Bool {
+        store.allRepos.count > 1
+    }
+
+    private var isRepoKeyValid: Bool {
+        store.allRepos.contains { $0.key == repoKey }
+    }
+
+    private var repoPickerProjects: [ProjectSummary] {
+        let projects = store.projects.filter { !$0.repos.isEmpty }
+        guard let scopeId = store.projectScopeId else { return projects }
+        return projects.filter { $0.id == scopeId } + projects.filter { $0.id != scopeId }
+    }
+
+    private var localBranchSubtitle: String {
+        if let repo = store.allRepos.first(where: { $0.key == repoKey }), !repo.isIOS {
+            return String(localized: "Run K9's pre-PR checks and quality gates on a local Git branch.")
+        }
+        return String(localized: "Run K9's pre-PR Simulator QA and quality gates on a local Git branch.")
+    }
+
+    private func repoPickerTitle(_ repo: RepoSummary) -> String {
+        var parts = [repo.key]
+        if !repo.repo.isEmpty {
+            parts.append(repo.repo)
+        }
+        if !repo.role.isEmpty {
+            parts.append(repo.role)
+        }
+        return parts.joined(separator: " · ")
     }
 
     var body: some View {
@@ -50,7 +84,7 @@ struct EnqueueTaskSheet: View {
                         .font(K9Type.heroTitle)
                     Text(
                         targetKind == .local
-                            ? String(localized: "Run K9's pre-PR Simulator QA and quality gates on a local Git branch.")
+                            ? localBranchSubtitle
                             : String(localized: "Fetch from GitHub and run through K9's verification pipeline.")
                     )
                     .font(K9Type.subhead)
@@ -70,6 +104,35 @@ struct EnqueueTaskSheet: View {
             .onChange(of: targetKind) {
                 if validationError != nil {
                     validationError = nil
+                }
+            }
+
+            if showsRepoPicker {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Repository")
+                        .font(K9Type.subhead)
+                    Picker("Repository", selection: $repoKey) {
+                        if !isRepoKeyValid {
+                            Text(String(localized: "Choose a repository."))
+                                .tag(repoKey)
+                        }
+                        ForEach(repoPickerProjects) { project in
+                            Section {
+                                ForEach(project.repos) { repo in
+                                    Text(verbatim: repoPickerTitle(repo))
+                                        .tag(Optional(repo.key))
+                                }
+                            } header: {
+                                Text(verbatim: project.name)
+                            }
+                        }
+                    }
+                    .labelsHidden()
+                    .onChange(of: repoKey) {
+                        if validationError != nil {
+                            validationError = nil
+                        }
+                    }
                 }
             }
 
@@ -179,6 +242,14 @@ struct EnqueueTaskSheet: View {
     }
 
     private func submit() {
+        if store.isProjectAware && store.allRepos.isEmpty {
+            validationError = String(localized: "Add a repository in Settings › Projects first.")
+            return
+        }
+        if showsRepoPicker && !isRepoKeyValid {
+            validationError = String(localized: "Choose a repository.")
+            return
+        }
         let engineOverride = selectedEngine.isEmpty ? nil : selectedEngine
         if targetKind == .local {
             let trimmedBranch = branchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -193,6 +264,7 @@ struct EnqueueTaskSheet: View {
                 let ok = await store.enqueueLocalBranch(
                     branch: trimmedBranch,
                     guidance: guidance.isEmpty ? nil : guidance,
+                    repoKey: repoKey,
                     engine: engineOverride
                 )
                 isSubmitting = false
@@ -214,9 +286,9 @@ struct EnqueueTaskSheet: View {
         Task {
             let ok: Bool
             if targetKind == .pr {
-                ok = await store.enqueuePR(number: number, engine: engineOverride)
+                ok = await store.enqueuePR(number: number, repoKey: repoKey, engine: engineOverride)
             } else {
-                ok = await store.enqueueIssue(number: number, engine: engineOverride)
+                ok = await store.enqueueIssue(number: number, repoKey: repoKey, engine: engineOverride)
             }
             isSubmitting = false
             if ok {
@@ -228,9 +300,22 @@ struct EnqueueTaskSheet: View {
     }
 }
 
+private struct K9SheetRepositoryLine: View {
+    let slug: String?
+
+    var body: some View {
+        if let slug {
+            Text(String(localized: "Repository: \(slug)"))
+                .font(K9Type.code)
+                .foregroundStyle(K9TextColor.secondary)
+        }
+    }
+}
+
 struct DraftPublishConfirmationSheet: View {
     let draft: DraftRecord
     let relatedTask: TaskRecord?
+    let repoSlug: String?
     var onConfirm: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -239,10 +324,12 @@ struct DraftPublishConfirmationSheet: View {
     init(
         draft: DraftRecord,
         relatedTask: TaskRecord?,
+        repoSlug: String?,
         onConfirm: @escaping (String) -> Void
     ) {
         self.draft = draft
         self.relatedTask = relatedTask
+        self.repoSlug = repoSlug
         self.onConfirm = onConfirm
         _editedBody = State(initialValue: draft.body)
     }
@@ -259,9 +346,10 @@ struct DraftPublishConfirmationSheet: View {
                 title: String(localized: "Publish Draft #\(String(draft.id)) to GitHub?"),
                 onClose: { dismiss() }
             ) {
-                Text("\(draft.targetLabel) · \(draft.kind.rawValue.capitalized)")
+                Text("\(draft.targetLabel + (relatedTask?.repoLabelSuffix ?? "")) · \(draft.kind.rawValue.capitalized)")
                     .font(K9Type.code)
                     .foregroundStyle(K9TextColor.secondary)
+                K9SheetRepositoryLine(slug: repoSlug)
             }
 
             if let relatedTask {
@@ -414,6 +502,7 @@ struct MergePRSheet: View {
                     .font(K9Type.subhead)
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(2)
+                K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
             }
 
             HStack(alignment: .center, spacing: 6) {
@@ -624,10 +713,14 @@ struct MergePRSheet: View {
                     symbolName: "sparkles",
                     color: Color.accentColor
                 )
-                Text("After merging on GitHub, K9 will automatically stop the Rex session, release the simulator, remove the local worktree and k9/* branch, and archive this task.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    context.task.isIOSRepo
+                        ? String(localized: "After merging on GitHub, K9 will automatically stop the Rex session, release the simulator, remove the local worktree and k9/* branch, and archive this task.")
+                        : String(localized: "After merging on GitHub, K9 will automatically stop the Rex session, remove the local worktree and k9/* branch, and archive this task.")
+                )
+                .font(.system(size: 11.5))
+                .foregroundStyle(K9TextColor.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, bannerHorizontalPadding)
@@ -728,8 +821,8 @@ struct MergePRSheet: View {
         let tone: K9StatusTone = isConflicting ? .red : .amber
         let symbol = isConflicting ? "exclamationmark.triangle.fill" : "checkmark.shield.fill"
         let message: String = isConflicting
-            ? String(localized: "This PR has unresolved merge conflicts with the latest origin/main. Resolve conflicts in Rex before merging.")
-            : String(localized: "GitHub reports a remote conflict, but your local takeover commit merges cleanly with the latest main. Push to resolve and merge.")
+            ? String(localized: "This PR has unresolved merge conflicts with the latest \(context.task.baseRef). Resolve conflicts in Rex before merging.")
+            : String(localized: "GitHub reports a remote conflict, but your local takeover commit merges cleanly with the latest \(context.task.effectiveBaseBranch). Push to resolve and merge.")
 
         return HStack(alignment: .firstTextBaseline, spacing: bannerSpacing) {
             bannerIcon(
@@ -893,11 +986,12 @@ struct CreatePRSheet: View {
                 title: String(localized: "Create Pull Request · Issue #\(String(context.task.number))"),
                 onClose: { dismiss() }
             ) {
-                Text("\(context.branchName) → main")
+                Text(verbatim: "\(context.branchName) → \(context.task.effectiveBaseBranch)")
                     .font(K9Type.code)
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
             }
 
             HStack(alignment: .center, spacing: 6) {
@@ -1049,10 +1143,14 @@ struct CreatePRSheet: View {
                     boxWidth: bannerLeadingWidth,
                     lineHeight: bannerLineHeight
                 )
-                Text("K9 will push this branch, open the PR on GitHub, and seamlessly hand off the verified worktree and Simulator screenshots to the Pull Requests tab without re-running Simulator.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    context.task.isIOSRepo
+                        ? String(localized: "K9 will push this branch, open the PR on GitHub, and seamlessly hand off the verified worktree and Simulator screenshots to the Pull Requests tab without re-running Simulator.")
+                        : String(localized: "K9 will push this branch, open the PR on GitHub, and hand off the verified worktree to the Pull Requests tab without re-running verification.")
+                )
+                .font(.system(size: 11.5))
+                .foregroundStyle(K9TextColor.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, bannerHorizontalPadding)
@@ -1166,6 +1264,7 @@ struct CloseTaskSheet: View {
                     .font(K9Type.subhead)
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(2)
+                K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
             }
 
             VStack(alignment: .leading, spacing: 6) {

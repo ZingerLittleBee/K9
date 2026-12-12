@@ -262,17 +262,62 @@ enum WorkbenchFormat {
         return toolTitle(name)
     }
 
-    static func referencedTaskIds(in text: String) -> [String] {
-        guard let regex = try? NSRegularExpression(pattern: #"\b(PR|Issue)\s*#(\d+)"#, options: [.caseInsensitive]) else {
+    static func referencedTaskIds(
+        in text: String,
+        tasks: [TaskRecord],
+        preferredRepoKeys: Set<String>,
+        repoKeys: Set<String>
+    ) -> [String] {
+        guard let regex = try? NSRegularExpression(
+            pattern: #"\b(PR|Issue)\s*#(\d+)(?:\s*@([a-z0-9][a-z0-9-]{0,31}))?"#,
+            options: [.caseInsensitive]
+        ) else {
             return []
         }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        return regex.matches(in: text, range: range).compactMap { match in
+        var seen: Set<String> = []
+        var ids: [String] = []
+        for match in regex.matches(in: text, range: range) {
             guard let kindRange = Range(match.range(at: 1), in: text),
-                  let numberRange = Range(match.range(at: 2), in: text) else { return nil }
-            let kind = text[kindRange].lowercased() == "pr" ? "pr" : "issue"
-            return "\(kind)-\(text[numberRange])"
+                  let numberRange = Range(match.range(at: 2), in: text),
+                  let number = Int(text[numberRange]) else { continue }
+            let isPR = text[kindRange].lowercased() == "pr"
+            let repoKey = Range(match.range(at: 3), in: text).map { text[$0].lowercased() }
+            let candidates = tasks.filter { task in
+                task.number == number && (isPR ? task.isPR : task.isIssue)
+            }
+            if let repoKey,
+               !candidates.contains(where: { $0.repoKey == repoKey }),
+               repoKeys.contains(repoKey) || tasks.contains(where: { $0.repoKey == repoKey }) {
+                continue
+            }
+            guard let task = referencedTask(among: candidates, repoKey: repoKey, preferredRepoKeys: preferredRepoKeys),
+                  !seen.contains(task.id) else { continue }
+            seen.insert(task.id)
+            ids.append(task.id)
         }
+        return ids
+    }
+
+    private static func referencedTask(
+        among candidates: [TaskRecord],
+        repoKey: String?,
+        preferredRepoKeys: Set<String>
+    ) -> TaskRecord? {
+        if let repoKey, let keyed = candidates.first(where: { $0.repoKey == repoKey }) {
+            return keyed
+        }
+        if candidates.count == 1 {
+            return candidates[0]
+        }
+        let preferred = candidates.filter { task in
+            task.repoKey.map { preferredRepoKeys.contains($0) } ?? false
+        }
+        if preferred.count == 1 {
+            return preferred[0]
+        }
+        return candidates.first(where: { $0.repoLabelSuffix.isEmpty && $0.repoConfigured })
+            ?? candidates.first(where: { $0.repoLabelSuffix.isEmpty })
     }
 }
 
@@ -294,6 +339,27 @@ private enum WorkbenchSegment: Identifiable {
         case .text(let message): return message.id
         case .notice(let message): return message.id
         }
+    }
+}
+
+private struct WorkbenchNewConversationCaption: View {
+    let store: K9Store
+
+    private var caption: String {
+        let taskIds = store.workbenchDrafts[store.workbenchDraftKey(nil)]?.taskIds ?? []
+        guard let projectId = store.newWorkbenchProjectId(taskIds: taskIds) else {
+            return String(localized: "Not bound to a project")
+        }
+        let name = store.projects.first(where: { $0.id == projectId })?.name ?? projectId
+        return String(localized: "New conversation in \(name)")
+    }
+
+    var body: some View {
+        Text(caption)
+            .font(K9Type.caption)
+            .foregroundStyle(K9TextColor.secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
     }
 }
 
@@ -560,16 +626,21 @@ struct WorkbenchAgentView: View {
                 )
                 .frame(maxWidth: 420)
         } else {
-            Text(session?.title ?? String(localized: "New Conversation"))
-                .font(.system(size: 13.5, weight: .semibold))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .onTapGesture(count: 2) {
-                    if let session, !session.isArchived {
-                        store.renamingWorkbenchSessionId = session.id
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(session?.title ?? String(localized: "New Conversation"))
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .onTapGesture(count: 2) {
+                        if let session, !session.isArchived {
+                            store.renamingWorkbenchSessionId = session.id
+                        }
                     }
+                    .help(session == nil ? "" : String(localized: "Double-click to rename"))
+                if session == nil, pendingMessage == nil, store.showsProjectSwitcher {
+                    WorkbenchNewConversationCaption(store: store)
                 }
-                .help(session == nil ? "" : String(localized: "Double-click to rename"))
+            }
         }
     }
 
@@ -707,10 +778,11 @@ struct WorkbenchAgentView: View {
 
     private var snapshotStrip: some View {
         let tasks = store.tasks
+        let running = tasks.filter { $0.status == .running || $0.status == .awaitingInput }.count
         let queued = tasks.filter { $0.status == .queued || $0.status == .triaging }.count
         let failed = tasks.filter { $0.status == .failed || $0.status == .stalled }.count
         return HStack(spacing: 8) {
-            metricTile(String(localized: "Running"), value: store.runningCount, symbolName: "play.circle", hue: .green)
+            metricTile(String(localized: "Running"), value: running, symbolName: "play.circle", hue: .green)
             metricTile(String(localized: "Queued"), value: queued, symbolName: "clock", hue: .blue)
             metricTile(String(localized: "Waiting on you"), value: store.inboxCount, symbolName: "tray.full", hue: .amber)
             metricTile(String(localized: "Failed"), value: failed, symbolName: "exclamationmark.triangle", hue: .red)
@@ -1384,11 +1456,21 @@ struct WorkbenchAgentView: View {
 
     private func referencedTasks(in turn: WorkbenchTurn) -> [TaskRecord] {
         var ids: [String] = turn.event?.taskId.map { [$0] } ?? []
+        let sessionProject = session?.projectId.flatMap { id in store.projects.first(where: { $0.id == id }) }
+        let preferredRepoKeys = Set(sessionProject?.repos.map(\.key) ?? [])
+        let repoKeys = Set(store.allRepos.map(\.key))
         for message in turn.replies {
             if message.role == "tool", let taskId = message.taskId {
                 ids.append(taskId)
             } else if message.role == "assistant" {
-                ids.append(contentsOf: WorkbenchFormat.referencedTaskIds(in: message.text))
+                ids.append(
+                    contentsOf: WorkbenchFormat.referencedTaskIds(
+                        in: message.text,
+                        tasks: store.allTasks,
+                        preferredRepoKeys: preferredRepoKeys,
+                        repoKeys: repoKeys
+                    )
+                )
             }
         }
         var seen: Set<String> = []

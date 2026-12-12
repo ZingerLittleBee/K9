@@ -268,6 +268,7 @@ struct WorkbenchSessionListView: View {
         let isHovered = hoveredRowId == session.id
         let isUnread = store.unreadWorkbenchSessionIds.contains(session.id)
         let preview = session.preview.flatMap { $0 == session.title ? nil : $0 }
+        let projectTag = projectName(for: session)
 
         return Button {
             store.selectedWorkbenchSessionId = session.id
@@ -307,6 +308,9 @@ struct WorkbenchSessionListView: View {
                             .foregroundStyle(K9TextColor.secondary)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
+                    }
+                    if let projectTag {
+                        K9MetaTag(text: projectTag)
                     }
                 }
             }
@@ -406,8 +410,16 @@ struct WorkbenchSessionListView: View {
         .help(session.isArchived ? String(localized: "Restore") : String(localized: "Archive"))
     }
 
+    private func projectName(for session: WorkbenchSessionSummary) -> String? {
+        guard store.showsProjectSwitcher, store.projectScopeId == nil, let id = session.projectId else { return nil }
+        return store.projects.first(where: { $0.id == id })?.name
+    }
+
     private func accessibilityLabel(_ session: WorkbenchSessionSummary, isUnread: Bool) -> String {
         var parts = [session.title]
+        if let projectTag = projectName(for: session) {
+            parts.append(projectTag)
+        }
         if session.busy {
             parts.append(WorkbenchFormat.activityLabel(session.activity))
         } else if isUnread {

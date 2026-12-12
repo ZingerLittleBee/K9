@@ -3,6 +3,7 @@ import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case general
+    case projects
     case repository
     case autonomy
     case providers
@@ -15,6 +16,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .general: return String(localized: "General")
+        case .projects: return String(localized: "Projects")
         case .repository: return String(localized: "Repository")
         case .autonomy: return String(localized: "Autonomy")
         case .providers: return String(localized: "API Providers")
@@ -27,6 +29,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     var summary: String {
         switch self {
         case .general: return String(localized: "Server status, sync cadence, language and notifications.")
+        case .projects: return String(localized: "Projects group the repositories K9 watches and share one document with their agents.")
         case .repository: return String(localized: "The GitHub repository K9 watches, the local clone and your own PRs.")
         case .autonomy: return String(localized: "How far K9 can move forward on its own without your confirmation.")
         case .providers: return String(localized: "Model providers used for triage, summaries and the K9 Agent.")
@@ -39,6 +42,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     var symbolName: String {
         switch self {
         case .general: return "gearshape"
+        case .projects: return "square.stack.3d.up"
         case .repository: return "folder"
         case .autonomy: return "slider.horizontal.3"
         case .providers: return "cpu"
@@ -54,6 +58,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
     case sync
     case scheduling
     case language
+    case projects
     case location
     case myPRs
     case level
@@ -74,6 +79,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
     var section: SettingsSection {
         switch self {
         case .server, .sync, .scheduling, .language: return .general
+        case .projects: return .projects
         case .location, .myPRs: return .repository
         case .level, .advance, .gates, .verification, .afterMerge, .risk: return .autonomy
         case .providers, .providerFallback: return .providers
@@ -89,6 +95,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .sync: return String(localized: "GitHub Sync")
         case .scheduling: return String(localized: "Task Scheduling")
         case .language: return String(localized: "Language & Notifications")
+        case .projects: return String(localized: "Projects")
         case .location: return String(localized: "Location")
         case .myPRs: return String(localized: "My PRs")
         case .level: return String(localized: "Autonomy Level")
@@ -113,6 +120,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .sync: return "arrow.triangle.2.circlepath"
         case .scheduling: return "square.3.layers.3d"
         case .language: return "bell"
+        case .projects: return "square.stack.3d.up"
         case .location: return "folder"
         case .myPRs: return "person"
         case .level: return "slider.horizontal.3"
@@ -135,6 +143,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
 struct SettingsSearchEntry {
     let id: String
     let card: SettingsCardKind
+    let section: SettingsSection
     let title: String
     let detail: String?
     let terms: [String]
@@ -167,11 +176,11 @@ struct SettingsFilter {
             let isMatch = query.isEmpty
                 || entry.matches(query)
                 || entry.card.title.localizedCaseInsensitiveContains(query)
-                || entry.card.section.title.localizedCaseInsensitiveContains(query)
+                || entry.section.title.localizedCaseInsensitiveContains(query)
             if isMatch {
                 rows.insert(entry.id)
                 cards.insert(entry.card)
-                sections.insert(entry.card.section)
+                sections.insert(entry.section)
             }
         }
         self.query = query
@@ -468,7 +477,9 @@ struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(SettingsSection.allCases) { section in
-                    categoryRow(section, isAvailable: filter.section(section))
+                    if section != .repository || store.settings?.projects == nil {
+                        categoryRow(section, isAvailable: filter.section(section))
+                    }
                 }
             }
             .padding(.horizontal, 10)
@@ -556,6 +567,11 @@ struct SettingsView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                if section == .projects, store.settings?.configProblems?.isEmpty == false {
+                    Circle()
+                        .fill(K9Hue.amber.symbolColor)
+                        .frame(width: 6, height: 6)
+                }
             }
             .padding(.horizontal, 8)
             .frame(height: 30)
@@ -815,6 +831,8 @@ struct SettingsView: View {
         switch section {
         case .general:
             generalCards(filter)
+        case .projects:
+            projectCards(filter)
         case .repository:
             repositoryCards(filter)
         case .autonomy:
@@ -1077,6 +1095,16 @@ struct SettingsView: View {
 
 
     @ViewBuilder
+    private func projectCards(_ filter: SettingsFilter) -> some View {
+        if filter.card(.projects) {
+            ProjectSettingsView(store: store)
+        }
+        if let settings = store.settings, settings.projects != nil, filter.card(.myPRs) {
+            myPRsCard(settings, filter)
+        }
+    }
+
+    @ViewBuilder
     private func repositoryCards(_ filter: SettingsFilter) -> some View {
         if let settings = store.settings {
             if filter.card(.location) {
@@ -1084,6 +1112,19 @@ struct SettingsView: View {
             }
             if filter.card(.myPRs) {
                 myPRsCard(settings, filter)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func githubLoginRow(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
+        if filter.row("githubLogin") {
+            row("githubLogin", filter) {
+                if let login = settings.githubLogin, !login.isEmpty {
+                    K9StatusBadge(text: login, tone: .green)
+                } else {
+                    K9StatusBadge(text: String(localized: "Not Signed In"), tone: .amber)
+                }
             }
         }
     }
@@ -1098,15 +1139,7 @@ struct SettingsView: View {
                     SettingsPathText(text: values.repo)
                 }
             }
-            if filter.row("githubLogin") {
-                row("githubLogin", filter) {
-                    if let login = settings.githubLogin, !login.isEmpty {
-                        K9StatusBadge(text: login, tone: .green)
-                    } else {
-                        K9StatusBadge(text: String(localized: "Not Signed In"), tone: .amber)
-                    }
-                }
-            }
+            githubLoginRow(settings, filter)
             if filter.row("repoPath") {
                 row("repoPath", filter) {
                     SettingsPathText(text: repoPath)
@@ -1140,6 +1173,9 @@ struct SettingsView: View {
         let authors = stringsValue("pr_policy.self_authors", settings.values.selfAuthors)
         let mode = stringValue("pr_policy.self_pr_mode", settings.values.selfPrMode)
         return SettingsCard(kind: .myPRs) {
+            if settings.projects != nil {
+                githubLoginRow(settings, filter)
+            }
             if filter.row("selfAuthors") {
                 listRow("selfAuthors", filter) {
                     EmptyView()
@@ -1990,10 +2026,18 @@ struct SettingsView: View {
 
 
     private func searchEntries(_ settings: SettingsPayload?) -> [SettingsSearchEntry] {
+        let projectAware = settings?.projects != nil
         var entries: [SettingsSearchEntry] = []
 
         func add(_ id: String, _ card: SettingsCardKind, _ title: String, _ detail: String?, _ terms: [String] = []) {
-            entries.append(SettingsSearchEntry(id: id, card: card, title: title, detail: detail, terms: terms))
+            entries.append(SettingsSearchEntry(
+                id: id,
+                card: card,
+                section: projectAware && card.section == .repository ? .projects : card.section,
+                title: title,
+                detail: detail,
+                terms: terms
+            ))
         }
 
         add(
@@ -2052,26 +2096,38 @@ struct SettingsView: View {
             ["notifications.macos_popup"]
         )
 
+        var projectTerms = ["projects", "PROJECT.md"]
+        for project in settings.projects ?? [] {
+            projectTerms += [project.id, project.name]
+            for repo in project.repos {
+                projectTerms += [repo.key, repo.repo, repo.repoPath]
+            }
+        }
+        add("projects", .projects, String(localized: "Projects"), nil, projectTerms)
+        if !projectAware {
+            add(
+                "repo", .location, String(localized: "GitHub Repository"),
+                String(localized: "PRs, issues and comments all go to this repository. Task records aren't separated by repository, so use a new K9 data directory to switch repositories."),
+                ["repo", values.repo]
+            )
+        }
         add(
-            "repo", .location, String(localized: "GitHub Repository"),
-            String(localized: "PRs, issues and comments all go to this repository. Task records aren't separated by repository, so use a new K9 data directory to switch repositories."),
-            ["repo", values.repo]
-        )
-        add(
-            "githubLogin", .location, String(localized: "GitHub Login"),
+            "githubLogin", projectAware ? .myPRs : .location, String(localized: "GitHub Login"),
             String(localized: "K9 uses the gh command-line login on this Mac. It can't be changed here."),
             ["gh", settings.githubLogin ?? ""]
         )
-        add(
-            "repoPath", .location, String(localized: "Local Clone"),
-            String(localized: "The repository directory used to fetch code and create worktrees."),
-            ["repo_path", stringValue("repo_path", values.repoPath)]
-        )
-        add(
-            "worktreeRoot", .location, String(localized: "Worktree Directory"),
-            String(localized: "New worktrees are created here. Worktrees in the old directory aren't cleaned up automatically."),
-            ["worktree_root", stringValue("worktree_root", values.worktreeRoot)]
-        )
+        if !projectAware {
+            add(
+                "repoPath", .location, String(localized: "Local Clone"),
+                String(localized: "The repository directory used to fetch code and create worktrees."),
+                ["repo_path", stringValue("repo_path", values.repoPath)]
+            )
+            add(
+                "worktreeRoot", .location, String(localized: "Worktree Directory"),
+                String(localized: "New worktrees are created here. Worktrees in the old directory aren't cleaned up automatically."),
+                ["worktree_root", stringValue("worktree_root", values.worktreeRoot)]
+            )
+        }
         add(
             "selfAuthors", .myPRs, String(localized: "My GitHub Accounts"),
             String(localized: "PRs opened by these accounts follow the rule below, and local tasks are recorded under the first account."),

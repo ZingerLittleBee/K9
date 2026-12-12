@@ -108,6 +108,7 @@ struct NonVisualVerificationCardView: View {
 
 struct ExistingFixBannerView: View {
     let fixRef: String
+    let baseBranch: String
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -119,7 +120,7 @@ struct ExistingFixBannerView: View {
             )
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .center, spacing: 6) {
-                    Text(String(localized: "Existing Fix Detected on Main"))
+                    Text(String(localized: "Existing Fix Detected on \(baseBranch)"))
                         .font(.system(size: 12.5, weight: .bold))
                     K9MetaTag(text: fixRef, symbolName: "number", monospaced: true, hue: .green)
                 }
@@ -542,7 +543,7 @@ struct StackedPRCardView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(String(localized: "Base branch: \(task.baseBranch ?? "main")"))
+                        Text(String(localized: "Base branch: \(task.effectiveBaseBranch)"))
                             .font(.system(size: 12, weight: .semibold))
                         if let parentTask {
                             HStack(spacing: 5) {

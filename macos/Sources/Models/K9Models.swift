@@ -765,6 +765,8 @@ public struct WorktreeAuditItem: Codable, Identifiable, Hashable, Sendable {
     public let isActiveTask: Bool
     public let bucket: WorktreeSafetyBucket
     public let reason: String
+    public let repoKey: String?
+    public let repoPath: String?
 
     public var id: String { path }
 }
@@ -797,6 +799,14 @@ public struct DerivedDataAuditItem: Codable, Identifiable, Hashable, Sendable {
     public var id: String { path }
 }
 
+public struct DiskAuditRepoSummary: Codable, Hashable, Sendable {
+    public let key: String
+    public let repoPath: String?
+    public let worktreeRoot: String?
+    public let mainRef: String?
+    public let error: String?
+}
+
 public struct DiskAuditReport: Codable, Hashable, Sendable {
     public let generatedAt: String
     public let repoPath: String
@@ -808,6 +818,7 @@ public struct DiskAuditReport: Codable, Hashable, Sendable {
     public let worktrees: [WorktreeAuditItem]
     public let simulators: [SimulatorAuditItem]
     public let derivedData: [DerivedDataAuditItem]
+    public let repos: [DiskAuditRepoSummary]?
 
     public var worktreesTotalBytes: Int64 {
         worktrees.reduce(0) { $0 + $1.sizeBytes }
@@ -1268,6 +1279,7 @@ public enum MergeConflictState: String, Hashable, Sendable {
 
 public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
+    public let repoKey: String?
     public let kind: TaskKind
     public let number: Int
     public let title: String
@@ -1350,9 +1362,16 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let ciActionRequiredCount: Int
     public let conflictFiles: [String]
     public let updatedAtDate: Date?
+    public var repoLabelSuffix: String = ""
+    public var repoPlatform: String = "ios"
+    public var repoBaseBranch: String = "main"
+    public var repoSlug: String = ""
+    public var projectId: String? = nil
+    public var repoConfigured: Bool = true
 
     enum CodingKeys: String, CodingKey {
         case id
+        case repoKey = "repo_key"
         case kind
         case number
         case title
@@ -1432,6 +1451,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
+        repoKey = try? container.decodeIfPresent(String.self, forKey: .repoKey)
         kind = try container.decode(TaskKind.self, forKey: .kind)
         number = try container.decode(Int.self, forKey: .number)
         title = try container.decode(String.self, forKey: .title)
@@ -1660,14 +1680,39 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         return (try? JSONDecoder().decode([FollowupMessage].self, from: data)) ?? []
     }
 
+    public var isIOSRepo: Bool { repoPlatform == "ios" }
+
+    public var effectiveBaseBranch: String {
+        if let baseBranch, !baseBranch.isEmpty {
+            return baseBranch
+        }
+        return repoBaseBranch
+    }
+
+    public var baseRef: String { "origin/\(effectiveBaseBranch)" }
+
+    func stamped(repo: RepoSummary?) -> TaskRecord {
+        var copy = self
+        copy.repoLabelSuffix = repo?.labelSuffix ?? ""
+        copy.repoPlatform = repo?.platform ?? "ios"
+        copy.repoBaseBranch = repo?.baseBranch ?? "main"
+        copy.repoSlug = repo?.repo ?? ""
+        copy.projectId = repo?.projectId
+        copy.repoConfigured = repo != nil
+        return copy
+    }
+
     public var isStacked: Bool {
         if let total = stackTotal, total > 1 {
             return true
         }
-        if let base = baseBranch, !base.isEmpty, base != "main", base != "master" {
-            return true
+        guard let base = baseBranch, !base.isEmpty else {
+            return false
         }
-        return false
+        if projectId != nil {
+            return base != repoBaseBranch
+        }
+        return base != "main" && base != "master"
     }
 
     public var stackPositionLabel: String? {
@@ -1703,7 +1748,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             }
             return "LOCAL · \(id)"
         }
-        return isPR ? "PR #\(String(number))" : "Issue #\(String(number))"
+        return (isPR ? "PR #\(String(number))" : "Issue #\(String(number))") + repoLabelSuffix
     }
 
     public var shortSha: String? {
@@ -2396,6 +2441,7 @@ public struct WorkbenchActivity: Codable, Hashable, Sendable {
 
 public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable {
     public let id: String
+    public let projectId: String?
     public let title: String
     public let status: String
     public let busy: Bool
@@ -2408,6 +2454,7 @@ public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable
 
     enum CodingKeys: String, CodingKey {
         case id
+        case projectId = "project_id"
         case title
         case status
         case busy
@@ -2451,6 +2498,141 @@ public struct WorkbenchState: Codable, Hashable, Sendable {
     public static let empty = WorkbenchState(provider: nil, sessions: [])
 }
 
+struct K9LossyArray<Element: Decodable>: Decodable {
+    let elements: [Element]
+
+    init(from decoder: Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        var result: [Element] = []
+        while !container.isAtEnd {
+            if let element = try? container.decode(Element.self) {
+                result.append(element)
+            } else if (try? container.decode(JSONValue.self)) == nil {
+                break
+            }
+        }
+        elements = result
+    }
+}
+
+public struct RepoSummary: Codable, Identifiable, Hashable, Sendable {
+    public let key: String
+    public let projectId: String
+    public let repo: String
+    public let repoPath: String
+    public let worktreeRoot: String
+    public let baseBranch: String
+    public let role: String
+    public let description: String
+    public let platform: String
+    public let legacyTaskIds: Bool
+    public let labelSuffix: String
+    public let openTaskCount: Int?
+    public let repoPathOk: Bool?
+
+    public var id: String { key }
+    public var isIOS: Bool { platform == "ios" }
+    public var shortName: String { repo.split(separator: "/").last.map(String.init) ?? repo }
+
+    enum CodingKeys: String, CodingKey {
+        case key
+        case projectId = "project_id"
+        case repo
+        case repoPath = "repo_path"
+        case worktreeRoot = "worktree_root"
+        case baseBranch = "base_branch"
+        case role
+        case description
+        case platform
+        case legacyTaskIds = "legacy_task_ids"
+        case labelSuffix = "label_suffix"
+        case openTaskCount = "open_task_count"
+        case repoPathOk = "repo_path_ok"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        func text(_ key: CodingKeys) -> String {
+            (try? container.decodeIfPresent(String.self, forKey: key)) ?? ""
+        }
+        key = try container.decode(String.self, forKey: .key)
+        projectId = text(.projectId)
+        repo = text(.repo)
+        repoPath = text(.repoPath)
+        worktreeRoot = text(.worktreeRoot)
+        let branch = text(.baseBranch)
+        baseBranch = branch.isEmpty ? "main" : branch
+        role = text(.role)
+        description = text(.description)
+        let platformText = text(.platform)
+        platform = platformText.isEmpty ? "generic" : platformText
+        legacyTaskIds = (try? container.decodeIfPresent(Bool.self, forKey: .legacyTaskIds)) ?? false
+        labelSuffix = text(.labelSuffix)
+        openTaskCount = try? container.decodeIfPresent(Int.self, forKey: .openTaskCount)
+        repoPathOk = try? container.decodeIfPresent(Bool.self, forKey: .repoPathOk)
+    }
+}
+
+public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let description: String
+    public let instructionsPath: String
+    public let repos: [RepoSummary]
+    public let instructionsExists: Bool?
+    public let instructionsChars: Int?
+    public let instructionsError: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case description
+        case instructionsPath = "instructions_path"
+        case repos
+        case instructionsExists = "instructions_exists"
+        case instructionsChars = "instructions_chars"
+        case instructionsError = "instructions_error"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let identifier = try container.decode(String.self, forKey: .id)
+        let nameText = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        id = identifier
+        name = nameText.isEmpty ? identifier : nameText
+        description = (try? container.decodeIfPresent(String.self, forKey: .description)) ?? ""
+        instructionsPath = (try? container.decodeIfPresent(String.self, forKey: .instructionsPath)) ?? ""
+        repos = (try? container.decodeIfPresent(K9LossyArray<RepoSummary>.self, forKey: .repos))?.elements ?? []
+        instructionsExists = try? container.decodeIfPresent(Bool.self, forKey: .instructionsExists)
+        instructionsChars = try? container.decodeIfPresent(Int.self, forKey: .instructionsChars)
+        instructionsError = try? container.decodeIfPresent(String.self, forKey: .instructionsError)
+    }
+}
+
+public struct ProjectDocumentPayload: Decodable, Hashable, Sendable {
+    public let projectId: String
+    public let path: String
+    public let exists: Bool
+    public let text: String
+    public let inlineChars: Int
+    public let inlineLimit: Int
+    public let maxChars: Int
+    public let truncated: Bool
+    public let revision: String
+
+    enum CodingKeys: String, CodingKey {
+        case projectId = "project_id"
+        case path
+        case exists
+        case text
+        case inlineChars = "inline_chars"
+        case inlineLimit = "inline_limit"
+        case maxChars = "max_chars"
+        case truncated
+        case revision
+    }
+}
+
 public struct ServerSnapshot: Decodable, Hashable, Sendable {
     public let pid: Int
     public let startedAt: String
@@ -2468,6 +2650,8 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
     public let engineEffort: String
     public let availableEngines: [String]
     public let repo: String
+    public let projects: [ProjectSummary]?
+    public let configProblems: [String]
     public let autonomy: AutonomyConfig
     public let tasks: [TaskRecord]
     public let openRuns: [OpenRun]
@@ -2496,6 +2680,8 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
         case engineEffort = "engine_effort"
         case availableEngines = "available_engines"
         case repo
+        case projects
+        case configProblems = "config_problems"
         case autonomy
         case tasks
         case openRuns = "open_runs"
@@ -2525,9 +2711,20 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
         fallbackEngines = try container.decode([String].self, forKey: .fallbackEngines)
         engineEffort = try container.decode(String.self, forKey: .engineEffort)
         availableEngines = try container.decode([String].self, forKey: .availableEngines)
-        repo = try container.decode(String.self, forKey: .repo)
+        repo = (try? container.decodeIfPresent(String.self, forKey: .repo)) ?? ""
+        projects = (try? container.decodeIfPresent(K9LossyArray<ProjectSummary>.self, forKey: .projects))?.elements
+        configProblems = (try? container.decodeIfPresent([String].self, forKey: .configProblems)) ?? []
         autonomy = (try? container.decodeIfPresent(AutonomyConfig.self, forKey: .autonomy)) ?? .default
-        tasks = try container.decode([TaskRecord].self, forKey: .tasks)
+        let decodedTasks = try container.decode([TaskRecord].self, forKey: .tasks)
+        if let projects {
+            var byKey: [String: RepoSummary] = [:]
+            for repo in projects.flatMap(\.repos) {
+                byKey[repo.key] = repo
+            }
+            tasks = decodedTasks.map { task in task.stamped(repo: task.repoKey.flatMap { byKey[$0] }) }
+        } else {
+            tasks = decodedTasks
+        }
         openRuns = (try? container.decodeIfPresent([OpenRun].self, forKey: .openRuns)) ?? []
         archivedCount = (try? container.decodeIfPresent(Int.self, forKey: .archivedCount)) ?? 0
         drafts = try container.decode([DraftRecord].self, forKey: .drafts)
@@ -2547,6 +2744,10 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
         let parts = [activeEngine] + fallbackEngines.filter { $0 != activeEngine }
         return parts.joined(separator: " → ")
     }
+
+    public var allRepos: [RepoSummary] {
+        projects?.flatMap(\.repos) ?? []
+    }
 }
 
 public struct SettingsPayload: Codable, Hashable, Sendable {
@@ -2562,6 +2763,10 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
     public var simulators: [SettingsSimulator]
     public var simulatorDeviceTypes: [SettingsDeviceType]
     public var simulatorRuntimes: [SettingsRuntime]
+    public var projects: [ProjectSummary]?
+    public var configLayout: String?
+    public var configProblems: [String]?
+    public var documentInlineLimit: Int?
 
     enum CodingKeys: String, CodingKey {
         case configPath = "config_path"
@@ -2576,6 +2781,10 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
         case simulators
         case simulatorDeviceTypes = "simulator_device_types"
         case simulatorRuntimes = "simulator_runtimes"
+        case projects
+        case configLayout = "config_layout"
+        case configProblems = "config_problems"
+        case documentInlineLimit = "document_inline_limit"
     }
 
     public init(from decoder: Decoder) throws {
@@ -2592,6 +2801,10 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
         simulators = try container.decodeIfPresent([SettingsSimulator].self, forKey: .simulators) ?? []
         simulatorDeviceTypes = try container.decodeIfPresent([SettingsDeviceType].self, forKey: .simulatorDeviceTypes) ?? []
         simulatorRuntimes = try container.decodeIfPresent([SettingsRuntime].self, forKey: .simulatorRuntimes) ?? []
+        projects = (try? container.decodeIfPresent(K9LossyArray<ProjectSummary>.self, forKey: .projects))?.elements
+        configLayout = try? container.decodeIfPresent(String.self, forKey: .configLayout)
+        configProblems = try? container.decodeIfPresent([String].self, forKey: .configProblems)
+        documentInlineLimit = try? container.decodeIfPresent(Int.self, forKey: .documentInlineLimit)
     }
 }
 
@@ -2846,6 +3059,12 @@ public enum IpcAction: String, Codable, Sendable {
     case settingsUpsertEngine = "settings_upsert_engine"
     case settingsRemoveEngine = "settings_remove_engine"
     case settingsCreateSimulator = "settings_create_simulator"
+    case settingsUpsertProject = "settings_upsert_project"
+    case settingsRemoveProject = "settings_remove_project"
+    case settingsUpsertRepo = "settings_upsert_repo"
+    case settingsRemoveRepo = "settings_remove_repo"
+    case getProjectDocument = "get_project_document"
+    case setProjectDocument = "set_project_document"
     case shutdown = "shutdown"
 }
 
@@ -2969,6 +3188,7 @@ public struct K9NavigationLocation: Hashable, Sendable {
     public let draftId: Int?
     public let workbenchSessionId: String?
     public let workbenchTaskId: String?
+    public var projectScopeId: String? = nil
 }
 
 public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {

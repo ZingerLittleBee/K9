@@ -8,8 +8,13 @@ public final class K9Store {
     public var snapshot: ServerSnapshot?
     public private(set) var tasks: [TaskRecord] = []
     public private(set) var drafts: [DraftRecord] = []
+    public private(set) var allTasks: [TaskRecord] = []
+    public private(set) var allDrafts: [DraftRecord] = []
+    public private(set) var projectScopeId: String?
+    public private(set) var repoFilterKey: String?
+    public private(set) var hasMultipleRepos = false
     public private(set) var draftCountByTaskId: [String: Int] = [:]
-    public private(set) var linkedIssuesByPrNumber: [Int: [TaskRecord]] = [:]
+    public private(set) var linkedIssuesByPrKey: [String: [TaskRecord]] = [:]
     public private(set) var prFilterCounts: [K9FilterMode: Int] = [:]
     public private(set) var issueFilterCounts: [K9FilterMode: Int] = [:]
     public private(set) var localFilterCounts: [K9FilterMode: Int] = [:]
@@ -162,6 +167,7 @@ public final class K9Store {
     public var settings: SettingsPayload?
     public var isLoadingSettings: Bool = false
     public var settingsLoadError: String?
+    public var editingDocumentProject: ProjectSummary?
     public var liveLogs: [String] = []
     public var artifactsByTaskId: [String: TaskArtifacts] = [:]
 
@@ -174,9 +180,11 @@ public final class K9Store {
     @ObservationIgnored private var diffSummaryByTaskId: [String: WorktreeDiffSummary] = [:]
     @ObservationIgnored private var diffLoadingSignatures: Set<String> = []
     @ObservationIgnored private var followupDraftPersistTask: Task<Void, Never>?
+    @ObservationIgnored private var didRestoreScope = false
 
     private static let followupDraftTextsDefaultsKey = "k9.followup.draftTexts.v1"
     private static let followupDraftEnginesDefaultsKey = "k9.followup.draftEngines.v1"
+    private static let scopeDefaultsKey = "k9.projectScope.v1"
 
     public init(client: K9SocketClient = K9SocketClient()) {
         self.client = client
@@ -257,6 +265,60 @@ public final class K9Store {
         snapshot?.autonomy ?? .default
     }
 
+    public var isProjectAware: Bool { snapshot?.projects != nil }
+    public var projects: [ProjectSummary] { snapshot?.projects ?? [] }
+    public var allRepos: [RepoSummary] { snapshot?.allRepos ?? [] }
+    public var showsProjectSwitcher: Bool { projects.count >= 2 }
+    public var scopeProject: ProjectSummary? { projects.first { $0.id == projectScopeId } }
+    public var scopeRepos: [RepoSummary] { scopeProject?.repos ?? allRepos }
+
+    public var scopeTitle: String? {
+        if let project = scopeProject {
+            return project.name
+        }
+        if projects.count == 1 {
+            return projects[0].name
+        }
+        return showsProjectSwitcher ? String(localized: "All Projects") : nil
+    }
+
+    public func repo(for task: TaskRecord) -> RepoSummary? {
+        task.repoKey.flatMap { key in allRepos.first { $0.key == key } }
+    }
+
+    public func isInScope(_ task: TaskRecord) -> Bool {
+        if let repoFilterKey {
+            return task.repoKey == repoFilterKey
+        }
+        guard let projectScopeId else { return true }
+        return task.projectId == projectScopeId || !task.repoConfigured
+    }
+
+    public func repoTag(for task: TaskRecord?) -> String? {
+        guard let task else { return nil }
+        if !task.repoConfigured {
+            return String(localized: "No repository")
+        }
+        return hasMultipleRepos ? task.repoKey : nil
+    }
+
+    public func repoSlug(for task: TaskRecord?) -> String? {
+        guard hasMultipleRepos, let task, !task.repoSlug.isEmpty else { return nil }
+        return task.repoSlug
+    }
+
+    public func targetLabel(for draft: DraftRecord) -> String {
+        draft.targetLabel + (task(for: draft.taskId)?.repoLabelSuffix ?? "")
+    }
+
+    public var defaultEnqueueRepoKey: String? {
+        if let repoFilterKey { return repoFilterKey }
+        if let key = selectedTask?.repoKey, scopeRepos.contains(where: { $0.key == key }) {
+            return key
+        }
+        return scopeRepos.count == 1 ? scopeRepos[0].key : nil
+    }
+
     public var filteredPRTasks: [TaskRecord] {
         let query = normalizedSearchQuery
         return tasks
@@ -319,11 +381,25 @@ public final class K9Store {
     }
 
     public var visibleWorkbenchSessions: [WorkbenchSessionSummary] {
-        workbench.sessions.filter { $0.isArchived == showsArchivedWorkbenchSessions }
+        workbench.sessions.filter { $0.isArchived == showsArchivedWorkbenchSessions && isWorkbenchSessionInScope($0) }
     }
 
     public func workbenchSessionCount(archived: Bool) -> Int {
-        workbench.sessions.filter { $0.isArchived == archived }.count
+        workbench.sessions.filter { $0.isArchived == archived && isWorkbenchSessionInScope($0) }.count
+    }
+
+    public func isWorkbenchSessionInScope(_ session: WorkbenchSessionSummary) -> Bool {
+        projectScopeId == nil || session.projectId == nil || session.projectId == projectScopeId
+    }
+
+    public func newWorkbenchProjectId(taskIds: [String]) -> String? {
+        guard isProjectAware else { return nil }
+        if let projectScopeId { return projectScopeId }
+        let attached = Set(taskIds.compactMap { task(for: $0)?.projectId })
+        if attached.count == 1, let id = attached.first {
+            return id
+        }
+        return projects.count == 1 ? projects[0].id : nil
     }
 
     public var selectedWorkbenchSession: WorkbenchSessionSummary? {
@@ -389,7 +465,7 @@ public final class K9Store {
                 return lhs.id < rhs.id
             }
         for task in decisionTasks {
-            let haystack = "\(task.id) #\(task.number) \(task.title) \(task.author) \(task.summary ?? "")"
+            let haystack = "\(task.id) #\(task.number) \(task.title) \(task.author) \(task.summary ?? "")\(repoSearchTerm(task))"
             if matchesSearch(haystack) {
                 result.append(.decision(task))
             }
@@ -400,7 +476,7 @@ public final class K9Store {
             if relatedTask?.status == .onHold {
                 continue
             }
-            let haystack = "\(draft.taskId) #\(draft.targetNumber) \(draft.body) \(relatedTask?.title ?? "")"
+            let haystack = "\(draft.taskId) #\(draft.targetNumber) \(draft.body) \(relatedTask?.title ?? "")\(repoSearchTerm(relatedTask))"
             if matchesSearch(haystack) {
                 result.append(.draft(draft, relatedTask))
             }
@@ -446,7 +522,11 @@ public final class K9Store {
     }
 
     public var runningCount: Int {
-        tasks.filter { $0.status == .running || $0.status == .awaitingInput }.count
+        allTasks.filter { $0.status == .running || $0.status == .awaitingInput }.count
+    }
+
+    public var allAwaitingInputCount: Int {
+        allTasks.filter { $0.status == .awaitingInput }.count
     }
 
     public var awaitingInputCount: Int {
@@ -491,7 +571,7 @@ public final class K9Store {
     }
 
     public func task(for id: String) -> TaskRecord? {
-        tasks.first { $0.id == id }
+        allTasks.first { $0.id == id }
     }
 
     public func drafts(for taskId: String) -> [DraftRecord] {
@@ -625,6 +705,44 @@ public final class K9Store {
         }
     }
 
+    private func applyScope(_ id: String?) {
+        guard id != projectScopeId else { return }
+        projectScopeId = id
+        repoFilterKey = nil
+        storeScopeId(id)
+        recomputeScopedLists()
+        clearWorkbenchSelectionIfOutOfScope()
+    }
+
+    public func setProjectScope(_ id: String?) {
+        guard id != projectScopeId else { return }
+        applyScope(id)
+        ensureValidSelection()
+        noteNavigationChange()
+    }
+
+    public func setRepoFilter(_ key: String?) {
+        guard key != repoFilterKey else { return }
+        repoFilterKey = key
+        recomputeScopedLists()
+        adjustSelectionQuietly { ensureValidSelection() }
+    }
+
+    private func clearWorkbenchSelectionIfOutOfScope() {
+        guard let id = selectedWorkbenchSessionId,
+              let session = workbench.sessions.first(where: { $0.id == id }),
+              !isWorkbenchSessionInScope(session) else { return }
+        selectedWorkbenchSessionId = nil
+    }
+
+    public func showTasks(forRepoKey key: String) {
+        guard let repo = allRepos.first(where: { $0.key == key }) else { return }
+        setProjectScope(showsProjectSwitcher ? repo.projectId : nil)
+        setRepoFilter(scopeRepos.count > 1 ? key : nil)
+        filterMode = .active
+        selectedTab = .prs
+    }
+
     public func toggleSidebar() {
         isSidebarCollapsed.toggle()
     }
@@ -667,7 +785,8 @@ public final class K9Store {
             taskId: selectedTab.showsTaskList ? selectedTaskId : nil,
             draftId: selectedTab == .inbox ? selectedDraftId : nil,
             workbenchSessionId: selectedTab == .workbench ? selectedWorkbenchSessionId : nil,
-            workbenchTaskId: selectedTab == .workbench ? selectedWorkbenchTaskId : nil
+            workbenchTaskId: selectedTab == .workbench ? selectedWorkbenchTaskId : nil,
+            projectScopeId: projectScopeId
         )
     }
 
@@ -706,7 +825,9 @@ public final class K9Store {
         let keepsUnread = location.tab == .workbench
             && location.workbenchTaskId != nil
             && location.workbenchSessionId.map { unreadWorkbenchSessionIds.contains($0) } == true
+        let changesScope = location.projectScopeId != projectScopeId
         adjustSelectionQuietly {
+            applyScope(location.projectScopeId)
             selectedTab = location.tab
             switch location.tab {
             case .workbench:
@@ -729,6 +850,9 @@ public final class K9Store {
             case .liveRex, .runtime, .settings:
                 break
             }
+            if changesScope {
+                ensureValidSelection()
+            }
         }
         if keepsUnread, let sessionId = location.workbenchSessionId, selectedWorkbenchTaskId != nil {
             unreadWorkbenchSessionIds.insert(sessionId)
@@ -736,6 +860,21 @@ public final class K9Store {
     }
 
     private func isReachable(_ location: K9NavigationLocation) -> Bool {
+        if location.projectScopeId != projectScopeId {
+            if let id = location.projectScopeId, !(showsProjectSwitcher && projects.contains(where: { $0.id == id })) {
+                return false
+            }
+            if let taskId = location.taskId, !allTasks.contains(where: { $0.id == taskId }) {
+                return false
+            }
+            if let draftId = location.draftId, !allDrafts.contains(where: { $0.id == draftId }) {
+                return false
+            }
+            if let sessionId = location.workbenchSessionId, !workbench.sessions.contains(where: { $0.id == sessionId }) {
+                return false
+            }
+            return true
+        }
         func listed(_ tasks: [TaskRecord]) -> Bool {
             guard let taskId = location.taskId else { return true }
             return tasks.contains { $0.id == taskId }
@@ -783,6 +922,15 @@ public final class K9Store {
     }
 
     public func jumpToTaskDetail(_ task: TaskRecord) {
+        if !isInScope(task) {
+            if projectScopeId != nil, task.repoConfigured, task.projectId != projectScopeId {
+                applyScope(task.projectId)
+            }
+            if repoFilterKey != nil {
+                repoFilterKey = nil
+                recomputeScopedLists()
+            }
+        }
         selectedDraftId = nil
         if task.isLocal {
             selectedTab = .local
@@ -941,48 +1089,118 @@ public final class K9Store {
         }
     }
 
+    private func finishEnqueue(_ response: IpcEvent, tab: K9Tab, label: String, repoKey: String?, notice: String) {
+        if let updated = response.snapshot {
+            applySnapshot(updated)
+        }
+        let taskId = response.data?["task"]?["id"]?.stringValue
+        if let task = taskId.flatMap(task(for:)) {
+            jumpToTaskDetail(task)
+        } else {
+            selectedTab = tab
+        }
+        if hasMultipleRepos, let repoKey {
+            noticeMessage = String(localized: "Enqueued \(label) in \(repoKey)")
+        } else {
+            noticeMessage = notice
+        }
+    }
+
     @discardableResult
-    public func enqueuePR(number: Int, engine: String? = nil) async -> Bool {
+    public func enqueuePR(number: Int, repoKey: String? = nil, engine: String? = nil) async -> Bool {
         var payload: [String: JSONValue] = ["number": .int(number)]
         if let engine, !engine.isEmpty {
             payload["engine"] = .string(engine)
         }
-        let numberText = String(number)
-        let ok = await performIPCAction(
-            label: String(localized: "Enqueuing PR #\(numberText)..."),
-            action: .enqueuePr,
-            payload: payload,
-            successNotice: String(localized: "Enqueued PR #\(numberText)")
-        )
-        if ok {
-            selectedTab = .prs
-            selectTask("pr-\(number)")
+        if isProjectAware, let repoKey {
+            payload["repo"] = .string(repoKey)
         }
-        return ok
+        let numberText = String(number)
+
+        errorMessage = nil
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Enqueuing PR #\(numberText)...")
+        defer {
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .enqueuePr,
+                payload: payload,
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                finishEnqueue(
+                    response,
+                    tab: .prs,
+                    label: "PR #\(numberText)",
+                    repoKey: repoKey,
+                    notice: String(localized: "Enqueued PR #\(numberText)")
+                )
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.enqueuePr.rawValue) failed")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
     }
 
     @discardableResult
-    public func enqueueIssue(number: Int, engine: String? = nil) async -> Bool {
+    public func enqueueIssue(number: Int, repoKey: String? = nil, engine: String? = nil) async -> Bool {
         var payload: [String: JSONValue] = ["number": .int(number)]
         if let engine, !engine.isEmpty {
             payload["engine"] = .string(engine)
         }
-        let numberText = String(number)
-        let ok = await performIPCAction(
-            label: String(localized: "Enqueuing Issue #\(numberText)..."),
-            action: .enqueueIssue,
-            payload: payload,
-            successNotice: String(localized: "Enqueued Issue #\(numberText)")
-        )
-        if ok {
-            selectedTab = .issues
-            selectTask("issue-\(number)")
+        if isProjectAware, let repoKey {
+            payload["repo"] = .string(repoKey)
         }
-        return ok
+        let numberText = String(number)
+
+        errorMessage = nil
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Enqueuing Issue #\(numberText)...")
+        defer {
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .enqueueIssue,
+                payload: payload,
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                finishEnqueue(
+                    response,
+                    tab: .issues,
+                    label: "Issue #\(numberText)",
+                    repoKey: repoKey,
+                    notice: String(localized: "Enqueued Issue #\(numberText)")
+                )
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.enqueueIssue.rawValue) failed")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
     }
 
     @discardableResult
-    public func enqueueLocalBranch(branch: String, guidance: String? = nil, engine: String? = nil) async -> Bool {
+    public func enqueueLocalBranch(
+        branch: String,
+        guidance: String? = nil,
+        repoKey: String? = nil,
+        engine: String? = nil
+    ) async -> Bool {
         let trimmedBranch = branch.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedBranch.isEmpty else { return false }
         var payload: [String: JSONValue] = ["branch": .string(trimmedBranch)]
@@ -994,6 +1212,9 @@ public final class K9Store {
         }
         if let engine, !engine.isEmpty {
             payload["engine"] = .string(engine)
+        }
+        if isProjectAware, let repoKey {
+            payload["repo"] = .string(repoKey)
         }
 
         errorMessage = nil
@@ -1011,14 +1232,13 @@ public final class K9Store {
                 timeoutSeconds: 60.0
             )
             if response.ok == true {
-                if let updated = response.snapshot {
-                    applySnapshot(updated)
-                }
-                selectedTab = .local
-                if let taskId = response.data?["task"]?["id"]?.stringValue {
-                    selectTask(taskId)
-                }
-                noticeMessage = String(localized: "Enqueued local branch \(trimmedBranch)")
+                finishEnqueue(
+                    response,
+                    tab: .local,
+                    label: trimmedBranch,
+                    repoKey: repoKey,
+                    notice: String(localized: "Enqueued local branch \(trimmedBranch)")
+                )
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Failed to enqueue local branch \(trimmedBranch)")
@@ -1411,7 +1631,8 @@ public final class K9Store {
     }
 
     public func openLinkedPR(for task: TaskRecord) {
-        if let prNumber = task.linkedPrNumber, let prTask = self.task(for: "pr-\(String(prNumber))") {
+        if let prNumber = task.linkedPrNumber,
+           let prTask = allTasks.first(where: { $0.kind == .pr && $0.repoKey == task.repoKey && $0.number == prNumber }) {
             jumpToTaskDetail(prTask)
             return
         }
@@ -1422,7 +1643,7 @@ public final class K9Store {
 
     public func linkedIssues(for pr: TaskRecord) -> [TaskRecord] {
         guard pr.isPR else { return [] }
-        return linkedIssuesByPrNumber[pr.number] ?? []
+        return linkedIssuesByPrKey["\(pr.repoKey ?? "")#\(pr.number)"] ?? []
     }
 
     @discardableResult
@@ -1528,7 +1749,7 @@ public final class K9Store {
     }
 
     public func workbenchDraftKey(_ sessionId: String?) -> String {
-        sessionId ?? "new"
+        sessionId ?? "new:\(projectScopeId ?? "all")"
     }
 
     public func sendWorkbenchMessage(_ outgoing: WorkbenchOutgoing, to sessionId: String?) async -> Bool {
@@ -1542,6 +1763,8 @@ public final class K9Store {
         }
         if let sessionId {
             payload["session_id"] = .string(sessionId)
+        } else if let projectId = newWorkbenchProjectId(taskIds: outgoing.taskIds) {
+            payload["project_id"] = .string(projectId)
         }
         let isForeground = sessionId == selectedWorkbenchSessionId
         errorMessage = nil
@@ -2618,6 +2841,112 @@ public final class K9Store {
     }
 
     @discardableResult
+    public func upsertProject(id: String, create: Bool, name: String, description: String) async -> Bool {
+        var payload: [String: JSONValue] = [
+            "id": .string(id),
+            "name": .string(name),
+            "description": .string(description)
+        ]
+        if create {
+            payload["create"] = .bool(true)
+        }
+        return await sendSettingsMutation(
+            action: .settingsUpsertProject,
+            payload: payload,
+            failureMessage: String(localized: "Failed to save project")
+        )
+    }
+
+    @discardableResult
+    public func removeProject(id: String, archiveOpenTasks: Bool) async -> Bool {
+        var payload: [String: JSONValue] = ["id": .string(id)]
+        if archiveOpenTasks {
+            payload["archive_open_tasks"] = .bool(true)
+        }
+        return await sendSettingsMutation(
+            action: .settingsRemoveProject,
+            payload: payload,
+            failureMessage: String(localized: "Failed to remove project"),
+            timeoutSeconds: 60.0
+        )
+    }
+
+    @discardableResult
+    public func upsertRepo(projectId: String, key: String, create: Bool, fields: [String: String]) async -> Bool {
+        var payload: [String: JSONValue] = fields.mapValues { JSONValue.string($0) }
+        payload["project_id"] = .string(projectId)
+        payload["key"] = .string(key)
+        if create {
+            payload["create"] = .bool(true)
+        }
+        return await sendSettingsMutation(
+            action: .settingsUpsertRepo,
+            payload: payload,
+            failureMessage: String(localized: "Failed to save repository"),
+            timeoutSeconds: 60.0
+        )
+    }
+
+    @discardableResult
+    public func removeRepo(key: String, archiveOpenTasks: Bool) async -> Bool {
+        var payload: [String: JSONValue] = ["key": .string(key)]
+        if archiveOpenTasks {
+            payload["archive_open_tasks"] = .bool(true)
+        }
+        return await sendSettingsMutation(
+            action: .settingsRemoveRepo,
+            payload: payload,
+            failureMessage: String(localized: "Failed to remove repository"),
+            timeoutSeconds: 60.0
+        )
+    }
+
+    public func loadProjectDocument(projectId: String) async -> ProjectDocumentPayload? {
+        await sendProjectDocumentRequest(
+            action: .getProjectDocument,
+            payload: ["project_id": .string(projectId)],
+            failureMessage: String(localized: "Failed to load the shared document")
+        )
+    }
+
+    public func saveProjectDocument(projectId: String, text: String, baseRevision: String?) async -> ProjectDocumentPayload? {
+        var payload: [String: JSONValue] = [
+            "project_id": .string(projectId),
+            "text": .string(text)
+        ]
+        if let baseRevision {
+            payload["base_revision"] = .string(baseRevision)
+        }
+        let document = await sendProjectDocumentRequest(
+            action: .setProjectDocument,
+            payload: payload,
+            failureMessage: String(localized: "Failed to save the shared document")
+        )
+        if document != nil {
+            await loadSettings()
+        }
+        return document
+    }
+
+    private func sendProjectDocumentRequest(
+        action: IpcAction,
+        payload: [String: JSONValue],
+        failureMessage: String
+    ) async -> ProjectDocumentPayload? {
+        do {
+            let response = try await client.send(action: action, payload: payload, timeoutSeconds: 15.0)
+            if response.ok == true, let document = response.data?.decoded(as: ProjectDocumentPayload.self) {
+                return document
+            }
+            errorMessage = response.error ?? failureMessage
+            return nil
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    @discardableResult
     public func upsertProvider(
         originalName: String?,
         name: String,
@@ -2977,14 +3306,14 @@ public final class K9Store {
         }
         let finishedWorkbenchTurns = trackFinishedWorkbenchTurns(incoming)
         snapshot = incoming
-        if tasks != incoming.tasks {
-            tasks = incoming.tasks
-            rebuildTaskIndexes(for: incoming.tasks)
+        if allTasks != incoming.tasks {
+            allTasks = incoming.tasks
         }
-        if drafts != incoming.drafts {
-            drafts = incoming.drafts
-            rebuildDraftIndexes(for: incoming.drafts)
+        if allDrafts != incoming.drafts {
+            allDrafts = incoming.drafts
         }
+        validateScope(against: incoming)
+        recomputeScopedLists()
         flushWorkbenchQueue(finishedWorkbenchTurns)
         if liveLogs.isEmpty {
             liveLogs = incoming.recentLogs
@@ -3004,6 +3333,73 @@ public final class K9Store {
             if lastLoadedSignatureByTaskId[task.id] != sig || artifactsByTaskId[task.id] == nil {
                 reloadArtifacts(for: task.id)
             }
+        }
+    }
+
+    private func recomputeScopedLists() {
+        let multiple = allRepos.count > 1
+        if hasMultipleRepos != multiple {
+            hasMultipleRepos = multiple
+        }
+        let unscoped = projectScopeId == nil && repoFilterKey == nil
+        let scopedTasks = unscoped ? allTasks : allTasks.filter(isInScope)
+        if tasks != scopedTasks {
+            tasks = scopedTasks
+            rebuildTaskIndexes(for: scopedTasks)
+        }
+        let scopedDrafts: [DraftRecord]
+        if unscoped {
+            scopedDrafts = allDrafts
+        } else {
+            let visibleIds = Set(scopedTasks.map(\.id))
+            scopedDrafts = allDrafts.filter { visibleIds.contains($0.taskId) }
+        }
+        if drafts != scopedDrafts {
+            drafts = scopedDrafts
+            rebuildDraftIndexes(for: scopedDrafts)
+        }
+    }
+
+    private func storedScopeId() -> String? {
+        let map = UserDefaults.standard.dictionary(forKey: Self.scopeDefaultsKey) as? [String: String]
+        guard let id = map?[client.k9HomeURL.path], !id.isEmpty else { return nil }
+        return id
+    }
+
+    private func storeScopeId(_ id: String?) {
+        var map = (UserDefaults.standard.dictionary(forKey: Self.scopeDefaultsKey) as? [String: String]) ?? [:]
+        map[client.k9HomeURL.path] = id ?? ""
+        UserDefaults.standard.set(map, forKey: Self.scopeDefaultsKey)
+    }
+
+    private func validateScope(against incoming: ServerSnapshot) {
+        guard let projects = incoming.projects else {
+            if projectScopeId != nil {
+                projectScopeId = nil
+            }
+            if repoFilterKey != nil {
+                repoFilterKey = nil
+            }
+            return
+        }
+        var scope = projectScopeId
+        if !didRestoreScope {
+            didRestoreScope = true
+            scope = storedScopeId()
+        }
+        if let id = scope, projects.count < 2 || !projects.contains(where: { $0.id == id }) {
+            if projects.count >= 2 {
+                noticeMessage = String(localized: "The selected project is no longer configured. Showing all projects.")
+            }
+            scope = nil
+            storeScopeId(nil)
+        }
+        if projectScopeId != scope {
+            projectScopeId = scope
+        }
+        let repos = projects.first { $0.id == scope }?.repos ?? projects.flatMap(\.repos)
+        if let key = repoFilterKey, repos.count < 2 || !repos.contains(where: { $0.key == key }) {
+            repoFilterKey = nil
         }
     }
 
@@ -3035,6 +3431,7 @@ public final class K9Store {
                 selectedTaskId = nil
             }
         case .workbench:
+            clearWorkbenchSelectionIfOutOfScope()
             if let taskId = selectedWorkbenchTaskId, task(for: taskId) == nil {
                 selectedWorkbenchTaskId = nil
             }
@@ -3279,7 +3676,8 @@ public final class K9Store {
               FileManager.default.fileExists(atPath: worktreePath) else {
             return
         }
-        let sig = "\(task.id)|\(worktreePath)|\(task.updatedAt)|\(task.headSha ?? "")"
+        let diffBase = task.baseRef
+        let sig = "\(task.id)|\(worktreePath)|\(task.updatedAt)|\(task.headSha ?? "")|\(diffBase)"
         if diffLoadingSignatures.contains(sig) {
             return
         }
@@ -3288,7 +3686,7 @@ public final class K9Store {
         let taskId = task.id
         let headSha = task.headSha
         Task.detached(priority: .utility) { [weak self] in
-            let summary = Self.computeWorktreeDiffSummary(worktreePath: worktreePath, headSha: headSha)
+            let summary = Self.computeWorktreeDiffSummary(worktreePath: worktreePath, headSha: headSha, diffBase: diffBase)
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 if let summary {
@@ -3318,9 +3716,10 @@ public final class K9Store {
 
     private nonisolated static func computeWorktreeDiffSummary(
         worktreePath: String,
-        headSha: String?
+        headSha: String?,
+        diffBase: String
     ) -> WorktreeDiffSummary? {
-        let numstat = runGit(in: worktreePath, args: ["diff", "--numstat", "origin/main...HEAD"])
+        let numstat = runGit(in: worktreePath, args: ["diff", "--numstat", "\(diffBase)...HEAD"])
             ?? runGit(in: worktreePath, args: ["diff", "--numstat", "FETCH_HEAD...HEAD"])
 
         var files: [String] = []
@@ -3343,7 +3742,7 @@ public final class K9Store {
         }
 
         var aheadCommits: [String] = []
-        let baseRef = (headSha != nil && !(headSha?.isEmpty ?? true)) ? headSha! : "origin/main"
+        let baseRef = (headSha != nil && !(headSha?.isEmpty ?? true)) ? headSha! : diffBase
         if let logOut = runGit(
             in: worktreePath,
             args: ["log", "--oneline", "--first-parent", "\(baseRef)..HEAD"]
@@ -3533,7 +3932,8 @@ public final class K9Store {
         if (task.kind == .pr || task.kind == .issueBug)
             && screenshots.isEmpty
             && task.status != .needsDecision
-            && task.status != .onHold {
+            && task.status != .onHold
+            && task.isIOSRepo {
             unverifiedGaps.append(String(localized: "No Simulator UI screenshots captured"))
         }
 
@@ -3621,14 +4021,14 @@ public final class K9Store {
     }
 
     private func rebuildTaskIndexes(for newTasks: [TaskRecord]) {
-        var linked: [Int: [TaskRecord]] = [:]
+        var linked: [String: [TaskRecord]] = [:]
         var prCounts: [K9FilterMode: Int] = [:]
         var issueCounts: [K9FilterMode: Int] = [:]
         var localCounts: [K9FilterMode: Int] = [:]
 
         for task in newTasks {
             if task.isIssue, let prNumber = task.linkedPrNumber {
-                linked[prNumber, default: []].append(task)
+                linked["\(task.repoKey ?? "")#\(prNumber)", default: []].append(task)
             }
             switch task.kind {
             case .pr:
@@ -3645,11 +4045,11 @@ public final class K9Store {
                 }
             }
         }
-        for prNumber in linked.keys {
-            linked[prNumber]?.sort { $0.number < $1.number }
+        for prKey in linked.keys {
+            linked[prKey]?.sort { $0.number < $1.number }
         }
 
-        linkedIssuesByPrNumber = linked
+        linkedIssuesByPrKey = linked
         prFilterCounts = prCounts
         issueFilterCounts = issueCounts
         localFilterCounts = localCounts
@@ -3668,7 +4068,14 @@ public final class K9Store {
     }
 
     private func taskHaystack(_ task: TaskRecord) -> String {
-        "\(task.id) #\(task.number) \(task.title) \(task.author) \(task.status.rawValue) \(task.summary ?? "")"
+        let haystack = "\(task.id) #\(task.number) \(task.title) \(task.author) \(task.status.rawValue) \(task.summary ?? "")"
+        guard hasMultipleRepos else { return haystack }
+        return "\(haystack) \(task.repoKey ?? "") \(task.repoSlug)"
+    }
+
+    private func repoSearchTerm(_ task: TaskRecord?) -> String {
+        guard hasMultipleRepos, let repoKey = task?.repoKey else { return "" }
+        return " \(repoKey)"
     }
 
     private func matchesSearch(_ task: TaskRecord, query: String) -> Bool {

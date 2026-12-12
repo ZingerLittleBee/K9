@@ -353,7 +353,7 @@ struct RuntimeView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(store.rexSessions.enumerated()), id: \.element.id) { idx, session in
                         let tabs = session.windowList
-                        let linkedTask = store.tasks.first {
+                        let linkedTask = store.allTasks.first {
                             $0.rexSessionId == session.sessionId || $0.rexSessionLabel == session.label
                         }
                         let isHovered = hoveredSessionId == session.id
@@ -401,7 +401,7 @@ struct RuntimeView: View {
                                 ScrollView(.horizontal, showsIndicators: false) {
                                     HStack(alignment: .center, spacing: 6) {
                                         ForEach(tabs) { tab in
-                                            let tabTask = store.tasks.first {
+                                            let tabTask = store.allTasks.first {
                                                 $0.rexWindowId == tab.windowId
                                                     || ($0.rexSessionId == session.sessionId && $0.rexDisplayTabLabel == tab.label)
                                             }

@@ -797,6 +797,7 @@ struct WorkbenchComposer: View {
         let needle = query.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         let attached = Set(draft.taskIds)
         let inProgress = Set(store.inProgressTasks.map(\.id))
+        let sessionProjectId = store.selectedWorkbenchSession?.projectId
         let matches = store.tasks.filter { task in
             guard task.status != .archived, !attached.contains(task.id) else { return false }
             guard !needle.isEmpty else { return true }
@@ -808,6 +809,13 @@ struct WorkbenchComposer: View {
         return Array(
             matches
                 .sorted { lhs, rhs in
+                    if let sessionProjectId {
+                        let lhsBound = lhs.projectId == sessionProjectId
+                        let rhsBound = rhs.projectId == sessionProjectId
+                        if lhsBound != rhsBound {
+                            return lhsBound
+                        }
+                    }
                     let lhsActive = inProgress.contains(lhs.id)
                     let rhsActive = inProgress.contains(rhs.id)
                     if lhsActive != rhsActive {

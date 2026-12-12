@@ -212,6 +212,10 @@ struct InspectorView: View {
                         : effectiveSummary
                 )
 
+                    if !task.repoConfigured {
+                        inertRepoBanner(task: task)
+                    }
+
                     if task.status == .archived && !task.isHandedToPR {
                         archivedBanner(task: task)
                     }
@@ -221,7 +225,7 @@ struct InspectorView: View {
                     }
 
                     if task.isIssue, let fixRef = nonEmpty(task.existingFixRef) {
-                        ExistingFixBannerView(fixRef: fixRef)
+                        ExistingFixBannerView(fixRef: fixRef, baseBranch: task.effectiveBaseBranch)
                     }
 
                     if task.isPR && task.isAutoMergeArmed {
@@ -264,7 +268,7 @@ struct InspectorView: View {
                         trackingPRCallout(task: task)
                     }
 
-                    if needsDevice {
+                    if needsDevice && task.isIOSRepo {
                         physicalDeviceBanner(task: task, hasWorktree: hasWorktree)
                     }
 
@@ -323,9 +327,9 @@ struct InspectorView: View {
                         draftCard(draft: draft, task: task, highlighted: focusedDraft?.id == draft.id)
                     }
 
-                    if runResult?.visualChange == false {
+                    if task.isIOSRepo && runResult?.visualChange == false {
                         NonVisualVerificationCardView(reason: nonEmpty(runResult?.visualSkipReason))
-                    } else if !artifacts.screenshots.isEmpty {
+                    } else if task.isIOSRepo && !artifacts.screenshots.isEmpty {
                         screenshotGalleryCard(
                             task: task,
                             screenshots: artifacts.screenshots,
@@ -364,14 +368,14 @@ struct InspectorView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 6) {
-                    Text(shortRepoName)
+                    Text(store.task(for: draft.taskId).flatMap { store.repo(for: $0) }?.shortName ?? shortRepoName)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(K9TextColor.secondary)
                     Text("/")
                         .foregroundStyle(K9TextColor.tertiary)
                     Text(String(localized: "Draft #\(String(draft.id))"))
                         .font(.system(size: 12, weight: .semibold))
-                    K9MetaTag(text: draft.targetLabel, monospaced: true)
+                    K9MetaTag(text: store.targetLabel(for: draft), monospaced: true)
                     Spacer()
                 }
                 draftCard(draft: draft, task: nil, highlighted: true)
@@ -396,13 +400,16 @@ struct InspectorView: View {
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                if let slug = store.repoSlug(for: task) {
+                    K9MetaTag(text: slug, symbolName: "shippingbox", monospaced: true)
+                }
                 if let branch = nonEmpty(task.branchName) {
                     K9MetaTag(text: branch, symbolName: "arrow.branch", monospaced: true)
                 }
                 if let engine = nonEmpty(task.engine) {
                     K9HarnessMetaTag(name: engine)
                 }
-                if let sim = simulator {
+                if task.isIOSRepo, let sim = simulator {
                     Button {
                         withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                             store.toggleSimulator(sim.udid)
@@ -415,7 +422,7 @@ struct InspectorView: View {
                     }
                     .buttonStyle(K9PressableStyle())
                     .help(String(localized: "Open \(sim.name) live inside K9"))
-                } else if let udid = nonEmpty(task.simulatorUdid) {
+                } else if task.isIOSRepo, let udid = nonEmpty(task.simulatorUdid) {
                     Button {
                         withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                             store.toggleSimulator(udid)
@@ -863,7 +870,7 @@ struct InspectorView: View {
                         Text(
                             hasFailingCI
                                 ? String(localized: "Merge Conflict & Failing CI")
-                                : String(localized: "Merge Conflict with origin/main")
+                                : String(localized: "Merge Conflict with \(task.baseRef)")
                         )
                         .font(.system(size: 12.5, weight: .bold))
                         if !files.isEmpty {
@@ -877,8 +884,8 @@ struct InspectorView: View {
                     }
                     Text(
                         hasFailingCI
-                            ? String(localized: "Resolve conflicts with origin/main and fix failing CI together in one Rex pass, then auto-push and watch until green.")
-                            : String(localized: "Direct merge is blocked until conflicts with the latest origin/main are resolved.")
+                            ? String(localized: "Resolve conflicts with \(task.baseRef) and fix failing CI together in one Rex pass, then auto-push and watch until green.")
+                            : String(localized: "Direct merge is blocked until conflicts with the latest \(task.baseRef) are resolved.")
                     )
                     .font(.system(size: 12))
                     .foregroundStyle(K9TextColor.secondary)
@@ -1769,10 +1776,14 @@ struct InspectorView: View {
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text(String(localized: "Approve to create an isolated worktree, lease an available simulator, and run \(engineLabel) in Rex, or put on hold until a new reply or update arrives."))
-                        .font(K9Type.subhead)
-                        .foregroundStyle(K9TextColor.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        task.isIOSRepo
+                            ? String(localized: "Approve to create an isolated worktree, lease an available simulator, and run \(engineLabel) in Rex, or put on hold until a new reply or update arrives.")
+                            : String(localized: "Approve to create an isolated worktree and run \(engineLabel) in Rex, or put on hold until a new reply or update arrives.")
+                    )
+                    .font(K9Type.subhead)
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 4)
@@ -1812,10 +1823,14 @@ struct InspectorView: View {
                     Text(actionTitle)
                         .font(.system(size: 12.5, weight: .bold))
                         .foregroundStyle(.primary)
-                    Text("Dispatch Rex on a fresh branch from origin/main to implement, verify on Simulator, and commit locally. You review and confirm before creating a PR.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        task.isIOSRepo
+                            ? String(localized: "Dispatch Rex on a fresh branch from \(task.baseRef) to implement, verify on Simulator, and commit locally. You review and confirm before creating a PR.")
+                            : String(localized: "Dispatch Rex on a fresh branch from \(task.baseRef) to implement, verify, and commit locally. You review and confirm before creating a PR.")
+                    )
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
             }
@@ -1889,10 +1904,14 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Display-Only Tracking (Self-Authored PR)")
                     .font(.system(size: 12.5, weight: .bold))
-                Text("K9 syncs live CI and merge conflicts without automatically screening or running Rex. Click to hand off to K9 when you want simulator QA or fixes.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    task.isIOSRepo
+                        ? String(localized: "K9 syncs live CI and merge conflicts without automatically screening or running Rex. Click to hand off to K9 when you want simulator QA or fixes.")
+                        : String(localized: "K9 syncs live CI and merge conflicts without automatically screening or running Rex. Click to hand off to K9 when you want QA or fixes.")
+                )
+                .font(.system(size: 12))
+                .foregroundStyle(K9TextColor.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer(minLength: 8)
@@ -2072,6 +2091,61 @@ struct InspectorView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(hue.baseColor.opacity(0.30), lineWidth: 0.75)
+        )
+    }
+
+    private func inertRepoBanner(task: TaskRecord) -> some View {
+        let message: String
+        if let key = task.repoKey, !key.isEmpty {
+            message = String(localized: "Repository \(key) is not configured. Add it back in Settings › Projects, or archive the task.")
+        } else {
+            message = String(localized: "This task has no repository assigned. Archive it.")
+        }
+
+        return HStack(alignment: .center, spacing: 11) {
+            K9SheetHeaderIcon(
+                symbolName: "shippingbox",
+                color: K9Hue.amber.symbolColor,
+                size: 32
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(String(localized: "No repository"))
+                    .font(.system(size: 12.5, weight: .bold))
+                Text(message)
+                    .font(.system(size: 12))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            if task.status != .archived {
+                Button {
+                    Task { await store.archiveTask(task) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Archive"),
+                        symbolName: "archivebox",
+                        iconSize: 11.5,
+                        fontSize: 11.5,
+                        weight: .semibold
+                    )
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .systemOrange).opacity(0.11))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .systemOrange).opacity(0.3), lineWidth: 0.6)
         )
     }
 
@@ -3405,7 +3479,7 @@ private struct DraftReviewCard: View {
         }()
 
         return K9CollapsibleSectionCard(
-            title: String(localized: "GitHub Draft #\(String(draft.id)) · \(draft.targetLabel)"),
+            title: String(localized: "GitHub Draft #\(String(draft.id)) · \(store.targetLabel(for: draft))"),
             symbolName: "doc.text",
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,

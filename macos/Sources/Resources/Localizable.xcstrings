@@ -256,6 +256,23 @@
         }
       }
     },
+    "%@ characters": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ characters"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 个字符"
+          }
+        }
+      }
+    },
     "%@ commits": {
       "extractionState": "manual",
       "localizations": {
@@ -269,6 +286,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 个提交"
+          }
+        }
+      }
+    },
+    "%@ configuration problems": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ configuration problems"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 个配置问题"
           }
         }
       }
@@ -473,6 +507,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 未配置"
+          }
+        }
+      }
+    },
+    "%@ open tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ open tasks"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 个未归档任务"
+          }
+        }
+      }
+    },
+    "%@ open tasks will be archived.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ open tasks will be archived."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将归档 %@ 个任务。"
+          }
+        }
+      }
+    },
+    "%@ repositories": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ repositories"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 个仓库"
           }
         }
       }
@@ -865,6 +950,23 @@
         }
       }
     },
+    "1 configuration problem": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 configuration problem"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 个配置问题"
+          }
+        }
+      }
+    },
     "1 conflicting file": {
       "extractionState": "manual",
       "localizations": {
@@ -912,6 +1014,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 项"
+          }
+        }
+      }
+    },
+    "1 open task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 open task"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 个未归档任务"
+          }
+        }
+      }
+    },
+    "1 open task will be archived.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 open task will be archived."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将归档 1 个任务。"
+          }
+        }
+      }
+    },
+    "1 repository": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 repository"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 个仓库"
           }
         }
       }
@@ -1369,6 +1522,23 @@
         }
       }
     },
+    "Add Project": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Project"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加项目"
+          }
+        }
+      }
+    },
     "Add Provider": {
       "extractionState": "manual",
       "localizations": {
@@ -1386,6 +1556,23 @@
         }
       }
     },
+    "Add Repository": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Repository"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加仓库"
+          }
+        }
+      }
+    },
     "Add Rex Engine": {
       "extractionState": "manual",
       "localizations": {
@@ -1399,6 +1586,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "添加 Rex 引擎"
+          }
+        }
+      }
+    },
+    "Add a repository in Settings › Projects first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a repository in Settings › Projects first."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先在 设置 › 项目 中添加仓库。"
           }
         }
       }
@@ -1624,6 +1828,23 @@
         }
       }
     },
+    "After merging on GitHub, K9 will automatically stop the Rex session, remove the local worktree and k9/* branch, and archive this task.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After merging on GitHub, K9 will automatically stop the Rex session, remove the local worktree and k9/* branch, and archive this task."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 GitHub 合并完成后，K9 会自动停止对应 Rex 会话、清理本地 Worktree 与 k9/* 分支，并归档该任务。"
+          }
+        }
+      }
+    },
     "After QA or a fix finishes, K9 dispatches an independent verification. Docs-only changes are skipped.": {
       "extractionState": "manual",
       "localizations": {
@@ -1737,6 +1958,74 @@
         }
       }
     },
+    "Agents and triage read this line.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents and triage read this line."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 和分诊会读取这一行。"
+          }
+        }
+      }
+    },
+    "Agents receive %@ of %@ characters": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents receive %@ of %@ characters"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 会收到 %1$@ / %2$@ 个字符"
+          }
+        }
+      }
+    },
+    "Agents receive the first %@ characters inline and the file path for the rest.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents receive the first %@ characters inline and the file path for the rest."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示词里只包含前 %@ 个字符，其余内容 Agent 需要按文件路径自行读取。"
+          }
+        }
+      }
+    },
+    "Agents see this in the project's repository table.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents see this in the project's repository table."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 会在项目的仓库表中看到它。"
+          }
+        }
+      }
+    },
     "All": {
       "localizations": {
         "zh-Hans": {
@@ -1777,6 +2066,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "GitHub CI 全部通过 (%1$@/%2$@)。"
+          }
+        }
+      }
+    },
+    "All Projects": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Projects"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部项目"
+          }
+        }
+      }
+    },
+    "All Repositories": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Repositories"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部仓库"
           }
         }
       }
@@ -1951,6 +2274,23 @@
         }
       }
     },
+    "Approve to create an isolated worktree and run %@ in Rex, or put on hold until a new reply or update arrives.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approve to create an isolated worktree and run %@ in Rex, or put on hold until a new reply or update arrives."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "批准后将创建隔离 Worktree 并在 Rex 中启动 %@，或点击搁置等待新回复或更新。"
+          }
+        }
+      }
+    },
     "Approve to create an isolated worktree, lease an available simulator, and run %@ in Rex, or put on hold until a new reply or update arrives.": {
       "extractionState": "manual",
       "localizations": {
@@ -2049,6 +2389,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "归档"
+          }
+        }
+      }
+    },
+    "Archive Tasks and Remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive Tasks and Remove"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "归档任务并移除"
           }
         }
       }
@@ -2598,6 +2955,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "后退 (⌘[)"
+          }
+        }
+      }
+    },
+    "Base Branch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Base Branch"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基线分支"
           }
         }
       }
@@ -3384,6 +3758,23 @@
         }
       }
     },
+    "Choose a repository.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a repository."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请选择仓库。"
+          }
+        }
+      }
+    },
     "Choose an item from the list to inspect verification checks, simulator screenshots, and live Rex activity.": {
       "extractionState": "manual",
       "localizations": {
@@ -3396,7 +3787,24 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "从左侧列表中选择任意项目，即可查看合并决策卡、验证清单、模拟器截图和 Rex 实时状态。"
+            "value": "从左侧列表中选择任意一项，即可查看合并决策卡、验证清单、模拟器截图和 Rex 实时状态。"
+          }
+        }
+      }
+    },
+    "Choose...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择..."
           }
         }
       }
@@ -3441,7 +3849,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "清空搜索词或切换筛选条件以查看更多项目。"
+            "value": "清空搜索词或切换筛选条件以查看更多内容。"
           }
         }
       }
@@ -3799,6 +4207,23 @@
         }
       }
     },
+    "Command-line builds and tests. No simulator.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command-line builds and tests. No simulator."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过命令行构建和测试，不使用模拟器。"
+          }
+        }
+      }
+    },
     "Commands": {
       "extractionState": "manual",
       "localizations": {
@@ -3931,6 +4356,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "配置、数据库和运行记录都在这里，由环境变量 `K9_HOME` 决定。"
+          }
+        }
+      }
+    },
+    "Configuration Problems": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configuration Problems"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置问题"
           }
         }
       }
@@ -4890,6 +5332,23 @@
         }
       }
     },
+    "Description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Description"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "描述"
+          }
+        }
+      }
+    },
     "Deselect screenshot %@": {
       "extractionState": "manual",
       "localizations": {
@@ -4975,19 +5434,53 @@
         }
       }
     },
-    "Direct merge is blocked until conflicts with the latest origin/main are resolved.": {
+    "Direct merge is blocked until conflicts with the latest %@ are resolved.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Direct merge is blocked until conflicts with the latest origin/main are resolved."
+            "value": "Direct merge is blocked until conflicts with the latest %@ are resolved."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已拦截直接合并，需先解决与最新 origin/main 的冲突。"
+            "value": "已拦截直接合并，需先解决与最新 %@ 的冲突。"
+          }
+        }
+      }
+    },
+    "Discard Changes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard Changes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放弃修改"
+          }
+        }
+      }
+    },
+    "Discard unsaved changes?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard unsaved changes?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放弃未保存的修改？"
           }
         }
       }
@@ -5122,19 +5615,36 @@
         }
       }
     },
-    "Dispatch Rex on a fresh branch from origin/main to implement, verify on Simulator, and commit locally. You review and confirm before creating a PR.": {
+    "Dispatch Rex on a fresh branch from %@ to implement, verify on Simulator, and commit locally. You review and confirm before creating a PR.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dispatch Rex on a fresh branch from origin/main to implement, verify on Simulator, and commit locally. You review and confirm before creating a PR."
+            "value": "Dispatch Rex on a fresh branch from %@ to implement, verify on Simulator, and commit locally. You review and confirm before creating a PR."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在基于最新 origin/main 的独立分支上启动 Rex 实现改动、模拟器验证并本地提交；创建 PR 前由你确认。"
+            "value": "在基于最新 %@ 的独立分支上启动 Rex 实现改动、模拟器验证并本地提交；创建 PR 前由你确认。"
+          }
+        }
+      }
+    },
+    "Dispatch Rex on a fresh branch from %@ to implement, verify, and commit locally. You review and confirm before creating a PR.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dispatch Rex on a fresh branch from %@ to implement, verify, and commit locally. You review and confirm before creating a PR."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在基于最新 %@ 的独立分支上启动 Rex 实现改动、验证并本地提交；创建 PR 前由你确认。"
           }
         }
       }
@@ -5360,6 +5870,23 @@
         }
       }
     },
+    "Edit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑"
+          }
+        }
+      }
+    },
     "Edit %@": {
       "extractionState": "manual",
       "localizations": {
@@ -5373,6 +5900,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "编辑 %@"
+          }
+        }
+      }
+    },
+    "Edit Document": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Document"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑文档"
+          }
+        }
+      }
+    },
+    "Edit Project": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Project"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑项目"
           }
         }
       }
@@ -5526,6 +6087,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "加入 Issue"
+          }
+        }
+      }
+    },
+    "Enqueued %@ in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enqueued %@ in %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已将 %1$@ 加入 %2$@ 的队列"
           }
         }
       }
@@ -5712,6 +6290,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "执行已停滞"
+          }
+        }
+      }
+    },
+    "Existing Fix Detected on %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Existing Fix Detected on %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检测到 %@ 上已有修复"
           }
         }
       }
@@ -5952,6 +6547,23 @@
         }
       }
     },
+    "Failed to load the shared document": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to load the shared document"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加载共享文档失败"
+          }
+        }
+      }
+    },
     "Failed to merge PR #%@.": {
       "extractionState": "manual",
       "localizations": {
@@ -6003,6 +6615,40 @@
         }
       }
     },
+    "Failed to remove project": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to remove project"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除项目失败"
+          }
+        }
+      }
+    },
+    "Failed to remove repository": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to remove repository"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除仓库失败"
+          }
+        }
+      }
+    },
     "Failed to save API provider": {
       "extractionState": "manual",
       "localizations": {
@@ -6037,6 +6683,40 @@
         }
       }
     },
+    "Failed to save project": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to save project"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存项目失败"
+          }
+        }
+      }
+    },
+    "Failed to save repository": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to save repository"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存仓库失败"
+          }
+        }
+      }
+    },
     "Failed to save settings": {
       "extractionState": "manual",
       "localizations": {
@@ -6050,6 +6730,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "保存设置失败"
+          }
+        }
+      }
+    },
+    "Failed to save the shared document": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to save the shared document"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存共享文档失败"
           }
         }
       }
@@ -6608,6 +7305,23 @@
         }
       }
     },
+    "Generic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Generic"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通用"
+          }
+        }
+      }
+    },
     "Ghostty PTY": {
       "extractionState": "manual",
       "localizations": {
@@ -6829,19 +7543,19 @@
         }
       }
     },
-    "GitHub reports a remote conflict, but your local takeover commit merges cleanly with the latest main. Push to resolve and merge.": {
+    "GitHub reports a remote conflict, but your local takeover commit merges cleanly with the latest %@. Push to resolve and merge.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitHub reports a remote conflict, but your local takeover commit merges cleanly with the latest main. Push to resolve and merge."
+            "value": "GitHub reports a remote conflict, but your local takeover commit merges cleanly with the latest %@. Push to resolve and merge."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitHub 远端存在冲突，但本地接管提交已与最新 main 无冲突合并，推送后即可合并。"
+            "value": "GitHub 远端存在冲突，但本地接管提交已与最新 %@ 无冲突合并，推送后即可合并。"
           }
         }
       }
@@ -6876,6 +7590,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "GitHub 同步"
+          }
+        }
+      }
+    },
+    "HTML comments are not sent. The document is added to every agent prompt of this project, and a short excerpt goes to the model provider used for triage. Edits apply to new runs.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTML comments are not sent. The document is added to every agent prompt of this project, and a short excerpt goes to the model provider used for triage. Edits apply to new runs."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTML 注释不会发送。文档会加入这个项目所有 Agent 的提示词，并有一小段摘录发送给分诊使用的模型通道。修改只对之后的新运行生效。"
           }
         }
       }
@@ -7734,6 +8465,40 @@
         }
       }
     },
+    "K9 checks the clone and its origin when you save, and starts syncing this repository's open pull requests and issues on the next poll.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 checks the clone and its origin when you save, and starts syncing this repository's open pull requests and issues on the next poll."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存时 K9 会检查本地克隆及其 origin，并在下一次轮询时开始同步这个仓库未关闭的 PR 和 Issue。"
+          }
+        }
+      }
+    },
+    "K9 found these problems while loading config.toml. Fix them in the file.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 found these problems while loading config.toml. Fix them in the file."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加载 config.toml 时发现以下问题，请在文件中修正。"
+          }
+        }
+      }
+    },
     "K9 server is not running": {
       "extractionState": "manual",
       "localizations": {
@@ -7819,6 +8584,57 @@
         }
       }
     },
+    "K9 stops watching %@ and all of its repositories. The shared document and all local clones stay on disk.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 stops watching %@ and all of its repositories. The shared document and all local clones stay on disk."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 不再盯着 %@ 及其全部仓库。共享文档和所有本地克隆仍保留在磁盘上。"
+          }
+        }
+      }
+    },
+    "K9 stops watching %@. The local clone, worktrees and task history stay on disk.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 stops watching %@. The local clone, worktrees and task history stay on disk."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 不再盯着 %@。本地克隆、worktree 和任务历史仍保留在磁盘上。"
+          }
+        }
+      }
+    },
+    "K9 syncs live CI and merge conflicts without automatically screening or running Rex. Click to hand off to K9 when you want QA or fixes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 syncs live CI and merge conflicts without automatically screening or running Rex. Click to hand off to K9 when you want QA or fixes."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 仅同步 CI 与合并冲突状态，不会自动初筛或启动 Rex。需要验收或接管修复时，可手动交给 K9 处理。"
+          }
+        }
+      }
+    },
     "K9 syncs live CI and merge conflicts without automatically screening or running Rex. Click to hand off to K9 when you want simulator QA or fixes.": {
       "extractionState": "manual",
       "localizations": {
@@ -7866,6 +8682,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "K9 将每 20 秒监控 GitHub CI，全部通过后自动合并并清理；若 CI 失败则自动取消并弹窗通知。"
+          }
+        }
+      }
+    },
+    "K9 will push this branch, open the PR on GitHub, and hand off the verified worktree to the Pull Requests tab without re-running verification.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 will push this branch, open the PR on GitHub, and hand off the verified worktree to the Pull Requests tab without re-running verification."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 会推送该分支并在 GitHub 创建 PR，同时将已验证的 worktree 交接至 PR 队列，无需重新验证。"
           }
         }
       }
@@ -7951,6 +8784,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "任务摘要、决策卡和 K9 Agent 回复使用的语言。发到 GitHub 的评论、回复以及 PR 标题和正文都用英文。"
+          }
+        }
+      }
+    },
+    "Leave empty to detect the default branch from origin.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave empty to detect the default branch from origin."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "留空则从 origin 识别默认分支。"
+          }
+        }
+      }
+    },
+    "Leave empty to use %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave empty to use %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "留空则使用 %@。"
+          }
+        }
+      }
+    },
+    "Leave empty to use the clone's origin remote.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave empty to use the clone's origin remote."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "留空则使用本地克隆的 origin 远端。"
           }
         }
       }
@@ -8169,6 +9053,23 @@
         }
       }
     },
+    "Local clone not found": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local clone not found"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到本地克隆"
+          }
+        }
+      }
+    },
     "Location": {
       "extractionState": "manual",
       "localizations": {
@@ -8242,6 +9143,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "等待维护者决策"
+          }
+        }
+      }
+    },
+    "Manage Projects…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage Projects…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理项目…"
           }
         }
       }
@@ -8409,19 +9327,19 @@
         }
       }
     },
-    "Merge Conflict with origin/main": {
+    "Merge Conflict with %@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Merge Conflict with origin/main"
+            "value": "Merge Conflict with %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "与最新 origin/main 存在合并冲突"
+            "value": "与最新 %@ 存在合并冲突"
           }
         }
       }
@@ -8511,36 +9429,36 @@
         }
       }
     },
-    "Merge conflict with origin/main": {
+    "Merge conflict with %@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Merge conflict with origin/main"
+            "value": "Merge conflict with %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "与最新 origin/main 存在合并冲突"
+            "value": "与最新 %@ 存在合并冲突"
           }
         }
       }
     },
-    "Merge conflict with origin/main (%@ files)": {
+    "Merge conflict with %@ (%@ files)": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Merge conflict with origin/main (%@ files)"
+            "value": "Merge conflict with %@ (%@ files)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "与最新 origin/main 存在合并冲突 (%@ 个文件)"
+            "value": "与最新 %1$@ 存在合并冲突 (%2$@ 个文件)"
           }
         }
       }
@@ -9071,6 +9989,23 @@
         }
       }
     },
+    "New conversation in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New conversation in %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 中新建对话"
+          }
+        }
+      }
+    },
     "New worktrees are created here. Worktrees in the old directory aren't cleaned up automatically.": {
       "extractionState": "manual",
       "localizations": {
@@ -9473,6 +10408,23 @@
         }
       }
     },
+    "No description yet. Agents and triage read this line.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No description yet. Agents and triage read this line."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有描述。Agent 和分诊会读取这一行。"
+          }
+        }
+      }
+    },
     "No fallbacks. Only the active one is used.": {
       "extractionState": "manual",
       "localizations": {
@@ -9554,6 +10506,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "无合并冲突"
+          }
+        }
+      }
+    },
+    "No projects yet. Add a project, then add its repositories.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No projects yet. Add a project, then add its repositories."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有项目。先添加项目，再添加它的仓库。"
+          }
+        }
+      }
+    },
+    "No repository": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No repository"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仓库未配置"
           }
         }
       }
@@ -9769,6 +10755,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "未登录"
+          }
+        }
+      }
+    },
+    "Not bound to a project": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not bound to a project"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未绑定项目"
+          }
+        }
+      }
+    },
+    "Not written yet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not written yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未编写"
           }
         }
       }
@@ -10000,6 +11020,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "如果希望在标记为可合并前进行更多审查，可先作为 GitHub Draft PR 打开。"
+          }
+        }
+      }
+    },
+    "Open in Editor": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Editor"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在编辑器中打开"
           }
         }
       }
@@ -10286,6 +11323,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "其他 Rex 会话"
+          }
+        }
+      }
+    },
+    "Overwrite": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overwrite"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "覆盖"
           }
         }
       }
@@ -10605,6 +11659,23 @@
         }
       }
     },
+    "Platform": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Platform"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "平台"
+          }
+        }
+      }
+    },
     "Polling paused": {
       "extractionState": "manual",
       "localizations": {
@@ -10714,6 +11785,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "PR、Issue 和评论都发往这个仓库。任务记录不区分仓库，要换仓库请使用新的 K9 数据目录。"
+          }
+        }
+      }
+    },
+    "Project ID": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Project ID"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目 ID"
+          }
+        }
+      }
+    },
+    "Projects": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Projects"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目"
+          }
+        }
+      }
+    },
+    "Projects group the repositories K9 watches and share one document with their agents.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Projects group the repositories K9 watches and share one document with their agents."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目把 K9 盯着的相关仓库归在一起，同一个项目的 Agent 共用一份文档。"
           }
         }
       }
@@ -11551,6 +12673,23 @@
         }
       }
     },
+    "Reload": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新加载"
+          }
+        }
+      }
+    },
     "Remote Conflict · Resolved Locally": {
       "extractionState": "manual",
       "localizations": {
@@ -11580,7 +12719,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitHub 远端存在冲突，但本地 Worktree 已与最新 main 无冲突合并"
+            "value": "GitHub 远端存在冲突，但本地 Worktree 已与最新基线分支无冲突合并"
           }
         }
       }
@@ -11598,6 +12737,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "移除 %@"
+          }
+        }
+      }
+    },
+    "Remove %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove %@?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除 %@？"
+          }
+        }
+      }
+    },
+    "Remove Project": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Project"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除项目"
           }
         }
       }
@@ -11734,6 +12907,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "仓库"
+          }
+        }
+      }
+    },
+    "Repository %@ is not configured. Add it back in Settings › Projects, or archive the task.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repository %@ is not configured. Add it back in Settings › Projects, or archive the task."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仓库 %@ 未配置。请在 设置 › 项目 中重新添加，或归档这个任务。"
+          }
+        }
+      }
+    },
+    "Repository Key": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repository Key"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仓库标识"
+          }
+        }
+      }
+    },
+    "Repository: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repository: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仓库: %@"
           }
         }
       }
@@ -11964,13 +13188,19 @@
         }
       }
     },
-    "Resolve conflicts with origin/main and fix failing CI together in one Rex pass, then auto-push and watch until green.": {
+    "Resolve conflicts with %@ and fix failing CI together in one Rex pass, then auto-push and watch until green.": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolve conflicts with %@ and fix failing CI together in one Rex pass, then auto-push and watch until green."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "交给 Rex 一次解决与 origin/main 的冲突并修复失败的 CI，完成后自动推送并盯到全部通过。"
+            "value": "交给 Rex 一次解决与 %@ 的冲突并修复失败的 CI，完成后自动推送并盯到全部通过。"
           }
         }
       }
@@ -12022,6 +13252,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "重启"
+          }
+        }
+      }
+    },
+    "Restart the K9 server to manage projects.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart the K9 server to manage projects."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重启 K9 服务后才能管理项目。"
           }
         }
       }
@@ -12546,6 +13793,23 @@
         }
       }
     },
+    "Role": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Role"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "角色"
+          }
+        }
+      }
+    },
     "Run GC": {
       "extractionState": "manual",
       "localizations": {
@@ -12610,6 +13874,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "交给 K9 处理"
+          }
+        }
+      }
+    },
+    "Run K9's pre-PR checks and quality gates on a local Git branch.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run K9's pre-PR checks and quality gates on a local Git branch."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在发 PR 前对本地 Git 分支执行验证与质量门禁检查。"
           }
         }
       }
@@ -13237,6 +14518,40 @@
         }
       }
     },
+    "Shared Document": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared Document"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享文档"
+          }
+        }
+      }
+    },
+    "Shared document not found": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared document not found"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到共享文档"
+          }
+        }
+      }
+    },
     "Shot": {
       "extractionState": "manual",
       "localizations": {
@@ -13359,6 +14674,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示侧边栏 (⌘/)"
+          }
+        }
+      }
+    },
+    "Show Tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Tasks"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看任务"
           }
         }
       }
@@ -14696,6 +16028,40 @@
         }
       }
     },
+    "The document can be at most %@ characters.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The document can be at most %@ characters."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文档最多 %@ 个字符。"
+          }
+        }
+      }
+    },
+    "The document changed on disk.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The document changed on disk."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文档在磁盘上已被修改。"
+          }
+        }
+      }
+    },
     "The engine is removed from config.toml and from the fallback order.": {
       "extractionState": "manual",
       "localizations": {
@@ -14849,6 +16215,23 @@
         }
       }
     },
+    "The selected project is no longer configured. Showing all projects.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The selected project is no longer configured. Showing all projects."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选项目已不在配置中，已切换到全部项目。"
+          }
+        }
+      }
+    },
     "The selected provider is the active one. Keys are read from %@ or the server process environment, and only whether a key is configured is shown here.": {
       "extractionState": "manual",
       "localizations": {
@@ -14900,19 +16283,19 @@
         }
       }
     },
-    "This PR has unresolved merge conflicts with the latest origin/main. Resolve conflicts in Rex before merging.": {
+    "This PR has unresolved merge conflicts with the latest %@. Resolve conflicts in Rex before merging.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This PR has unresolved merge conflicts with the latest origin/main. Resolve conflicts in Rex before merging."
+            "value": "This PR has unresolved merge conflicts with the latest %@. Resolve conflicts in Rex before merging."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "该 PR 与最新 origin/main 存在未解决的合并冲突，请先在 Rex 中解决冲突后再合并。"
+            "value": "该 PR 与最新 %@ 存在未解决的合并冲突，请先在 Rex 中解决冲突后再合并。"
           }
         }
       }
@@ -14964,6 +16347,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "这个会话已归档，取消归档后可以继续。"
+          }
+        }
+      }
+    },
+    "This task has no repository assigned. Archive it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This task has no repository assigned. Archive it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个任务没有归属仓库，请将它归档。"
           }
         }
       }
@@ -15226,6 +16626,23 @@
         }
       }
     },
+    "Use 1–32 lowercase letters, digits or hyphens, starting with a letter or digit.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use 1–32 lowercase letters, digits or hyphens, starting with a letter or digit."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 1–32 个小写字母、数字或连字符，并以字母或数字开头。"
+          }
+        }
+      }
+    },
     "Use Left/Right arrow keys to navigate, +/-/0 or click image to zoom, or press Esc to close.": {
       "extractionState": "manual",
       "localizations": {
@@ -15239,6 +16656,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "可使用左右方向键切换，按 +/-/0 或点击图片缩放，按 Esc 关闭预览。"
+          }
+        }
+      }
+    },
+    "Uses K9's iOS prompts, which are written for the Heeler app: Simulator builds, screenshots and Heeler's make targets.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uses K9's iOS prompts, which are written for the Heeler app: Simulator builds, screenshots and Heeler's make targets."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 K9 的 iOS 提示词。这些提示词是为 Heeler 应用编写的：模拟器构建、截图以及 Heeler 的 make 目标。"
           }
         }
       }
@@ -15486,7 +16920,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将不等 CI 完成直接合并到 main。"
+            "value": "将不等 CI 完成直接合并。"
           }
         }
       }
@@ -17067,22 +18501,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已有修复"
-          }
-        }
-      }
-    },
-    "Existing Fix Detected on Main": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Existing Fix Detected on Main"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "检测到主干已有修复"
           }
         }
       }

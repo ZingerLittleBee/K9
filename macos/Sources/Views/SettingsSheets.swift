@@ -10,6 +10,17 @@ struct EngineEditorContext: Identifiable {
     let engine: SettingsEngine?
 }
 
+struct ProjectEditorContext: Identifiable {
+    let id = UUID()
+    let project: ProjectSummary?
+}
+
+struct RepoEditorContext: Identifiable {
+    let id = UUID()
+    let project: ProjectSummary
+    let repo: RepoSummary?
+}
+
 enum SettingsNameRule {
     static func isValid(_ name: String) -> Bool {
         name.range(of: "^[a-z0-9_-]{1,32}$", options: .regularExpression) != nil
@@ -21,6 +32,21 @@ enum SettingsNameRule {
 
     static var formatMessage: String {
         String(localized: "Use 1–32 lowercase letters, digits, hyphens or underscores.")
+    }
+}
+
+enum SettingsSlugRule {
+    static func isValid(_ slug: String) -> Bool {
+        slug.range(of: "^[a-z0-9][a-z0-9-]{0,31}$", options: .regularExpression) != nil
+    }
+
+    static var formatMessage: String {
+        String(localized: "Use 1–32 lowercase letters, digits or hyphens, starting with a letter or digit.")
+    }
+
+    static func slug(from text: String) -> String {
+        let dashed = text.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+        return String(dashed.trimmingCharacters(in: CharacterSet(charactersIn: "-")).prefix(32))
     }
 }
 
@@ -74,6 +100,28 @@ struct SettingsSheetError: View {
                 .foregroundStyle(K9Hue.red.textColor)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+struct SettingsSheetStaticValue: View {
+    let text: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(K9TextColor.secondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                    .fill(K9Surface.subtleFill(colorScheme))
+            )
+            .help(text)
     }
 }
 
@@ -797,6 +845,405 @@ struct NewSimulatorSheet: View {
                 dismiss()
             } else {
                 submitError = settingsConsumeError(store, fallback: String(localized: "Couldn't create the simulator."))
+            }
+        }
+    }
+}
+
+struct ProjectEditorSheet: View {
+    @Bindable var store: K9Store
+    let project: ProjectSummary?
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name: String
+    @State private var projectId: String
+    @State private var autoId: String = ""
+    @State private var summary: String
+    @State private var isSubmitting: Bool = false
+    @State private var submitError: String?
+
+    init(store: K9Store, project: ProjectSummary?) {
+        self.store = store
+        self.project = project
+        _name = State(initialValue: project?.name ?? "")
+        _projectId = State(initialValue: project?.id ?? "")
+        _summary = State(initialValue: project?.description ?? "")
+    }
+
+    private var trimmedName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var trimmedId: String {
+        projectId.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var trimmedSummary: String {
+        summary.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var idError: String? {
+        guard project == nil, !trimmedId.isEmpty, !SettingsSlugRule.isValid(trimmedId) else { return nil }
+        return SettingsSlugRule.formatMessage
+    }
+
+    private var canSave: Bool {
+        store.connectionState.isConnected
+            && !trimmedName.isEmpty
+            && (project != nil || SettingsSlugRule.isValid(trimmedId))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            K9SheetHeader(
+                symbolName: "square.stack.3d.up",
+                color: K9Hue.blue.symbolColor,
+                title: project.map { String(localized: "Edit \($0.name)") } ?? String(localized: "Add Project"),
+                onClose: { dismiss() }
+            ) {
+                Text("Projects group the repositories K9 watches and share one document with their agents.")
+                    .font(K9Type.subhead)
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            SettingsSheetField(title: String(localized: "Name")) {
+                TextField("", text: $name)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            if let project {
+                SettingsSheetField(title: String(localized: "Project ID"), labelsContent: false) {
+                    SettingsSheetStaticValue(text: project.id)
+                }
+            } else {
+                SettingsSheetField(title: String(localized: "Project ID"), error: idError) {
+                    TextField("", text: $projectId)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5, design: .monospaced))
+                }
+            }
+
+            SettingsSheetField(
+                title: String(localized: "Description"),
+                hint: String(localized: "Agents and triage read this line.")
+            ) {
+                TextField("", text: $summary)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            if let submitError {
+                SettingsSheetError(message: submitError)
+            }
+
+            Divider()
+
+            SettingsSheetFooter(
+                primaryTitle: project == nil ? String(localized: "Add Project") : String(localized: "Save"),
+                primarySymbol: project == nil ? "plus" : "checkmark",
+                isSubmitting: isSubmitting,
+                isPrimaryEnabled: canSave,
+                onCancel: { dismiss() },
+                onPrimary: save
+            )
+        }
+        .padding(20)
+        .frame(width: 460)
+        .onChange(of: name) { _, newValue in
+            guard project == nil, projectId == autoId else { return }
+            let suggestion = SettingsSlugRule.slug(from: newValue)
+            projectId = suggestion
+            autoId = suggestion
+        }
+    }
+
+    private func save() {
+        guard canSave, !isSubmitting else { return }
+        if let project, trimmedName == project.name, trimmedSummary == project.description {
+            dismiss()
+            return
+        }
+        submitError = nil
+        isSubmitting = true
+        Task {
+            let ok = await store.upsertProject(
+                id: project?.id ?? trimmedId,
+                create: project == nil,
+                name: trimmedName,
+                description: trimmedSummary
+            )
+            isSubmitting = false
+            if ok {
+                dismiss()
+            } else {
+                submitError = settingsConsumeError(store, fallback: String(localized: "Failed to save project"))
+            }
+        }
+    }
+}
+
+struct RepoEditorSheet: View {
+    @Bindable var store: K9Store
+    let project: ProjectSummary
+    let repo: RepoSummary?
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var repoPath: String
+    @State private var pathError: String?
+    @State private var key: String
+    @State private var autoKey: String = ""
+    @State private var slug: String
+    @State private var platform: String
+    @State private var role: String
+    @State private var summary: String
+    @State private var baseBranch: String
+    @State private var worktreeRoot: String
+    @State private var isSubmitting: Bool = false
+    @State private var submitError: String?
+
+    init(store: K9Store, project: ProjectSummary, repo: RepoSummary?) {
+        self.store = store
+        self.project = project
+        self.repo = repo
+        _repoPath = State(initialValue: repo?.repoPath ?? "")
+        _key = State(initialValue: repo?.key ?? "")
+        _slug = State(initialValue: repo?.repo ?? "")
+        _platform = State(initialValue: repo?.platform ?? "generic")
+        _role = State(initialValue: repo?.role ?? "")
+        _summary = State(initialValue: repo?.description ?? "")
+        _baseBranch = State(initialValue: repo?.baseBranch ?? "")
+        _worktreeRoot = State(initialValue: repo?.worktreeRoot ?? "")
+    }
+
+    private func trimmed(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var trimmedKey: String {
+        trimmed(key)
+    }
+
+    private var keyError: String? {
+        guard repo == nil, !trimmedKey.isEmpty, !SettingsSlugRule.isValid(trimmedKey) else { return nil }
+        return SettingsSlugRule.formatMessage
+    }
+
+    private var platformHint: String {
+        platform == "ios"
+            ? String(localized: "Uses K9's iOS prompts, which are written for the Heeler app: Simulator builds, screenshots and Heeler's make targets.")
+            : String(localized: "Command-line builds and tests. No simulator.")
+    }
+
+    private var worktreeHint: String? {
+        guard repo == nil, !trimmedKey.isEmpty else { return nil }
+        let home = store.settings?.k9Home ?? "~/.k9"
+        let path = SettingsPath.collapsed("\(home)/worktrees/\(trimmedKey)")
+        return String(localized: "Leave empty to use \(path).")
+    }
+
+    private var fields: [String: String] {
+        let slugText = trimmed(slug)
+        let roleText = trimmed(role)
+        let summaryText = trimmed(summary)
+        let baseText = trimmed(baseBranch)
+        let worktreeText = trimmed(worktreeRoot)
+        guard let repo else {
+            return [
+                "repo_path": repoPath,
+                "repo": slugText,
+                "platform": platform,
+                "role": roleText,
+                "description": summaryText,
+                "base_branch": baseText,
+                "worktree_root": worktreeText
+            ]
+        }
+        var changed: [String: String] = [:]
+        if repoPath != repo.repoPath {
+            changed["repo_path"] = repoPath
+        }
+        if !slugText.isEmpty, slugText != repo.repo {
+            changed["repo"] = slugText
+        }
+        if platform != repo.platform {
+            changed["platform"] = platform
+        }
+        if roleText != repo.role {
+            changed["role"] = roleText
+        }
+        if summaryText != repo.description {
+            changed["description"] = summaryText
+        }
+        if baseText != repo.baseBranch {
+            changed["base_branch"] = baseText
+        }
+        if worktreeText != repo.worktreeRoot {
+            changed["worktree_root"] = worktreeText
+        }
+        return changed
+    }
+
+    private var canSave: Bool {
+        guard store.connectionState.isConnected else { return false }
+        if repo == nil {
+            return !repoPath.isEmpty && SettingsSlugRule.isValid(trimmedKey)
+        }
+        return !trimmed(baseBranch).isEmpty && !trimmed(worktreeRoot).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            K9SheetHeader(
+                symbolName: "shippingbox",
+                color: K9Hue.blue.symbolColor,
+                title: repo.map { String(localized: "Edit \($0.key)") } ?? String(localized: "Add Repository"),
+                onClose: { dismiss() }
+            ) {
+                Text(verbatim: project.name)
+                    .font(K9Type.subhead)
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+            }
+
+            SettingsSheetField(title: String(localized: "Local Clone"), error: pathError, labelsContent: false) {
+                HStack(alignment: .center, spacing: 8) {
+                    SettingsSheetStaticValue(text: repoPath)
+                    Button(String(localized: "Choose...")) {
+                        chooseClone()
+                    }
+                    .disabled(isSubmitting)
+                }
+            }
+
+            HStack(alignment: .top, spacing: 12) {
+                if let repo {
+                    SettingsSheetField(title: String(localized: "Repository Key"), labelsContent: false) {
+                        SettingsSheetStaticValue(text: repo.key)
+                    }
+                } else {
+                    SettingsSheetField(title: String(localized: "Repository Key"), error: keyError) {
+                        TextField("", text: $key)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12.5, design: .monospaced))
+                    }
+                }
+                SettingsSheetField(
+                    title: String(localized: "GitHub Repository"),
+                    hint: repo == nil ? String(localized: "Leave empty to use the clone's origin remote.") : nil
+                ) {
+                    TextField("", text: $slug)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5, design: .monospaced))
+                }
+            }
+
+            SettingsSheetField(title: String(localized: "Platform"), hint: platformHint) {
+                Picker("", selection: $platform) {
+                    Text("Generic")
+                        .tag("generic")
+                    Text(verbatim: "iOS")
+                        .tag("ios")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+
+            HStack(alignment: .top, spacing: 12) {
+                SettingsSheetField(title: String(localized: "Role")) {
+                    TextField("", text: $role)
+                        .textFieldStyle(.roundedBorder)
+                }
+                SettingsSheetField(
+                    title: String(localized: "Description"),
+                    hint: String(localized: "Agents see this in the project's repository table.")
+                ) {
+                    TextField("", text: $summary)
+                        .textFieldStyle(.roundedBorder)
+                }
+            }
+
+            HStack(alignment: .top, spacing: 12) {
+                SettingsSheetField(
+                    title: String(localized: "Base Branch"),
+                    hint: repo == nil ? String(localized: "Leave empty to detect the default branch from origin.") : nil
+                ) {
+                    TextField("", text: $baseBranch)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5, design: .monospaced))
+                }
+                SettingsSheetField(title: String(localized: "Worktree Directory"), hint: worktreeHint) {
+                    TextField("", text: $worktreeRoot)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5, design: .monospaced))
+                }
+            }
+
+            Text("K9 checks the clone and its origin when you save, and starts syncing this repository's open pull requests and issues on the next poll.")
+                .font(.system(size: 11))
+                .foregroundStyle(K9TextColor.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let submitError {
+                SettingsSheetError(message: submitError)
+            }
+
+            Divider()
+
+            SettingsSheetFooter(
+                primaryTitle: repo == nil ? String(localized: "Add Repository") : String(localized: "Save"),
+                primarySymbol: repo == nil ? "plus" : "checkmark",
+                isSubmitting: isSubmitting,
+                isPrimaryEnabled: canSave,
+                onCancel: { dismiss() },
+                onPrimary: save
+            )
+        }
+        .padding(20)
+        .frame(width: 540)
+    }
+
+    private func chooseClone() {
+        guard let chosen = store.chooseDirectory(
+            title: String(localized: "Choose Local Clone"),
+            message: String(localized: "Choose the repository directory K9 uses to fetch code and create worktrees."),
+            current: repoPath
+        ) else { return }
+        let gitPath = (SettingsPath.expanded(chosen) as NSString).appendingPathComponent(".git")
+        guard FileManager.default.fileExists(atPath: gitPath) else {
+            pathError = String(localized: "\(chosen) isn't a Git repository.")
+            return
+        }
+        pathError = nil
+        repoPath = chosen
+        if repo == nil, key == autoKey {
+            let suggestion = SettingsSlugRule.slug(from: (chosen as NSString).lastPathComponent)
+            key = suggestion
+            autoKey = suggestion
+        }
+    }
+
+    private func save() {
+        guard canSave, !isSubmitting else { return }
+        let outgoing = fields
+        if repo != nil, outgoing.isEmpty {
+            dismiss()
+            return
+        }
+        submitError = nil
+        isSubmitting = true
+        Task {
+            let ok = await store.upsertRepo(
+                projectId: project.id,
+                key: repo?.key ?? trimmedKey,
+                create: repo == nil,
+                fields: outgoing
+            )
+            isSubmitting = false
+            if ok {
+                dismiss()
+            } else {
+                submitError = settingsConsumeError(store, fallback: String(localized: "Failed to save repository"))
             }
         }
     }

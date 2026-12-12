@@ -19,7 +19,13 @@ struct SidebarView: View {
             workspaceHeader
                 .padding(.horizontal, 14)
                 .padding(.top, 2)
-                .padding(.bottom, 10)
+                .padding(.bottom, showsRepoFilter ? 4 : 10)
+
+            if showsRepoFilter {
+                repoFilterMenu
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 10)
+            }
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
@@ -55,11 +61,11 @@ struct SidebarView: View {
                 .font(.system(size: 14.5, weight: .bold))
                 .tracking(-0.2)
                 .foregroundStyle(.primary)
-            Text(shortRepoName)
-                .font(.system(size: 11.5, weight: .regular))
-                .foregroundStyle(K9TextColor.tertiary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            if store.showsProjectSwitcher {
+                projectSwitcher
+            } else {
+                scopeTitleText
+            }
             Spacer(minLength: 4)
             if store.snapshot?.paused == true {
                 Text("Paused")
@@ -71,6 +77,131 @@ struct SidebarView: View {
             }
         }
         .frame(height: 22)
+    }
+
+    private var scopeTitleText: some View {
+        Text(store.scopeTitle ?? shortRepoName)
+            .font(.system(size: 11.5, weight: .regular))
+            .foregroundStyle(K9TextColor.tertiary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
+    private var showsRepoFilter: Bool {
+        store.scopeRepos.count > 1
+    }
+
+    private var projectSwitcher: some View {
+        Menu {
+            Button {
+                store.setProjectScope(nil)
+            } label: {
+                if store.projectScopeId == nil {
+                    Label(String(localized: "All Projects"), systemImage: "checkmark")
+                } else {
+                    Text(String(localized: "All Projects"))
+                }
+            }
+
+            ForEach(store.projects) { project in
+                Button {
+                    store.setProjectScope(project.id)
+                } label: {
+                    if store.projectScopeId == project.id {
+                        Image(systemName: "checkmark")
+                    }
+                    Text(verbatim: project.name)
+                    Text(
+                        project.repos.count == 1
+                            ? String(localized: "1 repository")
+                            : String(localized: "\(String(project.repos.count)) repositories")
+                    )
+                }
+            }
+
+            Divider()
+
+            Button(String(localized: "Manage Projects…")) {
+                store.selectTab(.settings)
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 3) {
+                scopeTitleText
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(K9TextColor.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+
+    private var repoFilterMenu: some View {
+        Menu {
+            Button {
+                store.setRepoFilter(nil)
+            } label: {
+                if store.repoFilterKey == nil {
+                    Label(String(localized: "All Repositories"), systemImage: "checkmark")
+                } else {
+                    Text(String(localized: "All Repositories"))
+                }
+            }
+
+            if store.showsProjectSwitcher && store.scopeProject == nil {
+                ForEach(store.projects) { project in
+                    if !project.repos.isEmpty {
+                        Section {
+                            ForEach(project.repos) { repo in
+                                repoFilterItem(repo)
+                            }
+                        } header: {
+                            Text(verbatim: project.name)
+                        }
+                    }
+                }
+            } else {
+                ForEach(store.scopeRepos) { repo in
+                    repoFilterItem(repo)
+                }
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 4) {
+                Image(systemName: "shippingbox")
+                    .font(.system(size: 9.5, weight: .medium))
+                Text(store.repoFilterKey ?? String(localized: "All Repositories"))
+                    .font(.system(size: 11.5, weight: .regular))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+            }
+            .foregroundStyle(K9TextColor.tertiary)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+
+    private func repoFilterItem(_ repo: RepoSummary) -> some View {
+        Button {
+            store.setRepoFilter(repo.key)
+        } label: {
+            if store.repoFilterKey == repo.key {
+                Label {
+                    Text(verbatim: repo.key)
+                } icon: {
+                    Image(systemName: "checkmark")
+                }
+            } else {
+                Text(verbatim: repo.key)
+            }
+        }
     }
 
     private var queuesSection: some View {
@@ -346,7 +477,9 @@ struct SidebarView: View {
     private func count(for tab: K9Tab) -> Int {
         switch tab {
         case .workbench:
-            return store.unreadWorkbenchSessionIds.count
+            return store.workbench.sessions.filter { session in
+                store.unreadWorkbenchSessionIds.contains(session.id) && store.isWorkbenchSessionInScope(session)
+            }.count
         case .inProgress:
             return store.inProgressCount
         case .prs:
@@ -369,13 +502,14 @@ struct SidebarView: View {
     private func statusDotColor(for tab: K9Tab) -> Color? {
         switch tab {
         case .workbench:
-            return store.workbench.sessions.contains(where: \.busy) ? K9Hue.purple.symbolColor : nil
+            return store.workbench.sessions.contains(where: { $0.busy && store.isWorkbenchSessionInScope($0) })
+                ? K9Hue.purple.symbolColor : nil
         case .inProgress:
             return store.awaitingInputCount > 0 ? K9Hue.amber.symbolColor : nil
         case .inbox:
             return store.inboxCount > 0 ? K9Hue.amber.symbolColor : nil
         case .liveRex:
-            if store.awaitingInputCount > 0 {
+            if store.allAwaitingInputCount > 0 {
                 return K9Hue.amber.symbolColor
             }
             if store.runningCount > 0 {
@@ -383,8 +517,10 @@ struct SidebarView: View {
             }
             return nil
         case .runtime:
-            return store.awaitingInputCount > 0 ? K9Hue.amber.symbolColor : nil
-        case .prs, .issues, .local, .settings:
+            return store.allAwaitingInputCount > 0 ? K9Hue.amber.symbolColor : nil
+        case .settings:
+            return store.snapshot?.configProblems.isEmpty == false ? K9Hue.amber.symbolColor : nil
+        case .prs, .issues, .local:
             return nil
         }
     }
