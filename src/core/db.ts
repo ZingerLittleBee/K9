@@ -12,6 +12,7 @@ import type {
   RunRecord,
   RunRequester,
   RunStatus,
+  SimulatorFamily,
   SimulatorLease,
   TaskKind,
   TaskRecord,
@@ -202,6 +203,7 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN issue_body TEXT",
       "ALTER TABLE tasks ADD COLUMN issue_brief_json TEXT",
       "ALTER TABLE tasks ADD COLUMN archive_reason TEXT",
+      "ALTER TABLE simulator_leases ADD COLUMN family TEXT",
     ];
     for (const sql of additions) {
       try {
@@ -650,7 +652,7 @@ export class K9Database {
     return this.getDraft(id);
   }
 
-  syncSimulators(devices: Array<{ udid: string; name: string }>): void {
+  syncSimulators(devices: Array<{ udid: string; name: string; family: SimulatorFamily }>): void {
     const keepUdids = new Set(devices.map((d) => d.udid));
     const existing = this.listSimulators();
     for (const row of existing) {
@@ -661,11 +663,11 @@ export class K9Database {
     for (const d of devices) {
       this.db
         .query(
-          `INSERT INTO simulator_leases (udid, name, task_id, leased_at)
-           VALUES (?, ?, NULL, NULL)
-           ON CONFLICT(udid) DO UPDATE SET name = excluded.name`
+          `INSERT INTO simulator_leases (udid, name, family, task_id, leased_at)
+           VALUES (?, ?, ?, NULL, NULL)
+           ON CONFLICT(udid) DO UPDATE SET name = excluded.name, family = excluded.family`
         )
-        .run(d.udid, d.name);
+        .run(d.udid, d.name, d.family);
     }
   }
 
@@ -673,7 +675,7 @@ export class K9Database {
     return this.db.query("SELECT * FROM simulator_leases ORDER BY name ASC").all() as SimulatorLease[];
   }
 
-  acquireSimulator(taskId: string): SimulatorLease | null {
+  acquireSimulator(taskId: string, family: SimulatorFamily): SimulatorLease | null {
     const existing = this.db
       .query("SELECT * FROM simulator_leases WHERE task_id = ?")
       .get(taskId) as SimulatorLease | null;
@@ -681,8 +683,8 @@ export class K9Database {
       return existing;
     }
     const free = this.db
-      .query("SELECT * FROM simulator_leases WHERE task_id IS NULL ORDER BY name ASC LIMIT 1")
-      .get() as SimulatorLease | null;
+      .query("SELECT * FROM simulator_leases WHERE task_id IS NULL AND family = ? ORDER BY name ASC LIMIT 1")
+      .get(family) as SimulatorLease | null;
     if (!free) {
       return null;
     }

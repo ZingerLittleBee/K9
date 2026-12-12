@@ -111,6 +111,7 @@ import type {
   RunRequester,
   RunResult,
   RunThreadAction,
+  SimulatorFamily,
   TaskKind,
   TaskRecord,
   TaskStatus,
@@ -144,6 +145,13 @@ export type LogFn = (message: string) => void;
 export async function syncSimulatorPool(config: K9Config, db: K9Database): Promise<void> {
   const devices = await discoverSimulators(config);
   db.syncSimulators(devices);
+}
+
+const IPAD_TASK_PATTERN =
+  /\bipad(?:os)?\b|stage manager|split view|slide over|multi-?window|multiple windows|two windows|external display/i;
+
+function requiredSimulatorFamily(task: TaskRecord): SimulatorFamily {
+  return IPAD_TASK_PATTERN.test(`${task.title}\n${task.issue_body || ""}`) ? "ipad" : "iphone";
 }
 
 function draftPRHoldReason(config: K9Config): string {
@@ -1729,9 +1737,10 @@ async function dispatchQueuedTasksOnce(
     let simUdid = task.simulator_udid;
 
     if (needsSim) {
-      const lease = db.acquireSimulator(task.id);
+      const family = requiredSimulatorFamily(task);
+      const lease = db.acquireSimulator(task.id, family);
       if (!lease) {
-        log(`Waiting for free simulator for ${task.id}`);
+        log(`Waiting for a free ${family} simulator for ${task.id}`);
         continue;
       }
       simUdid = lease.udid;

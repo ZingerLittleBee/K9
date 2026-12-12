@@ -250,9 +250,12 @@ export interface DraftRecord {
   resolved_at: string | null;
 }
 
+export type SimulatorFamily = "iphone" | "ipad";
+
 export interface SimulatorLease {
   udid: string;
   name: string;
+  family: SimulatorFamily | null;
   task_id: string | null;
   leased_at: string | null;
 }

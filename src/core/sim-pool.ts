@@ -1,14 +1,25 @@
 import { runCommand } from "./exec";
-import type { K9Config } from "./types";
+import type { K9Config, SimulatorFamily } from "./types";
 
 interface SimDevice {
   udid: string;
   name: string;
   state: string;
   isAvailable: boolean;
+  deviceTypeIdentifier?: string;
 }
 
-export async function discoverSimulators(config: K9Config): Promise<Array<{ udid: string; name: string }>> {
+export interface PoolSimulator {
+  udid: string;
+  name: string;
+  family: SimulatorFamily;
+}
+
+function familyOf(device: SimDevice): SimulatorFamily {
+  return /ipad/i.test(device.deviceTypeIdentifier || device.name) ? "ipad" : "iphone";
+}
+
+export async function discoverSimulators(config: K9Config): Promise<PoolSimulator[]> {
   const res = await runCommand(["xcrun", "simctl", "list", "devices", "available", "-j"], {
     timeoutMs: 15000,
   });
@@ -29,34 +40,42 @@ export async function discoverSimulators(config: K9Config): Promise<Array<{ udid
     }
   }
 
-  const selected: Array<{ udid: string; name: string }> = [];
+  const selected: PoolSimulator[] = [];
   const seen = new Set<string>();
+  const select = (device: SimDevice) => {
+    seen.add(device.udid);
+    selected.push({ udid: device.udid, name: device.name, family: familyOf(device) });
+  };
 
   for (const udid of config.simulators.udids) {
     const match = allDevices.find((d) => d.udid === udid);
     if (match && !seen.has(match.udid)) {
-      seen.add(match.udid);
-      selected.push({ udid: match.udid, name: match.name });
+      select(match);
     }
   }
 
   for (const name of config.simulators.names) {
     const match = allDevices.find((d) => d.name === name && !seen.has(d.udid));
     if (match) {
-      seen.add(match.udid);
-      selected.push({ udid: match.udid, name: match.name });
+      select(match);
     }
   }
 
-  if (selected.length > 0) {
-    return selected;
+  if (selected.length === 0) {
+    const phones = allDevices.filter((d) => /iphone/i.test(d.name));
+    const preferred = phones.filter((d) => /heeler/i.test(d.name));
+    for (const device of (preferred.length > 0 ? preferred : phones).slice(0, Math.max(2, config.max_concurrency))) {
+      select(device);
+    }
   }
 
-  const preferred = allDevices.filter((d) => /heeler/i.test(d.name) && /iphone/i.test(d.name));
-  const fallback = preferred.length > 0 ? preferred : allDevices.filter((d) => /iphone/i.test(d.name));
+  if (!selected.some((d) => d.family === "ipad")) {
+    const tablets = allDevices.filter((d) => /ipad/i.test(d.name) && familyOf(d) === "ipad" && !seen.has(d.udid));
+    const tablet = tablets.find((d) => /heeler/i.test(d.name)) || tablets[0];
+    if (tablet) {
+      select(tablet);
+    }
+  }
 
-  return fallback.slice(0, Math.max(2, config.max_concurrency)).map((d) => ({
-    udid: d.udid,
-    name: d.name,
-  }));
+  return selected;
 }
