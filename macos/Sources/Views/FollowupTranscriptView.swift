@@ -102,6 +102,12 @@ struct FollowupRunActivityView: View {
         await store.fetchFollowupTranscript(taskId: taskId, messageId: message.id)
         guard isRunning else { return }
         while !Task.isCancelled {
+            if let status = store.followupTranscriptsByMessageId[message.id]?.run?.status,
+               status != "running", status != "pending"
+            {
+                await store.fetchTaskConversation(for: taskId)
+                return
+            }
             try? await Task.sleep(for: .seconds(2))
             if Task.isCancelled { return }
             await store.fetchFollowupTranscript(taskId: taskId, messageId: message.id)

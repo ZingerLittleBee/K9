@@ -24,7 +24,7 @@ final class WorkbenchEditorController {
     weak var textView: NSTextView?
 
     func focus() {
-        guard let textView else { return }
+        guard let textView, textView.isSelectable else { return }
         textView.window?.makeFirstResponder(textView)
     }
 

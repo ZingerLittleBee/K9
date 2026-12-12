@@ -136,7 +136,10 @@ struct K9App: App {
                 Divider()
 
                 Button("Open Live Rex Terminal") {
-                    if let task = store.selectedTask, store.selectedTab != .liveRex {
+                    let task = store.selectedTab == .workbench
+                        ? store.selectedWorkbenchTaskId.flatMap { store.task(for: $0) }
+                        : store.selectedTask
+                    if let task, store.selectedTab != .liveRex {
                         Task { await store.openTaskInLiveRex(task) }
                     } else {
                         store.selectTab(.liveRex)

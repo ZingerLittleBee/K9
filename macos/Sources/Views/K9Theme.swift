@@ -1071,6 +1071,7 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
     let initialCompareLeftIndex: Int?
     let initialCompareRightIndex: Int?
     let explicitPairs: [ScreenshotPairSpec]?
+    let workbenchSessionId: String?
 
     init(
         task: TaskRecord,
@@ -1081,7 +1082,8 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
         initialCompareMode: Bool = false,
         initialCompareLeftIndex: Int? = nil,
         initialCompareRightIndex: Int? = nil,
-        explicitPairs: [ScreenshotPairSpec]? = nil
+        explicitPairs: [ScreenshotPairSpec]? = nil,
+        workbenchSessionId: String? = nil
     ) {
         self.task = task
         self.screenshots = screenshots
@@ -1092,6 +1094,28 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
         self.initialCompareLeftIndex = initialCompareLeftIndex
         self.initialCompareRightIndex = initialCompareRightIndex
         self.explicitPairs = explicitPairs
+        self.workbenchSessionId = workbenchSessionId
+    }
+
+    init?(
+        filename: String,
+        task: TaskRecord,
+        artifacts: TaskArtifacts,
+        simulatorName: String?,
+        workbenchSessionId: String? = nil
+    ) {
+        let shots = artifacts.screenshots
+        guard !shots.isEmpty else { return nil }
+        let runResult = artifacts.runResult
+        self.init(
+            task: task,
+            screenshots: shots,
+            checks: artifacts.screenshotChecks.isEmpty ? (runResult?.checks ?? []) : artifacts.screenshotChecks,
+            simulatorName: simulatorName,
+            initialIndex: shots.firstIndex(where: { $0.filename == filename }) ?? 0,
+            explicitPairs: runResult?.screenshotPairs,
+            workbenchSessionId: workbenchSessionId
+        )
     }
 }
 

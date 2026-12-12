@@ -565,6 +565,7 @@ public enum FollowupMessageStatus: String, Codable, Hashable, Sendable {
     case running = "running"
     case done = "done"
     case failed = "failed"
+    case cancelled = "cancelled"
 }
 
 public struct FollowupMessage: Codable, Identifiable, Hashable, Sendable {
@@ -577,6 +578,9 @@ public struct FollowupMessage: Codable, Identifiable, Hashable, Sendable {
     public let commitSha: String?
     public let newScreenshots: [String]
     public let engine: String?
+    public let source: String?
+    public let runId: Int?
+    public let runKind: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -588,6 +592,9 @@ public struct FollowupMessage: Codable, Identifiable, Hashable, Sendable {
         case commitSha
         case newScreenshots
         case engine
+        case source
+        case runId
+        case runKind
     }
 
     public init(from decoder: Decoder) throws {
@@ -601,6 +608,9 @@ public struct FollowupMessage: Codable, Identifiable, Hashable, Sendable {
         commitSha = try? container.decodeIfPresent(String.self, forKey: .commitSha)
         newScreenshots = (try? container.decodeIfPresent([String].self, forKey: .newScreenshots)) ?? []
         engine = try? container.decodeIfPresent(String.self, forKey: .engine)
+        source = try? container.decodeIfPresent(String.self, forKey: .source)
+        runId = try? container.decodeIfPresent(Int.self, forKey: .runId)
+        runKind = try? container.decodeIfPresent(String.self, forKey: .runKind)
     }
 
     public var shortCommitSha: String? {
@@ -2759,7 +2769,7 @@ public enum IpcAction: String, Codable, Sendable {
     case implementIssue = "implement_issue"
     case createPrFromIssue = "create_pr_from_issue"
     case followupTask = "followup_task"
-    case getFollowupHistory = "get_followup_history"
+    case getTaskConversation = "get_task_conversation"
     case getFollowupTranscript = "get_followup_transcript"
     case fixCi = "fix_ci"
     case cancelFixCi = "cancel_fix_ci"
@@ -2917,6 +2927,7 @@ public struct K9NavigationLocation: Hashable, Sendable {
     public let taskId: String?
     public let draftId: Int?
     public let workbenchSessionId: String?
+    public let workbenchTaskId: String?
 }
 
 public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {

@@ -21870,6 +21870,23 @@
         }
       }
     },
+    "Ad-hoc Task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ad-hoc Task"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "临时任务"
+          }
+        }
+      }
+    },
     "Agent is running. Write a follow-up to queue it...": {
       "extractionState": "manual",
       "localizations": {
@@ -21921,6 +21938,23 @@
         }
       }
     },
+    "Back to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回 %@"
+          }
+        }
+      }
+    },
     "Choose engine for this follow-up": {
       "extractionState": "manual",
       "localizations": {
@@ -21934,6 +21968,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择此次跟进使用的引擎"
+          }
+        }
+      }
+    },
+    "CI Fix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CI Fix"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修复 CI"
           }
         }
       }
@@ -22108,6 +22159,23 @@
         }
       }
     },
+    "Finished. See the transcript.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finished. See the transcript."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成，详见过程记录。"
+          }
+        }
+      }
+    },
     "Image dimensions exceed safety limit": {
       "extractionState": "manual",
       "localizations": {
@@ -22176,6 +22244,23 @@
         }
       }
     },
+    "Implementation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Implementation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实现"
+          }
+        }
+      }
+    },
     "Jump to bottom": {
       "extractionState": "manual",
       "localizations": {
@@ -22189,6 +22274,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "回到底部"
+          }
+        }
+      }
+    },
+    "K9 Automation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 Automation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 自动"
           }
         }
       }
@@ -22465,6 +22567,23 @@
         }
       }
     },
+    "Show more": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show more"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开"
+          }
+        }
+      }
+    },
     "Stop the agent": {
       "extractionState": "manual",
       "localizations": {
@@ -22478,6 +22597,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "停止 Agent"
+          }
+        }
+      }
+    },
+    "Sub-conversations": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sub-conversations"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子对话"
+          }
+        }
+      }
+    },
+    "Task Details": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task Details"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务详情"
+          }
+        }
+      }
+    },
+    "Task Run": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task Run"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务运行"
           }
         }
       }

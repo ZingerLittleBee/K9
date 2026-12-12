@@ -87,11 +87,15 @@ struct InspectorView: View {
                 bottomActionBar(task: task, artifacts: artifacts, hasWorktree: hasWorktree, conflictState: conflictState)
             }
         }
+        .task(id: FollowupConversationPane.conversationRefreshKey(store: store, task: task)) {
+            await store.fetchTaskConversation(for: task.id)
+        }
     }
 
     private func inspectorTabBar(task: TaskRecord, selection: InspectorTab) -> some View {
         let messages = store.followupMessages(for: task)
-        let isReplying = messages.contains { $0.status == .running }
+        let isReplying = !store.openRuns(for: task.id).isEmpty && messages.contains { $0.status == .running }
+        let followupCount = messages.filter { $0.runId == nil || $0.runKind == "followup" }.count
         return HStack(spacing: 6) {
             inspectorTabPill(.overview, isActive: selection == .overview) {
                 EmptyView()
@@ -101,8 +105,8 @@ struct InspectorView: View {
                     ProgressView()
                         .controlSize(.mini)
                         .accessibilityLabel(String(localized: "Replying..."))
-                } else if !messages.isEmpty {
-                    Text(String(messages.count))
+                } else if followupCount > 0 {
+                    Text(String(followupCount))
                         .font(K9Type.micro)
                         .monospacedDigit()
                         .foregroundStyle(selection == .agent ? K9TextColor.secondary : K9TextColor.tertiary)
@@ -167,21 +171,14 @@ struct InspectorView: View {
     }
 
     private func openScreenshot(_ filename: String, task: TaskRecord, artifacts: TaskArtifacts) {
-        let shots = artifacts.screenshots
-        guard !shots.isEmpty else { return }
-        let runResult = artifacts.runResult
-        let checks = runResult?.checks ?? []
-        let idx = shots.firstIndex(where: { $0.filename == filename }) ?? 0
-        onOpenLightbox(
-            ScreenshotLightboxContext(
-                task: task,
-                screenshots: shots,
-                checks: artifacts.screenshotChecks.isEmpty ? checks : artifacts.screenshotChecks,
-                simulatorName: store.simulator(for: task.simulatorUdid)?.name,
-                initialIndex: idx,
-                explicitPairs: runResult?.screenshotPairs
-            )
-        )
+        if let context = ScreenshotLightboxContext(
+            filename: filename,
+            task: task,
+            artifacts: artifacts,
+            simulatorName: store.simulator(for: task.simulatorUdid)?.name
+        ) {
+            onOpenLightbox(context)
+        }
     }
 
     private func overviewContent(

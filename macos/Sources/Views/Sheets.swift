@@ -1473,8 +1473,8 @@ struct ScreenshotLightboxSheet: View {
             }
         }
         .task(id: context.task.id) {
-            if store.followupHistoryByTaskId[context.task.id] == nil && store.connectionState.isConnected {
-                await store.fetchFollowupHistory(for: context.task.id)
+            if store.taskConversationByTaskId[context.task.id] == nil {
+                await store.fetchTaskConversation(for: context.task.id)
             }
         }
     }
@@ -2671,7 +2671,8 @@ struct ScreenshotLightboxSheet: View {
                 liveTask,
                 message: message,
                 screenshots: filenames,
-                openInRex: openInRex
+                openInRex: openInRex,
+                workbenchSessionId: context.workbenchSessionId
             )
             if ok {
                 messageText = ""

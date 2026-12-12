@@ -313,8 +313,13 @@ struct ContentView: View {
                             )
 
                             if store.selectedTab == .workbench {
-                                WorkbenchAgentView(store: store)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                WorkbenchAgentView(
+                                    store: store,
+                                    onOpenLightbox: { context in
+                                        lightboxContext = context
+                                    }
+                                )
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                             } else {
                                 InspectorView(
                                     store: store,

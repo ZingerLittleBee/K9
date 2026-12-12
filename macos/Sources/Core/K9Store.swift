@@ -14,7 +14,7 @@ public final class K9Store {
                 ensureValidSelection()
                 noteNavigationChange()
             }
-            if selectedTab == .workbench, let selectedWorkbenchSessionId {
+            if selectedTab == .workbench, selectedWorkbenchTaskId == nil, let selectedWorkbenchSessionId {
                 unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
             }
         }
@@ -79,13 +79,27 @@ public final class K9Store {
     public private(set) var isSendingWorkbenchMessage = false
     public var selectedWorkbenchSessionId: String? {
         didSet {
-            if let selectedWorkbenchSessionId {
+            if oldValue != selectedWorkbenchSessionId {
+                selectedWorkbenchTaskId = nil
+            }
+            if selectedWorkbenchTaskId == nil, let selectedWorkbenchSessionId {
                 unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
             }
             if oldValue != selectedWorkbenchSessionId {
                 loadSelectedWorkbenchSessionIfNeeded()
                 noteNavigationChange()
             }
+        }
+    }
+    public var selectedWorkbenchTaskId: String? {
+        didSet {
+            guard oldValue != selectedWorkbenchTaskId else { return }
+            if let selectedWorkbenchTaskId {
+                reloadArtifacts(for: selectedWorkbenchTaskId)
+            } else if selectedTab == .workbench, let selectedWorkbenchSessionId {
+                unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
+            }
+            noteNavigationChange()
         }
     }
     public var showsArchivedWorkbenchSessions = false {
@@ -117,7 +131,7 @@ public final class K9Store {
     public private(set) var isCleaningDisk: Bool = false
     public private(set) var isRunningReflect: Bool = false
     public var decisionLogByTaskId: [String: [DecisionLogEntry]] = [:]
-    public var followupHistoryByTaskId: [String: [FollowupMessage]] = [:]
+    public var taskConversationByTaskId: [String: [FollowupMessage]] = [:]
     public var followupTranscriptsByMessageId: [String: FollowupTranscript] = [:]
     public var followupDraftTexts: [String: String] = [:] {
         didSet {
@@ -468,14 +482,11 @@ public final class K9Store {
 
     public func followupMessages(for task: TaskRecord) -> [FollowupMessage] {
         let snapshotMessages = task.followupMessages
-        guard let cached = followupHistoryByTaskId[task.id], !cached.isEmpty else {
+        guard let cached = taskConversationByTaskId[task.id], !cached.isEmpty else {
             return snapshotMessages
         }
         if snapshotMessages.isEmpty {
             return cached
-        }
-        if cached.count <= snapshotMessages.count {
-            return snapshotMessages
         }
         var updatedById: [String: FollowupMessage] = [:]
         for msg in snapshotMessages {
@@ -489,20 +500,26 @@ public final class K9Store {
         return merged
     }
 
-    public func fetchFollowupHistory(for taskId: String) async {
+    public func fetchTaskConversation(for taskId: String) async {
         guard connectionState.isConnected else { return }
+        var messages: [FollowupMessage]?
         do {
             let response = try await client.send(
-                action: .getFollowupHistory,
+                action: .getTaskConversation,
                 payload: ["task_id": .string(taskId)],
                 timeoutSeconds: 15.0
             )
-            if response.ok == true,
-               let messages = response.data?["messages"]?.decoded(as: [FollowupMessage].self)
-            {
-                followupHistoryByTaskId[taskId] = messages
+            if response.ok == true {
+                messages = response.data?["messages"]?.decoded(as: [FollowupMessage].self)
             }
         } catch {}
+        if let messages {
+            if taskConversationByTaskId[taskId] != messages {
+                taskConversationByTaskId[taskId] = messages
+            }
+        } else if taskConversationByTaskId[taskId] == nil {
+            taskConversationByTaskId[taskId] = []
+        }
     }
 
     public func fetchFollowupTranscript(taskId: String, messageId: String) async {
@@ -622,7 +639,8 @@ public final class K9Store {
             tab: selectedTab,
             taskId: selectedTab.showsTaskList ? selectedTaskId : nil,
             draftId: selectedTab == .inbox ? selectedDraftId : nil,
-            workbenchSessionId: selectedTab == .workbench ? selectedWorkbenchSessionId : nil
+            workbenchSessionId: selectedTab == .workbench ? selectedWorkbenchSessionId : nil,
+            workbenchTaskId: selectedTab == .workbench ? selectedWorkbenchTaskId : nil
         )
     }
 
@@ -658,6 +676,9 @@ public final class K9Store {
     }
 
     private func restoreNavigation(_ location: K9NavigationLocation) {
+        let keepsUnread = location.tab == .workbench
+            && location.workbenchTaskId != nil
+            && location.workbenchSessionId.map { unreadWorkbenchSessionIds.contains($0) } == true
         adjustSelectionQuietly {
             selectedTab = location.tab
             switch location.tab {
@@ -667,6 +688,7 @@ public final class K9Store {
                 }
                 showsArchivedWorkbenchSessions = session?.isArchived ?? false
                 selectedWorkbenchSessionId = location.workbenchSessionId
+                selectedWorkbenchTaskId = location.workbenchTaskId
             case .inbox:
                 if let draftId = location.draftId {
                     selectedDraftId = draftId
@@ -681,6 +703,9 @@ public final class K9Store {
                 break
             }
         }
+        if keepsUnread, let sessionId = location.workbenchSessionId, selectedWorkbenchTaskId != nil {
+            unreadWorkbenchSessionIds.insert(sessionId)
+        }
     }
 
     private func isReachable(_ location: K9NavigationLocation) -> Bool {
@@ -690,6 +715,9 @@ public final class K9Store {
         }
         switch location.tab {
         case .workbench:
+            if let taskId = location.workbenchTaskId, task(for: taskId) == nil {
+                return false
+            }
             guard let sessionId = location.workbenchSessionId else { return true }
             return workbench.sessions.contains { $0.id == sessionId }
         case .inbox:
@@ -1379,7 +1407,8 @@ public final class K9Store {
         screenshots: [String] = [],
         attachments: [String] = [],
         openInRex: Bool = false,
-        engine: String? = nil
+        engine: String? = nil,
+        workbenchSessionId: String? = nil
     ) async -> Bool {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanScreenshots = screenshots
@@ -1405,6 +1434,9 @@ public final class K9Store {
         if let engine, !engine.isEmpty {
             payload["engine"] = .string(engine)
         }
+        if let workbenchSessionId {
+            payload["workbench_session_id"] = .string(workbenchSessionId)
+        }
 
         let tabLabel = task.rexDisplayTabLabel
         errorMessage = nil
@@ -1426,7 +1458,7 @@ public final class K9Store {
             if response.ok == true {
                 let wasQueued = response.data?["queued"]?.boolValue == true
                 if let messages = response.data?["messages"]?.decoded(as: [FollowupMessage].self) {
-                    followupHistoryByTaskId[task.id] = messages
+                    taskConversationByTaskId[task.id] = messages
                 }
                 if let updated = response.snapshot {
                     applySnapshot(updated)
@@ -1600,6 +1632,7 @@ public final class K9Store {
                 } else {
                     showsArchivedWorkbenchSessions = false
                     selectedWorkbenchSessionId = sessionId
+                    selectedWorkbenchTaskId = nil
                 }
             }
         } catch {
@@ -1611,7 +1644,18 @@ public final class K9Store {
         selectedTab = .workbench
         showsArchivedWorkbenchSessions = false
         selectedWorkbenchSessionId = nil
+        selectedWorkbenchTaskId = nil
         renamingWorkbenchSessionId = nil
+    }
+
+    public func openWorkbenchSubConversation(_ taskId: String) {
+        guard task(for: taskId) != nil else { return }
+        renamingWorkbenchSessionId = nil
+        selectedWorkbenchTaskId = taskId
+    }
+
+    public func closeWorkbenchSubConversation() {
+        selectedWorkbenchTaskId = nil
     }
 
     public func openInWorkbench(_ task: TaskRecord) {
@@ -1650,7 +1694,7 @@ public final class K9Store {
     private func trackFinishedWorkbenchTurns(_ incoming: ServerSnapshot) -> Set<String> {
         guard let previous = snapshot?.workbench.sessions else { return [] }
         let wasBusy = Set(previous.filter(\.busy).map(\.id))
-        let watching = selectedTab == .workbench ? selectedWorkbenchSessionId : nil
+        let watching = selectedTab == .workbench && selectedWorkbenchTaskId == nil ? selectedWorkbenchSessionId : nil
         var finished: Set<String> = []
         for session in incoming.workbench.sessions where wasBusy.contains(session.id) && !session.busy {
             finished.insert(session.id)
@@ -2921,7 +2965,8 @@ public final class K9Store {
         }
         adjustSelectionQuietly { ensureValidSelection() }
         loadSelectedWorkbenchSessionIfNeeded()
-        if let task = selectedTask {
+        let workbenchTask = selectedTab == .workbench ? selectedWorkbenchTaskId.flatMap(task(for:)) : nil
+        for task in [selectedTask, workbenchTask].compactMap({ $0 }) {
             let sig = artifactSignature(for: task)
             if lastLoadedSignatureByTaskId[task.id] != sig || artifactsByTaskId[task.id] == nil {
                 reloadArtifacts(for: task.id)
@@ -2956,7 +3001,11 @@ public final class K9Store {
                 selectedDraftId = nil
                 selectedTaskId = nil
             }
-        case .workbench, .liveRex, .runtime, .settings:
+        case .workbench:
+            if let taskId = selectedWorkbenchTaskId, task(for: taskId) == nil {
+                selectedWorkbenchTaskId = nil
+            }
+        case .liveRex, .runtime, .settings:
             break
         }
     }

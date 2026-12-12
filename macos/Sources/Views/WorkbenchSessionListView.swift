@@ -271,6 +271,7 @@ struct WorkbenchSessionListView: View {
 
         return Button {
             store.selectedWorkbenchSessionId = session.id
+            store.closeWorkbenchSubConversation()
         } label: {
             HStack(alignment: .top, spacing: 8) {
                 leadingIndicator(session, isUnread: isUnread)
@@ -346,6 +347,7 @@ struct WorkbenchSessionListView: View {
             Button(String(localized: "Rename")) {
                 store.showsArchivedWorkbenchSessions = session.isArchived
                 store.selectedWorkbenchSessionId = session.id
+                store.closeWorkbenchSubConversation()
                 store.renamingWorkbenchSessionId = session.id
             }
             .disabled(session.isArchived)

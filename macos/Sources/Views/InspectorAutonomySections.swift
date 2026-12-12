@@ -1788,6 +1788,105 @@ private struct FollowupScrollMetrics: Equatable {
     let isOverflowing: Bool
 }
 
+private enum FollowupAuthor {
+    case k9Agent
+    case automation
+
+    init?(source: String?) {
+        switch source {
+        case "k9_agent": self = .k9Agent
+        case "autonomy", "system": self = .automation
+        default: return nil
+        }
+    }
+}
+
+private struct FollowupAuthorLabel: View {
+    let author: FollowupAuthor
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 5) {
+            switch author {
+            case .k9Agent:
+                WorkbenchAgentGlyph(size: 16)
+                Text(String(localized: "K9 Agent"))
+            case .automation:
+                Image(systemName: "gearshape.2.fill")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(K9Hue.blue.symbolColor)
+                    .frame(width: 16, height: 16)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                            .fill(K9Hue.blue.softFillColor)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                            .strokeBorder(K9Hue.blue.symbolColor.opacity(colorScheme == .dark ? 0.32 : 0.22), lineWidth: 0.5)
+                    )
+                    .accessibilityHidden(true)
+                Text(String(localized: "K9 Automation"))
+            }
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(K9TextColor.secondary)
+        .lineLimit(1)
+    }
+}
+
+struct FollowupRunKindLabel: View {
+    let kind: String
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    static func title(for kind: String) -> String {
+        switch kind {
+        case "adhoc": return String(localized: "Ad-hoc Task")
+        case "default": return String(localized: "Task Run")
+        case "implement": return String(localized: "Implementation")
+        case "fix_ci": return String(localized: "CI Fix")
+        case "verify": return String(localized: "Independent Verification")
+        case "interrogate": return String(localized: "Adversarial review")
+        case "threads": return String(localized: "Review Threads")
+        default: return kind
+        }
+    }
+
+    static func symbolName(for kind: String) -> String {
+        switch kind {
+        case "adhoc": return "bolt.fill"
+        case "default": return "play.fill"
+        case "implement": return "hammer.fill"
+        case "fix_ci": return "wrench.and.screwdriver.fill"
+        case "verify": return "checkmark.seal.fill"
+        case "interrogate": return "person.fill.questionmark"
+        case "threads": return "text.bubble.fill"
+        default: return "circle.fill"
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 4) {
+            Image(systemName: Self.symbolName(for: kind))
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(K9TextColor.tertiary)
+                .accessibilityHidden(true)
+            Text(Self.title(for: kind))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(K9TextColor.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 6.5)
+        .frame(height: 18)
+        .background(
+            Capsule()
+                .fill(K9Surface.subtleFill(colorScheme))
+        )
+        .fixedSize()
+    }
+}
+
 struct FollowupMessageBubbleView: View {
     let store: K9Store
     let taskId: String
@@ -1813,6 +1912,11 @@ struct FollowupMessageBubbleView: View {
 
     private var isUser: Bool {
         message.role == .user
+    }
+
+    private var runKind: String? {
+        guard message.runId != nil, let kind = message.runKind, !kind.isEmpty, kind != "followup" else { return nil }
+        return kind
     }
 
     private var isLongContent: Bool {
@@ -1857,13 +1961,24 @@ struct FollowupMessageBubbleView: View {
     }
 
     private var userColumn: some View {
+        let author = FollowupAuthor(source: message.source)
         let hasBody = !message.content.isEmpty || !message.attachments.isEmpty
         return VStack(alignment: .trailing, spacing: 5) {
-            if !hasBody {
-                Text(K9Formatter.formatShortTime(message.createdAt))
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .padding(.trailing, 2)
+            if author != nil || runKind != nil || !hasBody {
+                HStack(alignment: .center, spacing: 6) {
+                    if let author {
+                        FollowupAuthorLabel(author: author)
+                    }
+                    if let runKind {
+                        FollowupRunKindLabel(kind: runKind)
+                    }
+                    if !hasBody {
+                        Text(K9Formatter.formatShortTime(message.createdAt))
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(K9TextColor.tertiary)
+                    }
+                }
+                .padding(.trailing, 2)
             }
             if hasBody {
                 HStack(alignment: .bottom, spacing: 6) {
@@ -1957,6 +2072,9 @@ struct FollowupMessageBubbleView: View {
                         .font(.system(size: 10.5))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.tertiary)
+                    if let runKind {
+                        FollowupRunKindLabel(kind: runKind)
+                    }
                     if isQueued {
                         Label(String(localized: "Queued"), systemImage: "clock.fill")
                             .font(.system(size: 10.5, weight: .medium))
@@ -1967,6 +2085,12 @@ struct FollowupMessageBubbleView: View {
                         Label(String(localized: "Failed"), systemImage: "exclamationmark.triangle.fill")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(K9Hue.red.textColor)
+                            .labelStyle(.titleAndIcon)
+                    }
+                    if message.status == .cancelled {
+                        Label(String(localized: "Cancelled"), systemImage: "xmark.circle")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(K9TextColor.tertiary)
                             .labelStyle(.titleAndIcon)
                     }
                     if let sha = message.shortCommitSha {
@@ -2002,7 +2126,11 @@ struct FollowupMessageBubbleView: View {
 
                 if !isRunning && !isQueued || !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     if message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        EmptyView()
+                        if message.status == .done {
+                            Text(String(localized: "Finished. See the transcript."))
+                                .font(.system(size: compact ? 11.5 : 12))
+                                .foregroundStyle(K9TextColor.secondary)
+                        }
                     } else if isFailed {
                         Text(message.content)
                             .font(.system(size: compact ? 11.5 : 12))
@@ -2202,6 +2330,7 @@ struct FollowupMessageBubbleView: View {
 struct FollowupConversationPane: View {
     @Bindable var store: K9Store
     let task: TaskRecord
+    var workbenchSessionId: String? = nil
     var maxContentWidth: CGFloat? = nil
     var onOpenScreenshotFilename: ((String) -> Void)?
 
@@ -2306,6 +2435,21 @@ struct FollowupConversationPane: View {
         return lower.contains("allow ") && (lower.contains(" to read") || lower.contains(" to edit") || lower.contains(" to execute"))
     }
 
+    private var refreshKey: String {
+        Self.conversationRefreshKey(store: store, task: task)
+    }
+
+    static func conversationRefreshKey(store: K9Store, task: TaskRecord) -> String {
+        [
+            task.id,
+            task.status.rawValue,
+            String(task.followupMessages.count),
+            String(store.openRuns(for: task.id).count),
+            task.updatedAt,
+            store.connectionState.isConnected ? "online" : "offline"
+        ].joined(separator: "|")
+    }
+
     var body: some View {
         let messages = self.messages
         VStack(spacing: 0) {
@@ -2328,6 +2472,10 @@ struct FollowupConversationPane: View {
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if store.taskConversationByTaskId[task.id] == nil && store.connectionState.isConnected {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 emptyState
             }
@@ -2374,10 +2522,8 @@ struct FollowupConversationPane: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .task(id: task.id) {
-            if store.followupHistoryByTaskId[task.id] == nil && store.connectionState.isConnected {
-                await store.fetchFollowupHistory(for: task.id)
-            }
+        .task(id: refreshKey) {
+            await store.fetchTaskConversation(for: task.id)
         }
     }
 
@@ -2571,7 +2717,8 @@ struct FollowupConversationPane: View {
                 screenshots: [],
                 attachments: readyPaths,
                 openInRex: shouldOpenRex,
-                engine: selectedEngine
+                engine: selectedEngine,
+                workbenchSessionId: workbenchSessionId
             )
             if ok {
                 store.clearFollowupDraft(for: task.id)
@@ -2594,7 +2741,8 @@ struct FollowupConversationPane: View {
                 screenshots: screenshots,
                 attachments: userAttachments,
                 openInRex: shouldOpenRex,
-                engine: engine
+                engine: engine,
+                workbenchSessionId: workbenchSessionId
             )
             if ok {
                 scrollToBottomTrigger += 1

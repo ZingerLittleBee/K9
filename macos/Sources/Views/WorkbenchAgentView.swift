@@ -116,6 +116,11 @@ enum WorkbenchFormat {
         "archive_task", "set_polling", "sync_now"
     ]
 
+    static let dispatchTools: Set<String> = [
+        "dispatch_adhoc", "send_followup", "enqueue_pr", "enqueue_issue", "enqueue_local_branch", "fix_pr_ci",
+        "start_task", "implement_issue", "rerun_task", "run_verify", "run_interrogate", "watch_task", "create_issue"
+    ]
+
     private static let clockFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
@@ -294,6 +299,7 @@ private enum WorkbenchSegment: Identifiable {
 
 struct WorkbenchAgentView: View {
     @Bindable var store: K9Store
+    var onOpenLightbox: ((ScreenshotLightboxContext) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -347,6 +353,24 @@ struct WorkbenchAgentView: View {
         (session?.watchedTaskIds ?? []).compactMap { store.task(for: $0) }
     }
 
+    private var subConversationTask: TaskRecord? {
+        store.selectedWorkbenchTaskId.flatMap { store.task(for: $0) }
+    }
+
+    private var subConversationTasks: [TaskRecord] {
+        var seen: Set<String> = []
+        var result: [TaskRecord] = []
+        for message in messages.reversed() where message.role == "tool" && message.toolOk == true {
+            guard let name = message.toolName, WorkbenchFormat.dispatchTools.contains(name),
+                  let taskId = message.taskId, !seen.contains(taskId) else { continue }
+            seen.insert(taskId)
+            if let task = store.task(for: taskId) {
+                result.append(task)
+            }
+        }
+        return result
+    }
+
     private var turns: [WorkbenchTurn] {
         var result: [WorkbenchTurn] = []
         var opener: WorkbenchMessage?
@@ -376,6 +400,39 @@ struct WorkbenchAgentView: View {
     }
 
     var body: some View {
+        let subTask = subConversationTask
+        ZStack {
+            parentView
+                .opacity(subTask == nil ? 1 : 0)
+                .allowsHitTesting(subTask == nil)
+                .disabled(subTask != nil)
+                .accessibilityHidden(subTask != nil)
+            if let subTask {
+                WorkbenchSubConversationView(
+                    store: store,
+                    taskId: subTask.id,
+                    sessionId: session?.id,
+                    sessionTitle: session?.title ?? String(localized: "New Conversation"),
+                    onOpenLightbox: onOpenLightbox
+                )
+                .id(subTask.id)
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .opacity.combined(with: .offset(x: 18))
+                )
+            }
+        }
+        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: subTask?.id)
+        .background(K9Surface.canvasBackground(colorScheme))
+        .onChange(of: store.selectedWorkbenchTaskId) { _, newValue in
+            if newValue == nil && store.renamingWorkbenchSessionId == nil {
+                focusRequest += 1
+            }
+        }
+    }
+
+    private var parentView: some View {
         VStack(spacing: 0) {
             header
             Rectangle()
@@ -421,13 +478,19 @@ struct WorkbenchAgentView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 10) {
+        let dispatched = subConversationTasks
+        return HStack(alignment: .center, spacing: 10) {
             WorkbenchAgentGlyph(size: 28, isActive: isBusy)
             VStack(alignment: .leading, spacing: 3) {
                 titleView
                 headerMeta
             }
             Spacer(minLength: 8)
+            if !dispatched.isEmpty {
+                WorkbenchSubConversationsButton(tasks: dispatched) { task in
+                    openSubConversation(task)
+                }
+            }
             if isBusy {
                 Button {
                     Task { await store.stopWorkbench() }
@@ -877,7 +940,7 @@ struct WorkbenchAgentView: View {
                 .foregroundStyle(K9TextColor.tertiary)
             if let task {
                 Button(String(localized: "Open")) {
-                    open(task)
+                    openSubConversation(task)
                 }
                 .buttonStyle(.link)
                 .font(.system(size: 11, weight: .medium))
@@ -927,7 +990,7 @@ struct WorkbenchAgentView: View {
         let isActive = [TaskStatus.queued, .triaging, .running].contains(task.status)
         let step = isActive ? task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         return Button {
-            open(task)
+            openSubConversation(task)
         } label: {
             HStack(alignment: .center, spacing: 8) {
                 Group {
@@ -986,7 +1049,7 @@ struct WorkbenchAgentView: View {
 
     private func attachedTaskChip(_ task: TaskRecord) -> some View {
         Button {
-            open(task)
+            openSubConversation(task)
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: task.status.symbolName)
@@ -1225,7 +1288,7 @@ struct WorkbenchAgentView: View {
                 }
                 if let linkedTask {
                     Button(String(localized: "Open")) {
-                        open(linkedTask)
+                        openSubConversation(linkedTask)
                     }
                     .buttonStyle(.link)
                     .font(.system(size: 11, weight: .medium))
@@ -1359,7 +1422,7 @@ struct WorkbenchAgentView: View {
         let isRunning = task.status == .running && task.clampedProgress > 0
 
         return Button {
-            open(task)
+            openSubConversation(task)
         } label: {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: task.status.symbolName)
@@ -1578,13 +1641,8 @@ struct WorkbenchAgentView: View {
         )
     }
 
-    private func open(_ task: TaskRecord) {
-        if store.inProgressTasks.contains(where: { $0.id == task.id }) {
-            store.selectTab(.inProgress)
-            store.selectTask(task.id)
-        } else {
-            store.jumpToTaskDetail(task)
-        }
+    private func openSubConversation(_ task: TaskRecord) {
+        store.openWorkbenchSubConversation(task.id)
     }
 
     private func copy(_ text: String, id: String) {
