@@ -37,6 +37,7 @@ export interface AutonomyConfig {
   auto_verify_after_qa: boolean;
   auto_interrogate_high_risk: boolean;
   auto_fix_gate_findings: boolean;
+  auto_ship_after_gates: boolean;
   require_independent_verifier: boolean;
   verifier_harness: string;
   auto_restack_children: boolean;

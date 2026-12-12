@@ -2741,13 +2741,8 @@ async function reproduceInterrogateFindings(
       ? `Interrogation of ${taskId}: reproduced ${outcome.reproduced.length}/${claimed.length} finding(s) -> ${status}`
       : `Interrogation of ${taskId}: ${claimed.length} finding(s) could not be re-run and stay unverified -> ${status}`
   );
+  await continueAfterInterrogation(config, db, taskId, outcome, log);
   const task = db.getTask(taskId);
-  if (task) {
-    await labelIssueForStatus(config, task, status);
-    if (outcome.rerun && outcome.reproduced.length > 0) {
-      await queueGateFix(config, db, task, await resolveTaskChange(task), "findings", log);
-    }
-  }
   if (config.notifications.macos_popup && outcome.reproduced.length > 0) {
     notifyMacOS(
       `K9 · ${taskId} interrogation`,
@@ -2900,7 +2895,7 @@ async function queueGateFix(
   if (
     !config.autonomy.auto_fix_gate_findings ||
     effectiveAutonomyLevel(config, task) === "manual" ||
-    (task.kind !== "pr" && task.kind !== "local") ||
+    !joinsGateChain(db, task) ||
     task.ci_fix_loop_active === 1 ||
     !REVIEWABLE_STATUSES.includes(task.status) ||
     db.nextPendingRun(task.id)
@@ -2952,6 +2947,132 @@ async function queueGateFix(
   }
 }
 
+function isIssueTask(task: TaskRecord): boolean {
+  return task.kind !== "pr" && task.kind !== "local";
+}
+
+function joinsGateChain(db: K9Database, task: TaskRecord): boolean {
+  return (
+    !isIssueTask(task) ||
+    task.status === "fix_ready_for_pr" ||
+    db.listRuns(task.id, { kind: "implement", status: "done" }).length > 0
+  );
+}
+
+function issuePRContent(db: K9Database, task: TaskRecord): { title: string; body: string } {
+  let title = "";
+  let body = "";
+  let detail = "";
+  for (const run of db.listRuns(task.id, { status: "done" })) {
+    if (isReviewRunKind(run.kind)) {
+      continue;
+    }
+    const result = parseJsonSafe<RunResult | null>(run.result_json, null);
+    title ||= result?.pr_title?.trim() || "";
+    body ||= result?.pr_body?.trim() || "";
+    detail ||= result?.decision_card?.solution_summary?.trim() || "";
+    if (title && body) {
+      break;
+    }
+  }
+  return {
+    title: title || `${task.kind === "issue_feature" ? "feat" : "fix"}: ${task.title}`,
+    body: body || [`Closes #${task.number}`, detail].filter(Boolean).join("\n\n"),
+  };
+}
+
+async function shipAfterGates(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  change: ChangeIdentity,
+  log: LogFn
+): Promise<void> {
+  if (
+    !config.autonomy.auto_ship_after_gates ||
+    effectiveAutonomyLevel(config, task) === "manual" ||
+    task.ci_fix_loop_active === 1 ||
+    db.nextPendingRun(task.id) ||
+    (task.kind === "pr" ? !REVIEWABLE_STATUSES.includes(task.status) : task.status !== "fix_ready_for_pr")
+  ) {
+    return;
+  }
+  const verified = findCoveringRun(db, task.id, "verify", change);
+  const docsOnly = await isDocsOnlyWorktreeDiff(task.worktree_path, resolveBaseRef(task));
+  if (
+    (!docsOnly && !isPassingVerdict(verified?.verdict)) ||
+    findCoveringRun(db, task.id, "interrogate", change)?.verdict === "FAIL"
+  ) {
+    return;
+  }
+  const head = (change.headSha || "").slice(0, 7);
+  if (task.kind === "pr") {
+    try {
+      const pushRes = await pushAgentFixes(config, db, task, log);
+      if (pushRes.held.length > 0) {
+        db.updateTask(task.id, holdPushForGateLoosening(config, db, task, pushRes.held, log));
+        refreshTaskDecisionBrief(config, db, task.id);
+      } else if (pushRes.pushed) {
+        log(`Pushed verified fixes for ${task.id} (${head})`);
+        recordTaskDecision(task.id, {
+          phase: "autonomy",
+          decision: "auto-ship:push",
+          why: "Quality gates passed, so the local fix commits were pushed to the PR",
+          evidence: `head=${head} verdict=${verified?.verdict || "docs-only"}`,
+          result: "pushed",
+        });
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      log(`Could not push verified fixes for ${task.id}: ${message}`);
+      recordTaskDecision(task.id, {
+        phase: "autonomy",
+        decision: "auto-ship:push-failed",
+        why: message,
+        evidence: `head=${head}`,
+        result: "held",
+      });
+    }
+    return;
+  }
+  if (task.kind === "local") {
+    return;
+  }
+  const { title, body } = issuePRContent(db, task);
+  recordTaskDecision(task.id, {
+    phase: "autonomy",
+    decision: "auto-ship:create-pr",
+    why: "Quality gates passed on the issue fix, so K9 opened its pull request",
+    evidence: `head=${head} verdict=${verified?.verdict || "docs-only"} title=${title}`,
+    result: "queued",
+  });
+  try {
+    const created = await createPRFromIssueAction(config, db, task.id, { title, body, log });
+    log(`Opened PR #${created.pr_number} for ${task.id} after its quality gates passed`);
+  } catch (err) {
+    log(`Could not open a PR for ${task.id}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+async function continueAfterInterrogation(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  outcome: InterrogationOutcome,
+  log: LogFn
+): Promise<void> {
+  const task = db.getTask(taskId);
+  if (!task) {
+    return;
+  }
+  const change = await resolveTaskChange(task);
+  if (outcome.rerun && outcome.reproduced.length > 0) {
+    await queueGateFix(config, db, task, change, "findings", log);
+    return;
+  }
+  await shipAfterGates(config, db, task, change, log);
+}
+
 async function runPostRunAutonomy(
   config: K9Config,
   db: K9Database,
@@ -2969,10 +3090,8 @@ async function runPostRunAutonomy(
     return;
   }
 
-  if (task.kind === "issue_bug") {
+  if (task.kind === "issue_bug" && runKind === "default" && task.status === "reproduced") {
     if (
-      runKind === "default" &&
-      task.status === "reproduced" &&
       !result?.existing_fix_verified &&
       (level === "autopilot" || config.autonomy.auto_advance_reproduced_issue)
     ) {
@@ -2990,7 +3109,7 @@ async function runPostRunAutonomy(
     }
     return;
   }
-  if ((task.kind !== "pr" && task.kind !== "local") || task.ci_fix_loop_active === 1) {
+  if (!joinsGateChain(db, task) || task.ci_fix_loop_active === 1) {
     return;
   }
 
@@ -3068,7 +3187,9 @@ async function runPostRunAutonomy(
     await requestFollowOnRun(taskId, log, () =>
       runInterrogateAction(config, db, taskId, { requestedBy: "autonomy", log })
     );
+    return;
   }
+  await shipAfterGates(config, db, task, change, log);
 }
 
 let reaping = false;
@@ -3201,6 +3322,12 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
           if (!runVerdict || (runVerdict === "FAIL" && result.status === "ready_to_merge")) {
             completionPatch.status = "needs_review";
             completionPatch.progress_step = "Finished (needs_review)";
+          } else if (isPassingVerdict(runVerdict) && isIssueTask(task)) {
+            const priorStatus = parseJsonSafe<RunRequestPayload>(run?.request_json, {}).prior_status;
+            const kept: TaskStatus =
+              priorStatus && REVIEWABLE_STATUSES.includes(priorStatus) ? priorStatus : "fix_ready_for_pr";
+            completionPatch.status = kept;
+            completionPatch.progress_step = `Finished (${kept})`;
           }
           recordTaskDecision(task.id, {
             phase: "verify",
@@ -3306,12 +3433,10 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
             scratchPath: request.scratch_worktree || null,
           };
           if (claimed.length === 0) {
-            applyInterrogationOutcome(config, db, task.id, interrogation, {
-              reproduced: [],
-              dropped: [],
-              rerun: true,
-            });
+            const outcome: InterrogationOutcome = { reproduced: [], dropped: [], rerun: true };
+            applyInterrogationOutcome(config, db, task.id, interrogation, outcome);
             void releaseScratchWorktree(config, interrogation.scratchPath);
+            await continueAfterInterrogation(config, db, task.id, outcome, log);
           } else {
             db.updateTask(task.id, {
               status: "needs_review",
@@ -3330,7 +3455,7 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
 
         await runPostRunAutonomy(config, db, task.id, runKind, result, log);
 
-        if (runKind !== "interrogate") {
+        if (!isReviewRunKind(runKind)) {
           await labelIssueForStatus(config, task, completionPatch.status);
         }
 
