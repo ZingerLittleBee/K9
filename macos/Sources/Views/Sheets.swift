@@ -368,9 +368,7 @@ struct MergePRSheet: View {
         self.context = context
         _method = State(initialValue: context.task.autoMergeMethodEnum ?? .merge)
         _pushFixes = State(initialValue: context.pushFixes)
-        let defaultWait = context.defaultWaitForCI
-            ?? (context.pushFixes || context.task.ciStatus != .passing)
-        _waitForCI = State(initialValue: defaultWait)
+        _waitForCI = State(initialValue: context.defaultWaitForCI ?? true)
     }
 
     private var primaryButtonTitle: String {
@@ -447,13 +445,10 @@ struct MergePRSheet: View {
             }
 
             if context.task.status == .needsDevice || context.task.needsDevice {
-                HStack(alignment: .top, spacing: bannerSpacing) {
-                    K9LineAlignedIcon(
+                HStack(alignment: .firstTextBaseline, spacing: bannerSpacing) {
+                    bannerIcon(
                         symbolName: "iphone.gen3.radiowaves.left.and.right",
-                        color: K9Hue.amber.symbolColor,
-                        iconSize: 13,
-                        boxWidth: bannerLeadingWidth,
-                        lineHeight: bannerLineHeight
+                        color: K9Hue.amber.symbolColor
                     )
                     Text("This PR recommends physical iPhone verification. Confirm device behavior before merging.")
                         .font(.system(size: 11.5, weight: .medium))
@@ -589,13 +584,12 @@ struct MergePRSheet: View {
                             .foregroundStyle(K9TextColor.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         } else if pushFixes || context.task.ciStatus != .passing {
-                            HStack(alignment: .top, spacing: 6) {
-                                K9LineAlignedIcon(
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                bannerIcon(
                                     symbolName: "exclamationmark.triangle.fill",
                                     color: K9Hue.amber.symbolColor,
                                     iconSize: 12,
-                                    boxWidth: 14,
-                                    lineHeight: 16
+                                    boxWidth: 14
                                 )
                                 Text("Will merge immediately without waiting for CI to finish.")
                                     .font(.system(size: 11.5, weight: .medium))
@@ -625,13 +619,10 @@ struct MergePRSheet: View {
                     .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
             )
 
-            HStack(alignment: .top, spacing: bannerSpacing) {
-                K9LineAlignedIcon(
+            HStack(alignment: .firstTextBaseline, spacing: bannerSpacing) {
+                bannerIcon(
                     symbolName: "sparkles",
-                    color: Color.accentColor,
-                    iconSize: 13,
-                    boxWidth: bannerLeadingWidth,
-                    lineHeight: bannerLineHeight
+                    color: Color.accentColor
                 )
                 Text("After merging on GitHub, K9 will automatically stop the Rex session, release the simulator, remove the local worktree and k9/* branch, and archive this task.")
                     .font(.system(size: 11.5))
@@ -652,13 +643,10 @@ struct MergePRSheet: View {
             )
 
             if let submitError {
-                HStack(alignment: .top, spacing: bannerSpacing) {
-                    K9LineAlignedIcon(
+                HStack(alignment: .firstTextBaseline, spacing: bannerSpacing) {
+                    bannerIcon(
                         symbolName: "exclamationmark.triangle.fill",
-                        color: K9Hue.red.symbolColor,
-                        iconSize: 13,
-                        boxWidth: bannerLeadingWidth,
-                        lineHeight: bannerLineHeight
+                        color: K9Hue.red.symbolColor
                     )
                     Text(submitError)
                         .font(.system(size: 11.5, weight: .medium))
@@ -743,13 +731,10 @@ struct MergePRSheet: View {
             ? String(localized: "This PR has unresolved merge conflicts with the latest origin/main. Resolve conflicts in Rex before merging.")
             : String(localized: "GitHub reports a remote conflict, but your local takeover commit merges cleanly with the latest main. Push to resolve and merge.")
 
-        return HStack(alignment: .top, spacing: bannerSpacing) {
-            K9LineAlignedIcon(
+        return HStack(alignment: .firstTextBaseline, spacing: bannerSpacing) {
+            bannerIcon(
                 symbolName: symbol,
-                color: tone.symbolColor,
-                iconSize: 13,
-                boxWidth: bannerLeadingWidth,
-                lineHeight: bannerLineHeight
+                color: tone.symbolColor
             )
             Text(message)
                 .font(.system(size: 11.5, weight: .medium))
@@ -808,13 +793,10 @@ struct MergePRSheet: View {
             }
         }()
 
-        return HStack(alignment: .top, spacing: bannerSpacing) {
-            K9LineAlignedIcon(
+        return HStack(alignment: .firstTextBaseline, spacing: bannerSpacing) {
+            bannerIcon(
                 symbolName: symbol,
-                color: tone.symbolColor,
-                iconSize: 13,
-                boxWidth: bannerLeadingWidth,
-                lineHeight: bannerLineHeight
+                color: tone.symbolColor
             )
             Text(message)
                 .font(.system(size: 11.5, weight: .medium))
@@ -833,6 +815,19 @@ struct MergePRSheet: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(tone.borderColor, lineWidth: 0.5)
         )
+    }
+
+    private func bannerIcon(
+        symbolName: String,
+        color: Color,
+        iconSize: CGFloat = 13,
+        boxWidth: CGFloat? = nil
+    ) -> some View {
+        Image(systemName: symbolName)
+            .font(.system(size: iconSize, weight: .semibold))
+            .foregroundStyle(color)
+            .frame(width: boxWidth ?? bannerLeadingWidth, alignment: .center)
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
     }
 
     private func submit() {
