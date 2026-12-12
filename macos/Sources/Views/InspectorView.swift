@@ -2768,24 +2768,6 @@ struct InspectorView: View {
                 .buttonStyle(.bordered)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-
-                Button {
-                    triggerImplementIssue(task: task)
-                } label: {
-                    K9ActionButtonLabel(
-                        title: task.kind == .issueFeature
-                            ? String(localized: "Implement & Prepare PR")
-                            : String(localized: "Fix & Prepare PR"),
-                        symbolName: task.kind == .issueFeature ? "hammer.fill" : "wrench.and.screwdriver.fill",
-                        iconSize: 10.5,
-                        weight: .semibold,
-                        isLoading: store.implementingTaskId == task.id
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(K9Hue.green.solidFillColor)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected)
             } else if task.isPR && task.isCIFixLoopActive {
                 Button {
                     Task { await store.cancelFixCILoop(for: task) }
