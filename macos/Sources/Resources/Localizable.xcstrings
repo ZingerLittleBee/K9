@@ -8443,6 +8443,23 @@
         }
       }
     },
+    "Merge on CI": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge on CI"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待 CI 通过合并"
+          }
+        }
+      }
+    },
     "Merge PR": {
       "extractionState": "manual",
       "localizations": {

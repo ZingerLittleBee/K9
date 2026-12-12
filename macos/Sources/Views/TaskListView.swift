@@ -296,7 +296,7 @@ struct TaskListView: View {
             if task.status == .running && task.clampedProgress > 0 {
                 return "\(String(task.clampedProgress))%"
             }
-            return task.status.shortLabel
+            return task.effectiveStatusShortLabel
         }()
 
         return Button {
@@ -306,9 +306,9 @@ struct TaskListView: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .center, spacing: 6) {
                     HStack(alignment: .center, spacing: 5) {
-                        Image(systemName: task.status.symbolName)
+                        Image(systemName: task.effectiveStatusSymbolName)
                             .font(.system(size: K9IconSize.compact, weight: .semibold))
-                            .foregroundStyle(isEmphasized ? Color.white : task.status.tone.symbolColor)
+                            .foregroundStyle(isEmphasized ? Color.white : task.effectiveStatusTone.symbolColor)
                             .frame(width: 14, height: 14, alignment: .center)
                         Text(task.isLocal ? task.displayBadgeTag : "\(task.kind.shortLabel) #\(String(task.number))")
                             .font(K9Type.code)
@@ -321,9 +321,10 @@ struct TaskListView: View {
 
                     K9StatusBadge(
                         text: statusLabel,
-                        tone: task.status.tone,
+                        tone: task.effectiveStatusTone,
                         inverted: isEmphasized
                     )
+                    .layoutPriority(1)
                 }
 
                 Text(task.title)
@@ -407,7 +408,12 @@ struct TaskListView: View {
                         let conflictState = task.isPR ? task.mergeConflictState() : .unknown
                         let redundantConflict = tier == .mergeConflicts && (conflictState == .conflicting || conflictState == .resolvedLocally)
                         let redundantCI = tier == .failingChecks && task.isPR && task.ciStatus == .failing
-                        if !redundantConflict && !redundantCI {
+                        let redundantMergeGate = tier == .mergeGate
+                            && task.isPR
+                            && (task.ciStatus == .pending || task.ciStatus == .actionRequired)
+                            && task.reviewDecision?.uppercased() != "CHANGES_REQUESTED"
+                            && task.mergeStateStatus?.uppercased() != "DRAFT"
+                        if !redundantConflict && !redundantCI && !redundantMergeGate {
                             rowMiniPill(
                                 text: tier.shortLabel,
                                 symbol: tier.symbolName,
@@ -442,11 +448,11 @@ struct TaskListView: View {
                         )
                     }
 
-                    if task.isPR && task.isAutoMergeArmed {
+                    if task.isPR && task.isAutoMergeArmed && !task.isWaitingForAutoMerge {
                         rowMiniPill(
                             text: String(localized: "automerge.pill", defaultValue: "Auto"),
                             symbol: "clock.badge.checkmark",
-                            hue: .blue,
+                            hue: .cyan,
                             inverted: isEmphasized
                         )
                         .help(
@@ -775,6 +781,7 @@ struct TaskListView: View {
             Capsule()
                 .fill(inverted ? Color.white.opacity(0.2) : (hue?.softFillColor ?? K9Surface.subtleFill(colorScheme)))
         )
+        .layoutPriority(1)
     }
 
     private func emptyStateView(symbolName: String, title: String, subtitle: String) -> some View {

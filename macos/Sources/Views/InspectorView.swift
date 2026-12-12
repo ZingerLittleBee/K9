@@ -450,14 +450,14 @@ struct InspectorView: View {
 
             HStack(alignment: .center, spacing: 6) {
                 K9StatusBadge(
-                    text: task.status.displayLabel,
-                    tone: task.status.tone,
-                    symbolName: task.status.symbolName
+                    text: task.effectiveStatusDisplayLabel,
+                    tone: task.effectiveStatusTone,
+                    symbolName: task.effectiveStatusSymbolName
                 )
-                if task.isPR && task.isAutoMergeArmed {
+                if task.isPR && task.isAutoMergeArmed && !task.isWaitingForAutoMerge {
                     K9StatusBadge(
                         text: String(localized: "Auto-Merge"),
-                        tone: .blue,
+                        tone: .cyan,
                         symbolName: "clock.badge.checkmark"
                     )
                 }

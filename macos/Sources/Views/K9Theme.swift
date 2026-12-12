@@ -541,6 +541,7 @@ extension K9StatusTone {
         switch self {
         case .green: return .green
         case .blue: return .blue
+        case .cyan: return .cyan
         case .purple: return .purple
         case .amber: return .amber
         case .red: return .red

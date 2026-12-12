@@ -3,6 +3,7 @@ import Foundation
 public enum K9StatusTone: String, Hashable, Sendable {
     case green
     case blue
+    case cyan
     case purple
     case amber
     case red
@@ -1718,6 +1719,43 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
 
     public var autoMergeMethodEnum: PRMergeMethod? {
         autoMergeMethod.flatMap(PRMergeMethod.init(rawValue:))
+    }
+
+    public var isWaitingForAutoMerge: Bool {
+        isPR
+            && isAutoMergeArmed
+            && !status.isRunningLike
+            && status != .onHold
+            && status != .failed
+            && status != .stalled
+    }
+
+    public var effectiveStatusShortLabel: String {
+        if isWaitingForAutoMerge {
+            return String(localized: "Merge on CI")
+        }
+        return status.shortLabel
+    }
+
+    public var effectiveStatusDisplayLabel: String {
+        if isWaitingForAutoMerge {
+            return String(localized: "Merge on CI")
+        }
+        return status.displayLabel
+    }
+
+    public var effectiveStatusSymbolName: String {
+        if isWaitingForAutoMerge {
+            return "clock.badge.checkmark"
+        }
+        return status.symbolName
+    }
+
+    public var effectiveStatusTone: K9StatusTone {
+        if isWaitingForAutoMerge {
+            return .cyan
+        }
+        return status.tone
     }
 
     public func mergeConflictState(diffSummary: WorktreeDiffSummary? = nil) -> MergeConflictState {
