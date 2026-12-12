@@ -1166,7 +1166,6 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let maxRetries: Int
     public let lastRetryAt: String?
     public let lastError: String?
-    public let lastActivityAt: String?
     public let createdAt: String
     public let updatedAt: String
     public let startedAt: String?
@@ -1244,7 +1243,6 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         case maxRetries = "max_retries"
         case lastRetryAt = "last_retry_at"
         case lastError = "last_error"
-        case lastActivityAt = "last_activity_at"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
         case startedAt = "started_at"
@@ -1342,7 +1340,6 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         maxRetries = (try? container.decodeIfPresent(Int.self, forKey: .maxRetries)) ?? 3
         lastRetryAt = try container.decodeIfPresent(String.self, forKey: .lastRetryAt)
         lastError = try container.decodeIfPresent(String.self, forKey: .lastError)
-        lastActivityAt = try container.decodeIfPresent(String.self, forKey: .lastActivityAt)
         createdAt = try container.decode(String.self, forKey: .createdAt)
         updatedAt = try container.decode(String.self, forKey: .updatedAt)
         startedAt = try container.decodeIfPresent(String.self, forKey: .startedAt)
@@ -1611,10 +1608,6 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
 
     public var relativeUpdatedAge: String {
         K9Formatter.formatAge(updatedAt)
-    }
-
-    public var relativeActivityAge: String {
-        K9Formatter.formatAge(lastActivityAt ?? updatedAt)
     }
 }
 

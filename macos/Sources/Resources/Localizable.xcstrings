@@ -1051,23 +1051,6 @@
         }
       }
     },
-    "Activity %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Activity %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "活跃于 %@"
-          }
-        }
-      }
-    },
     "Add to chat": {
       "extractionState": "manual",
       "localizations": {
@@ -1765,17 +1748,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已开启自动合并 (%@)"
-          }
-        }
-      }
-    },
-    "Auto-retry %@/%@": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动重试 %@/%@"
           }
         }
       }
@@ -4198,23 +4170,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "执行失败"
-          }
-        }
-      }
-    },
-    "Execution Progress": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Execution Progress"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "执行进度"
           }
         }
       }

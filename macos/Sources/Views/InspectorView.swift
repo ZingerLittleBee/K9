@@ -16,7 +16,6 @@ struct InspectorView: View {
     @State private var checksExpandedByTaskId: [String: Bool] = [:]
     @State private var fixesExpandedByTaskId: [String: Bool] = [:]
     @State private var detailsExpandedByTaskId: [String: Bool] = [:]
-    @K9StoredExpansion("k9.inspector.progressExpanded") private var isProgressExpanded = true
     @K9StoredExpansion("k9.inspector.decisionCardExpanded") private var isDecisionCardExpanded = true
     @K9StoredExpansion("k9.inspector.screenshotsExpanded") private var isScreenshotsExpanded = true
     @State private var issueGuidanceByTaskId: [String: String] = [:]
@@ -155,8 +154,6 @@ struct InspectorView: View {
                             diffSummary: artifacts.diffSummary,
                             conflictState: conflictState
                         )
-                    } else if !task.isFinishedForDecisionCard {
-                        progressCard(task: task, artifacts: artifacts)
                     }
 
                     if task.isPR && task.isStacked && task.status != .archived {
@@ -1429,101 +1426,6 @@ struct InspectorView: View {
                 content
             }
         }
-    }
-
-    private func progressCard(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
-        let accentHue: K9Hue = {
-            if task.status == .awaitingInput {
-                return .amber
-            }
-            if task.status.isReadyLike {
-                return .green
-            }
-            return .blue
-        }()
-        let shotCount = max(task.screenshotCount, artifacts.screenshots.count)
-
-        return K9CollapsibleSectionCard(
-            title: String(localized: "Execution Progress"),
-            symbolName: "gauge.with.dots.needle.67percent",
-            isExpanded: isProgressExpanded,
-            reduceMotion: reduceMotion,
-            onToggle: { isProgressExpanded.toggle() }
-        ) {
-            HStack(spacing: 8) {
-                if !isProgressExpanded {
-                    progressBar(progress: task.clampedProgress, hue: accentHue, height: 5)
-                        .frame(width: 160)
-                        .help(nonEmpty(task.progressStep) ?? "")
-                }
-                if task.retryCount > 0 {
-                    K9StatusBadge(
-                        text: String(localized: "Auto-retry \(String(task.retryCount))/\(String(task.maxRetries))"),
-                        tone: .amber,
-                        symbolName: "arrow.clockwise"
-                    )
-                }
-                if shotCount > 0 {
-                    K9MetaTag(
-                        text: shotCount == 1
-                            ? String(localized: "1 shot")
-                            : String(localized: "\(String(shotCount)) shots"),
-                        symbolName: "photo"
-                    )
-                }
-                Text("\(String(task.clampedProgress))%")
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(accentHue.textColor)
-            }
-        } content: {
-            VStack(alignment: .leading, spacing: 8) {
-                progressBar(progress: task.clampedProgress, hue: accentHue, height: 6)
-
-                HStack(alignment: .top, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        if let step = nonEmpty(task.progressStep) {
-                            Text(step)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.primary)
-                        }
-                        if let activity = nonEmpty(task.liveActivity) {
-                            Text(activity)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(K9TextColor.secondary)
-                                .lineLimit(2)
-                                .textSelection(.enabled)
-                        }
-                        if task.retryCount > 0, let err = nonEmpty(task.lastError) {
-                            Text(err)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(K9Hue.amber.textColor)
-                                .lineLimit(2)
-                                .textSelection(.enabled)
-                        }
-                    }
-                    Spacer()
-                    Text(String(localized: "Activity \(task.relativeActivityAge)"))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(K9TextColor.tertiary)
-                }
-            }
-            .padding(13)
-        }
-    }
-
-    private func progressBar(progress: Int, hue: K9Hue, height: CGFloat) -> some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.primary.opacity(0.08))
-                Capsule()
-                    .fill(hue.symbolColor)
-                    .frame(width: max(height + 2, geo.size.width * CGFloat(progress) / 100.0))
-                    .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: progress)
-            }
-        }
-        .frame(height: height)
     }
 
     private func interruptionErrorBanner(task: TaskRecord) -> some View {
