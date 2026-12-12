@@ -4644,6 +4644,9 @@ export async function approveDraftAction(
         log
       );
     }
+    if (draft.target_type === "pr") {
+      await settleIssuesLinkedToPR(config, db, draft.target_number, "CLOSED", log);
+    }
     return resolved;
   }
   await postComment(config.repo, draft.target_type, draft.target_number, finalBody);
@@ -5793,9 +5796,7 @@ export async function checkActiveCIFixLoops(
         autoArchive(config, pr.state === "MERGED" ? "external_merged" : "external_closed"),
         log
       );
-      if (pr.state === "MERGED") {
-        await archiveLinkedIssuesForMergedPR(config, db, task.number, log);
-      }
+      await settleIssuesLinkedToPR(config, db, task.number, pr.state, log);
       changed = true;
       continue;
     }
@@ -6187,7 +6188,7 @@ export async function mergePRAction(
     autoArchive(config, "merged_k9", method),
     log
   );
-  await archiveLinkedIssuesForMergedPR(config, db, task.number, log);
+  await settleIssuesLinkedToPR(config, db, task.number, "MERGED", log);
   if (config.autonomy.auto_restack_children) {
     await restackChildrenAfterParentMerge(config, db, task.number, readBack.baseRefName || baseBranch, log);
   }
@@ -6245,9 +6246,7 @@ export async function checkArmedAutoMerges(
         autoArchive(config, pr.state === "MERGED" ? "external_merged" : "external_closed"),
         log
       );
-      if (pr.state === "MERGED") {
-        await archiveLinkedIssuesForMergedPR(config, db, task.number, log);
-      }
+      await settleIssuesLinkedToPR(config, db, task.number, pr.state, log);
       log(`Auto-archived ${task.id} (${pr.state})`);
       changed = true;
       continue;
@@ -6352,7 +6351,7 @@ export async function checkArmedAutoMerges(
           autoArchive(config, "auto_merged_k9", method),
           log
         );
-        await archiveLinkedIssuesForMergedPR(config, db, task.number, log);
+        await settleIssuesLinkedToPR(config, db, task.number, "MERGED", log);
         if (config.autonomy.auto_restack_children) {
           await restackChildrenAfterParentMerge(
             config,
@@ -6399,6 +6398,9 @@ export async function closeTaskAction(
     autoArchive(config, "closed_k9"),
     log
   );
+  if (task.kind === "pr") {
+    await settleIssuesLinkedToPR(config, db, task.number, "CLOSED", log);
+  }
   if (config.notifications.macos_popup) {
     notifyMacOS(`K9 · Closed ${task.id}`, "Closed on GitHub and cleaned up worktree", task.title);
   }
