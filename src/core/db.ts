@@ -569,6 +569,13 @@ export class K9Database {
       .all(...values) as RunRecord[];
   }
 
+  listRunTaskIdsStartedAt(startedAt: string, kind: RunKind, excludeTaskId: string): string[] {
+    const rows = this.db
+      .query("SELECT DISTINCT task_id FROM runs WHERE started_at = ? AND kind = ? AND task_id != ?")
+      .all(startedAt, kind, excludeTaskId) as Array<{ task_id: string }>;
+    return rows.map((row) => row.task_id);
+  }
+
   closeOpenRuns(taskId: string, runningStatus: "failed" | "cancelled" = "cancelled"): void {
     const now = new Date().toISOString();
     this.db

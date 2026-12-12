@@ -57,6 +57,7 @@ import {
 import { isServerAlive } from "./ipc";
 import { expandHome, LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
 import { getRexFinalLogPath } from "./prompts";
+import { getFollowupTranscript } from "./transcript";
 import {
   beginWorkbenchTurn,
   getWorkbenchSession,
@@ -700,6 +701,15 @@ export async function runServerDaemon(): Promise<void> {
               }
               const messages = getFollowupHistory(taskId);
               sendResp(true, { task_id: taskId, messages });
+              break;
+            }
+            case "get_followup_transcript": {
+              const taskId = String(req.payload?.task_id || "").trim();
+              const messageId = String(req.payload?.message_id || "").trim();
+              if (!taskId || !messageId) {
+                throw new Error("task_id and message_id are required");
+              }
+              sendResp(true, getFollowupTranscript(loadConfig(), db, taskId, messageId));
               break;
             }
             case "fix_ci": {

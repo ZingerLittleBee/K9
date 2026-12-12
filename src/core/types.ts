@@ -530,6 +530,7 @@ export interface IpcRequest {
     | "create_pr_from_issue"
     | "followup_task"
     | "get_followup_history"
+    | "get_followup_transcript"
     | "fix_ci"
     | "cancel_fix_ci"
     | "merge_pr"

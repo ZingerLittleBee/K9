@@ -2265,6 +2265,7 @@ interface RunRequestPayload {
   prior_findings?: string;
   scratch_worktree?: string;
   gate_fix?: GateFixStage;
+  assistant_message_id?: string;
 }
 
 function isReviewRunKind(kind: RunKind): boolean {
@@ -5369,6 +5370,7 @@ export async function followupTaskAction(
       open_in_rex: Boolean(options.openInRex),
       head_sha_before: headShaBefore,
       gate_fix: options.gateFix,
+      assistant_message_id: assistantPlaceholder.id,
     },
     runEngine: nextEngine,
     queuedStep: RUN_QUEUE_STEP.followup,
