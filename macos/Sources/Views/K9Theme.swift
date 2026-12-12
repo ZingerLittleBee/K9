@@ -127,10 +127,13 @@ struct K9FramelessWindowConfigurator: NSViewRepresentable {
     private final class TrackingView: NSView {
         var colorScheme: ColorScheme = .dark
         private var observedButtons: [NSButton] = []
+        private var observedWindow: NSWindow?
+        private var isAlignmentScheduled = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             applyStyle()
+            observeWindow()
             observeTrafficLights()
         }
 
@@ -156,16 +159,45 @@ struct K9FramelessWindowConfigurator: NSViewRepresentable {
                 .compactMap { window.standardWindowButton($0) }
         }
 
+        private static let windowLayoutNotifications: [Notification.Name] = [
+            NSWindow.didResizeNotification,
+            NSWindow.didEndLiveResizeNotification,
+            NSWindow.didBecomeKeyNotification,
+            NSWindow.didResignKeyNotification,
+            NSWindow.didExitFullScreenNotification
+        ]
+
+        private func observeWindow() {
+            guard observedWindow !== window else { return }
+            if let observedWindow {
+                for name in Self.windowLayoutNotifications {
+                    NotificationCenter.default.removeObserver(self, name: name, object: observedWindow)
+                }
+            }
+            observedWindow = window
+            guard let window else { return }
+            for name in Self.windowLayoutNotifications {
+                NotificationCenter.default.addObserver(
+                    self,
+                    selector: #selector(trafficLightLayoutDidChange),
+                    name: name,
+                    object: window
+                )
+            }
+        }
+
         private func observeTrafficLights() {
+            let buttons = trafficLights
+            guard buttons.map(ObjectIdentifier.init) != observedButtons.map(ObjectIdentifier.init) else { return }
             for button in observedButtons {
                 NotificationCenter.default.removeObserver(self, name: NSView.frameDidChangeNotification, object: button)
             }
-            observedButtons = trafficLights
-            for button in observedButtons {
+            observedButtons = buttons
+            for button in buttons {
                 button.postsFrameChangedNotifications = true
                 NotificationCenter.default.addObserver(
                     self,
-                    selector: #selector(trafficLightFrameDidChange),
+                    selector: #selector(trafficLightLayoutDidChange),
                     name: NSView.frameDidChangeNotification,
                     object: button
                 )
@@ -173,8 +205,16 @@ struct K9FramelessWindowConfigurator: NSViewRepresentable {
             alignTrafficLights()
         }
 
-        @objc private func trafficLightFrameDidChange(_ notification: Notification) {
+        @objc private func trafficLightLayoutDidChange(_ notification: Notification) {
             alignTrafficLights()
+            guard !isAlignmentScheduled else { return }
+            isAlignmentScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isAlignmentScheduled = false
+                self.observeTrafficLights()
+                self.alignTrafficLights()
+            }
         }
 
         private func alignTrafficLights() {
