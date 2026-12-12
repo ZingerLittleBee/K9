@@ -288,7 +288,7 @@ struct InspectorView: View {
                     if let briefing = task.decisionBriefing, !(isUnprocessed && briefing.attention.isEmpty) {
                         DecisionBriefingCardView(
                             briefing: briefing,
-                            defaultExpanded: !showDecisionCard,
+                            defaultExpanded: true,
                             reduceMotion: reduceMotion
                         )
                     }
