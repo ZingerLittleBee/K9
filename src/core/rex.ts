@@ -1,8 +1,13 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { runCommand } from "./exec";
+import { RUNTIME_DIR } from "./paths";
 import type { EngineConfig, K9Config, RexSessionInfo, RexWindowInfo, TaskKind } from "./types";
 
 export const K9_REX_SESSION_LABEL = "k9";
+
+const PINNED_SESSION_PATH = join(RUNTIME_DIR, "rex-session-id");
+const LEGACY_TASK_SESSION_PATTERN = /^(pr|issue)-\d+$/;
 
 export interface RexSessionSummary {
   session_id: string;
@@ -167,7 +172,7 @@ function matchWindowInSession(
       return byLabel;
     }
   }
-  if (inspected.label !== K9_REX_SESSION_LABEL) {
+  if (LEGACY_TASK_SESSION_PATTERN.test(inspected.label)) {
     return (
       inspected.windows.find((w) => w.window_id === inspected.active_window_id) ||
       inspected.windows[0] ||
@@ -175,6 +180,53 @@ function matchWindowInSession(
     );
   }
   return null;
+}
+
+function readPinnedSessionId(): string | null {
+  try {
+    return readFileSync(PINNED_SESSION_PATH, "utf8").trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function pinSessionId(sessionId: string): void {
+  if (sessionId !== readPinnedSessionId()) {
+    writeFileSync(PINNED_SESSION_PATH, `${sessionId}\n`, "utf8");
+  }
+}
+
+async function findK9Session(): Promise<RexSessionSummary | null> {
+  const sessions = await listRexSessions();
+  const pinnedId = readPinnedSessionId();
+  const session =
+    sessions.find((s) => s.session_id === pinnedId) ||
+    sessions.find((s) => s.label === K9_REX_SESSION_LABEL) ||
+    null;
+  if (!session) {
+    return null;
+  }
+  pinSessionId(session.session_id);
+  if (session.label !== K9_REX_SESSION_LABEL) {
+    await runCommand(["rex", "session", "rename", session.session_id, K9_REX_SESSION_LABEL], {
+      timeoutMs: 5000,
+    });
+  }
+  return session;
+}
+
+export async function restoreK9RexSessionLabel(): Promise<void> {
+  await findK9Session();
+}
+
+async function killAbandonedSession(sessionId: string): Promise<void> {
+  if (sessionId === readPinnedSessionId()) {
+    return;
+  }
+  const inspected = await inspectRexSession(sessionId);
+  if (inspected && inspected.windows.length === 0 && inspected.label !== K9_REX_SESSION_LABEL) {
+    await runCommand(["rex", "session", "kill", inspected.session_id], { timeoutMs: 10000 });
+  }
 }
 
 async function renameBlockBestEffort(
@@ -222,7 +274,7 @@ export async function launchRexAgent(input: {
     throw new Error("No execution engines configured in ~/.k9/config.toml");
   }
 
-  const instruction = `Read ${input.promptPath} carefully and complete every step. When finished, atomically write your structured JSON result to ${input.resultPath}.tmp and rename it to ${input.resultPath}.`;
+  const instruction = `Read ${input.promptPath} carefully and complete every step. Leave the Rex session as it is: do not rename it or create new sessions, because other K9 tasks share it. When finished, atomically write your structured JSON result to ${input.resultPath}.tmp and rename it to ${input.resultPath}.`;
   const errors: string[] = [];
 
   for (const engineName of order) {
@@ -234,8 +286,7 @@ export async function launchRexAgent(input: {
     }
 
     const agentCmd = buildEngineCommand(engine, input.config.executor.effort, instruction);
-    const sessions = await listRexSessions();
-    const existingK9 = sessions.find((s) => s.label === K9_REX_SESSION_LABEL) || null;
+    const existingK9 = await findK9Session();
 
     if (existingK9) {
       const inspectedBefore = await inspectRexSession(existingK9.session_id);
@@ -348,6 +399,7 @@ export async function launchRexAgent(input: {
     const inspected = await inspectRexSession(sessionId);
     if (inspected) {
       sessionId = inspected.session_id;
+      pinSessionId(sessionId);
       const firstWin =
         inspected.windows.find((w) => w.window_id === inspected.active_window_id) ||
         inspected.windows[0];
@@ -461,7 +513,7 @@ export async function closeRexTaskTab(
     if (!inspected) {
       return false;
     }
-    if (windowId || inspected.label === K9_REX_SESSION_LABEL) {
+    if (windowId || !LEGACY_TASK_SESSION_PATTERN.test(inspected.label)) {
       const matched = matchWindowInSession(inspected, windowId, fallbackLabel);
       if (!matched) {
         return false;
@@ -470,7 +522,11 @@ export async function closeRexTaskTab(
         ["rex", "window", "close", "-s", inspected.session_id, matched.window_id],
         { timeoutMs: 10000 }
       );
-      return res.exitCode === 0;
+      if (res.exitCode !== 0) {
+        return false;
+      }
+      await killAbandonedSession(inspected.session_id);
+      return true;
     }
     const res = await runCommand(["rex", "session", "kill", inspected.session_id], {
       timeoutMs: 10000,
@@ -669,8 +725,7 @@ export async function focusRexTaskTab(input: {
   }
 
   if (!matchedSessionId) {
-    const sessions = await listRexSessions();
-    const k9Session = sessions.find((s) => s.label === K9_REX_SESSION_LABEL);
+    const k9Session = await findK9Session();
     if (k9Session) {
       const inspected = await inspectRexSession(k9Session.session_id);
       if (inspected) {
@@ -685,8 +740,7 @@ export async function focusRexTaskTab(input: {
   }
 
   if (!matchedSessionId && input.worktreePath && existsSync(input.worktreePath)) {
-    const sessions = await listRexSessions();
-    const k9Session = sessions.find((s) => s.label === K9_REX_SESSION_LABEL);
+    const k9Session = await findK9Session();
     const cmdTail =
       input.agentCommand && input.agentCommand.length > 0
         ? ["--keep-open", "--json", "--", ...input.agentCommand]
@@ -757,6 +811,7 @@ export async function focusRexTaskTab(input: {
         const inspected = await inspectRexSession(newSessionId);
         if (inspected) {
           matchedSessionId = inspected.session_id;
+          pinSessionId(matchedSessionId);
           const firstWin =
             inspected.windows.find((w) => w.window_id === inspected.active_window_id) ||
             inspected.windows[0];

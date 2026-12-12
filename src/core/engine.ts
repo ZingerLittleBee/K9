@@ -89,6 +89,7 @@ import {
   isRexTaskTabAlive,
   launchRexAgent,
   renameRexTaskTab,
+  restoreK9RexSessionLabel,
   sendRexTaskMessage,
 } from "./rex";
 import { discoverSimulators } from "./sim-pool";
@@ -3146,6 +3147,9 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
         const cleanTabLabel = formatRexTabLabel(task.kind, task.number, false, task.branch_name);
         if (task.rex_session_id && task.rex_window_id && task.rex_session_label !== cleanTabLabel) {
           await renameRexTaskTab(task.rex_session_id, task.rex_window_id, cleanTabLabel);
+        }
+        if (task.rex_session_id) {
+          await restoreK9RexSessionLabel();
         }
         db.releaseSimulator(task.id);
         notifiedInputForTask.delete(task.id);
