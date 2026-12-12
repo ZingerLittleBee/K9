@@ -1311,7 +1311,7 @@ function launch(host: WorkbenchHost, conversation: WorkbenchConversation, input:
     host,
     conversation,
     agent: null,
-    inputIndex: conversation.history.length,
+    inputIndex: 0,
     steps: 0,
     nudged: false,
     refused: false,
@@ -1333,6 +1333,7 @@ function launch(host: WorkbenchHost, conversation: WorkbenchConversation, input:
     turn_started_at: run.turnStartedAt,
   });
   saveConversation(host.db, conversation);
+  run.inputIndex = conversation.history.length - 1;
   host.changed(false);
   void execute(run)
     .catch((err) => {
