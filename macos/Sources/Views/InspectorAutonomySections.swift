@@ -1583,9 +1583,10 @@ struct FollowupThreadListView: View {
                         .id(message.id)
                     }
                 }
-                .padding(.vertical, compact ? 4 : 6)
-                .padding(.horizontal, compact ? 2 : 0)
+                .padding(.vertical, compact ? 4 : 14)
+                .padding(.horizontal, compact ? 2 : 20)
             }
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
             .onScrollGeometryChange(for: FollowupScrollPosition.self) { geometry in
                 FollowupScrollPosition(
                     offset: geometry.contentOffset.y,
@@ -1597,7 +1598,7 @@ struct FollowupThreadListView: View {
                 }
             }
             .onChange(of: lastTranscriptRowCount) { _, _ in
-                if isNearBottom, messages.last?.status == .running, let lastId = messages.last?.id {
+                if isNearBottom, let lastId = messages.last?.id {
                     proxy.scrollTo(lastId, anchor: .bottom)
                 }
             }
@@ -1629,6 +1630,30 @@ struct FollowupThreadListView: View {
     }
 }
 
+private struct FollowupEngineGlyph: View {
+    let engine: String?
+    let size: CGFloat
+    var isActive: Bool = false
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        K9HarnessIcon(name: engine, size: size * 0.56, fallbackSymbol: "sparkles")
+            .symbolEffect(.pulse, options: .repeating, isActive: isActive && !reduceMotion)
+            .frame(width: size, height: size)
+            .background(
+                RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                    .fill(K9Surface.subtleFill(colorScheme))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+            )
+            .accessibilityHidden(true)
+    }
+}
+
 private struct FollowupScrollPosition: Equatable {
     let offset: CGFloat
     let isNearBottom: Bool
@@ -1654,6 +1679,7 @@ struct FollowupMessageBubbleView: View {
             if isUser {
                 Spacer(minLength: compact ? 22 : 44)
                 userBubble
+                    .frame(maxWidth: compact ? nil : 640, alignment: .trailing)
             } else {
                 assistantBubble
                     .task(id: FollowupRunActivityView.loadKey(for: message)) {
@@ -1704,93 +1730,75 @@ struct FollowupMessageBubbleView: View {
         let runningFallback = (liveActivity?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? liveActivity : nil)
             ?? (progressStep?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? progressStep : nil)
             ?? String(localized: "Agent is inspecting and working in Rex...")
+        let glyphSize: CGFloat = compact ? 20 : 26
+        let engineTitle = message.engine.flatMap { $0.isEmpty ? nil : K9HarnessMark.displayTitle(for: $0) }
+            ?? String(localized: "Agent")
 
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 6) {
-                if let engine = message.engine, !engine.isEmpty {
-                    K9HarnessMetaTag(name: engine)
-                } else {
-                    K9MetaTag(text: String(localized: "Agent"), symbolName: "sparkles")
-                }
-
-                if isRunning {
-                    HStack(alignment: .center, spacing: 4) {
-                        ProgressView()
-                            .controlSize(.mini)
-                        Text(String(localized: "Running"))
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(K9Hue.blue.textColor)
+        return HStack(alignment: .top, spacing: compact ? 8 : 11) {
+            FollowupEngineGlyph(engine: message.engine, size: glyphSize, isActive: isRunning)
+            VStack(alignment: .leading, spacing: compact ? 6 : 8) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(engineTitle)
+                        .font(.system(size: compact ? 11.5 : 12, weight: .semibold))
+                    Text(K9Formatter.formatShortTime(message.createdAt))
+                        .font(.system(size: 10.5))
+                        .monospacedDigit()
+                        .foregroundStyle(K9TextColor.tertiary)
+                    if isFailed {
+                        Label(String(localized: "Failed"), systemImage: "exclamationmark.triangle.fill")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(K9Hue.red.textColor)
+                            .labelStyle(.titleAndIcon)
                     }
-                } else if isFailed {
-                    K9StatusBadge(text: String(localized: "Failed"), tone: .red, symbolName: "exclamationmark.triangle.fill")
+                    if let sha = message.shortCommitSha {
+                        Label(sha, systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(K9TextColor.tertiary)
+                            .labelStyle(.titleAndIcon)
+                            .textSelection(.enabled)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .frame(height: glyphSize)
+                .padding(.bottom, compact ? -4 : -6)
+
+                FollowupRunActivityView(
+                    store: store,
+                    taskId: taskId,
+                    message: message,
+                    compact: compact,
+                    runningFallback: runningFallback
+                )
+
+                if !isRunning || !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if isFailed {
+                        Text(message.content)
+                            .font(.system(size: compact ? 11.5 : 12))
+                            .lineSpacing(2.5)
+                            .foregroundStyle(K9Hue.red.textColor)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if !message.content.isEmpty {
+                        K9MarkdownBody(markdown: message.content)
+                    }
                 }
 
-                if let sha = message.shortCommitSha {
-                    K9MetaTag(text: sha, symbolName: "point.topleft.down.curvedto.point.bottomright.up", monospaced: true)
+                if !message.newScreenshots.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(String(localized: "New Screenshots"))
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(K9TextColor.secondary)
+                        screenshotPillStrip(
+                            filenames: message.newScreenshots,
+                            symbolName: "photo.badge.checkmark",
+                            tint: K9Hue.green.symbolColor
+                        )
+                    }
+                    .padding(.top, 2)
                 }
-
-                Spacer(minLength: 4)
-
-                Text(K9Formatter.formatShortTime(message.createdAt))
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(K9TextColor.tertiary)
             }
-
-            FollowupRunActivityView(
-                store: store,
-                taskId: taskId,
-                message: message,
-                compact: compact,
-                runningFallback: runningFallback
-            )
-
-            if !isRunning || !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                if isFailed {
-                    Text(message.content)
-                        .font(.system(size: compact ? 11.5 : 12))
-                        .lineSpacing(2.5)
-                        .foregroundStyle(K9Hue.red.textColor)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if !message.content.isEmpty {
-                    K9MarkdownBody(markdown: message.content)
-                }
-            }
-
-            if !message.newScreenshots.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(String(localized: "New Screenshots"))
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(K9TextColor.secondary)
-                    screenshotPillStrip(
-                        filenames: message.newScreenshots,
-                        symbolName: "photo.badge.checkmark",
-                        tint: K9Hue.green.symbolColor
-                    )
-                }
-                .padding(.top, 2)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(
-                    isFailed
-                        ? Color(nsColor: .systemRed).opacity(colorScheme == .dark ? 0.12 : 0.08)
-                        : K9Surface.subtleFill(colorScheme)
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(
-                    isFailed
-                        ? Color(nsColor: .systemRed).opacity(0.32)
-                        : K9Surface.hairlineBorder(colorScheme),
-                    lineWidth: 0.5
-                )
-        )
     }
 
     private func screenshotPillStrip(filenames: [String], symbolName: String, tint: Color) -> some View {
@@ -1828,15 +1836,12 @@ struct FollowupMessageBubbleView: View {
     }
 }
 
-struct FollowupConversationCardView: View {
+struct FollowupConversationPane: View {
     @Bindable var store: K9Store
     let task: TaskRecord
-    let screenshots: [TaskScreenshot]
     var onOpenScreenshotFilename: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @K9StoredExpansion("k9.inspector.followupExpanded") private var isExpanded = true
     @State private var draftMessage: String = ""
     @State private var openInRex: Bool = false
 
@@ -1857,104 +1862,104 @@ struct FollowupConversationCardView: View {
     }
 
     var body: some View {
-        K9CollapsibleSectionCard(
-            title: String(localized: "Agent Follow-up"),
-            symbolName: "ellipsis.bubble",
-            isExpanded: isExpanded,
-            reduceMotion: reduceMotion,
-            onToggle: { isExpanded.toggle() }
-        ) {
-            HStack(alignment: .center, spacing: 6) {
-                if !messages.isEmpty {
-                    K9MetaTag(
-                        text: messages.count == 1
-                            ? String(localized: "1 message")
-                            : String(localized: "\(String(messages.count)) messages"),
-                        monospaced: true
-                    )
-                }
-                if messages.contains(where: { $0.status == .running }) {
-                    HStack(spacing: 4) {
-                        ProgressView()
-                            .controlSize(.mini)
-                        Text(String(localized: "Replying..."))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(K9Hue.blue.textColor)
+        VStack(spacing: 0) {
+            if messages.isEmpty {
+                emptyState
+            } else {
+                FollowupThreadListView(
+                    store: store,
+                    taskId: task.id,
+                    messages: messages,
+                    liveActivity: task.liveActivity,
+                    progressStep: task.progressStep,
+                    compact: false,
+                    onSelectScreenshot: { filename in
+                        onOpenScreenshotFilename(filename)
                     }
-                }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-        } content: {
-            VStack(alignment: .leading, spacing: 10) {
-                if !messages.isEmpty {
-                    FollowupThreadListView(
-                        store: store,
-                        taskId: task.id,
-                        messages: messages,
-                        liveActivity: task.liveActivity,
-                        progressStep: task.progressStep,
-                        compact: false,
-                        onSelectScreenshot: { filename in
-                            onOpenScreenshotFilename(filename)
-                        }
-                    )
-                    .frame(minHeight: 88, maxHeight: 460)
 
-                    Divider()
-                }
-
-                if task.status != .archived {
-                    HStack(alignment: .center, spacing: 8) {
-                        TextField(
-                            String(localized: "Ask the Agent a question or request a follow-up change..."),
-                            text: $draftMessage
-                        )
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12))
-                        .padding(.horizontal, 10)
-                        .frame(height: 30)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(K9Surface.inputFill(colorScheme))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                        )
-                        .disabled(isSending || task.isRunningInRex || !store.connectionState.isConnected)
-                        .onSubmit {
-                            sendFromInspector()
-                        }
-
-                        Button {
-                            sendFromInspector()
-                        } label: {
-                            K9ActionButtonLabel(
-                                title: String(localized: "Send"),
-                                symbolName: "paperplane.fill",
-                                iconSize: 10.5,
-                                fontSize: 11.5,
-                                weight: .semibold,
-                                isLoading: isSending
-                            )
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.regular)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .disabled(!canSend)
-                    }
-
-                    if task.isRunningInRex {
-                        Text(String(localized: "Task is currently running in Rex. Wait for it to finish before sending a follow-up."))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(K9Hue.amber.textColor)
-                    }
-                }
+            if task.status != .archived {
+                Rectangle()
+                    .fill(K9Surface.columnSeam(colorScheme))
+                    .frame(height: 0.5)
+                composer
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
             }
-            .padding(12)
         }
         .task(id: task.id) {
             if store.followupHistoryByTaskId[task.id] == nil && store.connectionState.isConnected {
                 await store.fetchFollowupHistory(for: task.id)
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "ellipsis.bubble")
+                .font(.system(size: 26, weight: .regular))
+                .foregroundStyle(K9TextColor.tertiary)
+            Text(String(localized: "No follow-up yet"))
+                .font(K9Type.sectionTitle)
+                .foregroundStyle(.primary)
+            Text(String(localized: "Ask the Agent a question or request a change. It keeps working in this task's worktree."))
+                .font(.system(size: 12))
+                .foregroundStyle(K9TextColor.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 320)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                TextField(
+                    String(localized: "Ask the Agent a question or request a follow-up change..."),
+                    text: $draftMessage
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(K9Surface.inputFill(colorScheme))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                )
+                .disabled(isSending || task.isRunningInRex || !store.connectionState.isConnected)
+                .onSubmit {
+                    sendFromInspector()
+                }
+
+                Button {
+                    sendFromInspector()
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Send"),
+                        symbolName: "paperplane.fill",
+                        iconSize: 10.5,
+                        fontSize: 11.5,
+                        weight: .semibold,
+                        isLoading: isSending
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(!canSend)
+            }
+
+            if task.isRunningInRex {
+                Text(String(localized: "Task is currently running in Rex. Wait for it to finish before sending a follow-up."))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(K9Hue.amber.textColor)
             }
         }
     }

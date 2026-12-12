@@ -20,6 +20,9 @@ struct InspectorView: View {
     @K9StoredExpansion("k9.inspector.screenshotsExpanded") private var isScreenshotsExpanded = true
     @State private var issueGuidanceByTaskId: [String: String] = [:]
     @State private var screenshotStripModeByTaskId: [String: Bool] = [:]
+    @State private var selectedTab: InspectorTab = .overview
+    @State private var hoveredTab: InspectorTab?
+    @Namespace private var tabNamespace
 
     var body: some View {
         Group {
@@ -43,6 +46,151 @@ struct InspectorView: View {
 
     private func taskInspector(task: TaskRecord, focusedDraft: DraftRecord?) -> some View {
         let artifacts = store.artifacts(for: task.id)
+        let hasWorktree = worktreeExists(for: task)
+        let conflictState = task.isPR ? task.mergeConflictState(diffSummary: artifacts.diffSummary) : .unknown
+        let showsAgentTab = task.status != .archived || !store.followupMessages(for: task).isEmpty
+        let tab = showsAgentTab ? selectedTab : .overview
+
+        return VStack(spacing: 0) {
+            if showsAgentTab {
+                inspectorTabBar(task: task, selection: tab)
+                Rectangle()
+                    .fill(K9Surface.columnSeam(colorScheme))
+                    .frame(height: 0.5)
+            }
+            switch tab {
+            case .overview:
+                overviewContent(
+                    task: task,
+                    focusedDraft: focusedDraft,
+                    artifacts: artifacts,
+                    conflictState: conflictState,
+                    hasWorktree: hasWorktree
+                )
+                .id(task.id)
+            case .agent:
+                FollowupConversationPane(
+                    store: store,
+                    task: task,
+                    onOpenScreenshotFilename: { filename in
+                        openScreenshot(filename, task: task, artifacts: artifacts)
+                    }
+                )
+                .id(task.id)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Rectangle()
+                    .fill(K9Surface.columnSeam(colorScheme))
+                    .frame(height: 0.5)
+                bottomActionBar(task: task, artifacts: artifacts, hasWorktree: hasWorktree, conflictState: conflictState)
+            }
+        }
+    }
+
+    private func inspectorTabBar(task: TaskRecord, selection: InspectorTab) -> some View {
+        let messages = store.followupMessages(for: task)
+        let isReplying = messages.contains { $0.status == .running }
+        return HStack(spacing: 6) {
+            inspectorTabPill(.overview, isActive: selection == .overview) {
+                EmptyView()
+            }
+            inspectorTabPill(.agent, isActive: selection == .agent) {
+                if isReplying {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .accessibilityLabel(String(localized: "Replying..."))
+                } else if !messages.isEmpty {
+                    Text(String(messages.count))
+                        .font(K9Type.micro)
+                        .monospacedDigit()
+                        .foregroundStyle(selection == .agent ? K9TextColor.secondary : K9TextColor.tertiary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+    }
+
+    private func inspectorTabPill<Accessory: View>(
+        _ tab: InspectorTab,
+        isActive: Bool,
+        @ViewBuilder accessory: () -> Accessory
+    ) -> some View {
+        let isHovered = hoveredTab == tab
+        return Button {
+            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                selectedTab = tab
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 4) {
+                Image(systemName: tab.symbolName)
+                    .font(.system(size: 10.5, weight: .medium))
+                ZStack {
+                    Text(tab.title)
+                        .font(K9Type.captionSemibold)
+                        .hidden()
+                    Text(tab.title)
+                        .font(isActive ? K9Type.captionSemibold : K9Type.caption)
+                }
+                accessory()
+            }
+            .frame(minHeight: 18)
+            .foregroundStyle(isActive || isHovered ? Color.primary : K9TextColor.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background {
+                ZStack {
+                    Capsule()
+                        .fill(isHovered && !isActive ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
+                    if isActive {
+                        Capsule()
+                            .fill(colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10))
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
+                            )
+                            .matchedGeometryEffect(id: "activeInspectorTab", in: tabNamespace)
+                    }
+                }
+            }
+        }
+        .buttonStyle(K9PressableStyle(pressedScale: 0.96))
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredTab = hovering ? tab : (hoveredTab == tab ? nil : hoveredTab)
+            }
+        }
+    }
+
+    private func openScreenshot(_ filename: String, task: TaskRecord, artifacts: TaskArtifacts) {
+        let shots = artifacts.screenshots
+        guard !shots.isEmpty else { return }
+        let runResult = artifacts.runResult
+        let checks = runResult?.checks ?? []
+        let idx = shots.firstIndex(where: { $0.filename == filename }) ?? 0
+        onOpenLightbox(
+            ScreenshotLightboxContext(
+                task: task,
+                screenshots: shots,
+                checks: artifacts.screenshotChecks.isEmpty ? checks : artifacts.screenshotChecks,
+                simulatorName: store.simulator(for: task.simulatorUdid)?.name,
+                initialIndex: idx,
+                explicitPairs: runResult?.screenshotPairs
+            )
+        )
+    }
+
+    private func overviewContent(
+        task: TaskRecord,
+        focusedDraft: DraftRecord?,
+        artifacts: TaskArtifacts,
+        conflictState: MergeConflictState,
+        hasWorktree: Bool
+    ) -> some View {
         let runResult = artifacts.runResult
         let simulator = store.simulator(for: task.simulatorUdid)
         let fixes = mergedFixes(task: task, runResult: runResult)
@@ -53,8 +201,6 @@ struct InspectorView: View {
         let isUnprocessed = runResult == nil && (task.isIssue || task.status == .needsDecision)
         let issueBrief = task.issueBrief
         let showDecisionCard = task.isFinishedForDecisionCard && artifacts.decisionCard != nil && !isUnprocessed
-        let hasWorktree = worktreeExists(for: task)
-        let conflictState = task.isPR ? task.mergeConflictState(diffSummary: artifacts.diffSummary) : .unknown
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 15) {
@@ -192,29 +338,6 @@ struct InspectorView: View {
                         )
                     }
 
-                    if task.status != .archived || !store.followupMessages(for: task).isEmpty {
-                        FollowupConversationCardView(
-                            store: store,
-                            task: task,
-                            screenshots: artifacts.screenshots,
-                            onOpenScreenshotFilename: { filename in
-                                let shots = artifacts.screenshots
-                                let idx = shots.firstIndex(where: { $0.filename == filename }) ?? 0
-                                guard !shots.isEmpty else { return }
-                                onOpenLightbox(
-                                    ScreenshotLightboxContext(
-                                        task: task,
-                                        screenshots: shots,
-                                        checks: artifacts.screenshotChecks.isEmpty ? checks : artifacts.screenshotChecks,
-                                        simulatorName: simulator?.name,
-                                        initialIndex: idx,
-                                        explicitPairs: runResult?.screenshotPairs
-                                    )
-                                )
-                            }
-                        )
-                    }
-
                     if !checks.isEmpty {
                         checksChecklistCard(
                             task: task,
@@ -237,15 +360,6 @@ struct InspectorView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
                 .padding(.bottom, 20)
-        }
-        .id(task.id)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-                Rectangle()
-                    .fill(K9Surface.columnSeam(colorScheme))
-                    .frame(height: 0.5)
-                bottomActionBar(task: task, artifacts: artifacts, hasWorktree: hasWorktree, conflictState: conflictState)
-            }
         }
     }
 
@@ -3638,6 +3752,25 @@ private struct ScreenshotThumbnailCard: View {
             withAnimation(K9Motion.hoverEase) {
                 isHovered = hovering
             }
+        }
+    }
+}
+
+enum InspectorTab: Hashable {
+    case overview
+    case agent
+
+    var title: String {
+        switch self {
+        case .overview: String(localized: "Overview")
+        case .agent: String(localized: "Agent Follow-up")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .overview: "doc.text"
+        case .agent: "ellipsis.bubble"
         }
     }
 }
