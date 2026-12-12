@@ -91,7 +91,7 @@ struct AutonomyPolicyCardView: View {
 
                 policyToggleRow(
                     title: String(localized: "Auto-Verify After QA"),
-                    subtitle: String(localized: "Automatically dispatch an independent verifier harness right after PR or local QA finishes."),
+                    subtitle: String(localized: "Automatically dispatch an independent verifier harness after PR or local QA, or an issue fix, finishes."),
                     isOn: Binding(
                         get: { config.autoVerifyAfterQA },
                         set: { value in
@@ -120,6 +120,18 @@ struct AutonomyPolicyCardView: View {
                         get: { config.autoFixGateFindings },
                         set: { value in
                             Task { await store.updateAutonomyConfig(["auto_fix_gate_findings": .bool(value)]) }
+                        }
+                    )
+                )
+                Divider().padding(.leading, 14)
+
+                policyToggleRow(
+                    title: String(localized: "Auto-Ship After Gates"),
+                    subtitle: String(localized: "Once verification passes and no interrogate finding remains, push local fix commits to the PR, or open the PR for an issue fix."),
+                    isOn: Binding(
+                        get: { config.autoShipAfterGates },
+                        set: { value in
+                            Task { await store.updateAutonomyConfig(["auto_ship_after_gates": .bool(value)]) }
                         }
                     )
                 )

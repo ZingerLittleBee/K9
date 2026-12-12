@@ -15636,22 +15636,6 @@
         }
       }
     },
-    "Automatically dispatch an independent verifier harness right after PR or local QA finishes.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatically dispatch an independent verifier harness right after PR or local QA finishes."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 PR 或本地分支 QA 完成后，自动派发异构引擎执行独立验证。"
-          }
-        }
-      }
-    },
     "Agent": {
       "localizations": {
         "en": {
@@ -16899,6 +16883,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "验证前先清理被标记的注释，之后把验证失败和 K9 复现的审查问题交回 agent 修复，最多 2 轮。"
+          }
+        }
+      }
+    },
+    "Automatically dispatch an independent verifier harness after PR or local QA, or an issue fix, finishes.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically dispatch an independent verifier harness after PR or local QA, or an issue fix, finishes."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 PR 或本地分支 QA 完成后、Issue 修复完成后，自动派发异构引擎执行独立验证。"
+          }
+        }
+      }
+    },
+    "Auto-Ship After Gates": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Ship After Gates"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "门禁通过后自动交付"
+          }
+        }
+      }
+    },
+    "Once verification passes and no interrogate finding remains, push local fix commits to the PR, or open the PR for an issue fix.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once verification passes and no interrogate finding remains, push local fix commits to the PR, or open the PR for an issue fix."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验证通过且没有遗留的审查问题后，把本地修复推送到 PR；Issue 的修复则自动创建 PR。"
           }
         }
       }
