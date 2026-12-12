@@ -430,6 +430,29 @@ export async function mergePR(repo: string, number: number, method: MergeMethod 
   }
 }
 
+export async function updatePRBranch(
+  repo: string,
+  prNumber: number,
+  rebase = false
+): Promise<void> {
+  const args = ["gh", "pr", "update-branch", String(prNumber), "--repo", repo];
+  if (rebase) {
+    args.push("--rebase");
+  }
+  const res = await runCommand(args, { timeoutMs: 45000 });
+  if (res.exitCode !== 0) {
+    const detail = res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
+    throw new Error(`gh pr update-branch #${prNumber} failed: ${detail}`);
+  }
+}
+
+export function isBranchBehindError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  return /head branch is not up to date with the base branch|not up to date with the base branch|must be up to date before merging|branch is out[- ]of[- ]date|expected head branch to be up to date/i.test(
+    message
+  );
+}
+
 export async function createPullRequest(
   repo: string,
   input: {
