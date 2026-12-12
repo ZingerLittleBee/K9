@@ -365,7 +365,7 @@ struct TaskListView: View {
 
                     if !task.isPR, let prNumber = task.linkedPrNumber {
                         rowMiniPill(
-                            text: "PR #\(String(prNumber))",
+                            text: "#\(String(prNumber))",
                             symbol: "arrow.triangle.pull",
                             hue: task.hasCompetingPR ? .amber : .blue,
                             inverted: isEmphasized
@@ -375,7 +375,7 @@ struct TaskListView: View {
                     if task.isPR {
                         ForEach(store.linkedIssues(for: task)) { issue in
                             rowMiniPill(
-                                text: "Issue #\(String(issue.number))",
+                                text: "#\(String(issue.number))",
                                 symbol: "exclamationmark.circle",
                                 hue: issue.hasCompetingPR ? .amber : .blue,
                                 inverted: isEmphasized
