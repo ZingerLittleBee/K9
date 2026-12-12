@@ -103,7 +103,6 @@ export type TaskStatus =
   | "needs_device"
   | "reproduced"
   | "fix_ready_for_pr"
-  | "pr_created"
   | "needs_info"
   | "needs_review"
   | "close_recommended"
@@ -155,7 +154,8 @@ export type ArchiveReason =
   | "merged_k9"
   | "auto_merged_k9"
   | "external_merged"
-  | "linked_pr_merged";
+  | "linked_pr_merged"
+  | "handed_to_pr";
 
 export interface TaskRecord {
   id: string;

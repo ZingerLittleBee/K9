@@ -47,6 +47,7 @@ export interface GitHubPR {
   reviewDecision?: string | null;
   comments?: Array<{ id?: string }>;
   commentsCount: number;
+  closingIssuesReferences?: Array<{ number: number }>;
 }
 
 export interface GitHubReviewThread {
@@ -114,7 +115,7 @@ export async function listOpenPRs(repo: string, limit = 50): Promise<GitHubPR[]>
       "--limit",
       String(limit),
       "--json",
-      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,comments",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,comments,closingIssuesReferences",
     ],
     { timeoutMs: 25000 }
   );

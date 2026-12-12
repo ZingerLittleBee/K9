@@ -101,7 +101,6 @@ const ALL_STATUSES: TaskStatus[] = [
   "needs_device",
   "reproduced",
   "fix_ready_for_pr",
-  "pr_created",
   "needs_info",
   "needs_review",
   "close_recommended",

@@ -35,7 +35,6 @@ const TASK_ORDER_SQL = `
       WHEN 'fix_ready_for_pr' THEN 3
       WHEN 'fixed_ready' THEN 3
       WHEN 'needs_device' THEN 3
-      WHEN 'pr_created' THEN 3
       WHEN 'reproduced' THEN 3
       WHEN 'needs_review' THEN 3
       WHEN 'needs_info' THEN 3
@@ -231,6 +230,14 @@ export class K9Database {
       WHERE status = 'archived'
         AND archive_reason IS NULL
         AND summary IN ('已关闭，已自动归档并清理', 'Cleaned up (CLOSED)', '已通过 K9 关闭，已自动归档并清理', 'Closed via K9');
+    `);
+
+    this.db.exec(`
+      UPDATE tasks
+      SET status = 'archived',
+          archive_reason = 'handed_to_pr',
+          finished_at = COALESCE(finished_at, updated_at)
+      WHERE status = 'pr_created';
     `);
   }
 

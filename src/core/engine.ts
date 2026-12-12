@@ -251,7 +251,14 @@ function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
 }
 
 function effectiveAutonomyLevel(config: K9Config, task: TaskRecord): AutonomyLevel {
+  if (hasCompetingPR(task)) {
+    return "manual";
+  }
   return task.autonomy_level || config.autonomy.default_level;
+}
+
+function hasCompetingPR(task: TaskRecord): boolean {
+  return isIssueTask(task) && task.status !== "archived" && task.linked_pr_number !== null;
 }
 
 async function isDocsOnlyWorktreeDiff(
@@ -3980,27 +3987,154 @@ function autoArchiveSummary(
       return isZh
         ? `关联 PR #${detail || ""} 已合并，已自动归档`
         : `Linked PR #${detail || ""} merged; archived automatically`;
+    case "handed_to_pr":
+      return isZh ? `已交给 PR #${detail || ""} 处理` : `Handed off to PR #${detail || ""}`;
   }
 }
 
-async function archiveLinkedIssuesForMergedPR(
+async function settleIssuesLinkedToPR(
   config: K9Config,
   db: K9Database,
   prNumber: number,
+  state: "MERGED" | "CLOSED",
   log: LogFn
 ): Promise<void> {
-  const activeTasks = db.listTasks(false);
-  for (const candidate of activeTasks) {
-    if (candidate.kind !== "pr" && candidate.linked_pr_number === prNumber) {
-      await cleanupAndArchiveTask(
-        config,
-        db,
-        candidate,
-        autoArchive(config, "linked_pr_merged", String(prNumber)),
-        log
-      );
-      log(`Auto-archived linked ${candidate.id} after PR #${prNumber} merged`);
+  const isZh = (config.report_language || "zh-CN").toLowerCase().startsWith("zh");
+  for (const issue of db.listTasks(true)) {
+    if (!isIssueTask(issue) || issue.linked_pr_number !== prNumber) {
+      continue;
     }
+    const handedOff = issue.status === "archived" && issue.archive_reason === "handed_to_pr";
+    if (state === "MERGED") {
+      if (handedOff) {
+        db.updateTask(issue.id, {
+          archive_reason: "linked_pr_merged",
+          summary: autoArchiveSummary(config, "linked_pr_merged", String(prNumber)),
+        });
+        log(`${issue.id} resolved by merged PR #${prNumber}`);
+      } else if (issue.status !== "archived") {
+        recordTaskDecision(issue.id, {
+          phase: "triage",
+          decision: "competing-pr-merged",
+          why: `PR #${prNumber}, which also addresses this issue, was merged`,
+          evidence: `pr=${prNumber} status=${issue.status}`,
+          result: "paused",
+        });
+        if (config.notifications.macos_popup) {
+          notifyMacOS(
+            `K9 · PR #${prNumber} merged`,
+            `Issue #${issue.number} has its own K9 work; decide whether it is still needed`,
+            issue.title
+          );
+        }
+      }
+      continue;
+    }
+    if (handedOff) {
+      db.updateTask(issue.id, {
+        status: "needs_decision",
+        archive_reason: null,
+        linked_pr_number: null,
+        linked_pr_url: null,
+        summary: isZh
+          ? `PR #${prNumber} 未合并就关闭了，Issue 重新等待处理`
+          : `PR #${prNumber} closed without merging; the issue needs a decision again`,
+      });
+      recordTaskDecision(issue.id, {
+        phase: "triage",
+        decision: "linked-pr-closed",
+        why: `PR #${prNumber} closed without merging, so the issue is back in the queue`,
+        evidence: `pr=${prNumber}`,
+        result: "needs_decision",
+      });
+      log(`Restored ${issue.id}: PR #${prNumber} closed without merging`);
+    } else if (issue.status !== "archived") {
+      db.updateTask(issue.id, { linked_pr_number: null, linked_pr_url: null });
+      recordTaskDecision(issue.id, {
+        phase: "triage",
+        decision: "competing-pr-closed",
+        why: `PR #${prNumber} closed without merging, so autonomy resumes on this issue`,
+        evidence: `pr=${prNumber}`,
+        result: "resumed",
+      });
+      log(`${issue.id} no longer overlaps PR #${prNumber}; autonomy resumes`);
+    }
+  }
+}
+
+const PR_ADDRESSES_ISSUE =
+  /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|address(?:es)?|implements?)\b(?:(?!\b(?:from|since|after|before|by)\b)[^\n#]){0,24}#(\d+)\b/gi;
+
+const K9_WORKING_STATUSES = new Set<TaskStatus>(["queued", "triaging", "running", "awaiting_input"]);
+
+function issueNumbersAddressedByPR(pr: GitHubPR): number[] {
+  const numbers = new Set((pr.closingIssuesReferences || []).map((ref) => ref.number));
+  for (const match of `${pr.title}\n${pr.body || ""}`.matchAll(PR_ADDRESSES_ISSUE)) {
+    numbers.add(Number(match[1]));
+  }
+  numbers.delete(pr.number);
+  return [...numbers];
+}
+
+async function linkIssuesToOpenPRs(
+  config: K9Config,
+  db: K9Database,
+  prs: GitHubPR[],
+  log: LogFn
+): Promise<void> {
+  const claims = new Map<number, GitHubPR>();
+  for (const pr of prs) {
+    for (const issueNumber of issueNumbersAddressedByPR(pr)) {
+      if (!claims.has(issueNumber)) {
+        claims.set(issueNumber, pr);
+      }
+    }
+  }
+  for (const [issueNumber, pr] of claims) {
+    const task = db.getTask(`issue-${issueNumber}`);
+    if (!task || task.status === "archived" || task.linked_pr_number !== null) {
+      continue;
+    }
+    const link = { linked_pr_number: pr.number, linked_pr_url: pr.url };
+    const author = pr.author?.login || "unknown";
+    const started =
+      K9_WORKING_STATUSES.has(task.status) ||
+      task.status === "fix_ready_for_pr" ||
+      db.listRuns(task.id, { kind: "implement" }).length > 0;
+    if (started) {
+      db.updateTask(task.id, link);
+      recordTaskDecision(task.id, {
+        phase: "triage",
+        decision: "competing-pr",
+        why: `PR #${pr.number} by @${author} also addresses this issue, so K9 paused autonomy here`,
+        evidence: `pr=${pr.number} status=${task.status}`,
+        result: "paused",
+      });
+      log(`${task.id} overlaps PR #${pr.number}; paused autonomy on the issue`);
+      if (config.notifications.macos_popup) {
+        notifyMacOS(
+          `K9 · Issue #${issueNumber} overlaps PR #${pr.number}`,
+          "Autonomy paused on the issue; decide which one to keep",
+          task.title
+        );
+      }
+      continue;
+    }
+    db.updateTask(task.id, link);
+    await cleanupAndArchiveTask(
+      config,
+      db,
+      { ...task, ...link },
+      autoArchive(config, "handed_to_pr", String(pr.number)),
+      log
+    );
+    recordTaskDecision(task.id, {
+      phase: "triage",
+      decision: "handed-to-pr",
+      why: `PR #${pr.number} by @${author} addresses this issue`,
+      evidence: `pr=${pr.number}`,
+      result: "archived",
+    });
   }
 }
 
@@ -4040,8 +4174,8 @@ export async function runGC(
         autoArchive(config, state === "MERGED" ? "external_merged" : "external_closed"),
         log
       );
-      if (task.kind === "pr" && state === "MERGED") {
-        await archiveLinkedIssuesForMergedPR(config, db, task.number, log);
+      if (task.kind === "pr") {
+        await settleIssuesLinkedToPR(config, db, task.number, state, log);
       }
 
       cleaned.push(`${task.id} (${state})`);
@@ -4132,8 +4266,10 @@ export async function pollGitHubNewItems(
     return;
   }
 
+  let openPRs: GitHubPR[] | null = null;
   try {
     const prs = await listOpenPRs(config.repo, 50);
+    openPRs = prs;
     if (prs.length > 0) {
       await fetchOriginMain(config.repo_path);
     }
@@ -4313,6 +4449,14 @@ export async function pollGitHubNewItems(
     }
   } catch (err) {
     log(`Issue poll error: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  if (openPRs) {
+    try {
+      await linkIssuesToOpenPRs(config, db, openPRs, log);
+    } catch (err) {
+      log(`Issue-PR link error: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 }
 
@@ -4794,14 +4938,15 @@ export async function createPRFromIssueAction(
   const fixesJson = task.fixes_json;
 
   const updatedIssue = db.updateTask(taskId, {
-    status: "pr_created",
+    status: "archived",
+    archive_reason: "handed_to_pr",
     linked_pr_number: created.number,
     linked_pr_url: created.url,
     worktree_path: null,
     rex_session_id: null,
     rex_window_id: null,
     rex_session_label: null,
-    summary: `PR #${created.number} created: ${title}`,
+    summary: autoArchiveSummary(config, "handed_to_pr", String(created.number)),
   })!;
 
   let fetchedPR: GitHubPR | null = null;
@@ -5286,7 +5431,6 @@ const SAFE_RESTORE_STATUSES = new Set<TaskStatus>([
   "ready_to_merge",
   "took_over_and_fixed",
   "fix_ready_for_pr",
-  "pr_created",
   "needs_device",
   "reproduced",
   "needs_info",
