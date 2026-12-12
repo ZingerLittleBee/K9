@@ -113,6 +113,18 @@ struct AutonomyPolicyCardView: View {
                 )
                 Divider().padding(.leading, 14)
 
+                policyToggleRow(
+                    title: String(localized: "Auto-Fix Quality Gate Findings"),
+                    subtitle: String(localized: "Clean flagged comments before verification, then send verifier failures and reproduced interrogate findings back to the agent, up to 2 rounds."),
+                    isOn: Binding(
+                        get: { config.autoFixGateFindings },
+                        set: { value in
+                            Task { await store.updateAutonomyConfig(["auto_fix_gate_findings": .bool(value)]) }
+                        }
+                    )
+                )
+                Divider().padding(.leading, 14)
+
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(String(localized: "Require Independent Verifier"))

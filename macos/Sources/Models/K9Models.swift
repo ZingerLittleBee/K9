@@ -106,6 +106,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
     public var autoAdvanceReproducedIssue: Bool
     public var autoVerifyAfterQA: Bool
     public var autoInterrogateHighRisk: Bool
+    public var autoFixGateFindings: Bool
     public var requireIndependentVerifier: Bool
     public var verifierHarness: String
     public var autoRestackChildren: Bool
@@ -117,6 +118,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         case autoAdvanceReproducedIssue = "auto_advance_reproduced_issue"
         case autoVerifyAfterQA = "auto_verify_after_qa"
         case autoInterrogateHighRisk = "auto_interrogate_high_risk"
+        case autoFixGateFindings = "auto_fix_gate_findings"
         case requireIndependentVerifier = "require_independent_verifier"
         case verifierHarness = "verifier_harness"
         case autoRestackChildren = "auto_restack_children"
@@ -129,6 +131,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         autoAdvanceReproducedIssue: false,
         autoVerifyAfterQA: true,
         autoInterrogateHighRisk: true,
+        autoFixGateFindings: true,
         requireIndependentVerifier: false,
         verifierHarness: "claude",
         autoRestackChildren: true
@@ -141,6 +144,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         autoAdvanceReproducedIssue: Bool,
         autoVerifyAfterQA: Bool,
         autoInterrogateHighRisk: Bool,
+        autoFixGateFindings: Bool,
         requireIndependentVerifier: Bool,
         verifierHarness: String,
         autoRestackChildren: Bool
@@ -151,6 +155,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         self.autoAdvanceReproducedIssue = autoAdvanceReproducedIssue
         self.autoVerifyAfterQA = autoVerifyAfterQA
         self.autoInterrogateHighRisk = autoInterrogateHighRisk
+        self.autoFixGateFindings = autoFixGateFindings
         self.requireIndependentVerifier = requireIndependentVerifier
         self.verifierHarness = verifierHarness
         self.autoRestackChildren = autoRestackChildren
@@ -164,6 +169,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         autoAdvanceReproducedIssue = (try? container.decodeIfPresent(Bool.self, forKey: .autoAdvanceReproducedIssue)) ?? false
         autoVerifyAfterQA = (try? container.decodeIfPresent(Bool.self, forKey: .autoVerifyAfterQA)) ?? true
         autoInterrogateHighRisk = (try? container.decodeIfPresent(Bool.self, forKey: .autoInterrogateHighRisk)) ?? true
+        autoFixGateFindings = (try? container.decodeIfPresent(Bool.self, forKey: .autoFixGateFindings)) ?? true
         requireIndependentVerifier = (try? container.decodeIfPresent(Bool.self, forKey: .requireIndependentVerifier)) ?? false
         verifierHarness = (try? container.decodeIfPresent(String.self, forKey: .verifierHarness)) ?? "claude"
         autoRestackChildren = (try? container.decodeIfPresent(Bool.self, forKey: .autoRestackChildren)) ?? true

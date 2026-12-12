@@ -16870,6 +16870,38 @@
           }
         }
       }
+    },
+    "Auto-Fix Quality Gate Findings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Fix Quality Gate Findings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动修复质量门禁问题"
+          }
+        }
+      }
+    },
+    "Clean flagged comments before verification, then send verifier failures and reproduced interrogate findings back to the agent, up to 2 rounds.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clean flagged comments before verification, then send verifier failures and reproduced interrogate findings back to the agent, up to 2 rounds."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验证前先清理被标记的注释，之后把验证失败和 K9 复现的审查问题交回 agent 修复，最多 2 轮。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
