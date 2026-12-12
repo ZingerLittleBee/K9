@@ -817,7 +817,7 @@ struct TaskListView: View {
             return store.filteredIssueTasks
         case .local:
             return store.filteredLocalTasks
-        case .workbench, .inbox, .liveRex, .runtime:
+        case .workbench, .inbox, .liveRex, .runtime, .settings:
             return []
         }
     }
@@ -831,7 +831,7 @@ struct TaskListView: View {
             base = store.tasks.filter { $0.isIssue }
         case .local:
             base = store.tasks.filter { $0.isLocal }
-        case .workbench, .inProgress, .inbox, .liveRex, .runtime:
+        case .workbench, .inProgress, .inbox, .liveRex, .runtime, .settings:
             base = []
         }
         return base.filter { mode.matches($0) }.count

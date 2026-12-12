@@ -2405,6 +2405,7 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
     public let lastTickAt: String?
     public let paused: Bool
     public let pollIntervalSeconds: Int
+    public let pollIntervalEffectiveSeconds: Int?
     public let maxConcurrency: Int
     public let activeProvider: String
     public let fallbackProviders: [String]
@@ -2415,7 +2416,6 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
     public let engineEffort: String
     public let availableEngines: [String]
     public let repo: String
-    public let worktreeRoot: String?
     public let autonomy: AutonomyConfig
     public let tasks: [TaskRecord]
     public let openRuns: [OpenRun]
@@ -2433,6 +2433,7 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
         case lastTickAt = "last_tick_at"
         case paused
         case pollIntervalSeconds = "poll_interval_seconds"
+        case pollIntervalEffectiveSeconds = "poll_interval_effective_seconds"
         case maxConcurrency = "max_concurrency"
         case activeProvider = "active_provider"
         case fallbackProviders = "fallback_providers"
@@ -2443,7 +2444,6 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
         case engineEffort = "engine_effort"
         case availableEngines = "available_engines"
         case repo
-        case worktreeRoot = "worktree_root"
         case autonomy
         case tasks
         case openRuns = "open_runs"
@@ -2463,6 +2463,7 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
         lastTickAt = try container.decodeIfPresent(String.self, forKey: .lastTickAt)
         paused = try container.decode(Bool.self, forKey: .paused)
         pollIntervalSeconds = try container.decode(Int.self, forKey: .pollIntervalSeconds)
+        pollIntervalEffectiveSeconds = try? container.decodeIfPresent(Int.self, forKey: .pollIntervalEffectiveSeconds)
         maxConcurrency = try container.decode(Int.self, forKey: .maxConcurrency)
         activeProvider = try container.decode(String.self, forKey: .activeProvider)
         fallbackProviders = try container.decode([String].self, forKey: .fallbackProviders)
@@ -2473,7 +2474,6 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
         engineEffort = try container.decode(String.self, forKey: .engineEffort)
         availableEngines = try container.decode([String].self, forKey: .availableEngines)
         repo = try container.decode(String.self, forKey: .repo)
-        worktreeRoot = try container.decodeIfPresent(String.self, forKey: .worktreeRoot)
         autonomy = (try? container.decodeIfPresent(AutonomyConfig.self, forKey: .autonomy)) ?? .default
         tasks = try container.decode([TaskRecord].self, forKey: .tasks)
         openRuns = (try? container.decodeIfPresent([OpenRun].self, forKey: .openRuns)) ?? []
@@ -2494,6 +2494,235 @@ public struct ServerSnapshot: Codable, Hashable, Sendable {
     public var engineChainLabel: String {
         let parts = [activeEngine] + fallbackEngines.filter { $0 != activeEngine }
         return parts.joined(separator: " → ")
+    }
+}
+
+public struct SettingsPayload: Codable, Hashable, Sendable {
+    public var configPath: String
+    public var k9Home: String
+    public var envPath: String
+    public var values: SettingsValues
+    public var providers: [SettingsProvider]
+    public var engines: [SettingsEngine]
+    public var agentModel: String?
+    public var githubLogin: String?
+    public var server: SettingsServerInfo
+    public var simulators: [SettingsSimulator]
+    public var simulatorDeviceTypes: [SettingsDeviceType]
+    public var simulatorRuntimes: [SettingsRuntime]
+
+    enum CodingKeys: String, CodingKey {
+        case configPath = "config_path"
+        case k9Home = "k9_home"
+        case envPath = "env_path"
+        case values
+        case providers
+        case engines
+        case agentModel = "agent_model"
+        case githubLogin = "github_login"
+        case server
+        case simulators
+        case simulatorDeviceTypes = "simulator_device_types"
+        case simulatorRuntimes = "simulator_runtimes"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        configPath = try container.decode(String.self, forKey: .configPath)
+        k9Home = try container.decode(String.self, forKey: .k9Home)
+        envPath = try container.decode(String.self, forKey: .envPath)
+        values = try container.decode(SettingsValues.self, forKey: .values)
+        providers = try container.decodeIfPresent([SettingsProvider].self, forKey: .providers) ?? []
+        engines = try container.decodeIfPresent([SettingsEngine].self, forKey: .engines) ?? []
+        agentModel = try container.decodeIfPresent(String.self, forKey: .agentModel)
+        githubLogin = try container.decodeIfPresent(String.self, forKey: .githubLogin)
+        server = try container.decode(SettingsServerInfo.self, forKey: .server)
+        simulators = try container.decodeIfPresent([SettingsSimulator].self, forKey: .simulators) ?? []
+        simulatorDeviceTypes = try container.decodeIfPresent([SettingsDeviceType].self, forKey: .simulatorDeviceTypes) ?? []
+        simulatorRuntimes = try container.decodeIfPresent([SettingsRuntime].self, forKey: .simulatorRuntimes) ?? []
+    }
+}
+
+public struct SettingsValues: Codable, Hashable, Sendable {
+    public var repo: String
+    public var repoPath: String
+    public var worktreeRoot: String
+    public var maxConcurrency: Int
+    public var pollIntervalSeconds: Int
+    public var stallTimeoutMinutes: Int
+    public var draftOnly: Bool
+    public var autoPollGithub: Bool
+    public var reportLanguage: String
+    public var macosPopup: Bool
+    public var selfAuthors: [String]
+    public var selfPrMode: String
+    public var autonomy: AutonomyConfig
+    public var riskHighPaths: [String]
+    public var riskMediumChangedLines: Int
+    public var riskHighChangedLines: Int
+    public var activeProvider: String
+    public var fallbackProviders: [String]
+    public var providerEffort: String
+    public var activeEngine: String
+    public var fallbackEngines: [String]
+    public var engineEffort: String
+    public var simulatorNames: [String]
+    public var simulatorUdids: [String]
+    public var buildCacheEnabled: Bool
+    public var buildCacheRoot: String
+    public var deviceDerivedPath: String
+    public var enableCas: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case repo
+        case repoPath = "repo_path"
+        case worktreeRoot = "worktree_root"
+        case maxConcurrency = "max_concurrency"
+        case pollIntervalSeconds = "poll_interval_seconds"
+        case stallTimeoutMinutes = "stall_timeout_minutes"
+        case draftOnly = "draft_only"
+        case autoPollGithub = "auto_poll_github"
+        case reportLanguage = "report_language"
+        case macosPopup = "macos_popup"
+        case selfAuthors = "self_authors"
+        case selfPrMode = "self_pr_mode"
+        case autonomy
+        case riskHighPaths = "risk_high_paths"
+        case riskMediumChangedLines = "risk_medium_changed_lines"
+        case riskHighChangedLines = "risk_high_changed_lines"
+        case activeProvider = "active_provider"
+        case fallbackProviders = "fallback_providers"
+        case providerEffort = "provider_effort"
+        case activeEngine = "active_engine"
+        case fallbackEngines = "fallback_engines"
+        case engineEffort = "engine_effort"
+        case simulatorNames = "simulator_names"
+        case simulatorUdids = "simulator_udids"
+        case buildCacheEnabled = "build_cache_enabled"
+        case buildCacheRoot = "build_cache_root"
+        case deviceDerivedPath = "device_derived_path"
+        case enableCas = "enable_cas"
+    }
+}
+
+public struct SettingsProvider: Codable, Hashable, Sendable, Identifiable {
+    public var name: String
+    public var type: String
+    public var model: String
+    public var apiKeyEnv: String
+    public var baseUrl: String?
+    public var keyConfigured: Bool
+
+    public var id: String { name }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case type
+        case model
+        case apiKeyEnv = "api_key_env"
+        case baseUrl = "base_url"
+        case keyConfigured = "key_configured"
+    }
+}
+
+public struct SettingsEngine: Codable, Hashable, Sendable, Identifiable {
+    public var name: String
+    public var command: String
+    public var args: [String]
+    public var promptMode: String
+    public var installed: Bool
+    public var commandPath: String?
+
+    public var id: String { name }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case command
+        case args
+        case promptMode = "prompt_mode"
+        case installed
+        case commandPath = "command_path"
+    }
+}
+
+public struct SettingsServerInfo: Codable, Hashable, Sendable {
+    public var pid: Int
+    public var startedAt: String
+    public var pollIntervalEffectiveSeconds: Int
+    public var paused: Bool
+    public var lastTickAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case pid
+        case startedAt = "started_at"
+        case pollIntervalEffectiveSeconds = "poll_interval_effective_seconds"
+        case paused
+        case lastTickAt = "last_tick_at"
+    }
+}
+
+public struct SettingsSimulator: Codable, Hashable, Sendable, Identifiable {
+    public var udid: String
+    public var name: String
+    public var model: String
+    public var runtime: String
+    public var family: String
+    public var state: String
+    public var inPool: Bool
+    public var poolReason: String?
+    public var leasedTaskId: String?
+
+    public var id: String { udid }
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case name
+        case model
+        case runtime
+        case family
+        case state
+        case inPool = "in_pool"
+        case poolReason = "pool_reason"
+        case leasedTaskId = "leased_task_id"
+    }
+}
+
+public struct SettingsDeviceType: Codable, Hashable, Sendable, Identifiable {
+    public var identifier: String
+    public var name: String
+    public var family: String
+
+    public var id: String { identifier }
+
+    enum CodingKeys: String, CodingKey {
+        case identifier
+        case name
+        case family
+    }
+}
+
+public struct SettingsRuntime: Codable, Hashable, Sendable, Identifiable {
+    public var identifier: String
+    public var name: String
+    public var supportedDeviceTypes: [String]
+
+    public var id: String { identifier }
+
+    enum CodingKeys: String, CodingKey {
+        case identifier
+        case name
+        case supportedDeviceTypes = "supported_device_types"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        identifier = try container.decode(String.self, forKey: .identifier)
+        name = try container.decode(String.self, forKey: .name)
+        supportedDeviceTypes = try container.decodeIfPresent([String].self, forKey: .supportedDeviceTypes) ?? []
+    }
+
+    public func supports(_ deviceType: String) -> Bool {
+        supportedDeviceTypes.isEmpty || supportedDeviceTypes.contains(deviceType)
     }
 }
 
@@ -2522,7 +2751,6 @@ public enum IpcAction: String, Codable, Sendable {
     case cycleEngine = "cycle_engine"
     case setProvider = "set_provider"
     case setEngine = "set_engine"
-    case setWorktreeRoot = "set_worktree_root"
     case approveDraft = "approve_draft"
     case dismissDraft = "dismiss_draft"
     case regenerateDraft = "regenerate_draft"
@@ -2541,7 +2769,6 @@ public enum IpcAction: String, Codable, Sendable {
     case installOnDevice = "install_on_device"
     case replyReviewThread = "reply_review_thread"
     case triageReviewThreads = "triage_review_threads"
-    case setAutonomyConfig = "set_autonomy_config"
     case setTaskAutonomy = "set_task_autonomy"
     case runIndependentVerify = "run_independent_verify"
     case runInterrogate = "run_interrogate"
@@ -2560,6 +2787,13 @@ public enum IpcAction: String, Codable, Sendable {
     case workbenchArchive = "workbench_archive"
     case workbenchUnarchive = "workbench_unarchive"
     case workbenchRename = "workbench_rename"
+    case settingsGet = "settings_get"
+    case settingsSet = "settings_set"
+    case settingsUpsertProvider = "settings_upsert_provider"
+    case settingsRemoveProvider = "settings_remove_provider"
+    case settingsUpsertEngine = "settings_upsert_engine"
+    case settingsRemoveEngine = "settings_remove_engine"
+    case settingsCreateSimulator = "settings_create_simulator"
     case shutdown = "shutdown"
 }
 
@@ -2693,11 +2927,12 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     case inbox
     case liveRex
     case runtime
+    case settings
 
     public var id: String { rawValue }
 
     public var showsTaskList: Bool {
-        self != .workbench && self != .liveRex && self != .runtime
+        self != .workbench && self != .liveRex && self != .runtime && self != .settings
     }
 
     public var title: String {
@@ -2710,6 +2945,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .inbox: return String(localized: "Decisions & Inbox")
         case .liveRex: return String(localized: "Live Rex")
         case .runtime: return String(localized: "Runtime & Logs")
+        case .settings: return String(localized: "Settings")
         }
     }
 
@@ -2723,6 +2959,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .inbox: return String(localized: "Inbox")
         case .liveRex: return String(localized: "Live Rex")
         case .runtime: return String(localized: "Runtime")
+        case .settings: return String(localized: "Settings")
         }
     }
 
@@ -2736,6 +2973,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .inbox: return "tray.full"
         case .liveRex: return "terminal.fill"
         case .runtime: return "waveform.path.ecg"
+        case .settings: return "gearshape"
         }
     }
 }

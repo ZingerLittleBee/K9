@@ -113,7 +113,6 @@ public final class K9Store {
     public private(set) var restackingId: String?
     public private(set) var shippingStackId: String?
     public private(set) var loadingDecisionLogTaskId: String?
-    public private(set) var isUpdatingAutonomy: Bool = false
     public private(set) var isAuditingDisk: Bool = false
     public private(set) var isCleaningDisk: Bool = false
     public private(set) var isRunningReflect: Bool = false
@@ -123,6 +122,9 @@ public final class K9Store {
     public var diskAuditReport: DiskAuditReport?
     public var lastDiskCleanupResult: DiskCleanupResult?
     public var reflectReport: ReflectReport?
+    public var settings: SettingsPayload?
+    public var isLoadingSettings: Bool = false
+    public var settingsLoadError: String?
     public var liveLogs: [String] = []
     public var artifactsByTaskId: [String: TaskArtifacts] = [:]
 
@@ -130,6 +132,7 @@ public final class K9Store {
     public let terminalManager = K9TerminalManager()
 
     @ObservationIgnored private var hasStarted = false
+    @ObservationIgnored private var settingsMutationGeneration = 0
     @ObservationIgnored private var lastLoadedSignatureByTaskId: [String: String] = [:]
     @ObservationIgnored private var diffSummaryByTaskId: [String: WorktreeDiffSummary] = [:]
     @ObservationIgnored private var diffLoadingSignatures: Set<String> = []
@@ -591,7 +594,7 @@ public final class K9Store {
             case .inProgress, .prs, .issues, .local:
                 selectedDraftId = nil
                 selectedTaskId = location.taskId
-            case .liveRex, .runtime:
+            case .liveRex, .runtime, .settings:
                 break
             }
         }
@@ -620,7 +623,7 @@ public final class K9Store {
             return listed(filteredIssueTasks)
         case .local:
             return listed(filteredLocalTasks)
-        case .liveRex, .runtime:
+        case .liveRex, .runtime, .settings:
             return true
         }
     }
@@ -1576,89 +1579,51 @@ public final class K9Store {
     }
 
     public func cycleProvider() async {
-        await performIPCAction(
+        let ok = await performIPCAction(
             label: String(localized: "Switching API provider..."),
             action: .cycleProvider,
             payload: nil,
             successNotice: String(localized: "Switched active API provider")
         )
+        await reloadSettingsIfVisible(after: ok)
     }
 
     public func cycleEngine() async {
-        await performIPCAction(
+        let ok = await performIPCAction(
             label: String(localized: "Switching Rex engine..."),
             action: .cycleEngine,
             payload: nil,
             successNotice: String(localized: "Switched active Rex engine")
         )
+        await reloadSettingsIfVisible(after: ok)
     }
 
     public func setProvider(_ provider: String) async {
         guard snapshot?.activeProvider != provider else { return }
-        await performIPCAction(
+        let ok = await performIPCAction(
             label: String(localized: "Switching API provider..."),
             action: .setProvider,
             payload: ["provider": .string(provider)],
             successNotice: String(localized: "Switched API provider to \(K9HarnessMark.displayTitle(for: provider))")
         )
+        await reloadSettingsIfVisible(after: ok)
     }
 
     public func setEngine(_ engine: String) async {
         guard snapshot?.activeEngine != engine else { return }
-        await performIPCAction(
+        let ok = await performIPCAction(
             label: String(localized: "Switching Rex engine..."),
             action: .setEngine,
             payload: ["engine": .string(engine)],
             successNotice: String(localized: "Switched Rex engine to \(K9HarnessMark.displayTitle(for: engine))")
         )
+        await reloadSettingsIfVisible(after: ok)
     }
 
-    @discardableResult
-    public func setWorktreeRoot(_ path: String) async -> Bool {
-        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        return await performIPCAction(
-            label: String(localized: "Updating worktree directory..."),
-            action: .setWorktreeRoot,
-            payload: ["path": .string(trimmed)],
-            successNotice: String(localized: "Worktree directory updated")
-        )
-    }
-
-    public func chooseWorktreeRoot() {
-        let panel = NSOpenPanel()
-        panel.title = String(localized: "Choose Worktree Directory")
-        panel.message = String(localized: "Select the folder where K9 creates Git worktrees for PRs and Issues.")
-        panel.prompt = String(localized: "Select")
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        if let current = snapshot?.worktreeRoot, !current.isEmpty {
-            let expanded = (current as NSString).expandingTildeInPath
-            if FileManager.default.fileExists(atPath: expanded) {
-                panel.directoryURL = URL(fileURLWithPath: expanded, isDirectory: true)
-            }
+    private func reloadSettingsIfVisible(after ok: Bool) async {
+        if ok, selectedTab == .settings {
+            await loadSettings()
         }
-        guard panel.runModal() == .OK, let selectedURL = panel.url else {
-            return
-        }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let rawPath = selectedURL.path
-        let normalized = rawPath.hasPrefix(home + "/")
-            ? "~" + String(rawPath.dropFirst(home.count))
-            : rawPath
-        Task { await setWorktreeRoot(normalized) }
-    }
-
-    public func revealWorktreeRootInFinder() {
-        let raw = snapshot?.worktreeRoot ?? "~/.heeler/worktrees/Heeler"
-        let expanded = (raw as NSString).expandingTildeInPath
-        let url = URL(fileURLWithPath: expanded, isDirectory: true)
-        if !FileManager.default.fileExists(atPath: expanded) {
-            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     public func pausePolling() async {
@@ -1944,36 +1909,6 @@ public final class K9Store {
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Failed to triage review threads")
-                return false
-            }
-        } catch {
-            errorMessage = error.localizedDescription
-            return false
-        }
-    }
-
-    @discardableResult
-    public func updateAutonomyConfig(_ patch: [String: JSONValue]) async -> Bool {
-        errorMessage = nil
-        isUpdatingAutonomy = true
-        defer {
-            isUpdatingAutonomy = false
-        }
-
-        do {
-            let response = try await client.send(
-                action: .setAutonomyConfig,
-                payload: patch,
-                timeoutSeconds: 15.0
-            )
-            if response.ok == true {
-                if let updated = response.snapshot {
-                    applySnapshot(updated)
-                }
-                noticeMessage = String(localized: "Updated autonomy policy")
-                return true
-            } else {
-                errorMessage = response.error ?? String(localized: "Failed to update autonomy policy")
                 return false
             }
         } catch {
@@ -2456,6 +2391,208 @@ public final class K9Store {
         }
     }
 
+    public func restartServer() async {
+        await stopServer()
+        await startServer()
+    }
+
+    public var terminalFontSize: Double {
+        get { Double(terminalManager.fontSize) }
+        set { terminalManager.fontSize = Float(min(20, max(11, newValue))) }
+    }
+
+    public func loadSettings() async {
+        guard connectionState.isConnected, !isLoadingSettings else { return }
+        let generation = settingsMutationGeneration
+        isLoadingSettings = true
+        defer {
+            isLoadingSettings = false
+        }
+
+        do {
+            let response = try await client.send(action: .settingsGet, timeoutSeconds: 20.0)
+            guard generation == settingsMutationGeneration else { return }
+            if response.ok == true {
+                settings = try Self.decodeSettingsPayload(response.data)
+                settingsLoadError = nil
+            } else {
+                settingsLoadError = response.error ?? String(localized: "Failed to load settings")
+            }
+        } catch {
+            guard generation == settingsMutationGeneration else { return }
+            settingsLoadError = Self.describeSettingsError(error)
+        }
+    }
+
+    @discardableResult
+    public func applySettings(_ changes: [String: JSONValue]) async -> Bool {
+        guard !changes.isEmpty else { return true }
+        let entries: [JSONValue] = changes.keys.sorted().map { key in
+            .object(["key": .string(key), "value": changes[key] ?? .null])
+        }
+        return await sendSettingsMutation(
+            action: .settingsSet,
+            payload: ["changes": .array(entries)],
+            failureMessage: String(localized: "Failed to save settings")
+        )
+    }
+
+    @discardableResult
+    public func upsertProvider(
+        originalName: String?,
+        name: String,
+        type: String,
+        model: String,
+        apiKeyEnv: String,
+        baseURL: String?
+    ) async -> Bool {
+        var payload: [String: JSONValue] = [
+            "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "type": .string(type),
+            "model": .string(model.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "api_key_env": .string(apiKeyEnv.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "base_url": .string(baseURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+        ]
+        if let originalName, !originalName.isEmpty {
+            payload["original_name"] = .string(originalName)
+        }
+        return await sendSettingsMutation(
+            action: .settingsUpsertProvider,
+            payload: payload,
+            failureMessage: String(localized: "Failed to save API provider")
+        )
+    }
+
+    @discardableResult
+    public func removeProvider(_ name: String) async -> Bool {
+        await sendSettingsMutation(
+            action: .settingsRemoveProvider,
+            payload: ["name": .string(name)],
+            failureMessage: String(localized: "Failed to remove API provider")
+        )
+    }
+
+    @discardableResult
+    public func upsertEngine(
+        originalName: String?,
+        name: String,
+        command: String,
+        args: [String],
+        promptMode: String
+    ) async -> Bool {
+        var payload: [String: JSONValue] = [
+            "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "command": .string(command.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "args": .array(args.map { .string($0) }),
+            "prompt_mode": .string(promptMode)
+        ]
+        if let originalName, !originalName.isEmpty {
+            payload["original_name"] = .string(originalName)
+        }
+        return await sendSettingsMutation(
+            action: .settingsUpsertEngine,
+            payload: payload,
+            failureMessage: String(localized: "Failed to save Rex engine")
+        )
+    }
+
+    @discardableResult
+    public func removeEngine(_ name: String) async -> Bool {
+        await sendSettingsMutation(
+            action: .settingsRemoveEngine,
+            payload: ["name": .string(name)],
+            failureMessage: String(localized: "Failed to remove Rex engine")
+        )
+    }
+
+    @discardableResult
+    public func createSimulator(name: String, deviceType: String, runtime: String, addToPool: Bool) async -> Bool {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Creating simulator...")
+        defer {
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+        let created = await sendSettingsMutation(
+            action: .settingsCreateSimulator,
+            payload: [
+                "name": .string(trimmedName),
+                "device_type": .string(deviceType),
+                "runtime": .string(runtime),
+                "add_to_pool": .bool(addToPool)
+            ],
+            failureMessage: String(localized: "Failed to create simulator"),
+            timeoutSeconds: 120.0
+        )
+        if created {
+            noticeMessage = String(localized: "Created simulator \(trimmedName)")
+        }
+        return created
+    }
+
+    private func sendSettingsMutation(
+        action: IpcAction,
+        payload: [String: JSONValue],
+        failureMessage: String,
+        timeoutSeconds: TimeInterval = 30.0
+    ) async -> Bool {
+        errorMessage = nil
+        settingsMutationGeneration += 1
+        do {
+            let response = try await client.send(action: action, payload: payload, timeoutSeconds: timeoutSeconds)
+            settingsMutationGeneration += 1
+            guard response.ok == true else {
+                errorMessage = response.error ?? failureMessage
+                return false
+            }
+            if let updated = response.snapshot {
+                applySnapshot(updated)
+            }
+            if let updatedSettings = try? Self.decodeSettingsPayload(response.data) {
+                settings = updatedSettings
+                settingsLoadError = nil
+            } else {
+                await loadSettings()
+            }
+            return true
+        } catch {
+            settingsMutationGeneration += 1
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    private static func decodeSettingsPayload(_ value: JSONValue?) throws -> SettingsPayload {
+        guard let value else {
+            throw DecodingError.valueNotFound(
+                SettingsPayload.self,
+                DecodingError.Context(codingPath: [], debugDescription: "Missing settings payload")
+            )
+        }
+        let data = try JSONEncoder().encode(value)
+        return try JSONDecoder().decode(SettingsPayload.self, from: data)
+    }
+
+    private static func describeSettingsError(_ error: Error) -> String {
+        guard let decodingError = error as? DecodingError else {
+            return error.localizedDescription
+        }
+        let codingPath: [CodingKey]
+        switch decodingError {
+        case .keyNotFound(let key, let context):
+            codingPath = context.codingPath + [key]
+        case .typeMismatch(_, let context), .valueNotFound(_, let context), .dataCorrupted(let context):
+            codingPath = context.codingPath
+        @unknown default:
+            codingPath = []
+        }
+        let path = codingPath
+            .map { key in key.intValue.map { String($0) } ?? key.stringValue }
+            .joined(separator: ".")
+        return String(localized: "Unexpected settings response at \(path.isEmpty ? "root" : path)")
+    }
+
     public func openHTMLReport(for task: TaskRecord) {
         if let reportPath = task.reportPath, FileManager.default.fileExists(atPath: reportPath) {
             NSWorkspace.shared.open(URL(fileURLWithPath: reportPath))
@@ -2513,6 +2650,76 @@ public final class K9Store {
         NSWorkspace.shared.open(client.logFileURL)
     }
 
+    public func openConfigFile() {
+        let url = settings.map { URL(fileURLWithPath: ($0.configPath as NSString).expandingTildeInPath) }
+            ?? client.configFileURL
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            errorMessage = String(localized: "Config file not found")
+            return
+        }
+        if NSWorkspace.shared.open(url) {
+            return
+        }
+        if let textEditURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") {
+            NSWorkspace.shared.open(
+                [url],
+                withApplicationAt: textEditURL,
+                configuration: NSWorkspace.OpenConfiguration(),
+                completionHandler: nil
+            )
+        }
+    }
+
+    public func openNotificationSettings() {
+        openURL("x-apple.systempreferences:com.apple.Notifications-Settings.extension")
+    }
+
+    public func openLanguageSettings() {
+        openURL("x-apple.systempreferences:com.apple.Localization-Settings.extension")
+    }
+
+    public func chooseDirectory(title: String, message: String, current: String?) -> String? {
+        let panel = NSOpenPanel()
+        panel.title = title
+        panel.message = message
+        panel.prompt = String(localized: "Select")
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if let current, !current.isEmpty {
+            let expanded = (current as NSString).expandingTildeInPath
+            if FileManager.default.fileExists(atPath: expanded) {
+                panel.directoryURL = URL(fileURLWithPath: expanded, isDirectory: true)
+            }
+        }
+        guard panel.runModal() == .OK, let selectedURL = panel.url else {
+            return nil
+        }
+        return Self.abbreviatingHome(selectedURL.path)
+    }
+
+    public func revealPathInFinder(_ path: String) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var url = URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath)
+        while !FileManager.default.fileExists(atPath: url.path), url.pathComponents.count > 1 {
+            url.deleteLastPathComponent()
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    private static func abbreviatingHome(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path == home {
+            return "~"
+        }
+        if path.hasPrefix(home + "/") {
+            return "~" + String(path.dropFirst(home.count))
+        }
+        return path
+    }
+
     @discardableResult
     private func performIPCAction(
         label: String,
@@ -2556,6 +2763,9 @@ public final class K9Store {
             connectionState = .connected
             errorMessage = nil
             noticeMessage = String(localized: "Connected to K9 server")
+            if selectedTab == .settings {
+                Task { await loadSettings() }
+            }
         case .snapshot(let incoming):
             connectionState = .connected
             applySnapshot(incoming)
@@ -2635,7 +2845,7 @@ public final class K9Store {
                 selectedDraftId = nil
                 selectedTaskId = nil
             }
-        case .workbench, .liveRex, .runtime:
+        case .workbench, .liveRex, .runtime, .settings:
             break
         }
     }

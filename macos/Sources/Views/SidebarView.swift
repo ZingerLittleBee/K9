@@ -8,8 +8,6 @@ struct SidebarView: View {
     @Namespace private var sidebarSelectionNamespace
     @State private var hoveredTab: K9Tab?
     @State private var hoveredSimulatorId: String?
-    @State private var hoveredControlId: String?
-    @State private var openControlPopoverId: String?
     @State private var isServerActionHovered = false
 
     var body: some View {
@@ -27,11 +25,20 @@ struct SidebarView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     queuesSection
                     simulatorsSection
-                    controlsSection
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 14)
             }
+
+            Rectangle()
+                .fill(K9Surface.columnSeam(colorScheme))
+                .frame(height: 0.5)
+
+            tabRow(.settings)
+                .help(String(localized: "Settings (⌘,)"))
+                .padding(.horizontal, 8)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
 
             Rectangle()
                 .fill(K9Surface.columnSeam(colorScheme))
@@ -68,7 +75,7 @@ struct SidebarView: View {
 
     private var queuesSection: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(K9Tab.allCases) { tab in
+            ForEach(K9Tab.allCases.filter { $0 != .settings }) { tab in
                 tabRow(tab)
             }
         }
@@ -101,46 +108,6 @@ struct SidebarView: View {
                     simulatorRow(sim)
                 }
             }
-        }
-    }
-
-    private var controlsSection: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(String(localized: "Controls"))
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(K9TextColor.tertiary)
-                .padding(.horizontal, 8)
-                .padding(.bottom, 2)
-
-            controlMenuRow(
-                id: "api",
-                label: String(localized: "API Provider"),
-                menuTitle: String(localized: "Choose API Provider"),
-                activeValue: store.snapshot?.activeProvider,
-                options: store.snapshot?.availableProviders ?? [],
-                effort: store.snapshot?.providerEffort,
-                chain: store.snapshot?.providerChainLabel ?? String(localized: "Connecting..."),
-                fallbackSymbol: "cpu",
-                tooltip: providerTooltip,
-                onSelect: { provider in
-                    Task { await store.setProvider(provider) }
-                }
-            )
-
-            controlMenuRow(
-                id: "engine",
-                label: String(localized: "Rex Engine"),
-                menuTitle: String(localized: "Choose Rex Engine"),
-                activeValue: store.snapshot?.activeEngine,
-                options: store.snapshot?.availableEngines ?? [],
-                effort: store.snapshot?.engineEffort,
-                chain: store.snapshot?.engineChainLabel ?? String(localized: "Connecting..."),
-                fallbackSymbol: "bolt.horizontal.circle",
-                tooltip: engineTooltip,
-                onSelect: { engine in
-                    Task { await store.setEngine(engine) }
-                }
-            )
         }
     }
 
@@ -273,95 +240,6 @@ struct SidebarView: View {
         )
     }
 
-    private func controlMenuRow(
-        id: String,
-        label: String,
-        menuTitle: String,
-        activeValue: String?,
-        options: [String],
-        effort: String?,
-        chain: String,
-        fallbackSymbol: String,
-        tooltip: String,
-        onSelect: @escaping (String) -> Void
-    ) -> some View {
-        let isHovered = hoveredControlId == id
-        let isOpen = openControlPopoverId == id
-        let isPresented = Binding<Bool>(
-            get: { openControlPopoverId == id },
-            set: { newValue in
-                if newValue {
-                    openControlPopoverId = id
-                } else if openControlPopoverId == id {
-                    openControlPopoverId = nil
-                }
-            }
-        )
-        let displayName = K9HarnessMark.displayTitle(for: activeValue)
-        let subtitle = effort.flatMap { $0.isEmpty ? nil : "\(label) · \($0)" } ?? label
-
-        return Button {
-            openControlPopoverId = isOpen ? nil : id
-        } label: {
-            HStack(alignment: .center, spacing: 9) {
-                K9HarnessIcon(
-                    name: activeValue,
-                    size: 15,
-                    fallbackSymbol: fallbackSymbol
-                )
-                .frame(width: 18, height: 18, alignment: .center)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(displayName)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(Color.primary.opacity(0.9))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Text(subtitle)
-                        .font(.system(size: 10.5, weight: .regular))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle((isHovered || isOpen) ? K9TextColor.secondary : K9TextColor.tertiary)
-                    .frame(width: 12, height: 14, alignment: .center)
-                    .fixedSize()
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .fill((isHovered || isOpen) ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .disabled(!store.connectionState.isConnected || store.isPerformingAction || options.isEmpty)
-        .popover(isPresented: isPresented, arrowEdge: .trailing) {
-            K9HarnessPickerPopover(
-                title: menuTitle,
-                activeValue: activeValue,
-                options: options,
-                chainLabel: chain,
-                effort: effort,
-                onSelect: { selected in
-                    openControlPopoverId = nil
-                    onSelect(selected)
-                }
-            )
-        }
-        .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                hoveredControlId = hovering ? id : (hoveredControlId == id ? nil : hoveredControlId)
-            }
-        }
-        .help(tooltip)
-    }
-
     private var serverFooter: some View {
         HStack(alignment: .center, spacing: 9) {
             Circle()
@@ -457,16 +335,6 @@ struct SidebarView: View {
         }
     }
 
-    private var providerTooltip: String {
-        guard let snap = store.snapshot else { return String(localized: "API Provider (Click to choose)") }
-        return String(localized: "API Provider: \(snap.providerChainLabel) (effort: \(snap.providerEffort)). Click to choose.")
-    }
-
-    private var engineTooltip: String {
-        guard let snap = store.snapshot else { return String(localized: "Rex Engine (Click to choose)") }
-        return String(localized: "Rex Engine: \(snap.engineChainLabel) (effort: \(snap.engineEffort)). Click to choose.")
-    }
-
     private var serverTooltip: String {
         if store.connectionState.isConnected {
             let pidText = store.snapshot.map { "pid \(String($0.pid))" } ?? String(localized: "running")
@@ -493,6 +361,8 @@ struct SidebarView: View {
             return store.liveRexTabCount
         case .runtime:
             return store.runningCount
+        case .settings:
+            return 0
         }
     }
 
@@ -514,7 +384,7 @@ struct SidebarView: View {
             return nil
         case .runtime:
             return store.awaitingInputCount > 0 ? K9Hue.amber.symbolColor : nil
-        case .prs, .issues, .local:
+        case .prs, .issues, .local, .settings:
             return nil
         }
     }

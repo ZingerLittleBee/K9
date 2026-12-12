@@ -23,6 +23,10 @@ struct ContentView: View {
         store.connectionState == .serverStopped
     }
 
+    private var showsServerStoppedBanner: Bool {
+        isServerStopped && store.selectedTab != .settings
+    }
+
     private var activeInspectorTask: TaskRecord? {
         guard store.selectedTab.showsTaskList else {
             return nil
@@ -50,7 +54,7 @@ struct ContentView: View {
             return store.inboxItems.count
         case .workbench:
             return store.visibleWorkbenchSessions.count
-        case .liveRex, .runtime:
+        case .liveRex, .runtime, .settings:
             return nil
         }
     }
@@ -65,6 +69,9 @@ struct ContentView: View {
     private var headerSubtitleText: String {
         if store.isPerformingAction {
             return store.activeActionLabel ?? String(localized: "Working...")
+        }
+        if store.selectedTab == .settings {
+            return [shortRepoName, String(localized: "Changes apply immediately")].joined(separator: " · ")
         }
         var parts: [String] = [shortRepoName]
         if isServerStopped {
@@ -248,7 +255,7 @@ struct ContentView: View {
         VStack(spacing: 0) {
             topChromeBar
 
-            if isServerStopped {
+            if showsServerStoppedBanner {
                 serverStoppedBanner
                     .transition(
                         reduceMotion
@@ -266,6 +273,9 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if store.selectedTab == .runtime {
                     RuntimeView(store: store)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if store.selectedTab == .settings {
+                    SettingsView(store: store)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     GeometryReader { splitGeo in
@@ -333,7 +343,7 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(K9Surface.canvasBackground(colorScheme))
-        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: isServerStopped)
+        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: showsServerStoppedBanner)
     }
 
     private var topChromeBar: some View {
@@ -617,7 +627,7 @@ struct ContentView: View {
                     return event
                 }
                 let tab = MainActor.assumeIsolated { store.selectedTab }
-                if tab.showsTaskList {
+                if tab.showsTaskList || tab == .settings {
                     MainActor.assumeIsolated {
                         store.searchFocusRequestId += 1
                     }

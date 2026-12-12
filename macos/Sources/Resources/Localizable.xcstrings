@@ -86,6 +86,23 @@
         }
       }
     },
+    "%@ Configured": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ Configured"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已配置"
+          }
+        }
+      }
+    },
     "%@ Decisions": {
       "extractionState": "manual",
       "localizations": {
@@ -133,6 +150,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 项等待输入"
+          }
+        }
+      }
+    },
+    "%@ isn't a Git repository.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ isn't a Git repository."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 不是 Git 仓库。"
           }
         }
       }
@@ -324,6 +358,57 @@
         }
       }
     },
+    "%@ is already in the list.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is already in the list."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已在列表中。"
+          }
+        }
+      }
+    },
+    "%@ is configured. K9 only checks whether it is set.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is configured. K9 only checks whether it is set."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已配置。K9 只检查它是否已设置。"
+          }
+        }
+      }
+    },
+    "%@ isn't set. Add it to %@ or the server's environment.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ isn't set. Add it to %@ or the server's environment."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 未设置。请把它加到 %2$@ 或服务的环境变量里。"
+          }
+        }
+      }
+    },
     "%@ items": {
       "extractionState": "manual",
       "localizations": {
@@ -354,6 +439,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 行"
+          }
+        }
+      }
+    },
+    "%@ more than the simulator pool, extra tasks wait in the queue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ more than the simulator pool, extra tasks wait in the queue"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "比模拟器池多 %@ 个，多出的任务会排队"
+          }
+        }
+      }
+    },
+    "%@ Not Configured": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ Not Configured"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 未配置"
           }
         }
       }
@@ -409,6 +528,23 @@
         }
       }
     },
+    "%@ wasn't found on the server's PATH.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ wasn't found on the server's PATH."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务的 PATH 中未找到 %@。"
+          }
+        }
+      }
+    },
     "%@ · Active": {
       "extractionState": "manual",
       "localizations": {
@@ -456,6 +592,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ · 并发 %2$@"
+          }
+        }
+      }
+    },
+    "%@/%@ in use": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@/%@ in use"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@/%2$@ 使用中"
           }
         }
       }
@@ -797,6 +950,40 @@
         }
       }
     },
+    "<command>": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "<command>"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "<命令>"
+          }
+        }
+      }
+    },
+    "<instruction>": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "<instruction>"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "<指令>"
+          }
+        }
+      }
+    },
     "A": {
       "extractionState": "manual",
       "localizations": {
@@ -827,6 +1014,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "有 GitHub Actions 工作流正在等待维护者审批。继续操作将自动批准并运行 CI。"
+          }
+        }
+      }
+    },
+    "A passing independent verification that covers the latest commit is required before merging.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A passing independent verification that covers the latest commit is required before merging."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合并前必须有一次独立验证通过，并且覆盖最新提交。"
+          }
+        }
+      }
+    },
+    "A provider named %@ already exists.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A provider named %@ already exists."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已有名为 %@ 的通道。"
+          }
+        }
+      }
+    },
+    "A running task with no activity for this long is retried automatically. From the 2nd retry it switches to the fallback engine, and after 3 retries it's marked stalled.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A running task with no activity for this long is retried automatically. From the 2nd retry it switches to the fallback engine, and after 3 retries it's marked stalled."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行中的任务超过这个时间没有动静就自动重试，第 2 次起换用备用引擎，重试 3 次后标记为卡住。"
+          }
+        }
+      }
+    },
+    "A simulator with this name already exists, so the new one is added to the pool by UDID.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A simulator with this name already exists, so the new one is added to the pool by UDID."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已有同名模拟器，新模拟器会按 UDID 加入模拟器池。"
           }
         }
       }
@@ -882,34 +1137,6 @@
         }
       }
     },
-    "API Provider": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "API Provider"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "API 通道"
-          }
-        }
-      }
-    },
-    "API Provider (Click to choose)": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "API 通道（点击选择）"
-          }
-        }
-      }
-    },
     "API Provider (Click to switch)": {
       "extractionState": "manual",
       "localizations": {
@@ -951,17 +1178,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "API 通道: %@ (点击切换)"
-          }
-        }
-      }
-    },
-    "API Provider: %@ (effort: %@). Click to choose.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "API 通道：%@（强度：%@），点击打开选择菜单。"
           }
         }
       }
@@ -1068,6 +1284,142 @@
         }
       }
     },
+    "Add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加"
+          }
+        }
+      }
+    },
+    "Add Account": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Account"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加账号"
+          }
+        }
+      }
+    },
+    "Add API Provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add API Provider"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加 API 通道"
+          }
+        }
+      }
+    },
+    "Add Engine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Engine"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加引擎"
+          }
+        }
+      }
+    },
+    "Add Path": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Path"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加路径"
+          }
+        }
+      }
+    },
+    "Add Provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Provider"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加通道"
+          }
+        }
+      }
+    },
+    "Add Rex Engine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Rex Engine"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加 Rex 引擎"
+          }
+        }
+      }
+    },
+    "Add the key to %@ or the server's environment. K9 only checks whether it is set.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add the key to %@ or the server's environment. K9 only checks whether it is set."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把密钥加到 %@ 或服务的环境变量里。K9 只检查它是否已设置。"
+          }
+        }
+      }
+    },
     "Add to chat": {
       "extractionState": "manual",
       "localizations": {
@@ -1081,6 +1433,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "加入对话"
+          }
+        }
+      }
+    },
+    "Add to the simulator pool": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add to the simulator pool"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加入模拟器池"
+          }
+        }
+      }
+    },
+    "Added automatically when no iPad is checked in the pool": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added automatically when no iPad is checked in the pool"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "池里没有勾选 iPad 时自动加入"
+          }
+        }
+      }
+    },
+    "Added automatically when the pool has no iPad": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added automatically when the pool has no iPad"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "池里没有 iPad 时自动加入"
+          }
+        }
+      }
+    },
+    "Advances automatically according to the switches below.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Advances automatically according to the switches below."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按下面的开关自动推进。"
           }
         }
       }
@@ -1119,6 +1539,23 @@
         }
       }
     },
+    "After all gates pass, K9 pushes the fix commits automatically, or opens a PR for an issue fix.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After all gates pass, K9 pushes the fix commits automatically, or opens a PR for an issue fix."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "门禁全部通过后，自动推送修复提交，或为 Issue 的修复创建 PR。"
+          }
+        }
+      }
+    },
     "After Fix (Verified)": {
       "extractionState": "manual",
       "localizations": {
@@ -1136,6 +1573,40 @@
         }
       }
     },
+    "After K9 merges a parent PR, it rebases the child PRs built on it onto the parent's target branch.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After K9 merges a parent PR, it rebases the child PRs built on it onto the parent's target branch."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 合并父 PR 后，把基于它的子 PR 变基到父 PR 的目标分支。"
+          }
+        }
+      }
+    },
+    "After Merge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After Merge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合并后"
+          }
+        }
+      }
+    },
     "After merging on GitHub, K9 will automatically stop the Rex session, release the simulator, remove the local worktree and k9/* branch, and archive this task.": {
       "extractionState": "manual",
       "localizations": {
@@ -1149,6 +1620,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "在 GitHub 合并完成后，K9 会自动停止对应 Rex 会话、释放模拟器、清理本地 Worktree 与 k9/* 分支，并归档该任务。"
+          }
+        }
+      }
+    },
+    "After QA or a fix finishes, K9 dispatches an independent verification. Docs-only changes are skipped.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After QA or a fix finishes, K9 dispatches an independent verification. Docs-only changes are skipped."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QA 或修复跑完后，再派一次独立验证。纯文档改动会跳过。"
           }
         }
       }
@@ -1293,6 +1781,40 @@
         }
       }
     },
+    "Always On": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always On"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "始终开启"
+          }
+        }
+      }
+    },
+    "An engine named %@ already exists.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An engine named %@ already exists."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已有名为 %@ 的引擎。"
+          }
+        }
+      }
+    },
     "Anything unusual in the recent server log?": {
       "extractionState": "manual",
       "localizations": {
@@ -1306,6 +1828,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "最近的服务日志有异常吗？"
+          }
+        }
+      }
+    },
+    "API Key Environment Variable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API Key Environment Variable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API 密钥环境变量"
+          }
+        }
+      }
+    },
+    "API Providers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API Providers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API 通道"
+          }
+        }
+      }
+    },
+    "App": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App"
+          }
+        }
+      }
+    },
+    "Applies at every level. At Autopilot with “Require Independent Verification Before Merge” on, independent verification is dispatched automatically after QA.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies at every level. At Autopilot with “Require Independent Verification Before Merge” on, independent verification is dispatched automatically after QA."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有级别都生效。全自动级别下开启「合并前要求独立验证」时，QA 后会自动派独立验证。"
           }
         }
       }
@@ -1599,6 +2189,23 @@
         }
       }
     },
+    "Arguments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arguments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参数"
+          }
+        }
+      }
+    },
     "Arm Auto-Merge": {
       "extractionState": "manual",
       "localizations": {
@@ -1684,6 +2291,23 @@
         }
       }
     },
+    "At Autopilot, CI fixes, review triage and advancing reproduced issues are always on. At Manual, none of this group runs.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "At Autopilot, CI fixes, review triage and advancing reproduced issues are always on. At Manual, none of this group runs."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全自动级别下，修 CI、分诊评论和推进已复现 Issue 始终开启；手动级别下这一组都不执行。"
+          }
+        }
+      }
+    },
     "Attach both to chat": {
       "extractionState": "manual",
       "localizations": {
@@ -1714,6 +2338,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "已附带截图 (%@)"
+          }
+        }
+      }
+    },
+    "Auto-Advance": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Advance"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动推进"
           }
         }
       }
@@ -1820,6 +2461,23 @@
         }
       }
     },
+    "Auto-Update Behind PR Branches": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Update Behind PR Branches"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动更新落后的 PR 分支"
+          }
+        }
+      }
+    },
     "Automatically parked by AI triage.": {
       "extractionState": "manual",
       "localizations": {
@@ -1833,6 +2491,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "由 AI 初筛自动搁置。"
+          }
+        }
+      }
+    },
+    "Autonomy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autonomy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自治策略"
+          }
+        }
+      }
+    },
+    "Autonomy Level": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autonomy Level"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自治级别"
           }
         }
       }
@@ -1906,6 +2598,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "后退 (⌘[)"
+          }
+        }
+      }
+    },
+    "Base URL (Optional)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Base URL (Optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Base URL（可选）"
+          }
+        }
+      }
+    },
+    "Base URL must start with http:// or https://.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Base URL must start with http:// or https://."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Base URL 必须以 http:// 或 https:// 开头。"
           }
         }
       }
@@ -2053,6 +2779,23 @@
         }
       }
     },
+    "Build Cache": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Build Cache"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "构建缓存"
+          }
+        }
+      }
+    },
     "Busy": {
       "extractionState": "manual",
       "localizations": {
@@ -2066,6 +2809,125 @@
           "stringUnit": {
             "state": "translated",
             "value": "忙碌"
+          }
+        }
+      }
+    },
+    "Cache Directory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cache Directory"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缓存目录"
+          }
+        }
+      }
+    },
+    "Changes apply immediately": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes apply immediately"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改动即时生效"
+          }
+        }
+      }
+    },
+    "Checked simulators are assigned to tasks. When max concurrency is higher than the number of iPhones, extra tasks wait for a simulator. If none are checked or none of the checked ones can be found, K9 uses simulators with both iPhone and Heeler in the name, or any iPhone-named simulator if there are none, up to max concurrency (at least 2).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked simulators are assigned to tasks. When max concurrency is higher than the number of iPhones, extra tasks wait for a simulator. If none are checked or none of the checked ones can be found, K9 uses simulators with both iPhone and Heeler in the name, or any iPhone-named simulator if there are none, up to max concurrency (at least 2)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "勾选的模拟器会分给任务。最大并发超过 iPhone 数量时，多出的任务会排队等模拟器。一台都没勾选或勾选的都找不到时，自动挑名字里同时有 iPhone 和 Heeler 的模拟器，没有才挑任意名字含 iPhone 的，最多 max(2, 最大并发) 台。"
+          }
+        }
+      }
+    },
+    "Choose Cache Directory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Cache Directory"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择缓存目录"
+          }
+        }
+      }
+    },
+    "Choose Device Build Directory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Device Build Directory"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择真机构建目录"
+          }
+        }
+      }
+    },
+    "Choose Local Clone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Local Clone"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择本地克隆"
+          }
+        }
+      }
+    },
+    "Choose the repository directory K9 uses to fetch code and create worktrees.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose the repository directory K9 uses to fetch code and create worktrees."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择 K9 用来拉取代码和创建 worktree 的仓库目录。"
           }
         }
       }
@@ -2539,6 +3401,23 @@
         }
       }
     },
+    "Clear Search": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Search"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除搜索"
+          }
+        }
+      }
+    },
     "Clear search": {
       "extractionState": "manual",
       "localizations": {
@@ -2886,6 +3765,40 @@
         }
       }
     },
+    "Command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "命令"
+          }
+        }
+      }
+    },
+    "Command-line agents that write the code in Rex tabs.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command-line agents that write the code in Rex tabs."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Rex 标签页里实际写代码的命令行 Agent。"
+          }
+        }
+      }
+    },
     "Commands": {
       "extractionState": "manual",
       "localizations": {
@@ -2967,6 +3880,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "前后对比"
+          }
+        }
+      }
+    },
+    "Config File": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Config File"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置文件"
+          }
+        }
+      }
+    },
+    "Config file not found": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Config file not found"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到配置文件"
+          }
+        }
+      }
+    },
+    "Config, database and run records are all stored here, set by the `K9_HOME` environment variable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Config, database and run records are all stored here, set by the `K9_HOME` environment variable."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置、数据库和运行记录都在这里，由环境变量 `K9_HOME` 决定。"
           }
         }
       }
@@ -3096,23 +4060,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "继续"
-          }
-        }
-      }
-    },
-    "Controls": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Controls"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运行控制"
           }
         }
       }
@@ -3263,6 +4210,142 @@
         }
       }
     },
+    "Couldn't create the simulator.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't create the simulator."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法创建模拟器。"
+          }
+        }
+      }
+    },
+    "Couldn't delete the engine.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't delete the engine."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法删除引擎。"
+          }
+        }
+      }
+    },
+    "Couldn't delete the provider.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't delete the provider."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法删除通道。"
+          }
+        }
+      }
+    },
+    "Couldn't load settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't load settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法加载设置"
+          }
+        }
+      }
+    },
+    "Couldn't save the engine.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't save the engine."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存引擎。"
+          }
+        }
+      }
+    },
+    "Couldn't save the provider.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't save the provider."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存通道。"
+          }
+        }
+      }
+    },
+    "Couldn't save this setting.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't save this setting."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存这项设置。"
+          }
+        }
+      }
+    },
+    "Create": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建"
+          }
+        }
+      }
+    },
     "Create PR": {
       "extractionState": "manual",
       "localizations": {
@@ -3382,6 +4465,40 @@
         }
       }
     },
+    "Created simulator %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Created simulator %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已创建模拟器 %@"
+          }
+        }
+      }
+    },
+    "Creates an iOS simulator with simctl on this Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Creates an iOS simulator with simctl on this Mac."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在这台 Mac 上用 simctl 创建一个 iOS 模拟器。"
+          }
+        }
+      }
+    },
     "Creating PR from %@...": {
       "extractionState": "manual",
       "localizations": {
@@ -3395,6 +4512,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在为 %@ 创建 PR..."
+          }
+        }
+      }
+    },
+    "Creating simulator...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Creating simulator..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在创建模拟器..."
+          }
+        }
+      }
+    },
+    "Creating…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Creating…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在创建…"
           }
         }
       }
@@ -3484,6 +4635,23 @@
         }
       }
     },
+    "Data Location": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Data Location"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "数据位置"
+          }
+        }
+      }
+    },
     "Decision": {
       "extractionState": "manual",
       "localizations": {
@@ -3552,6 +4720,23 @@
         }
       }
     },
+    "Default": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认"
+          }
+        }
+      }
+    },
     "Default (%@)": {
       "extractionState": "manual",
       "localizations": {
@@ -3569,13 +4754,121 @@
         }
       }
     },
-    "Default directory for new PR and Issue Git worktrees. Changes apply to newly created worktrees.": {
+    "Default Autonomy Level": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default Autonomy Level"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "新建 PR 与 Issue worktree 的默认路径，更改后对后续任务生效。"
+            "value": "默认自治级别"
+          }
+        }
+      }
+    },
+    "Delete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除"
+          }
+        }
+      }
+    },
+    "Delete %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete %@?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除 %@？"
+          }
+        }
+      }
+    },
+    "Delete Engine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Engine"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除引擎"
+          }
+        }
+      }
+    },
+    "Delete Provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Provider"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除通道"
+          }
+        }
+      }
+    },
+    "DerivedData for device installs is stored in this directory.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DerivedData for device installs is stored in this directory."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装到真机时使用的 DerivedData 放在这个目录。"
+          }
+        }
+      }
+    },
+    "DerivedData used when installing on a device. Defaults to derived-device inside the cache directory.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DerivedData used when installing on a device. Defaults to derived-device inside the cache directory."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装到真机时使用的 DerivedData，默认是缓存目录下的 derived-device。"
           }
         }
       }
@@ -3644,6 +4937,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "真机"
+          }
+        }
+      }
+    },
+    "Device Build Directory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device Build Directory"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "真机构建目录"
+          }
+        }
+      }
+    },
+    "Device Type": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device Type"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备类型"
           }
         }
       }
@@ -3914,6 +5241,23 @@
         }
       }
     },
+    "Doesn't run automatically at Manual.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doesn't run automatically at Manual."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动级别下不会自动执行。"
+          }
+        }
+      }
+    },
     "Done": {
       "extractionState": "manual",
       "localizations": {
@@ -4016,6 +5360,40 @@
         }
       }
     },
+    "Edit %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑 %@"
+          }
+        }
+      }
+    },
+    "Edit…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑…"
+          }
+        }
+      }
+    },
     "Engine": {
       "extractionState": "manual",
       "localizations": {
@@ -4023,6 +5401,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Engine"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "引擎"
+          }
+        }
+      }
+    },
+    "Engines": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Engines"
           }
         },
         "zh-Hans": {
@@ -4203,6 +5598,23 @@
         }
       }
     },
+    "Enter a valid GitHub username.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a valid GitHub username."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入有效的 GitHub 用户名。"
+          }
+        }
+      }
+    },
     "Enter a valid positive PR or Issue number.": {
       "extractionState": "manual",
       "localizations": {
@@ -4261,6 +5673,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "评估"
+          }
+        }
+      }
+    },
+    "every %@s · not synced yet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "every %@s · not synced yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每 %@ 秒 · 尚未同步"
           }
         }
       }
@@ -4455,6 +5884,23 @@
         }
       }
     },
+    "Failed to create simulator": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to create simulator"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建模拟器失败"
+          }
+        }
+      }
+    },
     "Failed to enqueue #%@.": {
       "extractionState": "manual",
       "localizations": {
@@ -4489,6 +5935,23 @@
         }
       }
     },
+    "Failed to load settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to load settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加载设置失败"
+          }
+        }
+      }
+    },
     "Failed to merge PR #%@.": {
       "extractionState": "manual",
       "localizations": {
@@ -4502,6 +5965,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "合并 PR #%@ 失败。"
+          }
+        }
+      }
+    },
+    "Failed to remove API provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to remove API provider"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除 API 通道失败"
+          }
+        }
+      }
+    },
+    "Failed to remove Rex engine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to remove Rex engine"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除 Rex 引擎失败"
+          }
+        }
+      }
+    },
+    "Failed to save API provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to save API provider"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存 API 通道失败"
+          }
+        }
+      }
+    },
+    "Failed to save Rex engine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to save Rex engine"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存 Rex 引擎失败"
+          }
+        }
+      }
+    },
+    "Failed to save settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to save settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存设置失败"
           }
         }
       }
@@ -4536,6 +6084,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "向 %@ 发送追问失败。"
+          }
+        }
+      }
+    },
+    "Fallback & Effort": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fallback & Effort"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "备用与推理强度"
+          }
+        }
+      }
+    },
+    "Fallback Order": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fallback Order"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "备用顺序"
           }
         }
       }
@@ -4800,6 +6382,23 @@
         }
       }
     },
+    "Flag (-i)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flag (-i)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标志参数（-i）"
+          }
+        }
+      }
+    },
     "Focus %@ tab in Rex (k9 session)": {
       "extractionState": "manual",
       "localizations": {
@@ -4868,6 +6467,40 @@
         }
       }
     },
+    "Follows System (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follows System (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随系统（%@）"
+          }
+        }
+      }
+    },
+    "Font size of the terminal in Live Rex, from 11 to 20.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Font size of the terminal in Live Rex, from 11 to 20."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时 Rex 里终端的字号，范围 11 到 20。"
+          }
+        }
+      }
+    },
     "Force Refresh Terminal": {
       "extractionState": "manual",
       "localizations": {
@@ -4924,6 +6557,23 @@
         }
       }
     },
+    "Found at %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Found at %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "位于 %@"
+          }
+        }
+      }
+    },
     "GC completed": {
       "extractionState": "manual",
       "localizations": {
@@ -4937,6 +6587,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "垃圾清理已完成"
+          }
+        }
+      }
+    },
+    "General": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "General"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通用"
           }
         }
       }
@@ -5128,6 +6795,23 @@
         }
       }
     },
+    "GitHub Login": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub Login"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub 登录"
+          }
+        }
+      }
+    },
     "GitHub Polling": {
       "extractionState": "manual",
       "localizations": {
@@ -5158,6 +6842,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "GitHub 远端存在冲突，但本地接管提交已与最新 main 无冲突合并，推送后即可合并。"
+          }
+        }
+      }
+    },
+    "GitHub Repository": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub Repository"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub 仓库"
+          }
+        }
+      }
+    },
+    "GitHub Sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub Sync"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub 同步"
+          }
+        }
+      }
+    },
+    "Handle Normally": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handle Normally"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "普通处理"
           }
         }
       }
@@ -5202,6 +6937,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "隐藏实时模拟器"
+          }
+        }
+      }
+    },
+    "Hide Other Simulators": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Other Simulators"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏其他模拟器"
           }
         }
       }
@@ -5294,6 +7046,40 @@
         }
       }
     },
+    "High-Risk Changed Lines": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "High-Risk Changed Lines"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高风险改动行数"
+          }
+        }
+      }
+    },
+    "High-Risk Paths": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "High-Risk Paths"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高风险路径"
+          }
+        }
+      }
+    },
     "Hold": {
       "extractionState": "manual",
       "localizations": {
@@ -5321,6 +7107,57 @@
         }
       }
     },
+    "How far K9 can move forward on its own without your confirmation.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How far K9 can move forward on its own without your confirmation."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 在没有你确认的情况下能自己往前推进多少。"
+          }
+        }
+      }
+    },
+    "How often K9 syncs GitHub and dispatches queued tasks. Minimum 15 seconds. Takes effect after the server restarts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How often K9 syncs GitHub and dispatches queued tasks. Minimum 15 seconds. Takes effect after the server restarts."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多久同步一次 GitHub 并派发排队任务，最短 15 秒。重启服务后生效。"
+          }
+        }
+      }
+    },
+    "Ignore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignore"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "忽略"
+          }
+        }
+      }
+    },
     "INPUT!": {
       "extractionState": "manual",
       "localizations": {
@@ -5334,6 +7171,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "待输入!"
+          }
+        }
+      }
+    },
+    "iOS Runtime": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS Runtime"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 运行时"
           }
         }
       }
@@ -5525,6 +7379,23 @@
         }
       }
     },
+    "Independent Verification": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Independent Verification"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独立验证"
+          }
+        }
+      }
+    },
     "Independent verification": {
       "extractionState": "manual",
       "localizations": {
@@ -5610,6 +7481,23 @@
         }
       }
     },
+    "Installed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已安装"
+          }
+        }
+      }
+    },
     "Installed %@ on iPhone": {
       "extractionState": "manual",
       "localizations": {
@@ -5640,6 +7528,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在将 %@ 安装到 iPhone..."
+          }
+        }
+      }
+    },
+    "Interface Language": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interface Language"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "界面语言"
           }
         }
       }
@@ -5750,6 +7655,40 @@
         }
       }
     },
+    "K9 Agent Model": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 Agent Model"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 Agent 模型"
+          }
+        }
+      }
+    },
+    "K9 Data Directory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 Data Directory"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 数据目录"
+          }
+        }
+      }
+    },
     "K9 Fixes": {
       "extractionState": "manual",
       "localizations": {
@@ -5808,6 +7747,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "K9 服务未运行"
+          }
+        }
+      }
+    },
+    "K9 server is stopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 server is stopped"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 服务已停止"
           }
         }
       }
@@ -5880,6 +7836,23 @@
         }
       }
     },
+    "K9 uses the gh command-line login on this Mac. It can't be changed here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 uses the gh command-line login on this Mac. It can't be changed here."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 使用本机 gh 命令行的登录，这里不能修改。"
+          }
+        }
+      }
+    },
     "K9 will monitor GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.": {
       "extractionState": "manual",
       "localizations": {
@@ -5931,6 +7904,74 @@
         }
       }
     },
+    "Keep at least one account, otherwise your own PRs are handled like anyone else's.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep at least one account, otherwise your own PRs are handled like anyone else's."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "至少保留一个账号，否则你自己的 PR 会按别人的 PR 处理。"
+          }
+        }
+      }
+    },
+    "Language & Notifications": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language & Notifications"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语言与通知"
+          }
+        }
+      }
+    },
+    "Language for task summaries, decision cards and K9 Agent replies. Comments, replies, PR titles and descriptions posted to GitHub are always in English.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language for task summaries, decision cards and K9 Agent replies. Comments, replies, PR titles and descriptions posted to GitHub are always in English."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务摘要、决策卡和 K9 Agent 回复使用的语言。发到 GitHub 的评论、回复以及 PR 标题和正文都用英文。"
+          }
+        }
+      }
+    },
+    "Leave empty to use the provider's default endpoint.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave empty to use the provider's default endpoint."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "留空则使用该通道的默认地址。"
+          }
+        }
+      }
+    },
     "Let Agent fetch failing job logs, fix on this branch, and verify locally.": {
       "extractionState": "manual",
       "localizations": {
@@ -5944,6 +7985,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "自动拉取失败的 CI 日志，在当前分支上修复并在本地验证。"
+          }
+        }
+      }
+    },
+    "lines": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "lines"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "行"
           }
         }
       }
@@ -6026,6 +8084,40 @@
         }
       }
     },
+    "Loading settings…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading settings…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载设置…"
+          }
+        }
+      }
+    },
+    "Local Clone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Clone"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地克隆"
+          }
+        }
+      }
+    },
     "Local Commits to Push": {
       "extractionState": "manual",
       "localizations": {
@@ -6073,6 +8165,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "本地终端"
+          }
+        }
+      }
+    },
+    "Location": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Location"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "位置"
           }
         }
       }
@@ -6171,6 +8280,23 @@
         }
       }
     },
+    "Max Concurrency": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Max Concurrency"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最大并发"
+          }
+        }
+      }
+    },
     "Medium Risk": {
       "localizations": {
         "en": {
@@ -6183,6 +8309,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "中风险"
+          }
+        }
+      }
+    },
+    "Medium-Risk Changed Lines": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medium-Risk Changed Lines"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中风险改动行数"
           }
         }
       }
@@ -6453,6 +8596,74 @@
         }
       }
     },
+    "min": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "min"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分钟"
+          }
+        }
+      }
+    },
+    "Missing key, skipped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing key, skipped"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缺密钥，会跳过"
+          }
+        }
+      }
+    },
+    "Model": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型"
+          }
+        }
+      }
+    },
+    "Model providers used for triage, summaries and the K9 Agent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model providers used for triage, summaries and the K9 Agent."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分诊、摘要和 K9 Agent 使用的模型通道。"
+          }
+        }
+      }
+    },
     "Monitoring GitHub CI": {
       "extractionState": "manual",
       "localizations": {
@@ -6483,6 +8694,125 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在每 20 秒监控 GitHub CI，全部检查通过后将自动合并并清理。"
+          }
+        }
+      }
+    },
+    "Move Down": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Down"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下移"
+          }
+        }
+      }
+    },
+    "Move Up": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Up"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上移"
+          }
+        }
+      }
+    },
+    "Must be less than the high-risk line count (%@).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Must be less than the high-risk line count (%@)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要小于高风险改动行数（%@）。"
+          }
+        }
+      }
+    },
+    "My GitHub Accounts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My GitHub Accounts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我的 GitHub 账号"
+          }
+        }
+      }
+    },
+    "My Own PRs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My Own PRs"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自己提的 PR"
+          }
+        }
+      }
+    },
+    "My PRs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My PRs"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我的 PR"
+          }
+        }
+      }
+    },
+    "Name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名称"
           }
         }
       }
@@ -6605,6 +8935,40 @@
         }
       }
     },
+    "New PRs aren't added to the queue. PRs already in K9 keep syncing and being looked after.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New PRs aren't added to the queue. PRs already in K9 keep syncing and being looked after."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新的 PR 不加入队列。已经在 K9 里的 PR 照常同步和看护。"
+          }
+        }
+      }
+    },
+    "New PRs only sync CI and conflict status. No agent is dispatched.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New PRs only sync CI and conflict status. No agent is dispatched."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新的 PR 只同步 CI 和冲突状态，不派 Agent。"
+          }
+        }
+      }
+    },
     "New Rex Tab (k9)": {
       "extractionState": "manual",
       "localizations": {
@@ -6656,6 +9020,74 @@
         }
       }
     },
+    "New Simulator": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Simulator"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建模拟器"
+          }
+        }
+      }
+    },
+    "New Simulator…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Simulator…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建模拟器…"
+          }
+        }
+      }
+    },
+    "New worktrees are created here. Worktrees in the old directory aren't cleaned up automatically.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New worktrees are created here. Worktrees in the old directory aren't cleaned up automatically."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "之后新建的 worktree 放在这里。旧目录里的 worktree 不会自动清理。"
+          }
+        }
+      }
+    },
+    "New worktrees are created in this directory.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New worktrees are created in this directory."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "之后新建的 worktree 放在这个目录。"
+          }
+        }
+      }
+    },
     "Next Round Now": {
       "extractionState": "manual",
       "localizations": {
@@ -6697,6 +9129,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "下一张截图 (⌘])"
+          }
+        }
+      }
+    },
+    "No API providers are configured yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No API providers are configured yet."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有配置 API 通道。"
+          }
+        }
+      }
+    },
+    "No available iOS simulators were found on this Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No available iOS simulators were found on this Mac."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 Mac 上没有找到可用的 iOS 模拟器。"
           }
         }
       }
@@ -6816,6 +9282,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "暂无打开的终端"
+          }
+        }
+      }
+    },
+    "No Rex engines are configured yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Rex engines are configured yet."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有配置 Rex 引擎。"
           }
         }
       }
@@ -6973,6 +9456,57 @@
         }
       }
     },
+    "No fallbacks. Only the active one is used.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No fallbacks. Only the active one is used."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有备用项，只使用当前选中的。"
+          }
+        }
+      }
+    },
+    "No iOS runtimes are installed. Install one in Xcode › Settings › Components.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No iOS runtimes are installed. Install one in Xcode › Settings › Components."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有安装 iOS 运行时。请在 Xcode › 设置 › 组件中安装。"
+          }
+        }
+      }
+    },
+    "No iPhone or iPad device types were found.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No iPhone or iPad device types were found."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有找到 iPhone 或 iPad 设备类型。"
+          }
+        }
+      }
+    },
     "No maintainer decisions or pending GitHub drafts right now.": {
       "extractionState": "manual",
       "localizations": {
@@ -7037,6 +9571,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "暂无服务日志。"
+          }
+        }
+      }
+    },
+    "No settings match “%@”": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No settings match “%@”"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有和「%@」相关的设置"
           }
         }
       }
@@ -7109,6 +9660,23 @@
         }
       }
     },
+    "Not affected by the autonomy level, and runs even while polling is paused.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not affected by the autonomy level, and runs even while polling is paused."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不受自治级别影响，暂停轮询时也会进行。"
+          }
+        }
+      }
+    },
     "Not analyzed yet. Once the first run finishes, this explains why the change exists, what it changes and what it touches.": {
       "extractionState": "manual",
       "localizations": {
@@ -7116,6 +9684,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "尚未分析。首轮运行结束后，这里会说明为什么改、改了什么、影响到哪里。"
+          }
+        }
+      }
+    },
+    "Not Configured": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Configured"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未配置"
           }
         }
       }
@@ -7133,6 +9718,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "未连接"
+          }
+        }
+      }
+    },
+    "Not Installed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Installed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未安装"
+          }
+        }
+      }
+    },
+    "Not Signed In": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Signed In"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未登录"
+          }
+        }
+      }
+    },
+    "Nothing here is written to config.toml.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing here is written to config.toml."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这里的内容不写入 config.toml。"
+          }
+        }
+      }
+    },
+    "Notifications are sent by Script Editor. Allow it to send notifications in System Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications are sent by Script Editor. Allow it to send notifications in System Settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知由「脚本编辑器」代为发出，需要在系统设置里允许它发通知。"
           }
         }
       }
@@ -7167,6 +9820,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "已有一条消息在排队"
+          }
+        }
+      }
+    },
+    "One per line, or separated by spaces.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One per line, or separated by spaces."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每行一个，或用空格分隔。"
           }
         }
       }
@@ -7439,6 +10109,23 @@
         }
       }
     },
+    "Open Notification Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Notification Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开通知设置"
+          }
+        }
+      }
+    },
     "Open on GitHub": {
       "extractionState": "manual",
       "localizations": {
@@ -7480,6 +10167,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开 server.log"
+          }
+        }
+      }
+    },
+    "Open System Settings…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open System Settings…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开系统设置…"
           }
         }
       }
@@ -7976,6 +10680,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "解决的问题"
+          }
+        }
+      }
+    },
+    "PRs, issues and comments all go to this repository. Task records aren't separated by repository, so use a new K9 data directory to switch repositories.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PRs, issues and comments all go to this repository. Task records aren't separated by repository, so use a new K9 data directory to switch repositories."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR、Issue 和评论都发往这个仓库。任务记录不区分仓库，要换仓库请使用新的 K9 数据目录。"
+          }
+        }
+      }
+    },
+    "pt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pt"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pt"
           }
         }
       }
@@ -8881,6 +11619,23 @@
         }
       }
     },
+    "Removed %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removed %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移除 %@。"
+          }
+        }
+      }
+    },
     "Rename": {
       "extractionState": "manual",
       "localizations": {
@@ -8945,6 +11700,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "反馈的问题"
+          }
+        }
+      }
+    },
+    "Repository": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repository"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仓库"
           }
         }
       }
@@ -9220,6 +11992,23 @@
         }
       }
     },
+    "Restart": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重启"
+          }
+        }
+      }
+    },
     "Restore": {
       "extractionState": "manual",
       "localizations": {
@@ -9233,6 +12022,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "取消归档"
+          }
+        }
+      }
+    },
+    "Restore Default": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore Default"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复默认"
+          }
+        }
+      }
+    },
+    "Restore Defaults": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore Defaults"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复默认"
           }
         }
       }
@@ -9469,6 +12292,23 @@
         }
       }
     },
+    "Reveal .env in Finder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reveal .env in Finder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在访达中显示 .env"
+          }
+        }
+      }
+    },
     "Reveal PNG": {
       "extractionState": "manual",
       "localizations": {
@@ -9593,17 +12433,6 @@
         }
       }
     },
-    "Rex Engine (Click to choose)": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rex 引擎（点击选择）"
-          }
-        }
-      }
-    },
     "Rex Engine (Click to switch)": {
       "extractionState": "manual",
       "localizations": {
@@ -9645,17 +12474,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rex 引擎: %@ (点击切换)"
-          }
-        }
-      }
-    },
-    "Rex Engine: %@ (effort: %@). Click to choose.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rex 引擎：%@（强度：%@），点击打开选择菜单。"
           }
         }
       }
@@ -9932,6 +12750,23 @@
         }
       }
     },
+    "Saved to config.toml. Only the variable name is stored, never the key.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved to config.toml. Only the variable name is stored, never the key."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存到 config.toml。只保存变量名，不保存密钥本身。"
+          }
+        }
+      }
+    },
     "Scans the last few hundred log lines": {
       "extractionState": "manual",
       "localizations": {
@@ -9979,6 +12814,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜索会话"
+          }
+        }
+      }
+    },
+    "Search Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索设置"
+          }
+        }
+      }
+    },
+    "sec": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sec"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "秒"
           }
         }
       }
@@ -10092,17 +12961,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择第 %@ 张截图"
-          }
-        }
-      }
-    },
-    "Select the folder where K9 creates Git worktrees for PRs and Issues.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择 K9 为 PR 和 Issue 创建 Git worktree 的默认目录。"
           }
         }
       }
@@ -10311,6 +13169,57 @@
         }
       }
     },
+    "Settings (⌘,)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings (⌘,)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置 (⌘,)"
+          }
+        }
+      }
+    },
+    "Settings can't be saved right now. Start the server to edit them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings can't be saved right now. Start the server to edit them."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置暂时无法保存，启动服务后即可修改。"
+          }
+        }
+      }
+    },
+    "Settings…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置…"
+          }
+        }
+      }
+    },
     "Shot": {
       "extractionState": "manual",
       "localizations": {
@@ -10341,6 +13250,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "图 %@"
+          }
+        }
+      }
+    },
+    "Show %@ more available simulators": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show %@ more available simulators"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示其他 %@ 台可用模拟器"
+          }
+        }
+      }
+    },
+    "Show 1 more available simulator": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show 1 more available simulator"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示其他 1 台可用模拟器"
+          }
+        }
+      }
+    },
+    "Show a macOS notification when a task finishes, fails, stalls or needs your decision, when a PR merges, or when a CI fix makes progress.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show a macOS notification when a task finishes, fails, stalls or needs your decision, when a PR merges, or when a CI fix makes progress."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务完成、失败、卡住、需要你决策、PR 合并或 CI 修复有进展时弹出 macOS 通知。"
           }
         }
       }
@@ -10561,6 +13521,57 @@
         }
       }
     },
+    "Simulator Pool": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Simulator Pool"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模拟器池"
+          }
+        }
+      }
+    },
+    "Simulator pool: %@ iPhones": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Simulator pool: %@ iPhones"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模拟器池 %@ 台 iPhone"
+          }
+        }
+      }
+    },
+    "Simulator pool: 1 iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Simulator pool: 1 iPhone"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模拟器池 1 台 iPhone"
+          }
+        }
+      }
+    },
     "Simulator screenshot copied to clipboard": {
       "localizations": {
         "zh-Hans": {
@@ -10611,6 +13622,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "模拟器"
+          }
+        }
+      }
+    },
+    "Simulators assigned to tasks, and the shared build cache.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Simulators assigned to tasks, and the shared build cache."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分给任务的模拟器，以及共享的构建缓存。"
           }
         }
       }
@@ -10679,6 +13707,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Squash"
+          }
+        }
+      }
+    },
+    "Stall Timeout": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stall Timeout"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卡住判定"
           }
         }
       }
@@ -11430,6 +14475,91 @@
         }
       }
     },
+    "Task Scheduling": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task Scheduling"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务调度"
+          }
+        }
+      }
+    },
+    "tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tasks"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "个"
+          }
+        }
+      }
+    },
+    "Tasks set to “Follow Global” in the detail view run at this level, including tasks in progress. Issues linked to a PR are always Manual.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tasks set to “Follow Global” in the detail view run at this level, including tasks in progress. Issues linked to a PR are always Manual."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "详情页选了「跟随全局」的任务都按这个级别运行，包括进行中的任务。关联了 PR 的 Issue 固定为手动。"
+          }
+        }
+      }
+    },
+    "Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端"
+          }
+        }
+      }
+    },
+    "Terminal Font Size": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal Font Size"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端字号"
+          }
+        }
+      }
+    },
     "The active Rex session is paused waiting for interactive confirmation or folder trust.": {
       "extractionState": "manual",
       "localizations": {
@@ -11481,6 +14611,142 @@
         }
       }
     },
+    "The app follows your macOS language settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app follows your macOS language settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App 界面跟随 macOS 的语言设置。"
+          }
+        }
+      }
+    },
+    "The app starts the server automatically when it launches.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app starts the server automatically when it launches."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App 启动时会自动启动服务。"
+          }
+        }
+      }
+    },
+    "The app starts the server when it launches. You can also start it manually.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app starts the server when it launches. You can also start it manually."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App 启动时会自动启动服务，也可以手动启动。"
+          }
+        }
+      }
+    },
+    "The default engine, fallback order and verifier engine are updated to the new name.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The default engine, fallback order and verifier engine are updated to the new name."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认引擎、备用顺序和验证引擎会同步改成新名称。"
+          }
+        }
+      }
+    },
+    "The engine is removed from config.toml and from the fallback order.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The engine is removed from config.toml and from the fallback order."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会从 config.toml 和备用顺序中移除这个引擎。"
+          }
+        }
+      }
+    },
+    "The GitHub repository K9 watches, the local clone and your own PRs.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The GitHub repository K9 watches, the local clone and your own PRs."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 盯着的 GitHub 仓库、本地克隆和你自己的 PR。"
+          }
+        }
+      }
+    },
+    "The instruction is passed as the last argument.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The instruction is passed as the last argument."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "指令作为最后一个参数传入。"
+          }
+        }
+      }
+    },
+    "The maximum number of tasks running at once. Tasks waiting for input also take a slot.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The maximum number of tasks running at once. Tasks waiting for input also take a slot."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同时运行的任务上限，等待输入的任务也占名额。"
+          }
+        }
+      }
+    },
     "The model declined this request. Rephrase it, or start a new conversation.": {
       "extractionState": "manual",
       "localizations": {
@@ -11498,6 +14764,23 @@
         }
       }
     },
+    "The provider is removed from config.toml and from the fallback order.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The provider is removed from config.toml and from the fallback order."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会从 config.toml 和备用顺序中移除这个通道。"
+          }
+        }
+      }
+    },
     "The request failed": {
       "extractionState": "manual",
       "localizations": {
@@ -11511,6 +14794,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "请求失败"
+          }
+        }
+      }
+    },
+    "The Rex engine used for independent verification. If it wrote the change being verified, K9 switches to another one.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Rex engine used for independent verification. If it wrote the change being verified, K9 switches to another one."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独立验证用的 Rex 引擎。如果它正是这次改动的作者，会自动换另一个。"
+          }
+        }
+      }
+    },
+    "The selected engine is the default. You can switch engines for a single task when adding it to the queue.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The selected engine is the default. You can switch engines for a single task when adding it to the queue."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选中的是默认引擎。单个任务可以在加入队列时换引擎。"
+          }
+        }
+      }
+    },
+    "The selected provider is the active one. Keys are read from %@ or the server process environment, and only whether a key is configured is shown here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The selected provider is the active one. Keys are read from %@ or the server process environment, and only whether a key is configured is shown here."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选中的是当前通道。密钥从 %@ 或服务进程的环境变量读取，这里只显示是否已配置。"
+          }
+        }
+      }
+    },
+    "The three Auto-Advance steps always run. The rest follow their switches.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The three Auto-Advance steps always run. The rest follow their switches."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「自动推进」里的三项始终执行，其余按开关。"
           }
         }
       }
@@ -11807,6 +15158,23 @@
         }
       }
     },
+    "Undo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤销"
+          }
+        }
+      }
+    },
     "Unverified / Blind Spots": {
       "extractionState": "manual",
       "localizations": {
@@ -11837,17 +15205,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "更新于 %@"
-          }
-        }
-      }
-    },
-    "Updating worktree directory...": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在更新 Worktree 目录..."
           }
         }
       }
@@ -12174,17 +15531,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Worktree 目录"
-          }
-        }
-      }
-    },
-    "Worktree directory updated": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Worktree 目录已更新"
           }
         }
       }
@@ -13132,22 +16478,6 @@
         }
       }
     },
-    "Auto (Opposite Harness)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auto (Opposite Harness)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动 (交叉引擎)"
-          }
-        }
-      }
-    },
     "Auto-Advance Reproduced Issues": {
       "localizations": {
         "en": {
@@ -13224,86 +16554,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "自动分诊阻塞项并保持 PR 绿灯"
-          }
-        }
-      }
-    },
-    "Automatically cascade restack onto child PRs after a parent PR updates or merges.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatically cascade restack onto child PRs after a parent PR updates or merges."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "父 PR 更新或合入后，自动级联 Restack 下游子 PR。"
-          }
-        }
-      }
-    },
-    "Automatically evaluate Bugbot and human review threads and dispatch fixes or replies.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatically evaluate Bugbot and human review threads and dispatch fixes or replies."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动评估 Bugbot 与人工评审评论，按需派发修复或回复。"
-          }
-        }
-      }
-    },
-    "Automatically move reproduced bug issues into implementation without manual approval.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatically move reproduced bug issues into implementation without manual approval."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bug 复现完成后无需人工确认，自动进入修复实现阶段。"
-          }
-        }
-      }
-    },
-    "Automatically rebase conflicts and repair failing CI checks in babysit or autopilot mode.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatically rebase conflicts and repair failing CI checks in babysit or autopilot mode."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在自动看护或全自动模式下，自动 Rebase 冲突并修复失败的 CI 检查。"
-          }
-        }
-      }
-    },
-    "Autonomy Policy": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Autonomy Policy"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自治策略配置"
           }
         }
       }
@@ -13608,22 +16858,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "决策轨迹"
-          }
-        }
-      }
-    },
-    "Default Level": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Default Level"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "默认级别"
           }
         }
       }
@@ -14056,22 +17290,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Review 评论分诊失败"
-          }
-        }
-      }
-    },
-    "Failed to update autonomy policy": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failed to update autonomy policy"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更新自治策略失败"
           }
         }
       }
@@ -14572,6 +17790,23 @@
         }
       }
     },
+    "Passed to the engine command as `--effort`. Not overridden when the engine arguments already include `--effort`.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passed to the engine command as `--effort`. Not overridden when the engine arguments already include `--effort`."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以 `--effort` 传给引擎命令。引擎参数里已经写了 `--effort` 时不覆盖。"
+          }
+        }
+      }
+    },
     "Patch-ID Retained": {
       "localizations": {
         "en": {
@@ -14588,6 +17823,159 @@
         }
       }
     },
+    "Paused · resumes automatically when the server restarts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused · resumes automatically when the server restarts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已暂停 · 重启服务后会自动恢复"
+          }
+        }
+      }
+    },
+    "Pausing only stops scheduled syncs and scheduled dispatch, and polling resumes automatically when the server restarts. Automatic verification, review and fixes after a task finishes, CI fix loops in progress and auto-merge are not affected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pausing only stops scheduled syncs and scheduled dispatch, and polling resumes automatically when the server restarts. Automatic verification, review and fixes after a task finishes, CI fix loops in progress and auto-merge are not affected."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停只停定时同步和定时派发，重启服务后自动恢复。任务跑完后的自动验证、审查和修复，进行中的 CI 修复循环和自动合并都不受影响。"
+          }
+        }
+      }
+    },
+    "Pending Restart": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pending Restart"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待重启"
+          }
+        }
+      }
+    },
+    "Picked automatically": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Picked automatically"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动挑选"
+          }
+        }
+      }
+    },
+    "pid %@ · up %@ · The app starts the server automatically when it launches.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pid %@ · up %@ · The app starts the server automatically when it launches."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pid %1$@ · 已运行 %2$@ · App 启动时会自动启动服务。"
+          }
+        }
+      }
+    },
+    "Poll Interval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poll Interval"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轮询间隔"
+          }
+        }
+      }
+    },
+    "Positional": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Positional"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "位置参数"
+          }
+        }
+      }
+    },
+    "Preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预览"
+          }
+        }
+      }
+    },
+    "Prompt Mode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prompt Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "指令传入方式"
+          }
+        }
+      }
+    },
     "Prompt Prose": {
       "localizations": {
         "en": {
@@ -14600,6 +17988,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "提示词规范"
+          }
+        }
+      }
+    },
+    "Providers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Providers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通道"
+          }
+        }
+      }
+    },
+    "PRs opened by these accounts follow the rule below, and local tasks are recorded under the first account.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PRs opened by these accounts follow the rule below, and local tasks are recorded under the first account."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些账号提的 PR 按下面的规则处理，本地任务也记在第一个账号名下。"
+          }
+        }
+      }
+    },
+    "Publish Review Replies Directly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Publish Review Replies Directly"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接发布 Review 回复"
           }
         }
       }
@@ -14648,6 +18087,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "已就绪可合入"
+          }
+        }
+      }
+    },
+    "Reasoning Effort": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reasoning Effort"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推理强度"
+          }
+        }
+      }
+    },
+    "Reasoning effort for API calls and the K9 Agent. Gemini treats xhigh and max as high.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reasoning effort for API calls and the K9 Agent. Gemini treats xhigh and max as high."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API 调用和 K9 Agent 的推理强度。Gemini 的 xhigh、max 按 high 处理。"
           }
         }
       }
@@ -14744,6 +18217,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "重复: %@"
+          }
+        }
+      }
+    },
+    "Remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除"
           }
         }
       }
@@ -14876,18 +18366,87 @@
         }
       }
     },
-    "Require Independent Verifier": {
+    "Report Language": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Require Independent Verifier"
+            "value": "Report Language"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "要求独立验证器"
+            "value": "报告语言"
+          }
+        }
+      }
+    },
+    "Require Independent Verification Before Merge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Require Independent Verification Before Merge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合并前要求独立验证"
+          }
+        }
+      }
+    },
+    "Restart Server": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart Server"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重启服务"
+          }
+        }
+      }
+    },
+    "Rex Engines": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rex Engines"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rex 引擎"
+          }
+        }
+      }
+    },
+    "Risk Assessment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Risk Assessment"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "风险判定"
           }
         }
       }
@@ -14920,22 +18479,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "运行经验沉淀"
-          }
-        }
-      }
-    },
-    "Run a separate verifier harness (Author != Verifier) before marking a PR ready to land.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run a separate verifier harness (Author != Verifier) before marking a PR ready to land."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在标记 PR 可合入前，强制使用不同的引擎进行独立验证 (Author != Verifier)。"
           }
         }
       }
@@ -15004,6 +18547,23 @@
         }
       }
     },
+    "Save": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存"
+          }
+        }
+      }
+    },
     "Scan Comments": {
       "localizations": {
         "en": {
@@ -15064,6 +18624,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在扫描 %@ 的 Diff 注释..."
+          }
+        }
+      }
+    },
+    "Screened and handled like anyone else's PRs.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screened and handled like anyone else's PRs."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "和别人的 PR 一样筛查和处理。"
+          }
+        }
+      }
+    },
+    "Server status, sync cadence, language and notifications.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server status, sync cadence, language and notifications."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务状态、同步节奏、语言和通知。"
+          }
+        }
+      }
+    },
+    "Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置"
+          }
+        }
+      }
+    },
+    "Shared Build Cache": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared Build Cache"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享构建缓存"
           }
         }
       }
@@ -15308,22 +18936,6 @@
         }
       }
     },
-    "Updated autonomy policy": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Updated autonomy policy"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已更新自治策略"
-          }
-        }
-      }
-    },
     "Updating autonomy for %@...": {
       "localizations": {
         "en": {
@@ -15416,6 +19028,125 @@
           "stringUnit": {
             "state": "translated",
             "value": "改了什么"
+          }
+        }
+      }
+    },
+    "When changed lines reach this value, risk is at least high.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When changed lines reach this value, risk is at least high."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改动行数达到这个值，风险至少为高。"
+          }
+        }
+      }
+    },
+    "When off, K9 stops discovering new PRs and issues, and stops syncing CI, conflicts and new commits for existing PRs. Auto CI fixes, review triage and wake-ups for held tasks stop too. CI fix loops in progress and auto-merge are not affected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When off, K9 stops discovering new PRs and issues, and stops syncing CI, conflicts and new commits for existing PRs. Auto CI fixes, review triage and wake-ups for held tasks stop too. CI fix loops in progress and auto-merge are not affected."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭后不再发现新的 PR、Issue，已有 PR 的 CI、冲突和新提交也不再同步，自动修 CI、分诊评论和搁置任务的唤醒都会停下。进行中的 CI 修复循环和自动合并不受影响。"
+          }
+        }
+      }
+    },
+    "When on, K9 pushes the fixes from triage and replies to fixed comments and bot comments. When off, they're only recorded in the decision log.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When on, K9 pushes the fixes from triage and replies to fixed comments and bot comments. When off, they're only recorded in the decision log."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启后，K9 会推送分诊中的修复，并回复已修复的评论和机器人评论。关闭时只记在决策记录里。"
+          }
+        }
+      }
+    },
+    "When risk is medium or high and “Auto-Interrogate Medium/High Risk” is on, K9 dispatches an adversarial review.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When risk is medium or high and “Auto-Interrogate Medium/High Risk” is on, K9 dispatches an adversarial review."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "风险为中或高时，开启了「中高风险自动对抗审查」就会派一次对抗审查。"
+          }
+        }
+      }
+    },
+    "When the active provider fails or has no key, K9 tries these in order. Drag to reorder.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When the active provider fails or has no key, K9 tries these in order. Drag to reorder."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前通道失败或缺密钥时，按这个顺序尝试。拖动调整顺序。"
+          }
+        }
+      }
+    },
+    "When the default engine's command can't be found, K9 looks for an available one in this order. From a task's 2nd stall retry, or when a transient API error can't resume in place, K9 switches to the first engine in this order that differs from the current one. Verification and review runs don't switch.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When the default engine's command can't be found, K9 looks for an available one in this order. From a task's 2nd stall retry, or when a transient API error can't resume in place, K9 switches to the first engine in this order that differs from the current one. Verification and review runs don't switch."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认引擎的命令找不到时按这个顺序找可用的。任务卡住第 2 次重试起，或临时 API 错误无法原地续跑时，换成顺序里第一个与当前不同的引擎，验证和审查运行不换。"
+          }
+        }
+      }
+    },
+    "Where the shared DerivedData and compilation cache are stored.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Where the shared DerivedData and compilation cache are stored."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享 DerivedData 和编译缓存的位置。"
           }
         }
       }
@@ -15820,6 +19551,40 @@
         }
       }
     },
+    "Tasks on the same simulator share DerivedData, so incremental builds are faster. When off, each worktree builds on its own.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tasks on the same simulator share DerivedData, so incremental builds are faster. When off, each worktree builds on its own."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同一台模拟器上的任务共用 DerivedData，增量构建更快。关闭后每个 worktree 单独构建。"
+          }
+        }
+      }
+    },
+    "The command K9 runs in a Rex tab to write code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The command K9 runs in a Rex tab to write code."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 在 Rex 标签页里运行、用来写代码的命令。"
+          }
+        }
+      }
+    },
     "This change has no observable UI diff. Verified through non-visual build and runtime checks instead of Simulator screenshots.": {
       "localizations": {
         "en": {
@@ -15848,22 +19613,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "中高风险自动对抗审查"
-          }
-        }
-      }
-    },
-    "Automatically run adversarial interrogate on medium or high risk PRs after verification passes; low risk stays manual.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatically run adversarial interrogate on medium or high risk PRs after verification passes; low risk stays manual."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在验证通过后，自动对中/高风险 PR 执行对抗审查；低风险仍保持按需手动触发。"
           }
         }
       }
@@ -16108,6 +19857,57 @@
         }
       }
     },
+    "Simulators & Build": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Simulators & Build"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模拟器与构建"
+          }
+        }
+      }
+    },
+    "Steps under Auto-Advance and Quality Gates never run automatically. Stall retries, CI fix loops in progress, auto-merge and post-merge restacks continue as usual.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steps under Auto-Advance and Quality Gates never run automatically. Stall retries, CI fix loops in progress, auto-merge and post-merge restacks continue as usual."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「自动推进」和「质量门禁」里的步骤都不会自动执行。卡住重试、进行中的 CI 修复循环、自动合并和合并后的 Restack 照常进行。"
+          }
+        }
+      }
+    },
+    "System Notifications": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Notifications"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统通知"
+          }
+        }
+      }
+    },
     "Verify": {
       "localizations": {
         "en": {
@@ -16216,6 +20016,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "摘要尚未生成，先显示原文。"
+          }
+        }
+      }
+    },
+    "Sync PRs and Issues from GitHub": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync PRs and Issues from GitHub"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 GitHub 同步 PR 与 Issue"
           }
         }
       }
@@ -16440,6 +20257,108 @@
           "stringUnit": {
             "state": "translated",
             "value": "修复下面对抗审查的 %@ 条发现，每条用能解决问题的最小改动，然后本地提交。如果某条发现不成立，说明原因，不要为它改代码。"
+          }
+        }
+      }
+    },
+    "Turns on the Xcode compilation cache inside the shared cache. Applies to simulator builds only.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turns on the Xcode compilation cache inside the shared cache. Applies to simulator builds only."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在共享缓存里开启 Xcode 编译缓存，只对模拟器构建生效。"
+          }
+        }
+      }
+    },
+    "Unexpected settings response at %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unexpected settings response at %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置响应格式异常：%@"
+          }
+        }
+      }
+    },
+    "Use 1–32 lowercase letters, digits, hyphens or underscores.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use 1–32 lowercase letters, digits, hyphens or underscores."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 1–32 个小写字母、数字、连字符或下划线。"
+          }
+        }
+      }
+    },
+    "Use uppercase letters, digits and underscores, and don't start with a digit.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use uppercase letters, digits and underscores, and don't start with a digit."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用大写字母、数字和下划线，且不能以数字开头。"
+          }
+        }
+      }
+    },
+    "Uses the first Anthropic or Gemini provider with a configured key, checking the active provider and then the fallback order.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uses the first Anthropic or Gemini provider with a configured key, checking the active provider and then the fallback order."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取当前通道和备用顺序里第一个配好密钥的 Anthropic 或 Gemini 通道。"
+          }
+        }
+      }
+    },
+    "Verifier Engine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifier Engine"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验证引擎"
           }
         }
       }
@@ -16847,38 +20766,6 @@
         }
       }
     },
-    "Clean flagged comments before verification, then send verifier failures and reproduced interrogate findings back to the agent, up to 2 rounds.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clean flagged comments before verification, then send verifier failures and reproduced interrogate findings back to the agent, up to 2 rounds."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "验证前先清理被标记的注释，之后把验证失败和 K9 复现的审查问题交回 agent 修复，最多 2 轮。"
-          }
-        }
-      }
-    },
-    "Automatically dispatch an independent verifier harness after PR or local QA, or an issue fix, finishes.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatically dispatch an independent verifier harness after PR or local QA, or an issue fix, finishes."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 PR 或本地分支 QA 完成后、Issue 修复完成后，自动派发异构引擎执行独立验证。"
-          }
-        }
-      }
-    },
     "Auto-Ship After Gates": {
       "localizations": {
         "en": {
@@ -16891,22 +20778,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "门禁通过后自动交付"
-          }
-        }
-      }
-    },
-    "Once verification passes and no interrogate finding remains, push local fix commits to the PR, or open the PR for an issue fix.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Once verification passes and no interrogate finding remains, push local fix commits to the PR, or open the PR for an issue fix."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "验证通过且没有遗留的审查问题后，把本地修复推送到 PR；Issue 的修复则自动创建 PR。"
           }
         }
       }
@@ -17268,6 +21139,23 @@
         }
       }
     },
+    "When changed lines (excluding exempt files such as generated code) reach this value, risk is at least medium.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When changed lines (excluding exempt files such as generated code) reach this value, risk is at least medium."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改动行数（不含自动生成等豁免文件）达到这个值，风险至少为中。"
+          }
+        }
+      }
+    },
     "Wrote %lld file": {
       "extractionState": "manual",
       "localizations": {
@@ -17404,6 +21292,23 @@
         }
       }
     },
+    "The shared DerivedData and compilation cache are stored in this directory.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The shared DerivedData and compilation cache are stored in this directory."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享 DerivedData 和编译缓存放在这个目录。"
+          }
+        }
+      }
+    },
     "Used the web once": {
       "extractionState": "manual",
       "localizations": {
@@ -17468,6 +21373,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "调用了 %lld 个工具"
+          }
+        }
+      }
+    },
+    "The repository directory used to fetch code and create worktrees.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The repository directory used to fetch code and create worktrees."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用来拉取代码和创建 worktree 的仓库目录。"
           }
         }
       }
@@ -17693,6 +21615,23 @@
         }
       }
     },
+    "Simulator Name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Simulator Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模拟器名称"
+          }
+        }
+      }
+    },
     "The agent reports back when these finish": {
       "extractionState": "manual",
       "localizations": {
@@ -17757,6 +21696,176 @@
           "stringUnit": {
             "state": "translated",
             "value": "没有 Anthropic 或 Gemini 提供方"
+          }
+        }
+      }
+    },
+    "The active provider and fallback order are updated to the new name.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The active provider and fallback order are updated to the new name."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前通道和备用顺序会同步改成新名称。"
+          }
+        }
+      }
+    },
+    "The instruction is passed after -i.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The instruction is passed after -i."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "指令通过 -i 传入。"
+          }
+        }
+      }
+    },
+    "When a bug is reproduced and has no verified fix yet, K9 starts implementing it automatically.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When a bug is reproduced and has no verified fix yet, K9 starts implementing it automatically."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bug 复现成功且还没有已验证的修复时，自动开始实现。"
+          }
+        }
+      }
+    },
+    "When a change is medium or high risk, K9 dispatches an adversarial review automatically.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When a change is medium or high risk, K9 dispatches an adversarial review automatically."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改动风险为中或高时，自动派一次对抗审查。"
+          }
+        }
+      }
+    },
+    "When a change touches these paths, risk is at least high.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When a change touches these paths, risk is at least high."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改动命中这些路径时，风险至少为高。"
+          }
+        }
+      }
+    },
+    "When a PR is stuck on unresolved review comments, K9 dispatches an agent to work through them. Fixes that should be made are committed locally, and the rest get a reason to dismiss or are left for you to decide.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When a PR is stuck on unresolved review comments, K9 dispatches an agent to work through them. Fixes that should be made are committed locally, and the rest get a reason to dismiss or are left for you to decide."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR 卡在未解决的 Review 评论上时，自动派 Agent 逐条处理：该修的在本地提交修复，其余给出驳回理由或留给你决定。"
+          }
+        }
+      }
+    },
+    "When a PR that K9 auto-merges falls behind its target branch, K9 first updates the PR branch on GitHub and merges after CI passes. It updates up to 5 times, and cancels auto-merge if the PR is still behind.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When a PR that K9 auto-merges falls behind its target branch, K9 first updates the PR branch on GitHub and merges after CI passes. It updates up to 5 times, and cancels auto-merge if the PR is still behind."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过 K9 自动合并的 PR 落后于目标分支时，先在 GitHub 上更新 PR 分支，等 CI 通过再合并。最多更新 5 次，仍落后就取消自动合并。"
+          }
+        }
+      }
+    },
+    "When a PR's CI fails or it has merge conflicts, K9 queues a fix automatically, up to 5 times.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When a PR's CI fails or it has merge conflicts, K9 queues a fix automatically, up to 5 times."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR 的 CI 失败或出现冲突时自动排队修复，最多 5 次。"
+          }
+        }
+      }
+    },
+    "When independent verification fails, the adversarial review has findings, or comments need cleanup, K9 dispatches a fix automatically, up to two rounds.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When independent verification fails, the adversarial review has findings, or comments need cleanup, K9 dispatches a fix automatically, up to two rounds."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独立验证失败、对抗审查有发现，或有注释需要清理时，自动派修复，最多两轮。"
+          }
+        }
+      }
+    },
+    "Xcode Compilation Cache (CAS)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xcode Compilation Cache (CAS)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xcode 编译缓存（CAS）"
           }
         }
       }

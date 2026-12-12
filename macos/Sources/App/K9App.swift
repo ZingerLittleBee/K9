@@ -32,6 +32,15 @@ struct K9App: App {
         .defaultSize(width: 1320, height: 840)
         .windowStyle(.hiddenTitleBar)
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        store.selectTab(.settings)
+                    }
+                }
+                .keyboardShortcut(",", modifiers: [.command])
+            }
+
             CommandGroup(replacing: .newItem) {
                 Button("Enqueue PR or Issue...") {
                     isEnqueueSheetPresented = true
