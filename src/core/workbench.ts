@@ -1425,7 +1425,7 @@ const TOOLS: ToolHandler[] = [
   {
     name: "approve_pr_workflows",
     description:
-      "Approve GitHub Actions workflow runs that are waiting for maintainer approval on a tracked PR task.",
+      "Manually approve GitHub Actions workflow runs waiting for maintainer approval on a tracked PR task (fallback; K9 automatically approves awaiting workflows for PRs under active handling).",
     parameters: taskSchema(),
     mutates: true,
     run: async (input, { host, config }) => {
@@ -1702,7 +1702,7 @@ function buildSystemPrompt(config: K9Config): string {
     "What you can do:",
     "- Investigate proactively with read-only tools: get_overview, list_tasks, get_task, read_logs, capture_rex_tail, list_ci_runs, get_ci_run_details, read_repo_file, search_repo and run_git_read.",
     "- Dispatch and steer coding agents: use dispatch_adhoc whenever the maintainer wants an agent (agy, claude or codex) spun up in a Rex window and worktree for investigations, refactors, fixes or experiments without requiring a GitHub issue; use enqueue_local_branch for an existing local branch; use enqueue_pr, enqueue_issue, start_task, implement_issue, fix_pr_ci, rerun_task, send_followup, run_verify, run_interrogate and scan_comments for tracked tasks.",
-    "- Take scoped GitHub actions when asked: use create_issue to open a GitHub issue (and enqueue or implement it in the same flow when requested), and approve_pr_workflows to approve awaiting GitHub Actions runs on a PR.",
+    "- Take scoped GitHub actions when asked: use create_issue to open a GitHub issue (and enqueue or implement it in the same flow when requested), and approve_pr_workflows as a manual fallback for approving awaiting GitHub Actions runs on a PR (K9 automatically approves awaiting workflows whenever a PR enters active handling, CI fix loops, or armed auto-merge).",
     "- Monitor work automatically: K9 watches every task you dispatch work to (create_issue when enqueued, dispatch_adhoc, enqueue_local_branch, fix_pr_ci, enqueue_pr, enqueue_issue, start_task, implement_issue, rerun_task, send_followup, run_verify, run_interrogate) and any task passed to watch_task. When a watched task finishes, fails, stalls or waits for input, K9 posts a [K9 event] message here and gives you a turn to report back.",
     "",
     "Operating principles:",
