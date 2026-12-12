@@ -1550,6 +1550,8 @@ struct DecisionTrailCardView: View {
 }
 
 struct FollowupThreadListView: View {
+    let store: K9Store
+    let taskId: String
     let messages: [FollowupMessage]
     let liveActivity: String?
     let progressStep: String?
@@ -1557,6 +1559,12 @@ struct FollowupThreadListView: View {
     var onSelectScreenshot: ((String) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var isNearBottom = true
+
+    private var lastTranscriptRowCount: Int {
+        guard let lastId = messages.last?.id else { return 0 }
+        return store.followupTranscriptsByMessageId[lastId]?.rows.count ?? 0
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -1564,6 +1572,8 @@ struct FollowupThreadListView: View {
                 LazyVStack(alignment: .leading, spacing: compact ? 8 : 10) {
                     ForEach(messages) { message in
                         FollowupMessageBubbleView(
+                            store: store,
+                            taskId: taskId,
                             message: message,
                             liveActivity: message.status == .running ? liveActivity : nil,
                             progressStep: message.status == .running ? progressStep : nil,
@@ -1575,6 +1585,21 @@ struct FollowupThreadListView: View {
                 }
                 .padding(.vertical, compact ? 4 : 6)
                 .padding(.horizontal, compact ? 2 : 0)
+            }
+            .onScrollGeometryChange(for: FollowupScrollPosition.self) { geometry in
+                FollowupScrollPosition(
+                    offset: geometry.contentOffset.y,
+                    isNearBottom: geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 48
+                )
+            } action: { previous, current in
+                if previous.offset != current.offset {
+                    isNearBottom = current.isNearBottom
+                }
+            }
+            .onChange(of: lastTranscriptRowCount) { _, _ in
+                if isNearBottom, messages.last?.status == .running, let lastId = messages.last?.id {
+                    proxy.scrollTo(lastId, anchor: .bottom)
+                }
             }
             .onAppear {
                 if let lastId = messages.last?.id {
@@ -1604,7 +1629,14 @@ struct FollowupThreadListView: View {
     }
 }
 
+private struct FollowupScrollPosition: Equatable {
+    let offset: CGFloat
+    let isNearBottom: Bool
+}
+
 struct FollowupMessageBubbleView: View {
+    let store: K9Store
+    let taskId: String
     let message: FollowupMessage
     let liveActivity: String?
     let progressStep: String?
@@ -1624,6 +1656,9 @@ struct FollowupMessageBubbleView: View {
                 userBubble
             } else {
                 assistantBubble
+                    .task(id: FollowupRunActivityView.loadKey(for: message)) {
+                        await FollowupRunActivityView.load(store: store, taskId: taskId, message: message)
+                    }
                 Spacer(minLength: compact ? 12 : 28)
             }
         }
@@ -1701,19 +1736,25 @@ struct FollowupMessageBubbleView: View {
                     .foregroundStyle(K9TextColor.tertiary)
             }
 
-            if isRunning && message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(runningFallback)
-                    .font(.system(size: compact ? 11.5 : 12))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if !message.content.isEmpty {
-                Text(message.content)
-                    .font(.system(size: compact ? 11.5 : 12))
-                    .lineSpacing(2.5)
-                    .foregroundStyle(isFailed ? K9Hue.red.textColor : Color.primary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+            FollowupRunActivityView(
+                store: store,
+                taskId: taskId,
+                message: message,
+                compact: compact,
+                runningFallback: runningFallback
+            )
+
+            if !isRunning || !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if isFailed {
+                    Text(message.content)
+                        .font(.system(size: compact ? 11.5 : 12))
+                        .lineSpacing(2.5)
+                        .foregroundStyle(K9Hue.red.textColor)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if !message.content.isEmpty {
+                    K9MarkdownBody(markdown: message.content)
+                }
             }
 
             if !message.newScreenshots.isEmpty {
@@ -1846,6 +1887,8 @@ struct FollowupConversationCardView: View {
             VStack(alignment: .leading, spacing: 10) {
                 if !messages.isEmpty {
                     FollowupThreadListView(
+                        store: store,
+                        taskId: task.id,
                         messages: messages,
                         liveActivity: task.liveActivity,
                         progressStep: task.progressStep,
@@ -1854,7 +1897,7 @@ struct FollowupConversationCardView: View {
                             onOpenScreenshotFilename(filename)
                         }
                     )
-                    .frame(minHeight: 88, maxHeight: 300)
+                    .frame(minHeight: 88, maxHeight: 460)
 
                     Divider()
                 }

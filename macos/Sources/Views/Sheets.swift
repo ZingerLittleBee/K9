@@ -2188,6 +2188,8 @@ struct ScreenshotLightboxSheet: View {
 
                 if !liveMessages.isEmpty {
                     FollowupThreadListView(
+                        store: store,
+                        taskId: liveTask.id,
                         messages: liveMessages,
                         liveActivity: liveTask.liveActivity,
                         progressStep: liveTask.progressStep,

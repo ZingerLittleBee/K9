@@ -118,6 +118,7 @@ public final class K9Store {
     public private(set) var isRunningReflect: Bool = false
     public var decisionLogByTaskId: [String: [DecisionLogEntry]] = [:]
     public var followupHistoryByTaskId: [String: [FollowupMessage]] = [:]
+    public var followupTranscriptsByMessageId: [String: FollowupTranscript] = [:]
     public var diskAuditReport: DiskAuditReport?
     public var lastDiskCleanupResult: DiskCleanupResult?
     public var reflectReport: ReflectReport?
@@ -413,6 +414,23 @@ public final class K9Store {
                let messages = response.data?["messages"]?.decoded(as: [FollowupMessage].self)
             {
                 followupHistoryByTaskId[taskId] = messages
+            }
+        } catch {}
+    }
+
+    public func fetchFollowupTranscript(taskId: String, messageId: String) async {
+        guard connectionState.isConnected else { return }
+        do {
+            let response = try await client.send(
+                action: .getFollowupTranscript,
+                payload: ["task_id": .string(taskId), "message_id": .string(messageId)],
+                timeoutSeconds: 15.0
+            )
+            if response.ok == true,
+               let transcript = response.data?.decoded(as: FollowupTranscript.self),
+               followupTranscriptsByMessageId[messageId] != transcript
+            {
+                followupTranscriptsByMessageId[messageId] = transcript
             }
         } catch {}
     }

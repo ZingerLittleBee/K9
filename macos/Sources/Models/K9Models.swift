@@ -608,6 +608,107 @@ public struct FollowupMessage: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+public struct FollowupTranscript: Decodable, Hashable, Sendable {
+    public let run: FollowupTranscriptRun?
+    public let transcript: RunTranscript?
+
+    public var rows: [TranscriptRow] {
+        transcript?.rows ?? []
+    }
+}
+
+public struct FollowupTranscriptRun: Decodable, Hashable, Sendable {
+    public let id: Int
+    public let status: String
+    public let engine: String?
+    public let startedAt: String?
+    public let finishedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case status
+        case engine
+        case startedAt = "started_at"
+        case finishedAt = "finished_at"
+    }
+}
+
+public struct RunTranscript: Decodable, Hashable, Sendable {
+    public let engine: String
+    public let rows: [TranscriptRow]
+}
+
+public enum TranscriptRowType: String, Decodable, Hashable, Sendable {
+    case user
+    case text
+    case thinking
+    case tool
+}
+
+public enum TranscriptToolKind: String, Decodable, Hashable, Sendable {
+    case command
+    case read
+    case edit
+    case write
+    case search
+    case listing
+    case web
+    case agent
+    case todo
+    case mcp
+    case other
+}
+
+public enum TranscriptToolStatus: String, Decodable, Hashable, Sendable {
+    case running
+    case done
+    case failed
+    case noResult = "no_result"
+}
+
+public struct TranscriptRow: Decodable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let type: TranscriptRowType
+    public let text: String
+    public let kind: TranscriptToolKind
+    public let name: String
+    public let title: String
+    public let detail: String?
+    public let status: TranscriptToolStatus
+    public let exitCode: Int?
+    public let output: String?
+    public let outputTruncated: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case type
+        case text
+        case kind
+        case name
+        case title
+        case detail
+        case status
+        case exitCode = "exit_code"
+        case output
+        case outputTruncated = "output_truncated"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        type = (try? container.decode(TranscriptRowType.self, forKey: .type)) ?? .text
+        text = (try? container.decodeIfPresent(String.self, forKey: .text)) ?? ""
+        kind = (try? container.decodeIfPresent(TranscriptToolKind.self, forKey: .kind)) ?? .other
+        name = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        title = (try? container.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        detail = try? container.decodeIfPresent(String.self, forKey: .detail)
+        status = (try? container.decodeIfPresent(TranscriptToolStatus.self, forKey: .status)) ?? .done
+        exitCode = try? container.decodeIfPresent(Int.self, forKey: .exitCode)
+        output = try? container.decodeIfPresent(String.self, forKey: .output)
+        outputTruncated = (try? container.decodeIfPresent(Bool.self, forKey: .outputTruncated)) ?? false
+    }
+}
+
 public enum WorktreeSafetyBucket: String, Codable, CaseIterable, Hashable, Sendable {
     case activeTask = "active-task"
     case holdWip = "hold-wip"
@@ -2359,6 +2460,7 @@ public enum IpcAction: String, Codable, Sendable {
     case createPrFromIssue = "create_pr_from_issue"
     case followupTask = "followup_task"
     case getFollowupHistory = "get_followup_history"
+    case getFollowupTranscript = "get_followup_transcript"
     case fixCi = "fix_ci"
     case cancelFixCi = "cancel_fix_ci"
     case mergePr = "merge_pr"
