@@ -354,6 +354,7 @@ export interface RunResult {
   details_markdown?: string;
   draft_github_comment?: string;
   recommendation?: "accept" | "defer" | "reject";
+  hold_reason?: string;
   risk?: DecisionRiskLevel | string;
   decision_card?: DecisionCard;
   verifier_verdict?: VerifierVerdict;

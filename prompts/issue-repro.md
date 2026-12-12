@@ -45,11 +45,12 @@ Example milestones: `20` (reading code), `50` (building & launching simulator), 
        - Tag every reproduction screenshot check with `"phase": "before"`, list them in `"screenshots"`, and keep `"screenshot_pairs": []` (pairs are populated once a matching `after` shot exists).
 4. Decide outcome:
    - **Reproduced:** Set `status: "reproduced"`, document exact 2x reproduction steps, suspected root cause (with file paths), and attach screenshots.
+   - **Reproduced, but the fix belongs elsewhere:** If the root cause is outside this repository (for example an upstream tool or dependency), or the fix must wait for another pending change, keep `status: "reproduced"` and also set `recommendation: "defer"` with `hold_reason` naming what must happen first. K9 then parks the issue instead of starting a fix.
    - **Not reproduced:** Set `status: "needs_info"`, document every step and environment tested, and write a concise, polite English `draft_github_comment` asking the reporter for the exact missing details needed to reproduce.
 
 ## Output Contract
 
-Write all human-facing explanation fields (`summary`, `decision_card.problem_solved`, `decision_card.solution_summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
+Write all human-facing explanation fields (`summary`, `hold_reason`, `decision_card.problem_solved`, `decision_card.solution_summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
 Decision Card rules:
 - `decision_card.problem_solved`: 1-2 crisp sentences in plain user-facing language explaining the reported bug or pain point BEFORE any fix. NEVER lead with agent mechanics.
 - `decision_card.solution_summary`: 1-2 crisp sentences in plain language summarizing the reproduction result and suspected root cause.
@@ -63,6 +64,8 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "kind": "issue_repro",
   "engine": "{{ENGINE}}",
   "status": "reproduced",
+  "recommendation": "accept",
+  "hold_reason": "",
   "simulator_udid": "{{SIMULATOR_UDID}}",
   "checks": [
     { "name": "Build and launch on simulator", "passed": true },
@@ -91,6 +94,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 ```
 
 Valid `status` values: `"reproduced"`, `"needs_info"`, `"failed"`.
+Valid `recommendation` values: `"accept"`, `"defer"`. Leave `hold_reason` as `""` unless `recommendation` is `defer`.
 Valid `decision_card.verdict` values: `"merge"`, `"merge_after_device_check"`, `"needs_review"`, `"close"`.
 Valid `decision_card.risk_level` values: `"low"`, `"medium"`, `"high"`.
 Do NOT post comments directly to GitHub.

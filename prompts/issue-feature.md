@@ -31,7 +31,7 @@ Example milestones: `30` (reading codebase), `80` (writing evaluation).
 
 ## Output Contract
 
-Write all human-facing explanation fields (`summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
+Write all human-facing explanation fields (`summary`, `hold_reason`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
 For `draft_github_comment`: leave it as `""` unless a brief reply to the requester is genuinely needed. When non-empty, write natural English in 1-2 short sentences max (under 35 words), sounding like a real busy maintainer, with zero internal filenames or checklists.
 
 When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}`:
@@ -43,6 +43,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "engine": "{{ENGINE}}",
   "status": "needs_review",
   "recommendation": "accept",
+  "hold_reason": "",
   "summary": "Concise 1-2 sentence recommendation and scope in {{REPORT_LANGUAGE}}",
   "decision_card": {
     "verdict": "needs_review",
@@ -61,6 +62,12 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 }
 ```
 
+Recommendation rules:
+- `accept`: the work can start now in this repository. K9 offers implementation to the maintainer.
+- `defer`: the work should wait for something outside this evaluation, such as an upstream fix, another pending change, or a product decision. Set `hold_reason` to one sentence naming what must happen first. K9 parks the issue and wakes it when the issue gets new activity.
+- `reject`: the request should be declined. K9 recommends closing the issue.
+
+Leave `hold_reason` as `""` unless `recommendation` is `defer`.
 Valid `decision_card.verdict` values: `"merge"`, `"merge_after_device_check"`, `"needs_review"`, `"close"`.
 Valid `decision_card.risk_level` values: `"low"`, `"medium"`, `"high"`.
 Do NOT modify any repository files and do NOT post comments to GitHub.

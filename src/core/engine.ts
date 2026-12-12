@@ -2951,6 +2951,56 @@ function isIssueTask(task: TaskRecord): boolean {
   return task.kind !== "pr" && task.kind !== "local";
 }
 
+function applyIssueRejection(task: TaskRecord, runKind: RunKind, result: RunResult): void {
+  if (
+    runKind === "default" &&
+    isIssueTask(task) &&
+    result.recommendation === "reject" &&
+    result.status === "needs_review"
+  ) {
+    result.status = "close_recommended";
+  }
+}
+
+async function deferredIssueHold(
+  config: K9Config,
+  task: TaskRecord,
+  runKind: RunKind,
+  result: RunResult,
+  log: LogFn
+): Promise<Partial<TaskRecord>> {
+  if (
+    runKind !== "default" ||
+    !isIssueTask(task) ||
+    result.recommendation !== "defer" ||
+    (result.status !== "needs_review" && result.status !== "reproduced")
+  ) {
+    return {};
+  }
+  const reason =
+    result.hold_reason?.trim() || result.decision_card?.solution_summary?.trim() || result.summary;
+  let commentsCount: number | null = null;
+  try {
+    commentsCount = (await getIssue(config.repo, task.number)).commentsCount;
+  } catch {}
+  recordTaskDecision(task.id, {
+    phase: "complete",
+    decision: "defer",
+    why: reason,
+    evidence: `recommendation=defer status=${result.status} comments=${commentsCount ?? "unknown"}`,
+    result: "on_hold",
+  });
+  log(`Parked ${task.id} on hold: the agent recommended deferring it`);
+  return {
+    status: "on_hold",
+    progress_step: "Finished (on_hold)",
+    hold_by: "ai",
+    hold_reason: reason,
+    hold_previous_status: result.status,
+    hold_comment_count: commentsCount,
+  };
+}
+
 function joinsGateChain(db: K9Database, task: TaskRecord): boolean {
   return (
     !isIssueTask(task) ||
@@ -3244,6 +3294,7 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
         const result = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
         const run = db.getRunningRun(task.id);
         const runKind: RunKind = run?.kind || "default";
+        applyIssueRejection(task, runKind, result);
         const baseRef = resolveBaseRef(task);
         const worktreePath =
           task.worktree_path && existsSync(task.worktree_path) ? task.worktree_path : null;
@@ -3410,6 +3461,7 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
           }
         }
 
+        Object.assign(completionPatch, await deferredIssueHold(config, task, runKind, result, log));
         db.updateTask(task.id, completionPatch);
         if (run) {
           db.updateRun(run.id, {
@@ -4450,6 +4502,10 @@ export async function approveDraftAction(
     return resolved;
   }
   await postComment(config.repo, draft.target_type, draft.target_number, finalBody);
+  const task = db.getTask(draft.task_id);
+  if (task?.status === "on_hold" && typeof task.hold_comment_count === "number") {
+    db.updateTask(task.id, { hold_comment_count: task.hold_comment_count + 1 });
+  }
   return db.resolveDraft(draftId, "approved", finalBody)!;
 }
 
