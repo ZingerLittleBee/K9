@@ -1395,6 +1395,7 @@ public final class K9Store {
                         toolOk: nil,
                         taskId: nil,
                         taskIds: outgoing.taskIds.isEmpty ? nil : outgoing.taskIds,
+                        taskStatus: nil,
                         detail: nil,
                         durationMs: nil,
                         code: nil,

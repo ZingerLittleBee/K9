@@ -140,6 +140,7 @@ enum WorkbenchFormat {
         case "list_tasks": return String(localized: "Task list")
         case "get_task": return String(localized: "Task details")
         case "read_logs": return String(localized: "Server log")
+        case "watch_task": return String(localized: "Monitor task")
         case "enqueue_pr": return String(localized: "Enqueue PR")
         case "enqueue_issue": return String(localized: "Enqueue issue")
         case "start_task": return String(localized: "Start task")
@@ -165,6 +166,7 @@ enum WorkbenchFormat {
         case "list_tasks": return "list.bullet"
         case "get_task": return "doc.text.magnifyingglass"
         case "read_logs": return "text.alignleft"
+        case "watch_task": return "eye"
         case "enqueue_pr": return "arrow.triangle.pull"
         case "enqueue_issue": return "smallcircle.filled.circle"
         case "start_task": return "play.fill"
@@ -219,6 +221,35 @@ enum WorkbenchFormat {
         return dayFormatter.string(from: date)
     }
 
+    static func eventSymbol(_ code: String?) -> String {
+        switch code {
+        case "finished": return "checkmark.circle.fill"
+        case "failed": return "xmark.octagon.fill"
+        case "stalled": return "exclamationmark.triangle.fill"
+        case "needs_input": return "questionmark.bubble.fill"
+        default: return "minus.circle"
+        }
+    }
+
+    static func eventHue(_ code: String?) -> K9Hue? {
+        switch code {
+        case "finished": return .green
+        case "failed": return .red
+        case "stalled", "needs_input": return .amber
+        default: return nil
+        }
+    }
+
+    static func eventTitle(_ code: String?) -> String {
+        switch code {
+        case "finished": return String(localized: "Finished")
+        case "failed": return String(localized: "Failed")
+        case "stalled": return String(localized: "Stalled")
+        case "needs_input": return String(localized: "Waiting for input")
+        default: return String(localized: "No longer tracked")
+        }
+    }
+
     static func activityLabel(_ activity: WorkbenchActivity?) -> String {
         guard let activity, activity.phase == "tool", let name = activity.toolName else {
             return String(localized: "Thinking")
@@ -243,6 +274,7 @@ enum WorkbenchFormat {
 private struct WorkbenchTurn: Identifiable {
     let id: String
     let user: WorkbenchMessage?
+    let event: WorkbenchMessage?
     let replies: [WorkbenchMessage]
 }
 
@@ -311,18 +343,29 @@ struct WorkbenchAgentView: View {
         messages.filter { $0.role == "user" }.map(\.text).reversed()
     }
 
+    private var watchedTasks: [TaskRecord] {
+        (session?.watchedTaskIds ?? []).compactMap { store.task(for: $0) }
+    }
+
     private var turns: [WorkbenchTurn] {
         var result: [WorkbenchTurn] = []
-        var user: WorkbenchMessage?
+        var opener: WorkbenchMessage?
         var replies: [WorkbenchMessage] = []
         func flush() {
-            guard user != nil || !replies.isEmpty else { return }
-            result.append(WorkbenchTurn(id: user?.id ?? replies.first?.id ?? UUID().uuidString, user: user, replies: replies))
+            guard opener != nil || !replies.isEmpty else { return }
+            result.append(
+                WorkbenchTurn(
+                    id: opener?.id ?? replies.first?.id ?? UUID().uuidString,
+                    user: opener?.role == "user" ? opener : nil,
+                    event: opener?.role == "event" ? opener : nil,
+                    replies: replies
+                )
+            )
         }
         for message in messages {
-            if message.role == "user" {
+            if message.role == "user" || message.role == "event" {
                 flush()
-                user = message
+                opener = message
                 replies = []
             } else {
                 replies.append(message)
@@ -342,6 +385,13 @@ struct WorkbenchAgentView: View {
             if isArchived {
                 archivedBar
             } else {
+                if !watchedTasks.isEmpty {
+                    monitorStrip(watchedTasks)
+                        .frame(maxWidth: Self.columnWidth)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 8)
+                        .frame(maxWidth: .infinity)
+                }
                 WorkbenchComposer(
                     store: store,
                     sessionId: session?.id,
@@ -486,12 +536,12 @@ struct WorkbenchAgentView: View {
                     .font(.system(size: 9.5, weight: .semibold))
                 Text(provider)
                     .font(.system(size: 10.5, design: .monospaced))
-                    .help(String(localized: "Runs on the API channel's Anthropic provider"))
+                    .help(String(localized: "Runs on the first Anthropic or Gemini provider of the API channel"))
             } else {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(K9Hue.amber.symbolColor)
-                Text(String(localized: "No Anthropic provider"))
+                Text(String(localized: "No Anthropic or Gemini provider"))
                     .foregroundStyle(K9Hue.amber.textColor)
             }
         }
@@ -534,7 +584,7 @@ struct WorkbenchAgentView: View {
                                 liveActivityRow(nil)
                             }
                         }
-                    } else if isBusy && (turns.last?.replies.isEmpty ?? true) && turns.last?.user == nil {
+                    } else if isBusy && turns.isEmpty {
                         agentShell(isLive: true) {
                             liveActivityRow(session?.activity)
                         }
@@ -711,6 +761,8 @@ struct WorkbenchAgentView: View {
                     id: user.id,
                     taskIds: user.taskIds ?? []
                 )
+            } else if let event = turn.event {
+                eventRow(event)
             }
             if !turn.replies.isEmpty || isLive {
                 agentBlock(turn, isLast: isLast, isLive: isLive)
@@ -787,6 +839,149 @@ struct WorkbenchAgentView: View {
         .onHover { hovering in
             setHovered(id, hovering)
         }
+    }
+
+    private func eventRow(_ event: WorkbenchMessage) -> some View {
+        let task = event.taskId.flatMap { store.task(for: $0) }
+        let hue = WorkbenchFormat.eventHue(event.code)
+        let status = event.taskStatus.flatMap { TaskStatus(rawValue: $0) }
+        return HStack(alignment: .center, spacing: 7) {
+            Image(systemName: WorkbenchFormat.eventSymbol(event.code))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(hue?.symbolColor ?? K9TextColor.tertiary)
+                .frame(width: 16)
+            Text(task?.displayBadgeTag ?? event.taskId ?? "")
+                .font(K9Type.code)
+                .foregroundStyle(K9TextColor.secondary)
+                .lineLimit(1)
+            Text(WorkbenchFormat.eventTitle(event.code))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(hue?.textColor ?? K9TextColor.secondary)
+            if let status, event.code != "closed" {
+                metaSeparator
+                Text(status.shortLabel)
+                    .font(.system(size: 12))
+                    .foregroundStyle(K9TextColor.secondary)
+            }
+            if let title = task?.title {
+                Text(title)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 8)
+            Text(WorkbenchFormat.clock(event.createdAt))
+                .font(.system(size: 10.5))
+                .monospacedDigit()
+                .foregroundStyle(K9TextColor.tertiary)
+            if let task {
+                Button(String(localized: "Open")) {
+                    open(task)
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 11, weight: .medium))
+                .help(String(localized: "Show \(task.id)"))
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func monitorStrip(_ tasks: [TaskRecord]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 6) {
+                Image(systemName: "eye")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(K9Hue.purple.symbolColor)
+                Text(String(localized: "Monitoring"))
+                    .font(K9Type.captionSemibold)
+                    .foregroundStyle(K9TextColor.secondary)
+                Text(String(localized: "The agent reports back when these finish"))
+                    .font(K9Type.caption)
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            .padding(.bottom, 3)
+            ForEach(tasks.prefix(4)) { task in
+                monitorRow(task)
+            }
+        }
+        .padding(.horizontal, 3)
+        .padding(.bottom, 4)
+        .background(
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .fill(K9Surface.cardFill(colorScheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+        )
+    }
+
+    private func monitorRow(_ task: TaskRecord) -> some View {
+        let rowId = "monitor-\(task.id)"
+        let isHovered = hoveredItemId == rowId
+        let isActive = [TaskStatus.queued, .triaging, .running].contains(task.status)
+        let step = isActive ? task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        return Button {
+            open(task)
+        } label: {
+            HStack(alignment: .center, spacing: 8) {
+                Group {
+                    if isActive {
+                        ProgressView()
+                            .controlSize(.small)
+                            .scaleEffect(0.7)
+                    } else {
+                        Image(systemName: task.status.symbolName)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(task.status.tone.symbolColor)
+                    }
+                }
+                .frame(width: 16, height: 16)
+                Text(task.displayBadgeTag)
+                    .font(K9Type.code)
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+                Text(task.title)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
+                Spacer(minLength: 8)
+                if let step, !step.isEmpty {
+                    Text(step)
+                        .font(.system(size: 11))
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 280, alignment: .trailing)
+                        .help(step)
+                }
+                Text(task.status == .running && task.clampedProgress > 0 ? "\(task.clampedProgress)%" : task.status.shortLabel)
+                    .font(K9Type.captionSemibold)
+                    .monospacedDigit()
+                    .foregroundStyle(task.status.tone.textColor)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            setHovered(rowId, hovering)
+        }
+        .help(String(localized: "Show \(task.id)"))
     }
 
     private func attachedTaskChip(_ task: TaskRecord) -> some View {
@@ -1125,7 +1320,7 @@ struct WorkbenchAgentView: View {
     }
 
     private func referencedTasks(in turn: WorkbenchTurn) -> [TaskRecord] {
-        var ids: [String] = []
+        var ids: [String] = turn.event?.taskId.map { [$0] } ?? []
         for message in turn.replies {
             if message.role == "tool", let taskId = message.taskId {
                 ids.append(taskId)
@@ -1419,6 +1614,8 @@ struct WorkbenchAgentView: View {
             case "tool":
                 let detail = message.text.isEmpty ? "" : " (\(message.text))"
                 lines.append("- \(WorkbenchFormat.toolTitle(message.toolName ?? ""))\(detail)")
+            case "event":
+                lines.append("> \(message.taskId ?? "") \(WorkbenchFormat.eventTitle(message.code))")
             default:
                 if !message.text.isEmpty {
                     lines.append("> \(message.text)")

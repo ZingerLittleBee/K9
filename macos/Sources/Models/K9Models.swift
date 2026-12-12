@@ -1936,8 +1936,8 @@ public enum DecisionRiskLevel: String, Codable, CaseIterable, Hashable, Sendable
 }
 
 public enum PRMergeMethod: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
-    case squash = "squash"
     case merge = "merge"
+    case squash = "squash"
     case rebase = "rebase"
 
     public var id: String { rawValue }
@@ -2187,6 +2187,7 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
     public let toolOk: Bool?
     public let taskId: String?
     public let taskIds: [String]?
+    public let taskStatus: String?
     public let detail: String?
     public let durationMs: Int?
     public let code: String?
@@ -2200,6 +2201,7 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
         case toolOk = "tool_ok"
         case taskId = "task_id"
         case taskIds = "task_ids"
+        case taskStatus = "task_status"
         case detail
         case durationMs = "duration_ms"
         case code
@@ -2283,6 +2285,7 @@ public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable
     public let status: String
     public let busy: Bool
     public let activity: WorkbenchActivity?
+    public let watching: [String]?
     public let preview: String?
     public let messageCount: Int
     public let createdAt: String
@@ -2294,6 +2297,7 @@ public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable
         case status
         case busy
         case activity
+        case watching
         case preview
         case messageCount = "message_count"
         case createdAt = "created_at"
@@ -2302,6 +2306,10 @@ public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable
 
     public var isArchived: Bool {
         status == "archived"
+    }
+
+    public var watchedTaskIds: [String] {
+        watching ?? []
     }
 
     public var revision: String {
