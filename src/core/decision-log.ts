@@ -403,7 +403,9 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
 
   const isIndependentlyVerified = verifierVerdict === "PASS" || verifierVerdict === "PASS+NOTES";
   let recommendedAction: string;
-  if (task.status === "security_blocked") {
+  if (task.status === "on_hold") {
+    recommendedAction = isZh ? "等待" : "Wait";
+  } else if (task.status === "security_blocked") {
     recommendedAction = isZh ? "安全拦截" : "Blocked";
   } else if (hasUnresolvedConflict) {
     recommendedAction = isZh ? "先解冲突" : "Resolve Conflicts";
