@@ -242,14 +242,39 @@ struct K9WindowDragArea: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 
     private final class DragView: NSView {
-        override var mouseDownCanMoveWindow: Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+            true
+        }
 
         override func mouseDown(with event: NSEvent) {
             if event.clickCount == 2 {
-                window?.performZoom(nil)
                 return
             }
             window?.performDrag(with: event)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard event.clickCount == 2 else {
+                super.mouseUp(with: event)
+                return
+            }
+            guard let window, !window.styleMask.contains(.fullScreen) else { return }
+            let location = convert(event.locationInWindow, from: nil)
+            guard bounds.contains(location) else { return }
+            performTitlebarDoubleClick(on: window)
+        }
+
+        private func performTitlebarDoubleClick(on window: NSWindow) {
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "None":
+                return
+            case "Minimize":
+                window.performMiniaturize(nil)
+            default:
+                window.performZoom(nil)
+            }
         }
     }
 }
