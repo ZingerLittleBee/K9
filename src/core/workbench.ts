@@ -1,22 +1,24 @@
 import { existsSync } from "node:fs";
+import {
+  Agent,
+  type AgentEvent,
+  type AgentMessage,
+  type AgentTool,
+  type AgentToolResult,
+} from "@earendil-works/pi-agent-core";
+import type { AssistantMessage, Message, ToolCall, Usage } from "@earendil-works/pi-ai";
+import { agentModels, agentProviderLabel, resolveAgentModel, type AgentModelChoice } from "./agent-model";
 import { loadConfig } from "./config";
 import type { K9Database } from "./db";
 import { readDecisionLog } from "./decision-log";
-import {
-  agentProviderName,
-  callAgentModel,
-  describeReportLanguage,
-  resolveAgentProvider,
-  type AgentContentBlock,
-  type AgentMessage,
-  type AgentToolSpec,
-} from "./dispatcher";
+import { describeReportLanguage } from "./dispatcher";
 import {
   approveTaskForExecution,
   archiveTaskAction,
   enqueueIssue,
   enqueuePR,
   followupTaskAction,
+  getFollowupHistory,
   holdTaskAction,
   implementIssueAction,
   killTaskSession,
@@ -30,15 +32,34 @@ import { LOG_PATH } from "./paths";
 import { getRunDir } from "./prompts";
 import type {
   K9Config,
+  RunRecord,
   TaskRecord,
   TaskStatus,
   WorkbenchActivity,
+  WorkbenchEventCode,
   WorkbenchMessage,
   WorkbenchNoticeCode,
   WorkbenchRole,
   WorkbenchSessionRecord,
   WorkbenchState,
 } from "./types";
+
+interface WorkbenchEventMessage {
+  role: "k9_event";
+  event_id: string;
+  task_id: string;
+  task_status?: TaskStatus;
+  code: WorkbenchEventCode;
+  summary: string;
+  content: string;
+  timestamp: number;
+}
+
+declare module "@earendil-works/pi-agent-core" {
+  interface CustomAgentMessages {
+    k9_event: WorkbenchEventMessage;
+  }
+}
 
 export interface WorkbenchHost {
   db: K9Database;
@@ -49,7 +70,7 @@ export interface WorkbenchHost {
   changed: (refreshRex: boolean) => void;
 }
 
-export interface WorkbenchConversation {
+interface WorkbenchConversation {
   id: string;
   messages: WorkbenchMessage[];
   history: AgentMessage[];
@@ -70,23 +91,61 @@ export interface WorkbenchSessionView {
 interface ToolContext {
   host: WorkbenchHost;
   config: K9Config;
+  sessionId: string;
 }
 
 interface ToolHandler {
-  spec: AgentToolSpec;
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
   mutates: boolean;
+  dispatches?: boolean;
   run: (input: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;
+}
+
+interface ToolDetails {
+  summary: string;
+  detail?: string;
+  task_id?: string;
+  mutated: boolean;
+}
+
+interface WorkbenchWatch {
+  session_id: string;
+  task_id: string;
+  tool: string;
+  since: string;
+  after_run_id: number;
+  asked?: boolean;
+}
+
+interface LiveRun {
+  host: WorkbenchHost;
+  conversation: WorkbenchConversation;
+  agent: Agent | null;
+  inputIndex: number;
+  steps: number;
+  nudged: boolean;
+  refused: boolean;
+  stopped: boolean;
+  inputStartedMs: number;
+  turnStartedAt: string;
+  toolStarts: Map<string, { startedMs: number; args: Record<string, unknown> }>;
+  announced: Set<string>;
 }
 
 const MESSAGE_LIMIT = 300;
 const TITLE_LIMIT = 60;
 const PREVIEW_LIMIT = 120;
-const HISTORY_LIMIT = 48;
+const HISTORY_LIMIT = 80;
 const MAX_STEPS = 12;
+const MAX_OUTPUT_TOKENS = 32000;
 const TOOL_OUTPUT_LIMIT = 16000;
 const TOOL_DETAIL_LIMIT = 2400;
 const RENAME_LIMIT = 80;
 const ATTACH_LIMIT = 8;
+const WATCH_INTERVAL_MS = 5000;
+const WATCH_META_KEY = "workbench_watches";
 const CONTINUE_PROMPT = "Continue, and answer my last message using the tool results above.";
 
 const ALL_STATUSES: TaskStatus[] = [
@@ -122,9 +181,18 @@ const WAITING_STATUSES = new Set<TaskStatus>([
 ]);
 const READY_STATUSES = new Set<TaskStatus>(["ready_to_merge", "took_over_and_fixed"]);
 const BROKEN_STATUSES = new Set<TaskStatus>(["failed", "stalled", "security_blocked"]);
+const EMPTY_USAGE: Usage = {
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  totalTokens: 0,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+};
 
 let messageCounter = 0;
 const activities = new Map<string, WorkbenchActivity>();
+const liveRuns = new Map<string, LiveRun>();
 
 function parseArray<T>(raw: string | null | undefined): T[] {
   try {
@@ -140,12 +208,88 @@ function trimHistory(history: AgentMessage[]): AgentMessage[] {
     return history;
   }
   for (let start = history.length - HISTORY_LIMIT; start < history.length; start += 1) {
-    const entry = history[start];
-    if (entry.role === "user" && typeof entry.content === "string") {
+    const role = history[start].role;
+    if (role === "user" || role === "k9_event") {
       return history.slice(start);
     }
   }
   return history;
+}
+
+function legacyBlocks(content: unknown): Array<Record<string, unknown>> {
+  if (typeof content === "string") {
+    return content.trim() ? [{ type: "text", text: content.trim() }] : [];
+  }
+  return Array.isArray(content) ? content.filter(isRecord) : [];
+}
+
+function legacyResultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  return legacyBlocks(content)
+    .filter((block) => block.type === "text" && typeof block.text === "string")
+    .map((block) => String(block.text))
+    .join("\n");
+}
+
+function restoreHistory(raw: string | null | undefined): AgentMessage[] {
+  const entries = parseArray<Record<string, unknown>>(raw);
+  if (entries.every((entry) => typeof entry.timestamp === "number")) {
+    return entries as unknown as AgentMessage[];
+  }
+  const restored: AgentMessage[] = [];
+  const toolNames = new Map<string, string>();
+  for (const entry of entries) {
+    const blocks = legacyBlocks(entry.content);
+    if (entry.role === "assistant") {
+      const content: AssistantMessage["content"] = [];
+      for (const block of blocks) {
+        if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
+          content.push({ type: "text", text: block.text });
+        } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
+          toolNames.set(block.id, block.name);
+          content.push({
+            type: "toolCall",
+            id: block.id,
+            name: block.name,
+            arguments: (isRecord(block.input) ? block.input : {}) as ToolCall["arguments"],
+          });
+        }
+      }
+      if (content.length === 0) continue;
+      restored.push({
+        role: "assistant",
+        content,
+        api: "anthropic-messages",
+        provider: "anthropic",
+        model: "legacy",
+        usage: EMPTY_USAGE,
+        stopReason: content.some((block) => block.type === "toolCall") ? "toolUse" : "stop",
+        timestamp: 0,
+      });
+      continue;
+    }
+    if (entry.role !== "user") continue;
+    const text = blocks
+      .filter((block) => block.type === "text" && typeof block.text === "string")
+      .map((block) => String(block.text))
+      .join("\n")
+      .trim();
+    for (const block of blocks) {
+      if (block.type !== "tool_result" || typeof block.tool_use_id !== "string") continue;
+      restored.push({
+        role: "toolResult",
+        toolCallId: block.tool_use_id,
+        toolName: toolNames.get(block.tool_use_id) ?? "unknown",
+        content: [{ type: "text", text: legacyResultText(block.content) }],
+        isError: block.is_error === true,
+        timestamp: 0,
+      });
+    }
+    if (text) {
+      restored.push({ role: "user", content: text, timestamp: 0 });
+    }
+  }
+  return restored;
 }
 
 function firstLine(text: string, max: number): string {
@@ -166,7 +310,7 @@ function conversationPreview(messages: WorkbenchMessage[]): string | null {
 
 function saveConversation(db: K9Database, conversation: WorkbenchConversation): void {
   conversation.messages = conversation.messages.slice(-MESSAGE_LIMIT);
-  conversation.history = trimHistory(conversation.history);
+  conversation.history = trimHistory(conversation.history.filter((message) => message.role !== "system"));
   db.saveWorkbenchSession(conversation.id, {
     messages_json: JSON.stringify(conversation.messages),
     history_json: JSON.stringify(conversation.history),
@@ -183,14 +327,34 @@ function requireSession(db: K9Database, sessionId: string): WorkbenchSessionReco
   return session;
 }
 
-export function workbenchSnapshot(config: K9Config, db: K9Database, busy: Set<string>): WorkbenchState {
-  const name = agentProviderName(config);
+function loadConversation(session: WorkbenchSessionRecord): WorkbenchConversation {
   return {
-    provider: name ? `${name} · ${config.dispatcher.providers[name].model}` : null,
+    id: session.id,
+    messages: parseArray<WorkbenchMessage>(session.messages_json),
+    history: restoreHistory(session.history_json),
+  };
+}
+
+function loadWatches(db: K9Database): WorkbenchWatch[] {
+  return parseArray<WorkbenchWatch>(db.getMeta(WATCH_META_KEY));
+}
+
+function saveWatches(db: K9Database, watches: WorkbenchWatch[]): void {
+  db.setMeta(WATCH_META_KEY, JSON.stringify(watches));
+}
+
+export function workbenchSnapshot(config: K9Config, db: K9Database): WorkbenchState {
+  const watching = new Map<string, string[]>();
+  for (const watch of loadWatches(db)) {
+    watching.set(watch.session_id, [...(watching.get(watch.session_id) ?? []), watch.task_id]);
+  }
+  return {
+    provider: agentProviderLabel(config),
     sessions: db.listWorkbenchSessions().map((row) => ({
       ...row,
-      busy: busy.has(row.id),
-      activity: busy.has(row.id) ? (activities.get(row.id) ?? null) : null,
+      busy: liveRuns.has(row.id),
+      activity: liveRuns.has(row.id) ? (activities.get(row.id) ?? null) : null,
+      watching: watching.get(row.id) ?? [],
     })),
   };
 }
@@ -207,7 +371,13 @@ export function getWorkbenchSession(db: K9Database, sessionId: string): Workbenc
 
 export function setWorkbenchSessionArchived(db: K9Database, sessionId: string, archived: boolean): void {
   requireSession(db, sessionId);
+  if (archived && liveRuns.has(sessionId)) {
+    throw new Error("Stop the agent in this conversation before archiving it");
+  }
   db.setWorkbenchSessionStatus(sessionId, archived ? "archived" : "active");
+  if (archived) {
+    saveWatches(db, loadWatches(db).filter((watch) => watch.session_id !== sessionId));
+  }
 }
 
 export function renameWorkbenchSession(db: K9Database, sessionId: string, title: string): void {
@@ -268,6 +438,13 @@ function kindGroup(task: TaskRecord): "pr" | "issue" | "local" {
   if (task.kind === "pr") return "pr";
   if (task.kind === "local") return "local";
   return "issue";
+}
+
+function taskLabel(task: TaskRecord): string {
+  const group = kindGroup(task);
+  if (group === "pr") return `PR #${task.number}`;
+  if (group === "issue") return `Issue #${task.number}`;
+  return task.id;
 }
 
 function compactTask(task: TaskRecord): Record<string, unknown> {
@@ -489,6 +666,7 @@ function taskDetail({ host }: ToolContext, input: Record<string, unknown>): unkn
       .listDrafts("pending")
       .filter((draft) => draft.task_id === task.id)
       .map((draft) => ({ id: draft.id, kind: draft.kind, body: clip(draft.body, 400) })),
+    monitored: loadWatches(host.db).some((watch) => watch.task_id === task.id) || undefined,
   });
 }
 
@@ -498,6 +676,31 @@ async function readLogs(input: Record<string, unknown>): Promise<unknown> {
   const tail = await tailLog(contains ? 2000 : lines);
   const filtered = contains ? tail.filter((line) => line.toLowerCase().includes(contains)) : tail;
   return { lines: filtered.slice(-lines) };
+}
+
+function isTaskBusy(db: K9Database, task: TaskRecord): boolean {
+  return ACTIVE_STATUSES.has(task.status) || db.listOpenRuns().some((run) => run.task_id === task.id);
+}
+
+function lastSettledRunId(db: K9Database, taskId: string): number {
+  return db.listRuns(taskId).find((run) => run.status !== "pending" && run.status !== "running")?.id ?? 0;
+}
+
+function watchTask(db: K9Database, sessionId: string, taskId: string, tool: string, afterRunId: number): boolean {
+  const task = db.getTask(taskId);
+  if (!task || !isTaskBusy(db, task)) {
+    return false;
+  }
+  const watches = loadWatches(db).filter((watch) => !(watch.session_id === sessionId && watch.task_id === taskId));
+  watches.push({
+    session_id: sessionId,
+    task_id: taskId,
+    tool,
+    since: new Date().toISOString(),
+    after_run_id: afterRunId,
+  });
+  saveWatches(db, watches);
+  return true;
 }
 
 const TASK_ID_PROPERTY = {
@@ -525,103 +728,103 @@ const EMPTY_SCHEMA = { type: "object", properties: {}, additionalProperties: fal
 
 const TOOLS: ToolHandler[] = [
   {
-    spec: {
-      name: "get_overview",
-      description:
-        "System overview: polling state, providers, task counts per queue and status, tasks in progress with their current step and open runs, items waiting on the maintainer, PRs ready to merge, failed or stalled tasks, pending drafts, simulators and recent errors. Start here for broad questions.",
-      input_schema: EMPTY_SCHEMA,
-    },
+    name: "get_overview",
+    description:
+      "System overview: polling state, providers, task counts per queue and status, tasks in progress with their current step and open runs, items waiting on the maintainer, PRs ready to merge, failed or stalled tasks, pending drafts, simulators and recent errors. Start here for broad questions.",
+    parameters: EMPTY_SCHEMA,
     mutates: false,
     run: (_input, ctx) => overview(ctx),
   },
   {
-    spec: {
-      name: "list_tasks",
-      description: "List tasks with optional filters. Archived tasks are left out unless include_archived is true.",
-      input_schema: {
-        type: "object",
-        properties: {
-          kind: { type: "string", enum: ["pr", "issue", "local"] },
-          status: { type: "array", items: { type: "string", enum: ALL_STATUSES }, description: "Only these statuses" },
-          query: { type: "string", description: "Case-insensitive match on id, number, title, author or summary" },
-          include_archived: { type: "boolean" },
-          limit: { type: "integer", minimum: 1, maximum: 100 },
-        },
-        additionalProperties: false,
+    name: "list_tasks",
+    description: "List tasks with optional filters. Archived tasks are left out unless include_archived is true.",
+    parameters: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["pr", "issue", "local"] },
+        status: { type: "array", items: { type: "string", enum: ALL_STATUSES }, description: "Only these statuses" },
+        query: { type: "string", description: "Case-insensitive match on id, number, title, author or summary" },
+        include_archived: { type: "boolean" },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
       },
+      additionalProperties: false,
     },
     mutates: false,
     run: async (input, ctx) => listTasks(ctx, input),
   },
   {
-    spec: {
-      name: "get_task",
-      description:
-        "Everything K9 knows about one task: status and step, summary, decision brief, issue brief, verifier verdict, comment scan, adversarial review, CI checks, review state, recent runs, follow-ups, decision log and pending drafts.",
-      input_schema: taskSchema(),
-    },
+    name: "get_task",
+    description:
+      "Everything K9 knows about one task: status and step, summary, decision brief, issue brief, verifier verdict, comment scan, adversarial review, CI checks, review state, recent runs, follow-ups, decision log and pending drafts.",
+    parameters: taskSchema(),
     mutates: false,
     run: async (input, ctx) => taskDetail(ctx, input),
   },
   {
-    spec: {
-      name: "read_logs",
-      description: "Tail of the K9 server log, optionally filtered by a case-insensitive substring.",
-      input_schema: {
-        type: "object",
-        properties: {
-          lines: { type: "integer", minimum: 1, maximum: 300 },
-          contains: { type: "string" },
-        },
-        additionalProperties: false,
+    name: "read_logs",
+    description: "Tail of the K9 server log, optionally filtered by a case-insensitive substring.",
+    parameters: {
+      type: "object",
+      properties: {
+        lines: { type: "integer", minimum: 1, maximum: 300 },
+        contains: { type: "string" },
       },
+      additionalProperties: false,
     },
     mutates: false,
     run: (input) => readLogs(input),
   },
   {
-    spec: {
-      name: "enqueue_pr",
-      description:
-        "Fetch a GitHub PR, pre-screen its diff and queue local QA for it. Enqueueing a PR K9 already tracks refreshes it and runs QA again on a new head.",
-      input_schema: NUMBER_SCHEMA,
+    name: "watch_task",
+    description:
+      "Monitor a task that is queued or running. K9 posts a [K9 event] message to this conversation when it finishes, fails, stalls or waits for input. Work you dispatch with the other tools is monitored without this.",
+    parameters: taskSchema(),
+    mutates: false,
+    run: async (input, { host, sessionId }) => {
+      const task = requireTask(host.db, input);
+      const watching = watchTask(host.db, sessionId, task.id, "watch_task", lastSettledRunId(host.db, task.id));
+      return { monitoring: watching, task: compactTask(task) };
     },
+  },
+  {
+    name: "enqueue_pr",
+    description:
+      "Fetch a GitHub PR, pre-screen its diff and queue local QA for it. Enqueueing a PR K9 already tracks refreshes it and runs QA again on a new head.",
+    parameters: NUMBER_SCHEMA,
     mutates: true,
+    dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(await enqueuePR(config, host.db, requireNumber(input), { log: host.log })),
   },
   {
-    spec: {
-      name: "enqueue_issue",
-      description:
-        "Fetch a GitHub issue and triage it. Like the poller, triage may add K9's triage labels to the issue on GitHub.",
-      input_schema: NUMBER_SCHEMA,
-    },
+    name: "enqueue_issue",
+    description:
+      "Fetch a GitHub issue and triage it. Like the poller, triage may add K9's triage labels to the issue on GitHub.",
+    parameters: NUMBER_SCHEMA,
     mutates: true,
+    dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(await enqueueIssue(config, host.db, requireNumber(input), { log: host.log })),
   },
   {
-    spec: {
-      name: "start_task",
-      description:
-        "Approve a task that waits on the maintainer (needs_decision, needs_review, needs_info, failed, stalled and similar) and queue its default agent run: local QA for a PR, reproduction or evaluation for an issue.",
-      input_schema: taskSchema(),
-    },
+    name: "start_task",
+    description:
+      "Approve a task that waits on the maintainer (needs_decision, needs_review, needs_info, failed, stalled and similar) and queue its default agent run: local QA for a PR, reproduction or evaluation for an issue.",
+    parameters: taskSchema(),
     mutates: true,
+    dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(await approveTaskForExecution(config, host.db, requireTask(host.db, input).id, { log: host.log })),
   },
   {
-    spec: {
-      name: "implement_issue",
-      description:
-        "Have an agent implement an issue in a local worktree and commit it locally so the maintainer can create a PR. Nothing is pushed.",
-      input_schema: taskSchema({
-        guidance: { type: "string", description: "Optional direction from the maintainer for the implementation" },
-      }),
-    },
+    name: "implement_issue",
+    description:
+      "Have an agent implement an issue in a local worktree and commit it locally so the maintainer can create a PR. Nothing is pushed.",
+    parameters: taskSchema({
+      guidance: { type: "string", description: "Optional direction from the maintainer for the implementation" },
+    }),
     mutates: true,
+    dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
         await implementIssueAction(config, host.db, requireTask(host.db, input).id, {
@@ -631,23 +834,21 @@ const TOOLS: ToolHandler[] = [
       ),
   },
   {
-    spec: {
-      name: "rerun_task",
-      description: "Stop the task's current agent run if there is one and run the task again from scratch.",
-      input_schema: taskSchema(),
-    },
+    name: "rerun_task",
+    description: "Stop the task's current agent run if there is one and run the task again from scratch.",
+    parameters: taskSchema(),
     mutates: true,
+    dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(await rerunTaskAction(config, host.db, requireTask(host.db, input).id, { log: host.log })),
   },
   {
-    spec: {
-      name: "send_followup",
-      description:
-        "Send a follow-up request to the agent of a task that is not running. The agent edits and commits in the task's worktree without pushing; K9 pushes PR fixes only when the maintainer merges.",
-      input_schema: taskSchema({ message: { type: "string", description: "What the agent should do" } }, ["message"]),
-    },
+    name: "send_followup",
+    description:
+      "Send a follow-up request to the agent of a task that is not running. The agent edits and commits in the task's worktree without pushing; K9 pushes PR fixes only when the maintainer merges.",
+    parameters: taskSchema({ message: { type: "string", description: "What the agent should do" } }, ["message"]),
     mutates: true,
+    dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
         await followupTaskAction(config, host.db, requireTask(host.db, input).id, {
@@ -657,31 +858,27 @@ const TOOLS: ToolHandler[] = [
       ),
   },
   {
-    spec: {
-      name: "run_verify",
-      description: "Queue an independent verification run for a PR or local branch.",
-      input_schema: taskSchema(),
-    },
+    name: "run_verify",
+    description: "Queue an independent verification run for a PR or local branch.",
+    parameters: taskSchema(),
     mutates: true,
+    dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(await runIndependentVerifyAction(config, host.db, requireTask(host.db, input).id, { log: host.log })),
   },
   {
-    spec: {
-      name: "run_interrogate",
-      description: "Queue an adversarial review run for a PR or local branch.",
-      input_schema: taskSchema(),
-    },
+    name: "run_interrogate",
+    description: "Queue an adversarial review run for a PR or local branch.",
+    parameters: taskSchema(),
     mutates: true,
+    dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(await runInterrogateAction(config, host.db, requireTask(host.db, input).id, { log: host.log })),
   },
   {
-    spec: {
-      name: "scan_comments",
-      description: "Rescan a task's worktree diff for added code comments, lint suppressions and TODO markers.",
-      input_schema: taskSchema(),
-    },
+    name: "scan_comments",
+    description: "Rescan a task's worktree diff for added code comments, lint suppressions and TODO markers.",
+    parameters: taskSchema(),
     mutates: true,
     run: async (input, { host, config }) => {
       const { report } = await scanCommentSlopAction(config, host.db, requireTask(host.db, input).id, host.log);
@@ -689,22 +886,17 @@ const TOOLS: ToolHandler[] = [
     },
   },
   {
-    spec: {
-      name: "stop_task",
-      description: "Kill the running agent of a task and cancel its open runs.",
-      input_schema: taskSchema(),
-    },
+    name: "stop_task",
+    description: "Kill the running agent of a task and cancel its open runs.",
+    parameters: taskSchema(),
     mutates: true,
-    run: async (input, { host }) =>
-      compactTask(await killTaskSession(host.db, requireTask(host.db, input).id, host.log)),
+    run: async (input, { host }) => compactTask(await killTaskSession(host.db, requireTask(host.db, input).id, host.log)),
   },
   {
-    spec: {
-      name: "hold_task",
-      description:
-        "Put a task on hold. It comes back when its GitHub item gets a new comment or the maintainer takes it off hold.",
-      input_schema: taskSchema({ reason: { type: "string" } }),
-    },
+    name: "hold_task",
+    description:
+      "Put a task on hold. It comes back when its GitHub item gets a new comment or the maintainer takes it off hold.",
+    parameters: taskSchema({ reason: { type: "string" } }),
     mutates: true,
     run: async (input, { host, config }) =>
       compactTask(
@@ -712,21 +904,17 @@ const TOOLS: ToolHandler[] = [
       ),
   },
   {
-    spec: {
-      name: "unhold_task",
-      description: "Take a task off hold and restore its previous status.",
-      input_schema: taskSchema(),
-    },
+    name: "unhold_task",
+    description: "Take a task off hold and restore its previous status.",
+    parameters: taskSchema(),
     mutates: true,
     run: async (input, { host }) => compactTask(unholdTaskAction(host.db, requireTask(host.db, input).id, host.log)),
   },
   {
-    spec: {
-      name: "archive_task",
-      description:
-        "Archive a task locally. This deletes its worktree, including commits that were never pushed, and closes its Rex tab. The GitHub item stays open.",
-      input_schema: taskSchema({ reason: { type: "string" } }),
-    },
+    name: "archive_task",
+    description:
+      "Archive a task locally. This deletes its worktree, including commits that were never pushed, and closes its Rex tab. The GitHub item stays open.",
+    parameters: taskSchema({ reason: { type: "string" } }),
     mutates: true,
     run: async (input, { host, config }) =>
       compactTask(
@@ -734,15 +922,13 @@ const TOOLS: ToolHandler[] = [
       ),
   },
   {
-    spec: {
-      name: "set_polling",
-      description: "Pause or resume K9's GitHub polling and automatic dispatch of queued tasks.",
-      input_schema: {
-        type: "object",
-        properties: { paused: { type: "boolean" } },
-        required: ["paused"],
-        additionalProperties: false,
-      },
+    name: "set_polling",
+    description: "Pause or resume K9's GitHub polling and automatic dispatch of queued tasks.",
+    parameters: {
+      type: "object",
+      properties: { paused: { type: "boolean" } },
+      required: ["paused"],
+      additionalProperties: false,
     },
     mutates: true,
     run: async (input, { host }) => {
@@ -751,11 +937,9 @@ const TOOLS: ToolHandler[] = [
     },
   },
   {
-    spec: {
-      name: "sync_now",
-      description: "Run one polling tick now: sync GitHub items, reap finished runs and dispatch queued tasks.",
-      input_schema: EMPTY_SCHEMA,
-    },
+    name: "sync_now",
+    description: "Run one polling tick now: sync GitHub items, reap finished runs and dispatch queued tasks.",
+    parameters: EMPTY_SCHEMA,
     mutates: true,
     run: async (_input, { host }) => {
       host.syncNow();
@@ -763,9 +947,6 @@ const TOOLS: ToolHandler[] = [
     },
   },
 ];
-
-const TOOL_SPECS = TOOLS.map((tool) => tool.spec);
-const TOOLS_BY_NAME = new Map(TOOLS.map((tool) => [tool.spec.name, tool]));
 
 function describeInput(name: string, input: Record<string, unknown>): string {
   const parts: string[] = [];
@@ -793,96 +974,387 @@ function referencedTaskId(name: string, input: Record<string, unknown>): string 
   return undefined;
 }
 
-async function runTool(
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+async function executeTool(
   ctx: ToolContext,
-  name: string,
+  tool: ToolHandler,
   input: Record<string, unknown>
-): Promise<{ ok: boolean; output: string; summary: string; detail?: string; taskId?: string; mutated: boolean }> {
-  const tool = TOOLS_BY_NAME.get(name);
-  const summary = describeInput(name, input);
-  const taskId = referencedTaskId(name, input);
-  if (!tool) {
-    return { ok: false, output: `Unknown tool ${name}`, summary, taskId, mutated: false };
-  }
+): Promise<AgentToolResult<ToolDetails>> {
+  const summary = describeInput(tool.name, input);
+  const taskId = referencedTaskId(tool.name, input);
   if (tool.mutates) {
-    ctx.host.log(`Workbench agent: ${name}${summary ? ` ${summary}` : ""}`);
+    ctx.host.log(`Workbench agent: ${tool.name}${summary ? ` ${summary}` : ""}`);
   }
+  const baselineRunId = tool.dispatches && taskId ? (ctx.host.db.listRuns(taskId)[0]?.id ?? 0) : 0;
   try {
-    const result = await tool.run(input, ctx);
+    let result = await tool.run(input, ctx);
+    if (tool.dispatches && taskId && watchTask(ctx.host.db, ctx.sessionId, taskId, tool.name, baselineRunId)) {
+      result = {
+        ...(isRecord(result) ? result : { result }),
+        monitoring: "K9 watches this task and posts a [K9 event] message here when it finishes, fails, stalls or waits for input.",
+      };
+    }
     const encoded = JSON.stringify(result);
-    const output =
-      encoded.length > TOOL_OUTPUT_LIMIT ? `${encoded.slice(0, TOOL_OUTPUT_LIMIT)}… (truncated)` : encoded;
-    const detail = clip(JSON.stringify(result, null, 2), TOOL_DETAIL_LIMIT);
-    return { ok: true, output, summary, detail, taskId, mutated: tool.mutates };
+    const output = encoded.length > TOOL_OUTPUT_LIMIT ? `${encoded.slice(0, TOOL_OUTPUT_LIMIT)}… (truncated)` : encoded;
+    return {
+      content: [{ type: "text", text: output }],
+      details: prune({
+        summary,
+        detail: clip(JSON.stringify(result, null, 2), TOOL_DETAIL_LIMIT),
+        task_id: taskId,
+        mutated: tool.mutates,
+      }) as unknown as ToolDetails,
+    };
   } catch (err) {
     const message = errorText(err);
     return {
-      ok: false,
-      output: message,
-      summary: summary ? `${summary} · ${message}` : message,
-      taskId,
-      mutated: tool.mutates,
+      content: [{ type: "text", text: message }],
+      details: prune({
+        summary: summary ? `${summary} · ${message}` : message,
+        task_id: taskId,
+        mutated: tool.mutates,
+      }) as unknown as ToolDetails,
+      isError: true,
     };
   }
 }
 
-function buildSystemPrompt(config: K9Config, paused: boolean): string {
+function agentTools(ctx: ToolContext): AgentTool<any, ToolDetails>[] {
+  return TOOLS.map((tool) => ({
+    name: tool.name,
+    label: tool.name,
+    description: tool.description,
+    parameters: tool.parameters,
+    executionMode: tool.mutates ? "sequential" : "parallel",
+    execute: (_toolCallId, params) => executeTool(ctx, tool, isRecord(params) ? params : {}),
+  }));
+}
+
+function buildSystemPrompt(config: K9Config): string {
   return [
     `You are the K9 workbench agent. K9 is the maintainer's local orchestrator for the GitHub repo ${config.repo}: it polls issues and PRs, triages them through an API channel, runs coding agents in Rex terminal tabs inside git worktrees, verifies changes on iOS simulators and keeps the maintainer's decisions in an inbox. You talk to the maintainer from the Workbench page of the K9 Mac app.`,
     "",
     "What you can do:",
     "- Inspect the whole system with get_overview, list_tasks, get_task and read_logs.",
     "- Start and steer local work with the other tools. They change K9's local state and start agent runs. None of them pushes, merges, closes, comments or opens a PR on GitHub.",
+    "- Monitor work. K9 watches every task you dispatch work to (enqueue_pr, enqueue_issue, start_task, implement_issue, rerun_task, send_followup, run_verify, run_interrogate) and any task you pass to watch_task. When a watched task finishes, fails, stalls or waits for input, K9 posts a [K9 event] message to this conversation and you get a turn to handle it.",
     "",
     "Rules:",
     "- Check with tools before you state any fact about tasks, runs or logs. Never guess a status.",
     "- Take an action only when the maintainer asks for it or confirms one you proposed. When they only ask a question, inspect, answer and suggest the action instead of taking it.",
     "- archive_task deletes the worktree and stop_task kills a running agent. Use them only on the task the maintainer named.",
     "- GitHub-facing steps stay with the maintainer: merging, closing, publishing a draft comment, creating a PR and pushing fixes. Name the button in the app that does it (Merge PR, Close, Approve & Publish, Create PR).",
+    "- After you dispatch work, say in one line what started and that you will report back when it finishes. Do not poll a running task with repeated tool calls.",
+    "- When a [K9 event] arrives, report the outcome in a few lines: what the run did, the result or verdict, and the next step for the maintainer. Read get_task only when the event lacks what you need. Do not start new work unless the maintainer asked for it.",
     "- Mention tasks as PR #1185 or Issue #989 together with their status.",
     "- After an action, say in one line what changed. When a tool fails, say so with its error.",
     "- Keep replies short: the answer first, then a few bullets. Use plain Markdown without tables.",
     `- Write in ${describeReportLanguage(config.report_language)}. Keep ids, branch names, commands and code as they are.`,
-    `- Tool timestamps are UTC. Show times in the maintainer's time zone, ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`,
+    `- Timestamps are UTC. Show times in the maintainer's time zone, ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`,
     "",
-    `Turn started at ${new Date().toISOString()} with polling ${paused ? "paused" : "running"}. Call get_overview for the current polling state.`,
-    "Tasks the maintainer attached to a message follow it under [Attached tasks] as JSON, one per line.",
+    "Each maintainer message ends with a [Context] line giving the time it was sent and the polling state. Tasks the maintainer attached to a message follow it under [Attached tasks] as JSON, one per line.",
   ].join("\n");
 }
 
-function requestHistory(history: AgentMessage[], turnEntry: AgentMessage): AgentMessage[] {
-  const turnStart = history.indexOf(turnEntry);
-  return history.map((entry, index) => {
-    if (index >= turnStart || entry.role !== "assistant" || !Array.isArray(entry.content)) {
-      return entry;
+function convertToLlm(messages: AgentMessage[]): Message[] {
+  return messages.flatMap((message): Message[] => {
+    if (message.role === "k9_event") {
+      return [{ role: "user", content: message.content, timestamp: message.timestamp }];
     }
-    const content = entry.content.filter((block) => block.type !== "thinking" && block.type !== "redacted_thinking");
-    return { role: "assistant", content: content.length > 0 ? content : "(no reply)" };
+    if (
+      message.role === "system" ||
+      message.role === "user" ||
+      message.role === "assistant" ||
+      message.role === "toolResult"
+    ) {
+      return [message];
+    }
+    return [];
   });
 }
 
-function settleHistory(history: AgentMessage[], note: string): void {
-  const last = history[history.length - 1];
-  if (last?.role === "assistant" && Array.isArray(last.content)) {
-    const pending = last.content.filter((block) => block.type === "tool_use");
-    if (pending.length > 0) {
-      history.push({
-        role: "user",
-        content: pending.map((block) => ({ type: "tool_result", tool_use_id: block.id, content: note, is_error: true })),
-      });
-    }
+function assistantText(message: AssistantMessage): string {
+  return message.content
+    .filter((block) => block.type === "text")
+    .map((block) => block.text)
+    .join("\n")
+    .trim();
+}
+
+function hasToolCalls(message: AssistantMessage): boolean {
+  return message.content.some((block) => block.type === "toolCall");
+}
+
+function setActivity(run: LiveRun, phase: WorkbenchActivity["phase"], toolName?: string, detail?: string): void {
+  activities.set(run.conversation.id, {
+    phase,
+    step: Math.max(1, run.steps),
+    started_at: new Date().toISOString(),
+    turn_started_at: run.turnStartedAt,
+    ...(toolName ? { tool_name: toolName } : {}),
+    ...(detail ? { detail } : {}),
+  });
+  run.host.changed(false);
+}
+
+function persist(run: LiveRun): void {
+  if (run.agent) {
+    run.conversation.history = run.agent.state.messages.filter((message) => message.role !== "system");
   }
-  if (history[history.length - 1]?.role === "user") {
-    history.push({ role: "assistant", content: note });
+  saveConversation(run.host.db, run.conversation);
+}
+
+function announceEvent(run: LiveRun, event: WorkbenchEventMessage): void {
+  if (run.announced.has(event.event_id)) return;
+  run.announced.add(event.event_id);
+  run.conversation.messages.push(
+    makeMessage("event", event.summary, {
+      code: event.code,
+      task_id: event.task_id,
+      ...(event.task_status ? { task_status: event.task_status } : {}),
+    })
+  );
+}
+
+function beginInput(run: LiveRun): void {
+  run.steps = 1;
+  run.nudged = false;
+  run.inputStartedMs = Date.now();
+  run.turnStartedAt = new Date().toISOString();
+  run.inputIndex = run.agent
+    ? run.agent.state.messages.filter((message) => message.role !== "system").length
+    : run.conversation.history.length;
+}
+
+function handleAssistantEnd(run: LiveRun, message: AssistantMessage): void {
+  const { conversation, host } = run;
+  if (message.stopReason === "aborted") {
+    conversation.messages.push(notice("stopped"));
+    host.log("Workbench agent stopped");
+    return;
+  }
+  if (message.stopReason === "error") {
+    if (message.rawStopReason === "refusal") {
+      run.refused = true;
+      conversation.messages.push(notice("refused"));
+      host.log("Workbench agent: the model declined the request");
+    } else {
+      const detail = message.errorMessage || "The request failed";
+      conversation.messages.push(notice("failed", detail));
+      host.log(`Workbench agent failed: ${detail}`);
+    }
+    return;
+  }
+  const text = assistantText(message);
+  if (text) {
+    conversation.messages.push(
+      makeMessage("assistant", text, hasToolCalls(message) ? {} : { duration_ms: Date.now() - run.inputStartedMs })
+    );
+  }
+  if (message.stopReason === "length") {
+    conversation.messages.push(notice("truncated"));
   }
 }
 
-export function beginWorkbenchTurn(
-  host: WorkbenchHost,
-  sessionId: string | null,
-  input: WorkbenchTurnInput
-): WorkbenchConversation {
+function handleToolEnd(run: LiveRun, event: Extract<AgentEvent, { type: "tool_execution_end" }>): void {
+  const started = run.toolStarts.get(event.toolCallId);
+  run.toolStarts.delete(event.toolCallId);
+  const details = isRecord(event.result?.details) ? (event.result.details as Partial<ToolDetails>) : {};
+  const args = started?.args ?? {};
+  const resultText = Array.isArray(event.result?.content)
+    ? event.result.content
+        .filter((block: { type: string }) => block.type === "text")
+        .map((block: { text: string }) => block.text)
+        .join(" ")
+    : "";
+  const fallback = describeInput(event.toolName, args);
+  const summary =
+    details.summary ?? (event.isError && resultText ? [fallback, clip(resultText, 200)].filter(Boolean).join(" · ") : fallback);
+  const taskId = details.task_id ?? referencedTaskId(event.toolName, args);
+  run.conversation.messages.push(
+    makeMessage("tool", summary, {
+      tool_name: event.toolName,
+      tool_ok: !event.isError,
+      duration_ms: event.durationMs ?? (started ? Date.now() - started.startedMs : undefined),
+      ...(taskId ? { task_id: taskId } : {}),
+      ...(details.detail ? { detail: details.detail } : {}),
+    })
+  );
+  persist(run);
+  run.host.changed(details.mutated === true);
+}
+
+function handleEvent(run: LiveRun, event: AgentEvent): void {
+  switch (event.type) {
+    case "turn_start":
+      run.steps += 1;
+      setActivity(run, "thinking");
+      break;
+    case "message_start":
+      if (event.message.role === "k9_event") {
+        announceEvent(run, event.message);
+        beginInput(run);
+        setActivity(run, "thinking");
+      }
+      break;
+    case "message_end":
+      if (event.message.role === "assistant") {
+        handleAssistantEnd(run, event.message);
+        persist(run);
+        run.host.changed(false);
+      }
+      break;
+    case "tool_execution_start": {
+      const args = isRecord(event.args) ? event.args : {};
+      run.toolStarts.set(event.toolCallId, { startedMs: Date.now(), args });
+      setActivity(run, "tool", event.toolName, describeInput(event.toolName, args) || undefined);
+      break;
+    }
+    case "tool_execution_end":
+      handleToolEnd(run, event);
+      break;
+    default:
+      break;
+  }
+}
+
+function createAgent(run: LiveRun, config: K9Config, choice: AgentModelChoice): Agent {
+  const agent: Agent = new Agent({
+    initialState: {
+      systemPrompt: buildSystemPrompt(config),
+      model: choice.model,
+      thinkingLevel: choice.thinkingLevel,
+      tools: agentTools({ host: run.host, config, sessionId: run.conversation.id }),
+      messages: run.conversation.history,
+    },
+    convertToLlm,
+    streamFn: (model, context, options) =>
+      agentModels.streamSimple(model, context, { ...options, maxTokens: MAX_OUTPUT_TOKENS }),
+    getApiKey: () => choice.apiKey,
+    sessionId: run.conversation.id,
+    followUpMode: "all",
+    identity: { attribution: null },
+    finishTurn: ({ message }) => {
+      if (message.stopReason === "error" || message.stopReason === "aborted") {
+        return undefined;
+      }
+      if (hasToolCalls(message)) {
+        if (run.steps >= MAX_STEPS) {
+          run.conversation.messages.push(notice("step_limit"));
+          return { action: "end" };
+        }
+        return undefined;
+      }
+      if (!assistantText(message)) {
+        if (!run.nudged && message.stopReason === "stop") {
+          run.nudged = true;
+          agent.followUp({ role: "user", content: CONTINUE_PROMPT, timestamp: Date.now() });
+        } else {
+          run.conversation.messages.push(notice("empty"));
+        }
+      }
+      return undefined;
+    },
+  });
+  agent.subscribe((event) => handleEvent(run, event));
+  return agent;
+}
+
+async function execute(run: LiveRun): Promise<void> {
+  let config: K9Config;
+  let choice: AgentModelChoice;
+  try {
+    config = loadConfig();
+    choice = resolveAgentModel(config);
+  } catch (err) {
+    const detail = errorText(err);
+    run.conversation.messages.push(notice("failed", detail));
+    run.host.log(`Workbench agent failed: ${detail}`);
+    return;
+  }
+  const agent = createAgent(run, config, choice);
+  run.agent = agent;
+  await agent.continue();
+  while (agent.hasQueuedMessages() && !run.stopped) {
+    await agent.continue();
+  }
+}
+
+function settle(run: LiveRun): void {
+  const { conversation, host } = run;
+  const leftovers = run.agent ? run.agent.peekQueuedMessages() : [];
+  run.agent?.clearAllQueues();
+  if (run.agent) {
+    conversation.history = run.agent.state.messages.filter((message) => message.role !== "system");
+  }
+  if (run.refused) {
+    conversation.history.splice(run.inputIndex);
+  }
+  for (const message of leftovers) {
+    if (message.role === "k9_event") {
+      announceEvent(run, message);
+      conversation.history.push(message);
+    }
+  }
+  run.agent = null;
+  liveRuns.delete(conversation.id);
+  activities.delete(conversation.id);
+  saveConversation(host.db, conversation);
+  host.changed(false);
+}
+
+function launch(host: WorkbenchHost, conversation: WorkbenchConversation, input: AgentMessage): void {
+  const run: LiveRun = {
+    host,
+    conversation,
+    agent: null,
+    inputIndex: conversation.history.length,
+    steps: 0,
+    nudged: false,
+    refused: false,
+    stopped: false,
+    inputStartedMs: Date.now(),
+    turnStartedAt: new Date().toISOString(),
+    toolStarts: new Map(),
+    announced: new Set(),
+  };
+  if (input.role === "k9_event") {
+    announceEvent(run, input);
+  }
+  conversation.history.push(input);
+  liveRuns.set(conversation.id, run);
+  activities.set(conversation.id, {
+    phase: "thinking",
+    step: 1,
+    started_at: run.turnStartedAt,
+    turn_started_at: run.turnStartedAt,
+  });
+  saveConversation(host.db, conversation);
+  host.changed(false);
+  void execute(run)
+    .catch((err) => {
+      run.conversation.messages.push(notice("failed", errorText(err)));
+      host.log(`Workbench agent failed: ${errorText(err)}`);
+    })
+    .finally(() => settle(run));
+}
+
+export function stopWorkbenchSession(sessionId: string): boolean {
+  const run = liveRuns.get(sessionId);
+  if (!run) return false;
+  run.stopped = true;
+  run.agent?.abort();
+  return true;
+}
+
+export function sendWorkbenchMessage(host: WorkbenchHost, sessionId: string | null, input: WorkbenchTurnInput): string {
   const { text } = input;
+  if (sessionId && liveRuns.has(sessionId)) {
+    throw new Error("The agent is still working on the previous message in this conversation");
+  }
   let session: WorkbenchSessionRecord;
   if (sessionId) {
     session = requireSession(host.db, sessionId);
@@ -897,148 +1369,154 @@ export function beginWorkbenchTurn(
     .map((id) => host.db.getTask(id))
     .filter((task): task is TaskRecord => Boolean(task))
     .slice(0, ATTACH_LIMIT);
-  const state: WorkbenchConversation = {
-    id: session.id,
-    messages: parseArray<WorkbenchMessage>(session.messages_json),
-    history: parseArray<AgentMessage>(session.history_json),
-  };
-  state.messages.push(
+  const conversation = loadConversation(session);
+  conversation.messages.push(
     makeMessage("user", text, attached.length > 0 ? { task_ids: attached.map((task) => task.id) } : {})
   );
   const context = attached.map((task) => JSON.stringify(compactTask(task)));
-  state.history.push({
-    role: "user",
-    content: context.length > 0 ? `${text}\n\n[Attached tasks]\n${context.join("\n")}` : text,
-  });
-  saveConversation(host.db, state);
-  return state;
+  const parts = [
+    text,
+    context.length > 0 ? `[Attached tasks]\n${context.join("\n")}` : "",
+    `[Context] Sent at ${new Date().toISOString()}. Polling is ${host.isPaused() ? "paused" : "running"}.`,
+  ];
+  launch(host, conversation, { role: "user", content: parts.filter(Boolean).join("\n\n"), timestamp: Date.now() });
+  return conversation.id;
 }
 
-function setActivity(
-  host: WorkbenchHost,
-  sessionId: string,
-  turnStartedAt: string,
-  step: number,
-  phase: WorkbenchActivity["phase"],
-  toolName?: string,
-  detail?: string
-): void {
-  activities.set(sessionId, {
-    phase,
-    step,
-    started_at: new Date().toISOString(),
-    turn_started_at: turnStartedAt,
-    ...(toolName ? { tool_name: toolName } : {}),
-    ...(detail ? { detail } : {}),
-  });
-  host.changed(false);
+function eventCode(task: TaskRecord, runs: RunRecord[]): WorkbenchEventCode {
+  if (task.status === "stalled") return "stalled";
+  if (task.status === "failed" || runs.some((run) => run.status === "failed")) return "failed";
+  return "finished";
 }
 
-export async function runWorkbenchTurn(
-  host: WorkbenchHost,
-  state: WorkbenchConversation,
-  signal: AbortSignal
-): Promise<void> {
-  const turnStartedAt = new Date().toISOString();
-  const turnStartedMs = Date.now();
-  try {
-    const config = loadConfig();
-    const agent = resolveAgentProvider(config);
-    const ctx: ToolContext = { host, config };
-    const system = buildSystemPrompt(config, host.isPaused());
-    const turnEntry = state.history[state.history.length - 1];
-    let nudged = false;
-    for (let step = 0; step < MAX_STEPS; step += 1) {
-      setActivity(host, state.id, turnStartedAt, step + 1, "thinking");
-      const reply = await callAgentModel(agent, system, TOOL_SPECS, requestHistory(state.history, turnEntry), signal);
-      const uses = reply.content.filter((block) => block.type === "tool_use");
-      const proceeding = reply.stopReason === "tool_use" && uses.length > 0;
-      const kept = proceeding ? reply.content : reply.content.filter((block) => block.type !== "tool_use");
-      const text = reply.content
-        .filter((block) => block.type === "text")
-        .map((block) => String(block.text ?? ""))
-        .join("\n")
-        .trim();
-      if (reply.stopReason === "refusal") {
-        const start = state.history.indexOf(turnEntry);
-        if (start >= 0) {
-          state.history.splice(start);
-        }
-        state.messages.push(notice("refused"));
-        host.log("Workbench agent: the model declined the request");
-        return;
-      }
-      if (!proceeding && !text) {
-        if (!nudged && reply.stopReason === "end_turn") {
-          nudged = true;
-          state.history.push({ role: "user", content: CONTINUE_PROMPT });
-          continue;
-        }
-        state.history.push({ role: "assistant", content: kept.length > 0 ? kept : "(no reply)" });
-        state.messages.push(notice("empty"));
-        return;
-      }
-      state.history.push({ role: "assistant", content: kept.length > 0 ? kept : "(no reply)" });
-      if (text) {
-        state.messages.push(
-          makeMessage("assistant", text, proceeding ? {} : { duration_ms: Date.now() - turnStartedMs })
-        );
-      }
-      if (reply.stopReason === "max_tokens") {
-        state.messages.push(notice("truncated"));
-      }
-      saveConversation(host.db, state);
-      host.changed(false);
-      if (!proceeding) {
-        return;
-      }
+const EVENT_TEXT: Record<WorkbenchEventCode, string> = {
+  finished: "finished",
+  failed: "failed",
+  stalled: "stalled",
+  needs_input: "is waiting for input",
+  closed: "is no longer tracked",
+};
 
-      const results: AgentContentBlock[] = [];
-      for (const use of uses) {
-        if (signal.aborted) {
-          results.push({ type: "tool_result", tool_use_id: use.id, content: "Stopped by the maintainer", is_error: true });
-          continue;
-        }
-        const name = String(use.name ?? "");
-        const input = (use.input && typeof use.input === "object" ? use.input : {}) as Record<string, unknown>;
-        setActivity(host, state.id, turnStartedAt, step + 1, "tool", name, describeInput(name, input) || undefined);
-        const toolStartedMs = Date.now();
-        const outcome = await runTool(ctx, name, input);
-        state.messages.push(
-          makeMessage("tool", outcome.summary, {
-            tool_name: name,
-            tool_ok: outcome.ok,
-            duration_ms: Date.now() - toolStartedMs,
-            ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
-            ...(outcome.detail ? { detail: outcome.detail } : {}),
-          })
-        );
-        results.push({
-          type: "tool_result",
-          tool_use_id: use.id,
-          content: outcome.output,
-          ...(outcome.ok ? {} : { is_error: true }),
-        });
-        saveConversation(host.db, state);
-        host.changed(outcome.mutated);
-      }
-      state.history.push({ role: "user", content: results });
-      saveConversation(host.db, state);
-      if (signal.aborted) {
-        throw new Error("Stopped by the maintainer");
-      }
+function followupReply(taskId: string): string | undefined {
+  const reply = [...getFollowupHistory(taskId)].reverse().find((message) => message.role === "assistant");
+  return reply && reply.status !== "running" ? clip(reply.content, 2400) : undefined;
+}
+
+function buildEvent(
+  db: K9Database,
+  watch: WorkbenchWatch,
+  task: TaskRecord | null,
+  code: WorkbenchEventCode
+): WorkbenchEventMessage {
+  const runs = task ? db.listRuns(task.id).filter((run) => run.id > watch.after_run_id).reverse() : [];
+  const label = task ? taskLabel(task) : watch.task_id;
+  const summary = `${label} ${EVENT_TEXT[code]}${task && code !== "closed" ? ` · ${task.status}` : ""}`;
+  const latest = runs[runs.length - 1];
+  const instruction =
+    code === "needs_input"
+      ? "Its coding agent is waiting for input in the task's Rex tab. Tell the maintainer what it is asking if the task shows it, and that they can answer in Rex."
+      : code === "closed"
+        ? "Tell the maintainer in one line."
+        : "Report the outcome to the maintainer in a few lines: what the run did, the result or verdict, and their next step.";
+  const lines = [
+    `[K9 event] ${summary}.`,
+    `You have been watching ${watch.task_id} since ${watch.since}, after ${watch.tool}. Event time: ${new Date().toISOString()}.`,
+    task ? `Task: ${JSON.stringify(compactTask(task))}` : "The task was removed from K9.",
+    code === "needs_input" && task?.live_activity ? `Live activity: ${clip(task.live_activity, 600)}` : "",
+    runs.length > 0
+      ? `Runs since then: ${JSON.stringify(
+          runs.map((run) =>
+            prune({
+              id: run.id,
+              kind: run.kind,
+              status: run.status,
+              engine: run.engine,
+              verdict: run.verdict,
+              finished_at: run.finished_at,
+            })
+          )
+        )}`
+      : "",
+    task && latest?.kind === "followup" && code !== "needs_input"
+      ? `Coding agent's reply to the follow-up: ${followupReply(task.id) ?? "(none)"}`
+      : "",
+    instruction,
+  ];
+  return {
+    role: "k9_event",
+    event_id: `${watch.session_id}:${watch.task_id}:${Date.now().toString(36)}`,
+    task_id: watch.task_id,
+    ...(task ? { task_status: task.status } : {}),
+    code,
+    summary,
+    content: lines.filter(Boolean).join("\n"),
+    timestamp: Date.now(),
+  };
+}
+
+function deliverEvent(host: WorkbenchHost, sessionId: string, event: WorkbenchEventMessage): void {
+  const run = liveRuns.get(sessionId);
+  if (run?.agent) {
+    run.agent.followUp(event);
+    return;
+  }
+  if (run) {
+    announceEvent(run, event);
+    run.conversation.history.push(event);
+    return;
+  }
+  const session = host.db.getWorkbenchSession(sessionId);
+  if (!session || session.status === "archived") return;
+  host.log(`Workbench agent: ${event.summary}`);
+  launch(host, loadConversation(session), event);
+}
+
+function checkWorkbenchWatches(host: WorkbenchHost): void {
+  const watches = loadWatches(host.db);
+  if (watches.length === 0) return;
+  const openTasks = new Set(host.db.listOpenRuns().map((run) => run.task_id));
+  const kept: WorkbenchWatch[] = [];
+  const events: Array<{ sessionId: string; event: WorkbenchEventMessage }> = [];
+  for (const watch of watches) {
+    const session = host.db.getWorkbenchSession(watch.session_id);
+    if (!session || session.status === "archived") continue;
+    const task = host.db.getTask(watch.task_id);
+    if (!task || task.status === "archived") {
+      events.push({ sessionId: watch.session_id, event: buildEvent(host.db, watch, task, "closed") });
+      continue;
     }
-    settleHistory(state.history, `Stopped after ${MAX_STEPS} tool steps.`);
-    state.messages.push(notice("step_limit"));
-  } catch (err) {
-    const stopped = signal.aborted;
-    const detail = stopped ? "Stopped by the maintainer" : errorText(err);
-    settleHistory(state.history, stopped ? "Stopped by the maintainer." : "The turn ended with an error.");
-    state.messages.push(stopped ? notice("stopped") : notice("failed", detail));
-    host.log(`Workbench agent ${stopped ? "stopped" : `failed: ${detail}`}`);
-  } finally {
-    activities.delete(state.id);
-    saveConversation(host.db, state);
+    if (task.status === "awaiting_input") {
+      if (!watch.asked) {
+        events.push({ sessionId: watch.session_id, event: buildEvent(host.db, watch, task, "needs_input") });
+      }
+      kept.push({ ...watch, asked: true });
+      continue;
+    }
+    if (ACTIVE_STATUSES.has(task.status) || openTasks.has(task.id)) {
+      kept.push({ ...watch, asked: false });
+      continue;
+    }
+    const runs = host.db.listRuns(task.id).filter((run) => run.id > watch.after_run_id);
+    events.push({ sessionId: watch.session_id, event: buildEvent(host.db, watch, task, eventCode(task, runs)) });
+  }
+  if (JSON.stringify(kept) !== JSON.stringify(watches)) {
+    saveWatches(host.db, kept);
+  }
+  for (const { sessionId, event } of events) {
+    deliverEvent(host, sessionId, event);
+  }
+  if (events.length > 0) {
     host.changed(false);
   }
+}
+
+export function startWorkbenchMonitor(host: WorkbenchHost): () => void {
+  const timer = setInterval(() => {
+    try {
+      checkWorkbenchWatches(host);
+    } catch (err) {
+      host.log(`Workbench monitor error: ${errorText(err)}`);
+    }
+  }, WATCH_INTERVAL_MS);
+  return () => clearInterval(timer);
 }

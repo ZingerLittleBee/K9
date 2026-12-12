@@ -412,9 +412,11 @@ export interface OpenRunSummary {
   status: "pending" | "running";
 }
 
-export type WorkbenchRole = "user" | "assistant" | "tool" | "error";
+export type WorkbenchRole = "user" | "assistant" | "tool" | "error" | "event";
 
 export type WorkbenchNoticeCode = "stopped" | "failed" | "step_limit" | "truncated" | "empty" | "refused";
+
+export type WorkbenchEventCode = "finished" | "failed" | "stalled" | "needs_input" | "closed";
 
 export interface WorkbenchMessage {
   id: string;
@@ -424,9 +426,10 @@ export interface WorkbenchMessage {
   tool_ok?: boolean;
   task_id?: string;
   task_ids?: string[];
+  task_status?: TaskStatus;
   detail?: string;
   duration_ms?: number;
-  code?: WorkbenchNoticeCode;
+  code?: WorkbenchNoticeCode | WorkbenchEventCode;
   created_at: string;
 }
 
@@ -458,6 +461,7 @@ export interface WorkbenchActivity {
 export interface WorkbenchSessionSummary extends WorkbenchSessionRow {
   busy: boolean;
   activity: WorkbenchActivity | null;
+  watching: string[];
 }
 
 export interface WorkbenchState {

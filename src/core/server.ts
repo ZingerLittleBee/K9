@@ -59,11 +59,12 @@ import { expandHome, LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
 import { getRexFinalLogPath } from "./prompts";
 import { getFollowupTranscript } from "./transcript";
 import {
-  beginWorkbenchTurn,
   getWorkbenchSession,
   renameWorkbenchSession,
-  runWorkbenchTurn,
+  sendWorkbenchMessage,
   setWorkbenchSessionArchived,
+  startWorkbenchMonitor,
+  stopWorkbenchSession,
   workbenchSnapshot,
   type WorkbenchHost,
 } from "./workbench";
@@ -96,7 +97,7 @@ export async function runServerDaemon(): Promise<void> {
   let monitoring = false;
   let checkingAutoMerge = false;
   let briefingIssues = false;
-  const workbenchTurns = new Map<string, AbortController>();
+  let stopWorkbenchMonitor: (() => void) | null = null;
   let lastError: string | null = null;
   let shuttingDown = false;
   let intervalTimer: ReturnType<typeof setInterval> | null = null;
@@ -171,7 +172,7 @@ export async function runServerDaemon(): Promise<void> {
       rex_sessions: cachedRexSessions,
       recent_logs: recentLogs.slice(-30),
       last_error: lastError,
-      workbench: workbenchSnapshot(cfg, db, new Set(workbenchTurns.keys())),
+      workbench: workbenchSnapshot(cfg, db),
     };
   };
 
@@ -965,25 +966,12 @@ export async function runServerDaemon(): Promise<void> {
               if (!message) {
                 throw new Error("Message cannot be empty");
               }
-              if (requestedId && workbenchTurns.has(requestedId)) {
-                throw new Error("The agent is still working on the previous message in this conversation");
-              }
               const rawTaskIds = req.payload?.task_ids;
               const taskIds = Array.isArray(rawTaskIds)
                 ? rawTaskIds.filter((id: unknown): id is string => typeof id === "string")
                 : [];
-              const conversation = beginWorkbenchTurn(workbenchHost, requestedId, {
-                text: message,
-                taskIds,
-              });
-              const abort = new AbortController();
-              workbenchTurns.set(conversation.id, abort);
-              void runWorkbenchTurn(workbenchHost, conversation, abort.signal).finally(() => {
-                workbenchTurns.delete(conversation.id);
-                broadcastSnapshot();
-              });
-              broadcastSnapshot();
-              sendResp(true, { session_id: conversation.id }, undefined, buildSnapshot());
+              const sessionId = sendWorkbenchMessage(workbenchHost, requestedId, { text: message, taskIds });
+              sendResp(true, { session_id: sessionId }, undefined, buildSnapshot());
               break;
             }
             case "workbench_get_session": {
@@ -993,19 +981,13 @@ export async function runServerDaemon(): Promise<void> {
             }
             case "workbench_stop": {
               const sessionId = String(req.payload?.session_id || "");
-              const turn = workbenchTurns.get(sessionId);
-              turn?.abort();
-              sendResp(true, { stopping: Boolean(turn) });
+              sendResp(true, { stopping: stopWorkbenchSession(sessionId) });
               break;
             }
             case "workbench_archive":
             case "workbench_unarchive": {
               const sessionId = String(req.payload?.session_id || "");
-              const archived = req.action === "workbench_archive";
-              if (archived && workbenchTurns.has(sessionId)) {
-                throw new Error("Stop the agent in this conversation before archiving it");
-              }
-              setWorkbenchSessionArchived(db, sessionId, archived);
+              setWorkbenchSessionArchived(db, sessionId, req.action === "workbench_archive");
               broadcastSnapshot();
               sendResp(true, undefined, undefined, buildSnapshot());
               break;
@@ -1056,6 +1038,8 @@ export async function runServerDaemon(): Promise<void> {
       clearInterval(autoMergeTimer);
       autoMergeTimer = null;
     }
+    stopWorkbenchMonitor?.();
+    stopWorkbenchMonitor = null;
 
     const ev: IpcEvent = { type: "shutdown", message: reason };
     const encoded = `${JSON.stringify(ev)}\n`;
@@ -1114,6 +1098,7 @@ export async function runServerDaemon(): Promise<void> {
     autoMergeTimer = setInterval(() => {
       void executeAutoMergeWatch();
     }, 20000);
+    stopWorkbenchMonitor = startWorkbenchMonitor(workbenchHost);
     void executeMonitor();
   });
 }
