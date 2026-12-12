@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import { runCommand } from "./exec";
-import type { CICheckItem, MergeableStatus } from "./types";
+import type { CICheckItem, CIStatus, MergeableStatus } from "./types";
 
 export type BlockerTier =
   | "merge-conflicts"
@@ -13,6 +13,7 @@ export type MergeGateReason =
   | "closed-without-merge"
   | "draft-pr"
   | "changes-requested"
+  | "workflow-approval-required"
   | "pending-checks";
 
 export interface ReviewThreadSummary {
@@ -45,6 +46,7 @@ export interface PRWatchSnapshot {
   localConflictFiles?: string[];
   unresolvedThreads?: ReviewThreadSummary[];
   unresolvedThreadsCount?: number;
+  ciStatus?: CIStatus | null;
   checks?: CICheckItem[];
   hadPreviousPassingCi?: boolean;
 }
@@ -129,10 +131,11 @@ const CI_FAIL_CONCLUSIONS = new Set([
   "FAILURE",
   "ERROR",
   "TIMED_OUT",
-  "ACTION_REQUIRED",
   "STARTUP_FAILURE",
   "CANCELLED",
 ]);
+
+const CI_ACTION_REQUIRED_STATES = new Set(["ACTION_REQUIRED"]);
 
 const CI_PENDING_STATES = new Set([
   "QUEUED",
@@ -164,12 +167,14 @@ export function isExemptGateCheck(name: string): boolean {
 
 function classifyChecks(checks?: CICheckItem[]): {
   failingCheckNames: string[];
+  actionRequiredCheckNames: string[];
   pendingCheckNames: string[];
 } {
   const failingCheckNames: string[] = [];
+  const actionRequiredCheckNames: string[] = [];
   const pendingCheckNames: string[] = [];
   if (!Array.isArray(checks)) {
-    return { failingCheckNames, pendingCheckNames };
+    return { failingCheckNames, actionRequiredCheckNames, pendingCheckNames };
   }
 
   for (const check of checks) {
@@ -183,6 +188,11 @@ function classifyChecks(checks?: CICheckItem[]): {
     if (conclusion && CI_FAIL_CONCLUSIONS.has(conclusion)) {
       failingCheckNames.push(checkName || "Unnamed check");
     } else if (
+      CI_ACTION_REQUIRED_STATES.has(status) ||
+      (conclusion && CI_ACTION_REQUIRED_STATES.has(conclusion))
+    ) {
+      actionRequiredCheckNames.push(checkName || "Unnamed check");
+    } else if (
       CI_PENDING_STATES.has(status) ||
       !conclusion ||
       (!CI_PASS_CONCLUSIONS.has(conclusion) && !CI_FAIL_CONCLUSIONS.has(conclusion))
@@ -191,7 +201,7 @@ function classifyChecks(checks?: CICheckItem[]): {
     }
   }
 
-  return { failingCheckNames, pendingCheckNames };
+  return { failingCheckNames, actionRequiredCheckNames, pendingCheckNames };
 }
 
 function getUnresolvedThreadCount(pr: PRWatchSnapshot): number {
@@ -213,7 +223,7 @@ function evaluateSinglePR(pr: PRWatchSnapshot): PerPRTierSummary {
   const reviewDecision = (pr.reviewDecision || "").trim().toUpperCase();
 
   const unresolvedThreadsCount = getUnresolvedThreadCount(pr);
-  const { failingCheckNames, pendingCheckNames } = classifyChecks(pr.checks);
+  const { failingCheckNames, actionRequiredCheckNames, pendingCheckNames } = classifyChecks(pr.checks);
 
   if (mergeable === "CONFLICTING" || mergeState === "DIRTY" || conflictFiles.length > 0) {
     const detail =
@@ -293,6 +303,25 @@ function evaluateSinglePR(pr: PRWatchSnapshot): PerPRTierSummary {
       tier: "merge-gate",
       gateReason: "changes-requested",
       reason: `PR #${pr.number} has changes requested`,
+      pendingCheckNames,
+      failingCheckNames,
+      conflictFiles,
+      unresolvedThreadsCount,
+    };
+  }
+
+  if (pr.ciStatus === "action_required" || actionRequiredCheckNames.length > 0) {
+    const detail =
+      actionRequiredCheckNames.length > 0
+        ? `PR #${pr.number} has GitHub Actions workflows awaiting approval: ${actionRequiredCheckNames
+            .slice(0, 3)
+            .join(", ")}${actionRequiredCheckNames.length > 3 ? ` +${actionRequiredCheckNames.length - 3}` : ""}`
+        : `PR #${pr.number} has GitHub Actions workflows awaiting maintainer approval`;
+    return {
+      number: pr.number,
+      tier: "merge-gate",
+      gateReason: "workflow-approval-required",
+      reason: detail,
       pendingCheckNames,
       failingCheckNames,
       conflictFiles,

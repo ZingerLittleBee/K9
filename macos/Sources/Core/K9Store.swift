@@ -104,6 +104,7 @@ public final class K9Store {
     private var workbenchLoadedRevisions: [String: String] = [:]
     private var workbenchLoadingIds: Set<String> = []
     public private(set) var fixingCITaskId: String?
+    public private(set) var approvingCIWorkflowsTaskId: String?
     public private(set) var triagingThreadsTaskId: String?
     public private(set) var replyingThreadId: String?
     public private(set) var verifyingTaskId: String?
@@ -1769,6 +1770,41 @@ public final class K9Store {
             payload: ["task_id": .string(task.id)],
             successNotice: String(localized: "Cancelled auto-merge for PR #\(numberText)")
         )
+    }
+
+    @discardableResult
+    public func approvePRWorkflows(_ task: TaskRecord) async -> Bool {
+        let numberText = String(task.number)
+        errorMessage = nil
+        approvingCIWorkflowsTaskId = task.id
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Approving GitHub Actions workflows for PR #\(numberText)...")
+        defer {
+            approvingCIWorkflowsTaskId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .approvePrWorkflows,
+                payload: ["task_id": .string(task.id)],
+                timeoutSeconds: 30.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                noticeMessage = String(localized: "Approved GitHub Actions workflows for PR #\(numberText)")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.approvePrWorkflows.rawValue) failed")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
     }
 
     @discardableResult

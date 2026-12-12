@@ -471,7 +471,7 @@ struct TaskListView: View {
 
                     if task.isPR, let ciStatus = task.ciStatus, ciStatus != .none {
                         rowMiniPill(
-                            text: "CI",
+                            text: ciStatus == .actionRequired ? String(localized: "CI Approval") : "CI",
                             symbol: ciStatus.symbolName,
                             hue: ciStatus.tone.hue,
                             inverted: isEmphasized
@@ -871,6 +871,12 @@ struct TaskListView: View {
             return String(localized: "GitHub CI: Passed (\(passed)/\(total))")
         case .pending:
             return String(localized: "GitHub CI: Running (\(passed)/\(total) passed, \(pending) pending)")
+        case .actionRequired:
+            let awaiting = task.ciActionRequiredCount
+            if awaiting > 0 {
+                return String(localized: "GitHub CI: Awaiting approval (\(String(awaiting)) workflow(s))")
+            }
+            return String(localized: "GitHub CI: Awaiting workflow approval")
         case .failing:
             return String(localized: "GitHub CI: Failed (\(failed) failed, \(passed)/\(total) passed)")
         case .none:

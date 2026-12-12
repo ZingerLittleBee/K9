@@ -775,6 +775,7 @@ struct MergePRSheet: View {
             switch status {
             case .passing: return .green
             case .pending: return .amber
+            case .actionRequired: return .amber
             case .failing: return .red
             case .none: return .gray
             }
@@ -783,6 +784,7 @@ struct MergePRSheet: View {
             switch status {
             case .passing: return "checkmark.circle.fill"
             case .pending: return "clock.fill"
+            case .actionRequired: return "hand.raised.fill"
             case .failing: return "xmark.octagon.fill"
             case .none: return "minus.circle"
             }
@@ -797,6 +799,8 @@ struct MergePRSheet: View {
                 return String(localized: "All GitHub CI checks passed (\(passed)/\(total)).")
             case .pending:
                 return String(localized: "GitHub CI is still running (\(pending) pending). Consider waiting for checks to finish before merging.")
+            case .actionRequired:
+                return String(localized: "A GitHub Actions workflow awaits maintainer approval. Continuing will approve and run CI automatically.")
             case .failing:
                 return String(localized: "GitHub CI has failing checks (\(failed) failed). Verify failures before merging.")
             case .none:

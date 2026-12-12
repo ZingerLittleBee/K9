@@ -148,17 +148,17 @@ function summarizeChecksForBriefing(checks?: CICheckItem[]): {
   total: number;
   passed: number;
   failing: string[];
+  actionRequired: string[];
   pending: string[];
 } {
   if (!Array.isArray(checks) || checks.length === 0) {
-    return { total: 0, passed: 0, failing: [], pending: [] };
+    return { total: 0, passed: 0, failing: [], actionRequired: [], pending: [] };
   }
 
   const failStates = new Set([
     "FAILURE",
     "ERROR",
     "TIMED_OUT",
-    "ACTION_REQUIRED",
     "STARTUP_FAILURE",
     "CANCELLED",
   ]);
@@ -167,6 +167,7 @@ function summarizeChecksForBriefing(checks?: CICheckItem[]): {
   let total = 0;
   let passed = 0;
   const failing: string[] = [];
+  const actionRequired: string[] = [];
   const pending: string[] = [];
 
   for (const check of checks) {
@@ -174,9 +175,12 @@ function summarizeChecksForBriefing(checks?: CICheckItem[]): {
       continue;
     }
     total += 1;
+    const status = (check.status || "").trim().toUpperCase();
     const conclusion = (check.conclusion || "").trim().toUpperCase();
     if (conclusion && failStates.has(conclusion)) {
       failing.push(check.name);
+    } else if (conclusion === "ACTION_REQUIRED" || status === "ACTION_REQUIRED") {
+      actionRequired.push(check.name);
     } else if (conclusion && passStates.has(conclusion)) {
       passed += 1;
     } else {
@@ -184,7 +188,7 @@ function summarizeChecksForBriefing(checks?: CICheckItem[]): {
     }
   }
 
-  return { total, passed, failing, pending };
+  return { total, passed, failing, actionRequired, pending };
 }
 
 function formatListPreview(items: string[], maxItems = 5, isZh = false): string {
@@ -237,6 +241,14 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
         tone: "fail",
         detail: checkSummary.failing.join("\n"),
       });
+    } else if (checkSummary.actionRequired.length > 0 || task.ci_status === "action_required") {
+      signals.push({
+        label: isZh
+          ? `CI 待审批 (${checkSummary.actionRequired.length || 1})`
+          : `CI approval needed (${checkSummary.actionRequired.length || 1})`,
+        tone: "pending",
+        detail: checkSummary.actionRequired.join("\n") || undefined,
+      });
     } else if (checkSummary.pending.length > 0) {
       signals.push({
         label: isZh
@@ -250,6 +262,8 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     }
   } else if (task.ci_status === "failing") {
     signals.push({ label: isZh ? "CI 失败" : "CI failing", tone: "fail" });
+  } else if (task.ci_status === "action_required") {
+    signals.push({ label: isZh ? "CI 待审批" : "CI approval needed", tone: "pending" });
   } else if (task.ci_status === "pending") {
     signals.push({ label: isZh ? "CI 运行中" : "CI running", tone: "pending" });
   } else if (task.ci_status === "passing") {
@@ -345,6 +359,18 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     );
   } else if (task.ci_status === "failing") {
     attention.push(isZh ? "GitHub CI 检查失败。" : "CI status is failing.");
+  } else if (checkSummary.actionRequired.length > 0) {
+    attention.push(
+      isZh
+        ? `GitHub Actions 工作流等待维护者审批: ${formatListPreview(checkSummary.actionRequired, 3, true)}。`
+        : `GitHub Actions workflow awaiting maintainer approval: ${formatListPreview(checkSummary.actionRequired, 3, false)}.`
+    );
+  } else if (task.ci_status === "action_required") {
+    attention.push(
+      isZh
+        ? "GitHub Actions 工作流等待维护者审批后才能运行。"
+        : "GitHub Actions workflow awaits maintainer approval before running."
+    );
   }
   if (commentSlopCount > 0) {
     attention.push(
@@ -419,6 +445,8 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     recommendedAction = isZh ? "清理注释" : "Clean Comments";
   } else if (task.existing_fix_ref && task.kind !== "pr") {
     recommendedAction = isZh ? "验证已有修复" : "Verify Fix";
+  } else if (checkSummary.actionRequired.length > 0 || task.ci_status === "action_required") {
+    recommendedAction = isZh ? "审批 CI" : "Approve CI";
   } else if (reviewDecision === "CHANGES_REQUESTED" || task.blocker_tier === "merge-gate") {
     recommendedAction = isZh ? "处理门禁" : "Merge Gate";
   } else if (task.status === "needs_decision") {

@@ -4,6 +4,7 @@ import { ensureK9Home, loadConfig, updateConfigKey, updateRootConfigKey } from "
 import { K9Database } from "./db";
 import {
   approveDraftAction,
+  approvePRWorkflowsAction,
   approveTaskForExecution,
   archiveTaskAction,
   auditDiskAction,
@@ -742,6 +743,23 @@ export async function runServerDaemon(): Promise<void> {
               await refreshRexSessions();
               broadcastSnapshot();
               sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "approve_pr_workflows": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const result = await approvePRWorkflowsAction(cfg, db, taskId, log);
+              broadcastSnapshot();
+              sendResp(
+                true,
+                {
+                  task: result.task,
+                  approved_count: result.approvedCount,
+                  run_ids: result.runIds,
+                },
+                undefined,
+                buildSnapshot()
+              );
               break;
             }
             case "merge_pr": {

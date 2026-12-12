@@ -41,6 +41,7 @@ export interface GitHubPR {
   headRefOid: string;
   headRefName: string;
   baseRefName: string;
+  isCrossRepository?: boolean;
   statusCheckRollup?: GitHubStatusCheckEntry[];
   mergeable?: MergeableStatus;
   mergeStateStatus?: string;
@@ -115,7 +116,7 @@ export async function listOpenPRs(repo: string, limit = 50): Promise<GitHubPR[]>
       "--limit",
       String(limit),
       "--json",
-      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,comments,closingIssuesReferences",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,isCrossRepository,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,comments,closingIssuesReferences",
     ],
     { timeoutMs: 25000 }
   );
@@ -166,7 +167,7 @@ export async function getPR(repo: string, number: number): Promise<GitHubPR> {
       "--repo",
       repo,
       "--json",
-      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,comments",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,isCrossRepository,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,comments",
     ],
     { timeoutMs: 20000 }
   );
@@ -205,10 +206,11 @@ const CI_FAIL_STATES = new Set([
   "FAILURE",
   "ERROR",
   "TIMED_OUT",
-  "ACTION_REQUIRED",
   "STARTUP_FAILURE",
   "CANCELLED",
 ]);
+
+const CI_ACTION_REQUIRED_STATES = new Set(["ACTION_REQUIRED"]);
 
 const CI_PENDING_STATES = new Set([
   "QUEUED",
@@ -259,6 +261,7 @@ export function summarizePRChecks(
 
   const checks: CICheckItem[] = [];
   let hasFailing = false;
+  let hasActionRequired = false;
   let hasPending = false;
 
   for (const entry of latestCheckEntries(rollup)) {
@@ -292,6 +295,11 @@ export function summarizePRChecks(
     if (item.conclusion && CI_FAIL_STATES.has(item.conclusion)) {
       hasFailing = true;
     } else if (
+      CI_ACTION_REQUIRED_STATES.has(item.status) ||
+      (item.conclusion && CI_ACTION_REQUIRED_STATES.has(item.conclusion))
+    ) {
+      hasActionRequired = true;
+    } else if (
       CI_PENDING_STATES.has(item.status) ||
       !item.conclusion ||
       CI_PENDING_STATES.has(item.conclusion)
@@ -302,8 +310,130 @@ export function summarizePRChecks(
     }
   }
 
-  const ciStatus: CIStatus = hasFailing ? "failing" : hasPending ? "pending" : "passing";
+  const ciStatus: CIStatus = hasFailing
+    ? "failing"
+    : hasActionRequired
+      ? "action_required"
+      : hasPending
+        ? "pending"
+        : "passing";
   return { ciStatus, checks };
+}
+
+export interface AwaitingApprovalWorkflowRun {
+  id: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  htmlUrl: string | null;
+}
+
+export async function getAwaitingApprovalWorkflowRuns(
+  repo: string,
+  headSha: string
+): Promise<AwaitingApprovalWorkflowRun[]> {
+  const trimmedSha = (headSha || "").trim();
+  if (!trimmedSha) {
+    return [];
+  }
+  try {
+    const res = await runCommand(
+      ["gh", "api", `repos/${repo}/actions/runs?head_sha=${encodeURIComponent(trimmedSha)}&per_page=100`],
+      { timeoutMs: 20000 }
+    );
+    if (res.exitCode !== 0 || !res.stdout.trim()) {
+      return [];
+    }
+    const parsed = JSON.parse(res.stdout) as {
+      workflow_runs?: Array<{
+        id?: number;
+        name?: string | null;
+        status?: string | null;
+        conclusion?: string | null;
+        html_url?: string | null;
+      }>;
+    };
+    const runs = Array.isArray(parsed.workflow_runs) ? parsed.workflow_runs : [];
+    const awaiting: AwaitingApprovalWorkflowRun[] = [];
+    for (const run of runs) {
+      if (typeof run.id !== "number") {
+        continue;
+      }
+      const status = (run.status || "").trim().toLowerCase();
+      const conclusion = (run.conclusion || "").trim().toLowerCase();
+      if (conclusion === "action_required" || status === "action_required") {
+        awaiting.push({
+          id: run.id,
+          name: (run.name || "").trim() || "GitHub Actions",
+          status: status || "completed",
+          conclusion: conclusion || null,
+          htmlUrl: run.html_url || null,
+        });
+      }
+    }
+    return awaiting;
+  } catch {
+    return [];
+  }
+}
+
+export async function approveWorkflowRun(repo: string, runId: number): Promise<void> {
+  const res = await runCommand(
+    ["gh", "api", "--method", "POST", `repos/${repo}/actions/runs/${runId}/approve`],
+    { timeoutMs: 20000 }
+  );
+  if (res.exitCode !== 0) {
+    const detail = res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
+    throw new Error(`gh api approve workflow run ${runId} failed: ${detail}`);
+  }
+}
+
+export async function resolvePRCIStatus(
+  repo: string,
+  pr: Pick<GitHubPR, "statusCheckRollup" | "headRefOid" | "isCrossRepository" | "mergeStateStatus">
+): Promise<{ ciStatus: CIStatus; checks: CICheckItem[] }> {
+  const summarized = summarizePRChecks(pr.statusCheckRollup);
+  const mergeState = (pr.mergeStateStatus || "").trim().toUpperCase();
+  const shouldCheckWorkflowApproval =
+    Boolean(pr.headRefOid) &&
+    ((summarized.ciStatus === "none" && (Boolean(pr.isCrossRepository) || mergeState === "BLOCKED")) ||
+      (Boolean(pr.isCrossRepository) &&
+        mergeState === "BLOCKED" &&
+        summarized.ciStatus !== "failing" &&
+        summarized.ciStatus !== "action_required"));
+
+  if (!shouldCheckWorkflowApproval || !pr.headRefOid) {
+    return summarized;
+  }
+
+  const awaitingRuns = await getAwaitingApprovalWorkflowRuns(repo, pr.headRefOid);
+  if (awaitingRuns.length === 0) {
+    return summarized;
+  }
+
+  const existingKeys = new Set(
+    summarized.checks.map((c) => `${(c.conclusion || "").toUpperCase()}|${c.url || ""}|${c.name}`)
+  );
+  const syntheticChecks: CICheckItem[] = [];
+  for (const run of awaitingRuns) {
+    const item: CICheckItem = {
+      name: run.name || "GitHub Actions",
+      status: "COMPLETED",
+      conclusion: "ACTION_REQUIRED",
+      url: run.htmlUrl || null,
+      workflow: run.name || null,
+    };
+    const key = `ACTION_REQUIRED|${item.url || ""}|${item.name}`;
+    if (!existingKeys.has(key)) {
+      existingKeys.add(key);
+      syntheticChecks.push(item);
+    }
+  }
+
+  return {
+    ciStatus: "action_required",
+    checks: [...summarized.checks, ...syntheticChecks],
+  };
 }
 
 export async function getIssue(repo: string, number: number): Promise<GitHubIssue> {
@@ -588,12 +718,16 @@ export async function fetchFailedCILogs(
   checks: CICheckItem[],
   maxPerJobChars = 5500
 ): Promise<FailedCILogEntry[]> {
-  const failing = checks.filter(
-    (c) =>
-      c.conclusion &&
-      (CI_FAIL_STATES.has(c.conclusion.toUpperCase()) ||
-        (!CI_PASS_STATES.has(c.conclusion.toUpperCase()) && !CI_PENDING_STATES.has(c.conclusion.toUpperCase())))
-  );
+  const failing = checks.filter((c) => {
+    const conclusion = (c.conclusion || "").trim().toUpperCase();
+    if (!conclusion || CI_ACTION_REQUIRED_STATES.has(conclusion)) {
+      return false;
+    }
+    return (
+      CI_FAIL_STATES.has(conclusion) ||
+      (!CI_PASS_STATES.has(conclusion) && !CI_PENDING_STATES.has(conclusion))
+    );
+  });
 
   const results: FailedCILogEntry[] = [];
   for (const check of failing.slice(0, 4)) {

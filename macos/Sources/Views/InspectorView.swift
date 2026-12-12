@@ -1390,24 +1390,30 @@ struct InspectorView: View {
         let sortedChecks = task.ciChecks.sorted { lhs, rhs in
             let rank: (CICheckItem) -> Int = { item in
                 if item.isFailing { return 0 }
-                if item.isPending { return 1 }
-                return 2
+                if item.isActionRequired { return 1 }
+                if item.isPending { return 2 }
+                return 3
             }
             return rank(lhs) < rank(rhs)
         }
-        let isExpanded = ciChecksExpandedByTaskId[task.id] ?? (status == .failing)
+        let isExpanded = ciChecksExpandedByTaskId[task.id] ?? (status == .failing || status == .actionRequired)
         let summaryBadgeText: String = {
             switch status {
             case .passing:
                 return String(localized: "CI Passed · \(String(task.ciPassedCount))/\(String(sortedChecks.count))")
             case .pending:
                 return String(localized: "CI Running · \(String(task.ciPassedCount))/\(String(sortedChecks.count))")
+            case .actionRequired:
+                return String(localized: "Awaiting Approval")
             case .failing:
                 return String(localized: "CI Failed · \(String(task.ciFailedCount)) failed")
             case .none:
                 return String(localized: "No CI Checks")
             }
         }()
+        let showApprovalBanner = status == .actionRequired
+            && task.status != .archived
+            && task.status != .closeRecommended
 
         return K9CollapsibleSectionCard(
             title: String(localized: "GitHub CI Checks"),
@@ -1424,7 +1430,7 @@ struct InspectorView: View {
                 symbolName: status.symbolName
             )
         } content: {
-            if sortedChecks.isEmpty {
+            if sortedChecks.isEmpty && !showApprovalBanner {
                 Text("No GitHub Actions or status checks reported for this PR.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(K9TextColor.tertiary)
@@ -1432,6 +1438,49 @@ struct InspectorView: View {
                     .padding(.vertical, 10)
             } else {
                 VStack(spacing: 0) {
+                    if showApprovalBanner {
+                        HStack(alignment: .center, spacing: 10) {
+                            K9LineAlignedIcon(
+                                symbolName: "hand.raised.fill",
+                                color: K9Hue.amber.symbolColor,
+                                iconSize: 12.5,
+                                boxWidth: 16,
+                                lineHeight: 16
+                            )
+                            Text("Fork PR workflow requires maintainer approval on GitHub before CI can run.")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(K9TextColor.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            Spacer(minLength: 8)
+
+                            Button {
+                                Task { await store.approvePRWorkflows(task) }
+                            } label: {
+                                K9ActionButtonLabel(
+                                    title: String(localized: "Approve & Run CI"),
+                                    symbolName: "checkmark.shield.fill",
+                                    iconSize: 11,
+                                    fontSize: 11.5,
+                                    weight: .semibold,
+                                    isLoading: store.approvingCIWorkflowsTaskId == task.id
+                                )
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(K9Hue.amber.solidFillColor)
+                            .controlSize(.regular)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .disabled(store.isPerformingAction || store.approvingCIWorkflowsTaskId != nil || !store.connectionState.isConnected)
+                        }
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 9)
+                        .background(Color(nsColor: .systemOrange).opacity(0.08))
+
+                        if !sortedChecks.isEmpty {
+                            Divider()
+                        }
+                    }
+
                     if status == .failing
                         && conflictState != .conflicting
                         && !task.isRunningInRex
@@ -1525,6 +1574,7 @@ struct InspectorView: View {
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 8)
+        .background(check.isActionRequired ? Color(nsColor: .systemOrange).opacity(0.05) : Color.clear)
         .contentShape(Rectangle())
 
         return Group {

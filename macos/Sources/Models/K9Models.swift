@@ -1031,6 +1031,7 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
 public enum CIStatus: String, Codable, CaseIterable, Hashable, Sendable {
     case passing = "passing"
     case pending = "pending"
+    case actionRequired = "action_required"
     case failing = "failing"
     case none = "none"
 
@@ -1038,6 +1039,7 @@ public enum CIStatus: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .passing: return String(localized: "CI Passing")
         case .pending: return String(localized: "CI Running")
+        case .actionRequired: return String(localized: "Awaiting Approval")
         case .failing: return String(localized: "CI Failing")
         case .none: return String(localized: "No CI")
         }
@@ -1047,6 +1049,7 @@ public enum CIStatus: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .passing: return String(localized: "CI Passed")
         case .pending: return String(localized: "CI Running")
+        case .actionRequired: return String(localized: "Awaiting Approval")
         case .failing: return String(localized: "CI Failed")
         case .none: return String(localized: "No CI Checks")
         }
@@ -1056,6 +1059,7 @@ public enum CIStatus: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .passing: return "checkmark.circle.fill"
         case .pending: return "clock.fill"
+        case .actionRequired: return "hand.raised.fill"
         case .failing: return "xmark.circle.fill"
         case .none: return "minus.circle"
         }
@@ -1065,6 +1069,7 @@ public enum CIStatus: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .passing: return .green
         case .pending: return .blue
+        case .actionRequired: return .amber
         case .failing: return .red
         case .none: return .gray
         }
@@ -1078,6 +1083,50 @@ public struct CICheckItem: Identifiable, Codable, Equatable, Hashable, Sendable 
     public let url: String?
     public let workflow: String?
 
+    enum CodingKeys: String, CodingKey {
+        case name
+        case status
+        case conclusion
+        case url
+        case detailsUrl
+        case workflow
+        case workflowName
+    }
+
+    public init(
+        name: String,
+        status: String,
+        conclusion: String? = nil,
+        url: String? = nil,
+        workflow: String? = nil
+    ) {
+        self.name = name
+        self.status = status
+        self.conclusion = conclusion
+        self.url = url
+        self.workflow = workflow
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        status = try container.decode(String.self, forKey: .status)
+        conclusion = try container.decodeIfPresent(String.self, forKey: .conclusion)
+        url = (try? container.decodeIfPresent(String.self, forKey: .url))
+            ?? (try? container.decodeIfPresent(String.self, forKey: .detailsUrl))
+        workflow = (try? container.decodeIfPresent(String.self, forKey: .workflow))
+            ?? (try? container.decodeIfPresent(String.self, forKey: .workflowName))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        try container.encode(status, forKey: .status)
+        try container.encodeIfPresent(conclusion, forKey: .conclusion)
+        try container.encodeIfPresent(url, forKey: .url)
+        try container.encodeIfPresent(workflow, forKey: .workflow)
+    }
+
     public var id: String {
         "\(workflow ?? "")|\(name)|\(url ?? "")"
     }
@@ -1087,10 +1136,15 @@ public struct CICheckItem: Identifiable, Codable, Equatable, Hashable, Sendable 
         return value == "SUCCESS" || value == "NEUTRAL" || value == "SKIPPED"
     }
 
+    public var isActionRequired: Bool {
+        conclusion?.uppercased() == "ACTION_REQUIRED"
+            || status.uppercased() == "ACTION_REQUIRED"
+    }
+
     public var isFailing: Bool {
         guard let value = conclusion?.uppercased() else { return false }
         switch value {
-        case "FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "CANCELLED":
+        case "FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "CANCELLED":
             return true
         default:
             return false
@@ -1098,7 +1152,7 @@ public struct CICheckItem: Identifiable, Codable, Equatable, Hashable, Sendable 
     }
 
     public var isPending: Bool {
-        if isPassing || isFailing {
+        if isPassing || isFailing || isActionRequired {
             return false
         }
         switch status.uppercased() {
@@ -1111,6 +1165,7 @@ public struct CICheckItem: Identifiable, Codable, Equatable, Hashable, Sendable 
 
     public var tone: K9StatusTone {
         if isFailing { return .red }
+        if isActionRequired { return .amber }
         if isPending { return .blue }
         if isPassing {
             let value = conclusion?.uppercased()
@@ -1124,6 +1179,7 @@ public struct CICheckItem: Identifiable, Codable, Equatable, Hashable, Sendable 
 
     public var symbolName: String {
         if isFailing { return "xmark.circle.fill" }
+        if isActionRequired { return "hand.raised.fill" }
         if isPending { return "clock.fill" }
         if conclusion?.uppercased() == "SKIPPED" { return "slash.circle" }
         if isPassing { return "checkmark.circle.fill" }
@@ -1131,6 +1187,9 @@ public struct CICheckItem: Identifiable, Codable, Equatable, Hashable, Sendable 
     }
 
     public var stateLabel: String {
+        if isActionRequired {
+            return String(localized: "Awaiting Approval")
+        }
         if isPending {
             if status.uppercased() == "QUEUED" {
                 return String(localized: "Queued")
@@ -1145,7 +1204,7 @@ public struct CICheckItem: Identifiable, Codable, Equatable, Hashable, Sendable 
         case "CANCELLED": return String(localized: "Cancelled")
         case "SKIPPED": return String(localized: "Skipped")
         case "NEUTRAL": return String(localized: "Neutral")
-        case "ACTION_REQUIRED": return String(localized: "Action Required")
+        case "ACTION_REQUIRED": return String(localized: "Awaiting Approval")
         case "STARTUP_FAILURE": return String(localized: "Startup Failure")
         default: return String(localized: "Pending")
         }
@@ -1623,6 +1682,10 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
 
     public var ciPendingCount: Int {
         ciChecks.filter(\.isPending).count
+    }
+
+    public var ciActionRequiredCount: Int {
+        ciChecks.filter(\.isActionRequired).count
     }
 
     public var localMergeClean: Bool? {
@@ -2471,6 +2534,7 @@ public enum IpcAction: String, Codable, Sendable {
     case getFollowupTranscript = "get_followup_transcript"
     case fixCi = "fix_ci"
     case cancelFixCi = "cancel_fix_ci"
+    case approvePrWorkflows = "approve_pr_workflows"
     case mergePr = "merge_pr"
     case cancelAutoMerge = "cancel_auto_merge"
     case closeTask = "close_task"

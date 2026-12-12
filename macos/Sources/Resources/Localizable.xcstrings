@@ -814,6 +814,23 @@
         }
       }
     },
+    "A GitHub Actions workflow awaits maintainer approval. Continuing will approve and run CI automatically.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A GitHub Actions workflow awaits maintainer approval. Continuing will approve and run CI automatically."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 GitHub Actions 工作流正在等待维护者审批。继续操作将自动批准并运行 CI。"
+          }
+        }
+      }
+    },
     "AI Held": {
       "extractionState": "manual",
       "localizations": {
@@ -1310,6 +1327,23 @@
         }
       }
     },
+    "Approve & Run CI": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approve & Run CI"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "批准并运行 CI"
+          }
+        }
+      }
+    },
     "Approve & Run in Rex": {
       "extractionState": "manual",
       "localizations": {
@@ -1374,6 +1408,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "已批准并发布草稿 #%@"
+          }
+        }
+      }
+    },
+    "Approved GitHub Actions workflows for PR #%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved GitHub Actions workflows for PR #%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已批准 PR #%@ 的 GitHub Actions 工作流"
+          }
+        }
+      }
+    },
+    "Approving GitHub Actions workflows for PR #%@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approving GitHub Actions workflows for PR #%@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在批准 PR #%@ 的 GitHub Actions 工作流..."
           }
         }
       }
@@ -1769,6 +1837,23 @@
         }
       }
     },
+    "Awaiting Approval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Awaiting Approval"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待审批"
+          }
+        }
+      }
+    },
     "Awaiting Input": {
       "extractionState": "manual",
       "localizations": {
@@ -1981,6 +2066,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "忙碌"
+          }
+        }
+      }
+    },
+    "CI Approval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CI Approval"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CI 待审批"
           }
         }
       }
@@ -4783,6 +4885,23 @@
         }
       }
     },
+    "Fork PR workflow requires maintainer approval on GitHub before CI can run.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fork PR workflow requires maintainer approval on GitHub before CI can run."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fork PR 的工作流需要维护者在 GitHub 上批准后才能运行 CI。"
+          }
+        }
+      }
+    },
     "Forward": {
       "extractionState": "manual",
       "localizations": {
@@ -4903,6 +5022,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "GitHub CI 仍在运行中 (%@ 项等待完成)，建议等待完成后再合并。"
+          }
+        }
+      }
+    },
+    "GitHub CI: Awaiting approval (%@ workflow(s))": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub CI: Awaiting approval (%@ workflow(s))"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub CI: 等待审批 (%@ 个工作流)"
+          }
+        }
+      }
+    },
+    "GitHub CI: Awaiting workflow approval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub CI: Awaiting workflow approval"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub CI: 等待工作流审批"
           }
         }
       }

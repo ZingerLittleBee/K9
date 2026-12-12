@@ -33,11 +33,13 @@ import {
 import { runCommand } from "./exec";
 import {
   addIssueLabels,
+  approveWorkflowRun,
   closeItem,
   createPullRequest,
   fetchFailedCILogs,
   fetchPRReviewThreads,
   findExistingFixesForIssue,
+  getAwaitingApprovalWorkflowRuns,
   getIssue,
   getItemState,
   getPR,
@@ -52,9 +54,9 @@ import {
   postComment,
   readBackPRMergeState,
   replyToPRReviewThread,
+  resolvePRCIStatus,
   resolvePRReviewThread,
   retargetPRBase,
-  summarizePRChecks,
   updatePRBranch,
   type GitHubPR,
   type GitHubReviewThread,
@@ -102,6 +104,7 @@ import type {
   AutonomyLevel,
   BlockerTier,
   CICheckItem,
+  CIStatus,
   DecisionCard,
   DecisionRiskLevel,
   DecisionVerdict,
@@ -607,6 +610,7 @@ function buildWatchSnapshotForTask(
     localConflictFiles: task.local_merge_clean === 0 ? conflictFiles : [],
     unresolvedThreads: threads,
     unresolvedThreadsCount: threads.length,
+    ciStatus: task.ci_status,
     checks,
   };
 }
@@ -787,7 +791,7 @@ export async function enqueuePR(
   const log = options.log || (() => {});
   const pr = await getPR(config.repo, prNumber);
   const taskId = `pr-${pr.number}`;
-  const ci = summarizePRChecks(pr.statusCheckRollup);
+  const ci = await resolvePRCIStatus(config.repo, pr);
   const ciChecksJson = JSON.stringify(ci.checks);
   const seen = db.getTask(taskId);
 
@@ -4284,9 +4288,13 @@ export async function pollGitHubNewItems(
     for (const pr of prs) {
       const taskId = `pr-${pr.number}`;
       const existing = db.getTask(taskId);
-      const ci = summarizePRChecks(pr.statusCheckRollup);
+      const ci = await resolvePRCIStatus(config.repo, pr);
       const ciChecksJson = JSON.stringify(ci.checks);
-      if (existing && (existing.ci_status !== ci.ciStatus || existing.ci_checks_json !== ciChecksJson)) {
+      if (
+        existing &&
+        (existing.ci_status !== ci.ciStatus || existing.ci_checks_json !== ciChecksJson) &&
+        !isWithinWorkflowApprovalGrace(taskId, pr.headRefOid, ci.ciStatus)
+      ) {
         db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
       }
       if (existing) {
@@ -5046,7 +5054,7 @@ export async function createPRFromIssueAction(
   refreshTaskDecisionBrief(config, db, prTaskId);
 
   if (fetchedPR) {
-    const ci = summarizePRChecks(fetchedPR.statusCheckRollup);
+    const ci = await resolvePRCIStatus(config.repo, fetchedPR);
     db.updateTaskCI(prTaskId, ci.ciStatus, JSON.stringify(ci.checks));
     await syncPRMergeState(config, db, prTaskId, fetchedPR);
   } else {
@@ -5108,7 +5116,7 @@ export async function fixPRCIAction(
   } catch {}
   try {
     livePR = await getPR(config.repo, task.number);
-    const ci = summarizePRChecks(livePR.statusCheckRollup);
+    const ci = await resolvePRCIStatus(config.repo, livePR);
     liveChecks = ci.checks;
     db.updateTaskCI(taskId, ci.ciStatus, JSON.stringify(ci.checks));
     await syncPRMergeState(config, db, taskId, livePR);
@@ -5822,7 +5830,10 @@ export async function checkActiveCIFixLoops(
       continue;
     }
 
-    const ci = summarizePRChecks(pr.statusCheckRollup);
+    const ci = await resolvePRCIStatus(config.repo, pr);
+    if (isWithinWorkflowApprovalGrace(task.id, pr.headRefOid, ci.ciStatus)) {
+      continue;
+    }
     if (ci.ciStatus === "none" && pushedAgeMs < 45_000) {
       continue;
     }
@@ -5836,6 +5847,27 @@ export async function checkActiveCIFixLoops(
     try {
       await syncPRMergeState(config, db, task.id, pr);
     } catch {}
+
+    if (ci.ciStatus === "action_required") {
+      db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+      const workflowNames = ci.checks.map((c) => c.name).filter(Boolean).slice(0, 3).join(", ");
+      const stepDetail = workflowNames
+        ? `CI auto-fix paused: GitHub Actions workflow awaiting approval (${workflowNames})`
+        : "CI auto-fix paused: GitHub Actions workflow awaiting maintainer approval";
+      db.updateTask(task.id, {
+        progress_step: stepDetail,
+      });
+      if (config.notifications.macos_popup) {
+        notifyMacOS(
+          `K9 · PR #${task.number} Workflow Approval Required`,
+          "GitHub Actions workflow requires maintainer approval before CI can run",
+          task.title
+        );
+      }
+      log(`Stopped CI auto-fix loop for ${task.id}: GitHub Actions workflow awaits maintainer approval`);
+      changed = true;
+      continue;
+    }
 
     const latestAfterSync = db.getTask(task.id) || task;
     const stillConflicting =
@@ -5945,7 +5977,7 @@ export async function checkActiveCIFixLoops(
       const failedCount = ci.checks.filter(
         (c) =>
           c.conclusion &&
-          ["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR", "STALE"].includes(
+          ["FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ERROR", "STALE"].includes(
             c.conclusion.toUpperCase()
           )
       ).length;
@@ -6008,7 +6040,124 @@ export async function checkActiveCIFixLoops(
 }
 
 const MAX_AUTO_MERGE_BRANCH_UPDATES = 5;
+const WORKFLOW_APPROVAL_GRACE_MS = 30_000;
 const autoMergeBranchUpdateAttempts = new Map<string, number>();
+const recentlyApprovedWorkflowAt = new Map<string, { sha: string; approvedAt: number }>();
+
+function markWorkflowRecentlyApproved(taskId: string, headSha: string | null | undefined): void {
+  if (!headSha) {
+    return;
+  }
+  recentlyApprovedWorkflowAt.set(taskId, { sha: headSha, approvedAt: Date.now() });
+}
+
+function isWithinWorkflowApprovalGrace(
+  taskId: string,
+  headSha: string | null | undefined,
+  ciStatus: CIStatus
+): boolean {
+  const entry = recentlyApprovedWorkflowAt.get(taskId);
+  if (!entry) {
+    return false;
+  }
+  if (!headSha || entry.sha !== headSha || ciStatus !== "action_required") {
+    recentlyApprovedWorkflowAt.delete(taskId);
+    return false;
+  }
+  if (Date.now() - entry.approvedAt < WORKFLOW_APPROVAL_GRACE_MS) {
+    return true;
+  }
+  recentlyApprovedWorkflowAt.delete(taskId);
+  return false;
+}
+
+export async function approvePRWorkflowsAction(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  log: LogFn = () => {}
+): Promise<{ task: TaskRecord; approvedCount: number; runIds: number[] }> {
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (task.kind !== "pr") {
+    throw new Error(`Task ${taskId} is not a pull request`);
+  }
+
+  const livePR = await getPR(config.repo, task.number);
+  const headSha = livePR.headRefOid || task.head_sha;
+  if (!headSha) {
+    throw new Error(`Cannot approve workflows for PR #${task.number}: missing head commit SHA`);
+  }
+  if (livePR.headRefOid && livePR.headRefOid !== task.head_sha) {
+    db.updateTask(taskId, { head_sha: livePR.headRefOid });
+  }
+
+  const awaitingRuns = await getAwaitingApprovalWorkflowRuns(config.repo, headSha);
+  if (awaitingRuns.length === 0) {
+    const ci = await resolvePRCIStatus(config.repo, livePR);
+    db.updateTaskCI(taskId, ci.ciStatus, JSON.stringify(ci.checks));
+    await syncPRMergeState(config, db, taskId, livePR);
+    await syncPRWatchMetadata(config, db, taskId, livePR, { fetchThreads: false, log });
+    log(`No awaiting-approval workflow runs found for ${taskId} at ${headSha.slice(0, 7)}`);
+    return { task: db.getTask(taskId) || task, approvedCount: 0, runIds: [] };
+  }
+
+  const approvedRunIds: number[] = [];
+  const approvalErrors: string[] = [];
+  for (const run of awaitingRuns) {
+    try {
+      await approveWorkflowRun(config.repo, run.id);
+      approvedRunIds.push(run.id);
+    } catch (err) {
+      approvalErrors.push(`${run.name} (#${run.id}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  if (approvedRunIds.length === 0) {
+    throw new Error(
+      `Failed to approve GitHub Actions workflow run(s) for PR #${task.number}: ${approvalErrors.join("; ")}`
+    );
+  }
+
+  markWorkflowRecentlyApproved(taskId, headSha);
+  const pendingChecks: CICheckItem[] = awaitingRuns
+    .filter((run) => approvedRunIds.includes(run.id))
+    .map((run) => ({
+      name: run.name || "GitHub Actions",
+      status: "QUEUED",
+      conclusion: null,
+      url: run.htmlUrl || null,
+      workflow: run.name || null,
+    }));
+  db.updateTaskCI(taskId, "pending", JSON.stringify(pendingChecks));
+  db.updateTask(taskId, {
+    progress_step: `Approved ${approvedRunIds.length} GitHub Actions workflow run(s); waiting for CI`,
+  });
+  await syncPRMergeState(config, db, taskId, livePR);
+  await syncPRWatchMetadata(config, db, taskId, livePR, { fetchThreads: false, log });
+  recordTaskDecision(taskId, {
+    phase: "ci",
+    decision: "approved-workflows",
+    why: `Maintainer approved ${approvedRunIds.length} awaiting GitHub Actions workflow run(s)`,
+    evidence: `head=${headSha.slice(0, 7)} runs=${approvedRunIds.join(",")}`,
+    result: "pending",
+  });
+  refreshTaskDecisionBrief(config, db, taskId);
+  log(
+    `Approved ${approvedRunIds.length} GitHub Actions workflow run(s) for ${taskId} (${approvedRunIds.join(", ")})`
+  );
+  if (approvalErrors.length > 0) {
+    log(`Some workflow approvals failed for ${taskId}: ${approvalErrors.join("; ")}`);
+  }
+
+  return {
+    task: db.getTask(taskId) || task,
+    approvedCount: approvedRunIds.length,
+    runIds: approvedRunIds,
+  };
+}
 
 async function pollUpdatedPRHead(
   repo: string,
@@ -6190,13 +6339,11 @@ export async function mergePRAction(
   let remoteMergeable: MergeableStatus = normalizeMergeable(task.mergeable);
   let remoteMergeState = task.merge_state_status;
   let currentHeadSha = task.head_sha;
-  let currentCiStatus = task.ci_status || "none";
+  let currentCiStatus: CIStatus = task.ci_status || "none";
+  let livePR: GitHubPR | null = null;
   try {
-    const livePR = await getPR(config.repo, task.number);
+    livePR = await getPR(config.repo, task.number);
     currentHeadSha = livePR.headRefOid || currentHeadSha;
-    const liveCi = summarizePRChecks(livePR.statusCheckRollup);
-    currentCiStatus = liveCi.ciStatus;
-    db.updateTaskCI(taskId, liveCi.ciStatus, JSON.stringify(liveCi.checks));
     remoteMergeable = normalizeMergeable(livePR.mergeable);
     remoteMergeState = livePR.mergeStateStatus ? livePR.mergeStateStatus.toUpperCase() : null;
     if (remoteMergeable === "UNKNOWN" || !remoteMergeState || remoteMergeState === "UNKNOWN") {
@@ -6204,6 +6351,12 @@ export async function mergePRAction(
       remoteMergeable = liveInfo.mergeable;
       remoteMergeState = liveInfo.mergeStateStatus;
     }
+    const liveCi = await resolvePRCIStatus(config.repo, {
+      ...livePR,
+      mergeStateStatus: remoteMergeState ?? livePR.mergeStateStatus,
+    });
+    currentCiStatus = liveCi.ciStatus;
+    db.updateTaskCI(taskId, liveCi.ciStatus, JSON.stringify(liveCi.checks));
   } catch {}
 
   const conflictFilesJson =
@@ -6267,6 +6420,72 @@ export async function mergePRAction(
       );
     }
     return { task: updatedBehind.task, armed: true };
+  }
+
+  if (
+    !pushedNewCommits &&
+    currentHeadSha &&
+    (currentCiStatus === "action_required" ||
+      Boolean(livePR?.isCrossRepository) ||
+      remoteMergeState === "BLOCKED")
+  ) {
+    const awaitingRuns = await getAwaitingApprovalWorkflowRuns(config.repo, currentHeadSha);
+    if (awaitingRuns.length > 0) {
+      const approvedRunIds: number[] = [];
+      const approvalErrors: string[] = [];
+      for (const run of awaitingRuns) {
+        try {
+          await approveWorkflowRun(config.repo, run.id);
+          approvedRunIds.push(run.id);
+        } catch (err) {
+          approvalErrors.push(`${run.name} (#${run.id}): ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      if (approvedRunIds.length === 0) {
+        throw new Error(
+          `Cannot merge PR #${task.number}: failed to approve awaiting GitHub Actions workflow run(s): ${approvalErrors.join("; ")}`
+        );
+      }
+      markWorkflowRecentlyApproved(taskId, currentHeadSha);
+      const pendingChecks: CICheckItem[] = awaitingRuns
+        .filter((run) => approvedRunIds.includes(run.id))
+        .map((run) => ({
+          name: run.name || "GitHub Actions",
+          status: "QUEUED",
+          conclusion: null,
+          url: run.htmlUrl || null,
+          workflow: run.name || null,
+        }));
+      currentCiStatus = "pending";
+      db.updateTaskCI(taskId, "pending", JSON.stringify(pendingChecks));
+      autoMergeBranchUpdateAttempts.delete(taskId);
+      const armedTask = db.setTaskAutoMerge(taskId, method, currentHeadSha) || db.getTask(taskId) || task;
+      db.updateTask(taskId, {
+        progress_step: `Approved ${approvedRunIds.length} GitHub Actions workflow run(s); waiting for CI to auto-merge`,
+      });
+      recordTaskDecision(taskId, {
+        phase: "merge",
+        decision: "approved-workflows-and-armed",
+        why: `Maintainer approved ${approvedRunIds.length} awaiting GitHub Actions workflow run(s) and armed CI auto-merge (${method})`,
+        evidence: `head=${currentHeadSha.slice(0, 7)} runs=${approvedRunIds.join(",")}`,
+        result: "armed",
+      });
+      refreshTaskDecisionBrief(config, db, taskId);
+      log(
+        `Approved ${approvedRunIds.length} GitHub Actions workflow run(s) (${approvedRunIds.join(", ")}) and armed CI auto-merge for ${taskId} (${method})`
+      );
+      if (approvalErrors.length > 0) {
+        log(`Some workflow approvals failed for ${taskId}: ${approvalErrors.join("; ")}`);
+      }
+      if (config.notifications.macos_popup) {
+        notifyMacOS(
+          "K9 · Workflows Approved & Auto-Merge Armed",
+          `Approved CI for PR #${task.number}; waiting for checks to pass`,
+          task.title
+        );
+      }
+      return { task: db.getTask(taskId) || armedTask, armed: true };
+    }
   }
 
   const shouldWaitForCI =
@@ -6413,13 +6632,6 @@ export async function checkArmedAutoMerges(
       continue;
     }
 
-    const ci = summarizePRChecks(pr.statusCheckRollup);
-    const ciChecksJson = JSON.stringify(ci.checks);
-    if (task.ci_status !== ci.ciStatus || task.ci_checks_json !== ciChecksJson) {
-      db.updateTaskCI(task.id, ci.ciStatus, ciChecksJson);
-      changed = true;
-    }
-
     let mergeable = normalizeMergeable(pr.mergeable);
     let mergeStateStatus = pr.mergeStateStatus ? pr.mergeStateStatus.toUpperCase() : null;
     if (mergeable === "UNKNOWN" || !mergeStateStatus || mergeStateStatus === "UNKNOWN") {
@@ -6439,6 +6651,19 @@ export async function checkArmedAutoMerges(
       changed = true;
     }
 
+    const ci = await resolvePRCIStatus(config.repo, {
+      ...pr,
+      mergeStateStatus: mergeStateStatus ?? pr.mergeStateStatus,
+    });
+    if (isWithinWorkflowApprovalGrace(task.id, pr.headRefOid, ci.ciStatus)) {
+      continue;
+    }
+    const ciChecksJson = JSON.stringify(ci.checks);
+    if (task.ci_status !== ci.ciStatus || task.ci_checks_json !== ciChecksJson) {
+      db.updateTaskCI(task.id, ci.ciStatus, ciChecksJson);
+      changed = true;
+    }
+
     if (task.auto_merge_sha && pr.headRefOid && pr.headRefOid !== task.auto_merge_sha) {
       autoMergeBranchUpdateAttempts.delete(task.id);
       db.setTaskAutoMerge(task.id, null, null);
@@ -6447,6 +6672,36 @@ export async function checkArmedAutoMerges(
         notifyMacOS(
           "K9 · Auto-Merge Cancelled",
           `PR #${task.number} updated with new commits; auto-merge cancelled`,
+          task.title
+        );
+      }
+      changed = true;
+      continue;
+    }
+
+    if (ci.ciStatus === "action_required") {
+      autoMergeBranchUpdateAttempts.delete(task.id);
+      db.setTaskAutoMerge(task.id, null, null);
+      const workflowNames = ci.checks.map((c) => c.name).filter(Boolean).slice(0, 3).join(", ");
+      const stepDetail = workflowNames
+        ? `Auto-merge cancelled: GitHub Actions workflow awaiting approval (${workflowNames})`
+        : "Auto-merge cancelled: GitHub Actions workflow awaiting maintainer approval";
+      db.updateTask(task.id, {
+        progress_step: stepDetail,
+      });
+      recordTaskDecision(task.id, {
+        phase: "merge",
+        decision: "auto-merge-disarmed",
+        why: stepDetail,
+        evidence: `head=${(pr.headRefOid || "").slice(0, 7)} mergeState=${mergeStateStatus || "UNKNOWN"}`,
+        result: "action_required",
+      });
+      refreshTaskDecisionBrief(config, db, task.id);
+      log(`Disarmed auto-merge for ${task.id}: GitHub Actions workflow requires maintainer approval`);
+      if (config.notifications.macos_popup) {
+        notifyMacOS(
+          "K9 · Workflow Approval Required",
+          `PR #${task.number} GitHub Actions workflow awaits approval; auto-merge cancelled`,
           task.title
         );
       }
@@ -6872,7 +7127,7 @@ export async function babysitPRAction(
   }
 
   const livePR = await getPR(config.repo, task.number);
-  const ci = summarizePRChecks(livePR.statusCheckRollup);
+  const ci = await resolvePRCIStatus(config.repo, livePR);
   db.updateTaskCI(taskId, ci.ciStatus, JSON.stringify(ci.checks));
   await fetchOriginBranch(config.repo_path, livePR.baseRefName || task.base_branch || "main");
   await syncPRMergeState(config, db, taskId, livePR);
@@ -7169,7 +7424,7 @@ export async function shipStackAction(
     }
 
     const livePR = await getPR(config.repo, current.number);
-    const ci = summarizePRChecks(livePR.statusCheckRollup);
+    const ci = await resolvePRCIStatus(config.repo, livePR);
     db.updateTaskCI(current.id, ci.ciStatus, JSON.stringify(ci.checks));
     await syncPRMergeState(config, db, current.id, livePR);
     const decision =

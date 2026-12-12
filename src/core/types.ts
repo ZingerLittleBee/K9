@@ -112,7 +112,7 @@ export type TaskStatus =
   | "on_hold"
   | "archived";
 
-export type CIStatus = "passing" | "pending" | "failing" | "none";
+export type CIStatus = "passing" | "pending" | "failing" | "action_required" | "none";
 export type MergeableStatus = "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
 
 export interface CICheckItem {
@@ -537,6 +537,7 @@ export interface IpcRequest {
     | "get_followup_transcript"
     | "fix_ci"
     | "cancel_fix_ci"
+    | "approve_pr_workflows"
     | "merge_pr"
     | "cancel_auto_merge"
     | "close_task"
