@@ -6,6 +6,13 @@ import Observation
 @MainActor
 public final class K9Store {
     public var snapshot: ServerSnapshot?
+    public private(set) var tasks: [TaskRecord] = []
+    public private(set) var drafts: [DraftRecord] = []
+    public private(set) var draftCountByTaskId: [String: Int] = [:]
+    public private(set) var linkedIssuesByPrNumber: [Int: [TaskRecord]] = [:]
+    public private(set) var prFilterCounts: [K9FilterMode: Int] = [:]
+    public private(set) var issueFilterCounts: [K9FilterMode: Int] = [:]
+    public private(set) var localFilterCounts: [K9FilterMode: Int] = [:]
     public var connectionState: K9ConnectionState = .connecting
     public var selectedTab: K9Tab = .prs {
         didSet {
@@ -238,14 +245,6 @@ public final class K9Store {
         return nil
     }
 
-    public var tasks: [TaskRecord] {
-        snapshot?.tasks ?? []
-    }
-
-    public var drafts: [DraftRecord] {
-        snapshot?.drafts ?? []
-    }
-
     public var simulators: [SimulatorLease] {
         snapshot?.simulators ?? []
     }
@@ -259,43 +258,60 @@ public final class K9Store {
     }
 
     public var filteredPRTasks: [TaskRecord] {
-        tasks
+        let query = normalizedSearchQuery
+        return tasks
             .filter { task in
                 task.kind == .pr
                     && filterMode.matches(task)
-                    && matchesSearch(taskHaystack(task))
+                    && matchesSearch(task, query: query)
             }
             .sorted(by: Self.stableTaskOrder)
     }
 
     public var filteredIssueTasks: [TaskRecord] {
-        tasks
+        let query = normalizedSearchQuery
+        return tasks
             .filter { task in
                 task.isIssue
                     && filterMode.matches(task)
-                    && matchesSearch(taskHaystack(task))
+                    && matchesSearch(task, query: query)
             }
-            .sorted(by: Self.stableTaskOrder)
+            .sorted(by: Self.descendingNumberOrder)
     }
 
     public var filteredLocalTasks: [TaskRecord] {
-        tasks
+        let query = normalizedSearchQuery
+        return tasks
             .filter { task in
                 task.isLocal
                     && filterMode.matches(task)
-                    && matchesSearch(taskHaystack(task))
+                    && matchesSearch(task, query: query)
             }
             .sorted(by: Self.stableTaskOrder)
     }
 
     public var inProgressTasks: [TaskRecord] {
-        tasks
+        let query = normalizedSearchQuery
+        return tasks
             .filter { task in
                 (K9FilterMode.running.matches(task)
                     || (task.id == settledInProgressTaskId && task.status != .archived))
-                    && matchesSearch(taskHaystack(task))
+                    && matchesSearch(task, query: query)
             }
             .sorted(by: Self.stableTaskOrder)
+    }
+
+    public func filterCount(for tab: K9Tab, mode: K9FilterMode) -> Int {
+        switch tab {
+        case .prs:
+            return prFilterCounts[mode] ?? 0
+        case .issues:
+            return issueFilterCounts[mode] ?? 0
+        case .local:
+            return localFilterCounts[mode] ?? 0
+        case .workbench, .inProgress, .inbox, .liveRex, .runtime, .settings:
+            return 0
+        }
     }
 
     public var workbench: WorkbenchState {
@@ -340,6 +356,13 @@ public final class K9Store {
         case .archived:
             return 6
         }
+    }
+
+    private static func descendingNumberOrder(_ lhs: TaskRecord, _ rhs: TaskRecord) -> Bool {
+        if lhs.number != rhs.number {
+            return lhs.number > rhs.number
+        }
+        return lhs.id < rhs.id
     }
 
     private static func stableTaskOrder(_ lhs: TaskRecord, _ rhs: TaskRecord) -> Bool {
@@ -473,6 +496,10 @@ public final class K9Store {
 
     public func drafts(for taskId: String) -> [DraftRecord] {
         drafts.filter { $0.taskId == taskId }
+    }
+
+    public func pendingDraftCount(for taskId: String) -> Int {
+        draftCountByTaskId[taskId] ?? 0
     }
 
     public func simulator(for udid: String?) -> SimulatorLease? {
@@ -1395,9 +1422,7 @@ public final class K9Store {
 
     public func linkedIssues(for pr: TaskRecord) -> [TaskRecord] {
         guard pr.isPR else { return [] }
-        return tasks
-            .filter { $0.isIssue && $0.linkedPrNumber == pr.number }
-            .sorted { $0.number < $1.number }
+        return linkedIssuesByPrNumber[pr.number] ?? []
     }
 
     @discardableResult
@@ -2952,6 +2977,14 @@ public final class K9Store {
         }
         let finishedWorkbenchTurns = trackFinishedWorkbenchTurns(incoming)
         snapshot = incoming
+        if tasks != incoming.tasks {
+            tasks = incoming.tasks
+            rebuildTaskIndexes(for: incoming.tasks)
+        }
+        if drafts != incoming.drafts {
+            drafts = incoming.drafts
+            rebuildDraftIndexes(for: incoming.drafts)
+        }
         flushWorkbenchQueue(finishedWorkbenchTurns)
         if liveLogs.isEmpty {
             liveLogs = incoming.recentLogs
@@ -3587,12 +3620,66 @@ public final class K9Store {
         return "\(task.updatedAt)|\(task.screenshotCount)|\(task.status.rawValue)|\(resultMtime)"
     }
 
+    private func rebuildTaskIndexes(for newTasks: [TaskRecord]) {
+        var linked: [Int: [TaskRecord]] = [:]
+        var prCounts: [K9FilterMode: Int] = [:]
+        var issueCounts: [K9FilterMode: Int] = [:]
+        var localCounts: [K9FilterMode: Int] = [:]
+
+        for task in newTasks {
+            if task.isIssue, let prNumber = task.linkedPrNumber {
+                linked[prNumber, default: []].append(task)
+            }
+            switch task.kind {
+            case .pr:
+                for mode in K9FilterMode.allCases where mode.matches(task) {
+                    prCounts[mode, default: 0] += 1
+                }
+            case .issueBug, .issueFeature, .issueQuestion:
+                for mode in K9FilterMode.allCases where mode.matches(task) {
+                    issueCounts[mode, default: 0] += 1
+                }
+            case .local:
+                for mode in K9FilterMode.allCases where mode.matches(task) {
+                    localCounts[mode, default: 0] += 1
+                }
+            }
+        }
+        for prNumber in linked.keys {
+            linked[prNumber]?.sort { $0.number < $1.number }
+        }
+
+        linkedIssuesByPrNumber = linked
+        prFilterCounts = prCounts
+        issueFilterCounts = issueCounts
+        localFilterCounts = localCounts
+    }
+
+    private func rebuildDraftIndexes(for newDrafts: [DraftRecord]) {
+        var counts: [String: Int] = [:]
+        for draft in newDrafts {
+            counts[draft.taskId, default: 0] += 1
+        }
+        draftCountByTaskId = counts
+    }
+
+    private var normalizedSearchQuery: String {
+        searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private func taskHaystack(_ task: TaskRecord) -> String {
         "\(task.id) #\(task.number) \(task.title) \(task.author) \(task.status.rawValue) \(task.summary ?? "")"
     }
 
+    private func matchesSearch(_ task: TaskRecord, query: String) -> Bool {
+        if query.isEmpty {
+            return true
+        }
+        return taskHaystack(task).localizedCaseInsensitiveContains(query)
+    }
+
     private func matchesSearch(_ haystack: String) -> Bool {
-        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = normalizedSearchQuery
         if query.isEmpty {
             return true
         }

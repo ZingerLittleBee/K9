@@ -1266,7 +1266,7 @@ public enum MergeConflictState: String, Hashable, Sendable {
     }
 }
 
-public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
+public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public let kind: TaskKind
     public let number: Int
@@ -1342,6 +1342,14 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let updatedAt: String
     public let startedAt: String?
     public let finishedAt: String?
+    public let fixes: [String]
+    public let ciChecks: [CICheckItem]
+    public let ciPassedCount: Int
+    public let ciFailedCount: Int
+    public let ciPendingCount: Int
+    public let ciActionRequiredCount: Int
+    public let conflictFiles: [String]
+    public let updatedAtDate: Date?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1516,6 +1524,41 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         updatedAt = try container.decode(String.self, forKey: .updatedAt)
         startedAt = try container.decodeIfPresent(String.self, forKey: .startedAt)
         finishedAt = try container.decodeIfPresent(String.self, forKey: .finishedAt)
+        let needsJsonDecode = fixesJson != nil || ciChecksJson != nil || conflictFilesJson != nil
+        let jsonDecoder = needsJsonDecode ? JSONDecoder() : nil
+        if let jsonDecoder, let fixesJson, let data = fixesJson.data(using: .utf8),
+           let list = try? jsonDecoder.decode([String].self, from: data) {
+            fixes = list
+        } else {
+            fixes = []
+        }
+        if let jsonDecoder, let ciChecksJson, let data = ciChecksJson.data(using: .utf8),
+           let list = try? jsonDecoder.decode([CICheckItem].self, from: data) {
+            ciChecks = list
+        } else {
+            ciChecks = []
+        }
+        var passed = 0
+        var failed = 0
+        var pending = 0
+        var actionRequired = 0
+        for check in ciChecks {
+            if check.isPassing { passed += 1 }
+            if check.isFailing { failed += 1 }
+            if check.isPending { pending += 1 }
+            if check.isActionRequired { actionRequired += 1 }
+        }
+        ciPassedCount = passed
+        ciFailedCount = failed
+        ciPendingCount = pending
+        ciActionRequiredCount = actionRequired
+        if let jsonDecoder, let conflictFilesJson, let data = conflictFilesJson.data(using: .utf8),
+           let list = try? jsonDecoder.decode([String].self, from: data) {
+            conflictFiles = list
+        } else {
+            conflictFiles = []
+        }
+        updatedAtDate = K9Formatter.parseISO(updatedAt)
     }
 
     public var needsDevice: Bool {
@@ -1668,48 +1711,8 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         return String(headSha.prefix(7))
     }
 
-    public var fixes: [String] {
-        guard let fixesJson, let data = fixesJson.data(using: .utf8) else { return [] }
-        if let list = try? JSONDecoder().decode([String].self, from: data) {
-            return list
-        }
-        return []
-    }
-
-    public var ciChecks: [CICheckItem] {
-        guard let ciChecksJson, let data = ciChecksJson.data(using: .utf8) else { return [] }
-        if let list = try? JSONDecoder().decode([CICheckItem].self, from: data) {
-            return list
-        }
-        return []
-    }
-
-    public var ciPassedCount: Int {
-        ciChecks.filter(\.isPassing).count
-    }
-
-    public var ciFailedCount: Int {
-        ciChecks.filter(\.isFailing).count
-    }
-
-    public var ciPendingCount: Int {
-        ciChecks.filter(\.isPending).count
-    }
-
-    public var ciActionRequiredCount: Int {
-        ciChecks.filter(\.isActionRequired).count
-    }
-
     public var localMergeClean: Bool? {
         localMergeCleanRaw.map { $0 != 0 }
-    }
-
-    public var conflictFiles: [String] {
-        guard let conflictFilesJson, let data = conflictFilesJson.data(using: .utf8) else { return [] }
-        if let list = try? JSONDecoder().decode([String].self, from: data) {
-            return list
-        }
-        return []
     }
 
     public var isAutoMergeArmed: Bool {
@@ -1820,7 +1823,7 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     }
 
     public var relativeUpdatedAge: String {
-        K9Formatter.formatAge(updatedAt)
+        K9Formatter.formatAge(updatedAtDate)
     }
 }
 
@@ -2448,7 +2451,7 @@ public struct WorkbenchState: Codable, Hashable, Sendable {
     public static let empty = WorkbenchState(provider: nil, sessions: [])
 }
 
-public struct ServerSnapshot: Codable, Hashable, Sendable {
+public struct ServerSnapshot: Decodable, Hashable, Sendable {
     public let pid: Int
     public let startedAt: String
     public let lastTickAt: String?
@@ -3148,8 +3151,8 @@ public enum K9Formatter {
         return isoWithFraction.date(from: value) ?? isoStandard.date(from: value)
     }
 
-    public static func formatAge(_ iso: String?, relativeTo now: Date = Date()) -> String {
-        guard let date = parseISO(iso) else { return "-" }
+    public static func formatAge(_ date: Date?, relativeTo now: Date = Date()) -> String {
+        guard let date else { return "-" }
         let diffSec = max(0, Int(now.timeIntervalSince(date)))
         if diffSec < 60 {
             return "\(diffSec)s"
@@ -3164,6 +3167,10 @@ public enum K9Formatter {
         }
         let days = hrs / 24
         return "\(days)d\(hrs % 24)h"
+    }
+
+    public static func formatAge(_ iso: String?, relativeTo now: Date = Date()) -> String {
+        formatAge(parseISO(iso), relativeTo: now)
     }
 
     public static func formatShortTime(_ iso: String?) -> String {
