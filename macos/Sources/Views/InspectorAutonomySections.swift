@@ -1572,12 +1572,13 @@ struct FollowupThreadListView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isFollowing = true
+    @State private var isAtBottom = true
     @State private var isUserScrolling = false
     @State private var isOverflowing = false
-    @State private var lastScrollMetrics = FollowupScrollMetrics(offset: 0, distanceFromBottom: 0, isOverflowing: false)
+    @State private var bottomSettleRequest = 0
 
     private static let bottomAnchorId = "k9-followup-bottom-anchor"
-    private static let bottomTolerance: CGFloat = 32
+    private static let bottomTolerance: CGFloat = 28
 
     private var lastTranscriptRowCount: Int {
         guard let lastId = messages.last?.id else { return 0 }
@@ -1585,7 +1586,35 @@ struct FollowupThreadListView: View {
     }
 
     private var showsJumpToBottom: Bool {
-        !isFollowing && isOverflowing
+        isOverflowing && !isAtBottom && !isFollowing
+    }
+
+    private static func scrollMetrics(for geometry: ScrollGeometry) -> FollowupScrollMetrics {
+        let visibleHeight = geometry.visibleRect.height
+        guard visibleHeight > 0 else {
+            return FollowupScrollMetrics(
+                visibleMinY: 0,
+                distanceFromBottom: 0,
+                isAtBottom: true,
+                isOverflowing: false
+            )
+        }
+        let nonScrollable = geometry.contentSize.height <= visibleHeight + 2
+        let distance = nonScrollable
+            ? 0
+            : max(0, geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY)
+        let scrollableExcess = geometry.contentSize.height
+            + geometry.contentInsets.top
+            + geometry.contentInsets.bottom
+            - visibleHeight
+        let overflowing = !nonScrollable && scrollableExcess > Self.bottomTolerance
+        let atBottom = nonScrollable || !overflowing || distance <= Self.bottomTolerance
+        return FollowupScrollMetrics(
+            visibleMinY: geometry.visibleRect.minY,
+            distanceFromBottom: distance,
+            isAtBottom: atBottom,
+            isOverflowing: overflowing
+        )
     }
 
     private func failedTurn(for index: Int) -> FollowupFailedTurn? {
@@ -1638,55 +1667,73 @@ struct FollowupThreadListView: View {
                             .id(message.id)
                         }
                         Color.clear
-                            .frame(height: 1)
+                            .frame(height: compact ? 4 : 14)
                             .id(Self.bottomAnchorId)
                     }
                     .frame(maxWidth: maxContentWidth ?? .infinity, alignment: .leading)
-                    .padding(.vertical, compact ? 4 : 14)
+                    .padding(.top, compact ? 4 : 14)
                     .padding(.horizontal, compact ? 2 : 20)
                     .frame(maxWidth: .infinity)
                 }
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .onScrollPhaseChange { _, newPhase in
-                    let active = newPhase == .interacting || newPhase == .decelerating
-                    isUserScrolling = active
-                    if newPhase == .idle && lastScrollMetrics.distanceFromBottom <= Self.bottomTolerance {
-                        isFollowing = true
+                .onScrollPhaseChange { _, newPhase, context in
+                    isUserScrolling = newPhase == .interacting
+                    let metrics = Self.scrollMetrics(for: context.geometry)
+                    if isOverflowing != metrics.isOverflowing {
+                        isOverflowing = metrics.isOverflowing
                     }
-                }
-                .onScrollGeometryChange(for: FollowupScrollMetrics.self) { geometry in
-                    let maxOffset = max(0, geometry.contentSize.height - geometry.containerSize.height)
-                    let distance = max(0, maxOffset - geometry.contentOffset.y)
-                    let overflowing = geometry.contentSize.height > geometry.containerSize.height + 24
-                    return FollowupScrollMetrics(
-                        offset: geometry.contentOffset.y,
-                        distanceFromBottom: distance,
-                        isOverflowing: overflowing
-                    )
-                } action: { previous, current in
-                    lastScrollMetrics = current
-                    if isOverflowing != current.isOverflowing {
-                        isOverflowing = current.isOverflowing
-                    }
-                    guard previous.offset != current.offset else { return }
-                    let scrolledUp = current.offset < previous.offset - 2
-                    if scrolledUp && current.distanceFromBottom > Self.bottomTolerance {
-                        if isFollowing {
-                            isFollowing = false
+                    if metrics.isAtBottom {
+                        if !isAtBottom {
+                            isAtBottom = true
                         }
-                    } else if current.distanceFromBottom <= Self.bottomTolerance {
                         if !isFollowing {
                             isFollowing = true
                         }
+                    } else if newPhase == .interacting {
+                        if isAtBottom {
+                            isAtBottom = false
+                        }
+                        if isFollowing {
+                            isFollowing = false
+                        }
+                    }
+                }
+                .onScrollGeometryChange(for: FollowupScrollMetrics.self) { geometry in
+                    Self.scrollMetrics(for: geometry)
+                } action: { previous, current in
+                    if isOverflowing != current.isOverflowing {
+                        isOverflowing = current.isOverflowing
+                    }
+                    if current.isAtBottom {
+                        if !isAtBottom {
+                            isAtBottom = true
+                        }
+                        if !isFollowing {
+                            isFollowing = true
+                        }
+                        return
+                    }
+                    if isAtBottom {
+                        isAtBottom = false
+                    }
+                    let scrolledUp = current.visibleMinY < previous.visibleMinY - 0.1
+                    if isFollowing && (isUserScrolling || scrolledUp) {
+                        isFollowing = false
                     }
                 }
                 .onAppear {
-                    isFollowing = true
-                    proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
+                    jumpToBottom(proxy: proxy, animated: false)
+                }
+                .onChange(of: taskId) { _, _ in
+                    jumpToBottom(proxy: proxy, animated: false)
                 }
                 .onChange(of: scrollToBottomTrigger) { _, _ in
-                    isFollowing = true
-                    scrollToBottom(proxy: proxy, animated: !reduceMotion)
+                    jumpToBottom(proxy: proxy, animated: !reduceMotion)
+                }
+                .onChange(of: bottomSettleRequest) { _, _ in
+                    if isFollowing && !isUserScrolling && !isAtBottom {
+                        scrollToBottom(proxy: proxy, animated: false)
+                    }
                 }
                 .onChange(of: lastTranscriptRowCount) { _, _ in
                     if isFollowing && !isUserScrolling {
@@ -1716,8 +1763,7 @@ struct FollowupThreadListView: View {
 
                 if showsJumpToBottom {
                     Button {
-                        isFollowing = true
-                        scrollToBottom(proxy: proxy, animated: !reduceMotion)
+                        jumpToBottom(proxy: proxy, animated: !reduceMotion)
                     } label: {
                         HStack(alignment: .center, spacing: 5) {
                             Image(systemName: "arrow.down")
@@ -1744,6 +1790,17 @@ struct FollowupThreadListView: View {
                 }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showsJumpToBottom)
+        }
+    }
+
+    private func jumpToBottom(proxy: ScrollViewProxy, animated: Bool) {
+        isUserScrolling = false
+        isFollowing = true
+        isAtBottom = true
+        scrollToBottom(proxy: proxy, animated: animated)
+        Task {
+            try? await Task.sleep(for: .milliseconds(animated ? 220 : 50))
+            bottomSettleRequest &+= 1
         }
     }
 
@@ -1783,8 +1840,9 @@ private struct FollowupEngineGlyph: View {
 }
 
 private struct FollowupScrollMetrics: Equatable {
-    let offset: CGFloat
+    let visibleMinY: CGFloat
     let distanceFromBottom: CGFloat
+    let isAtBottom: Bool
     let isOverflowing: Bool
 }
 
