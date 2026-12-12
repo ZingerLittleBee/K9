@@ -14,6 +14,8 @@ export interface GitHubStatusCheckEntry {
   context?: string | null;
   state?: string | null;
   targetUrl?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
 }
 
 export type MergeMethod = "squash" | "merge" | "rebase";
@@ -218,6 +220,35 @@ const CI_PENDING_STATES = new Set([
 
 const CI_PASS_STATES = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
 
+function isStatusContextEntry(entry: GitHubStatusCheckEntry): boolean {
+  return entry.__typename === "StatusContext" || (!entry.name && Boolean(entry.context));
+}
+
+function checkRecency(entry: GitHubStatusCheckEntry): number {
+  const status = (entry.status || "").trim().toUpperCase();
+  if (!isStatusContextEntry(entry) && status !== "COMPLETED") {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  const times = [entry.startedAt, entry.completedAt]
+    .map((value) => Date.parse(value || ""))
+    .filter((value) => Number.isFinite(value));
+  return times.length > 0 ? Math.max(...times) : 0;
+}
+
+function latestCheckEntries(rollup: GitHubStatusCheckEntry[]): GitHubStatusCheckEntry[] {
+  const latest = new Map<string, GitHubStatusCheckEntry>();
+  for (const entry of rollup) {
+    const key = isStatusContextEntry(entry)
+      ? `status:${(entry.context || "").trim()}`
+      : `check:${(entry.workflowName || "").trim()}:${(entry.name || "").trim()}`;
+    const current = latest.get(key);
+    if (!current || checkRecency(entry) >= checkRecency(current)) {
+      latest.set(key, entry);
+    }
+  }
+  return [...latest.values()];
+}
+
 export function summarizePRChecks(
   rollup?: GitHubStatusCheckEntry[] | null
 ): { ciStatus: CIStatus; checks: CICheckItem[] } {
@@ -229,8 +260,8 @@ export function summarizePRChecks(
   let hasFailing = false;
   let hasPending = false;
 
-  for (const entry of rollup) {
-    const isStatusContext = entry.__typename === "StatusContext" || (!entry.name && Boolean(entry.context));
+  for (const entry of latestCheckEntries(rollup)) {
+    const isStatusContext = isStatusContextEntry(entry);
     let item: CICheckItem;
 
     if (isStatusContext) {
