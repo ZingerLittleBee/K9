@@ -12,9 +12,11 @@ import {
   kindShortLabel,
   parseFixes,
   readTaskRunResult,
+  snapshotRepos,
   statusColor,
   statusGlyph,
   statusShortLabel,
+  taskBaseId,
   truncate,
 } from "./format";
 
@@ -28,7 +30,7 @@ type InboxRow =
 type ModalState =
   | { type: "none" }
   | { type: "help" }
-  | { type: "enqueue"; kind: "pr" | "issue"; value: string }
+  | { type: "enqueue"; kind: "pr" | "issue"; value: string; repoIndex: number }
   | { type: "approve"; draft: DraftRecord }
   | { type: "reader"; title: string; lines: string[]; offset: number };
 
@@ -84,6 +86,7 @@ function buildReaderLines(target: InspectorTarget, liveRexMode: boolean, liveRex
     `${task.id.toUpperCase()} · ${task.title}`,
     `Status: ${task.status} | Engine: ${task.engine || "-"} | Author: ${task.author}`,
     `URL: ${task.url}`,
+    `Repository: ${task.repo_key || "-"}`,
     `Worktree: ${task.worktree_path || "-"}`,
     `Rex Session: ${task.rex_session_label || "-"} (${task.rex_session_id || "-"})`,
     `Simulator: ${task.simulator_udid || "-"}`,
@@ -177,13 +180,20 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
     return map;
   }, [snapshot]);
 
+  const repos = useMemo(() => (snapshot ? snapshotRepos(snapshot) : []), [snapshot]);
+  const multiRepo = repos.length > 1;
+  const repoTagWidth = multiRepo ? Math.min(12, Math.max(...repos.map((repo) => repo.key.length))) : 0;
+
   const prTasks = useMemo(
     () =>
       (snapshot?.tasks || []).filter(
         (t) =>
           t.kind === "pr" &&
           matchesFilter(t, filterMode) &&
-          matchesSearch(`${t.id} ${t.title} ${t.author} ${t.status} ${t.summary || ""}`, searchQuery)
+          matchesSearch(
+            `${t.id} ${t.title} ${t.author} ${t.status} ${t.summary || ""} ${t.repo_key || ""}`,
+            searchQuery
+          )
       ),
     [snapshot, filterMode, searchQuery]
   );
@@ -194,7 +204,10 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
         (t) =>
           t.kind !== "pr" &&
           matchesFilter(t, filterMode) &&
-          matchesSearch(`${t.id} ${t.title} ${t.author} ${t.status} ${t.summary || ""}`, searchQuery)
+          matchesSearch(
+            `${t.id} ${t.title} ${t.author} ${t.status} ${t.summary || ""} ${t.repo_key || ""}`,
+            searchQuery
+          )
       ),
     [snapshot, filterMode, searchQuery]
   );
@@ -203,14 +216,14 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
     const list: InboxRow[] = [];
     for (const t of snapshot?.tasks || []) {
       if (t.status === "needs_decision") {
-        if (matchesSearch(`${t.id} ${t.title} ${t.summary || ""}`, searchQuery)) {
+        if (matchesSearch(`${t.id} ${t.title} ${t.summary || ""} ${t.repo_key || ""}`, searchQuery)) {
           list.push({ rowType: "decision", key: `dec-${t.id}`, task: t });
         }
       }
     }
     for (const d of snapshot?.drafts || []) {
       const task = taskById.get(d.task_id) || null;
-      if (matchesSearch(`${d.task_id} ${d.body} ${task?.title || ""}`, searchQuery)) {
+      if (matchesSearch(`${d.task_id} ${d.body} ${task?.title || ""} ${task?.repo_key || ""}`, searchQuery)) {
         list.push({ rowType: "draft", key: `draft-${d.id}`, draft: d, task });
       }
     }
@@ -358,6 +371,11 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
         setModal({ ...modal, kind: modal.kind === "pr" ? "issue" : "pr" });
         return;
       }
+      if ((key.leftArrow || key.rightArrow) && repos.length > 1) {
+        const step = key.rightArrow ? 1 : repos.length - 1;
+        setModal({ ...modal, repoIndex: (modal.repoIndex + step) % repos.length });
+        return;
+      }
       if (key.backspace || key.delete) {
         setModal({ ...modal, value: modal.value.slice(0, -1) });
         return;
@@ -368,11 +386,18 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
           setNotice("Enter a valid positive PR or Issue number");
           return;
         }
+        const repo = repos[Math.min(modal.repoIndex, repos.length - 1)];
+        if (!repo) {
+          setModal({ type: "none" });
+          setNotice("No repositories are configured. Add one in K9.app Settings > Projects");
+          return;
+        }
         const kind = modal.kind;
+        const where = multiRepo ? ` in ${repo.key}` : "";
         setModal({ type: "none" });
         const action = kind === "pr" ? "enqueue_pr" : "enqueue_issue";
-        setNotice(`Screening ${kind} #${num}...`);
-        void fireAction(action, { number: num }, `Processed ${kind} #${num}`);
+        setNotice(`Screening ${kind} #${num}${where}...`);
+        void fireAction(action, { number: num, repo: repo.key }, `Processed ${kind} #${num}${where}`);
         return;
       }
       if (/^[0-9]$/.test(input)) {
@@ -469,7 +494,17 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
     }
 
     if (input === "n") {
-      setModal({ type: "enqueue", kind: tab === "issues" ? "issue" : "pr", value: "" });
+      if (repos.length === 0) {
+        setNotice("No repositories are configured. Add one in K9.app Settings > Projects");
+        return;
+      }
+      const selectedRepoIndex = repos.findIndex((repo) => repo.key === selectedTask?.repo_key);
+      setModal({
+        type: "enqueue",
+        kind: tab === "issues" ? "issue" : "pr",
+        value: "",
+        repoIndex: Math.max(0, selectedRepoIndex),
+      });
       return;
     }
 
@@ -607,7 +642,8 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
         : narrowFooter,
     Math.max(20, contentWidth - 2)
   );
-  const archivedText = `Archived: ${snapshot.archived_count}`;
+  const configProblems = snapshot.config_problems ?? [];
+  const archivedText = `${configProblems.length > 0 ? `⚠ ${configProblems.length} config problem(s), run k9 server status · ` : ""}Archived: ${snapshot.archived_count}`;
   const noticeBudget = Math.max(16, contentWidth - archivedText.length - 4);
 
   return (
@@ -654,10 +690,21 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
               value={modal.value}
               activeEngine={snapshot.active_engine}
               maxWidth={contentWidth - 4}
+              repos={repos}
+              repoIndex={Math.min(modal.repoIndex, repos.length - 1)}
             />
           )}
           {modal.type === "approve" && (
-            <ApproveModal draft={modal.draft} maxWidth={contentWidth - 4} maxHeight={bodyHeight} />
+            <ApproveModal
+              draft={modal.draft}
+              maxWidth={contentWidth - 4}
+              maxHeight={bodyHeight}
+              repoLabel={
+                multiRepo
+                  ? repos.find((repo) => repo.key === taskById.get(modal.draft.task_id)?.repo_key)?.repo
+                  : undefined
+              }
+            />
           )}
           {modal.type === "reader" && (
             <ReaderModal
@@ -720,7 +767,9 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                 const active = absIdx === safeIndex;
                 if (row.rowType === "decision") {
                   const ageText = formatAge(row.task.updated_at);
-                  const idLabel = row.task.id.padEnd(10);
+                  const idLabel = (
+                    multiRepo ? `${taskBaseId(row.task)} ${row.task.repo_key ?? "-"}` : taskBaseId(row.task)
+                  ).padEnd(10);
                   const titleWidth = Math.max(8, innerLeftWidth - 4 - idLabel.length - 1 - ageText.length - 1);
                   return (
                     <Box key={row.key} justifyContent="space-between" width={innerLeftWidth}>
@@ -755,13 +804,17 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                   const absIdx = scrollStart + idx;
                   const active = absIdx === safeIndex;
                   const fixes = parseFixes(task.fixes_json);
-                  const idText = task.id.length >= 11 ? `${task.id} ` : task.id.padEnd(11);
+                  const baseId = taskBaseId(task);
+                  const idText = baseId.length >= 11 ? `${baseId} ` : baseId.padEnd(11);
+                  const repoText = multiRepo
+                    ? `${truncate(task.repo_key ?? "-", repoTagWidth).padEnd(repoTagWidth)} `
+                    : "";
                   const kindText = tab === "issues" ? kindShortLabel(task.kind).padEnd(5) : "";
                   const fixesText = fixes.length > 0 ? `+${fixes.length}` : "";
                   const statusText =
                     task.status === "running" ? `${task.progress_percent || 0}%` : statusShortLabel(task.status);
                   const ageText = formatAge(task.last_activity_at || task.started_at || task.updated_at);
-                  const leftFixedLen = 4 + idText.length + kindText.length;
+                  const leftFixedLen = 4 + idText.length + repoText.length + kindText.length;
                   const rightFixedLen =
                     (fixesText ? fixesText.length + 1 : 0) + statusText.length + 1 + ageText.length;
                   const titleWidth = Math.max(6, innerLeftWidth - leftFixedLen - rightFixedLen - 1);
@@ -776,6 +829,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                         <Text color={active ? "blueBright" : undefined} bold={active}>
                           {idText}
                         </Text>
+                        {multiRepo && <Text dimColor>{repoText}</Text>}
                         {tab === "issues" && <Text dimColor>{kindText}</Text>}
                         <Text color={active ? "white" : undefined} bold={active} wrap="truncate-end">
                           {truncate(task.title, titleWidth)}

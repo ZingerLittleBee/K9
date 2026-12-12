@@ -9,9 +9,42 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import { CONFIG_PATH, ENV_PATH, K9_HOME, RUNS_DIR, RUNTIME_DIR, expandHome } from "./paths";
-import type { AutonomyConfig, AutonomyLevel, K9Config, RiskConfig, SelfPRMode } from "./types";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import {
+  CONFIG_PATH,
+  ENV_PATH,
+  K9_HOME,
+  PROJECTS_DIR,
+  RUNS_DIR,
+  RUNTIME_DIR,
+  WORKTREES_DIR,
+  expandHome,
+  projectDocumentPath,
+} from "./paths";
+import {
+  BRANCH_NAME_PATTERN,
+  REPO_SLUG_PATTERN,
+  SCOPED_ONLY_KEYS,
+  SLUG_PATTERN,
+  guardInstanceConfig,
+  isPathInside,
+  pathsOverlap,
+  repoNameOf,
+  repoOwnerOf,
+  sameRepoSlug,
+  slugify,
+} from "./projects";
+import type {
+  AutonomyConfig,
+  AutonomyLevel,
+  ConfigLayout,
+  K9Config,
+  ProjectConfig,
+  RepoConfig,
+  RepoPlatform,
+  RiskConfig,
+  SelfPRMode,
+} from "./types";
 
 export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   default_level: "babysit",
@@ -42,10 +75,7 @@ export const DEFAULT_RISK_CONFIG: RiskConfig = {
   high_changed_lines: 1500,
 };
 
-const DEFAULT_CONFIG_TOML = `repo = "ZingerLittleBee/Heeler"
-repo_path = "~/Documents/Heeler"
-worktree_root = "~/.heeler/worktrees/Heeler"
-max_concurrency = 2
+const DEFAULT_CONFIG_TOML = `max_concurrency = 2
 poll_interval_seconds = 120
 stall_timeout_minutes = 30
 draft_only = true
@@ -56,7 +86,6 @@ report_language = "zh-CN"
 macos_popup = true
 
 [pr_policy]
-self_authors = ["ZingerLittleBee"]
 self_pr_mode = "track_only"
 
 [autonomy]
@@ -108,7 +137,7 @@ args = ["--dangerously-skip-permissions"]
 prompt_mode = "positional"
 
 [simulators]
-names = ["Heeler-QA-1", "Heeler-QA-2"]
+names = []
 udids = []
 
 [build_cache]
@@ -126,6 +155,7 @@ export function ensureK9Home(): void {
   mkdirSync(K9_HOME, { recursive: true });
   mkdirSync(RUNTIME_DIR, { recursive: true });
   mkdirSync(RUNS_DIR, { recursive: true });
+  mkdirSync(PROJECTS_DIR, { recursive: true });
 
   if (!existsSync(CONFIG_PATH)) {
     writeFileSync(CONFIG_PATH, DEFAULT_CONFIG_TOML, "utf8");
@@ -139,10 +169,233 @@ export function ensureK9Home(): void {
   }
 }
 
+type RawTable = Record<string, unknown>;
+
+const REPO_FIELD_KEYS = ["repo", "repo_path", "worktree_root", "base_branch"] as const;
+
+function isTable(value: unknown): value is RawTable {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function rawText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function absolutePath(value: string): string | null {
+  const expanded = expandHome(value);
+  return isAbsolute(expanded) ? resolve(expanded) : null;
+}
+
+function normalizeRepo(
+  projectId: string,
+  key: string,
+  raw: unknown,
+  legacyLayout: boolean,
+  where: string,
+  problems: string[]
+): RepoConfig | null {
+  if (!isTable(raw)) {
+    problems.push(`${where} is not a table; ignored`);
+    return null;
+  }
+  const repo = rawText(raw.repo);
+  if (!REPO_SLUG_PATTERN.test(repo)) {
+    problems.push(`${where}: repo must look like owner/name; repository ignored`);
+    return null;
+  }
+  const repoPath = absolutePath(rawText(raw.repo_path));
+  if (!repoPath) {
+    problems.push(`${where}: repo_path must be an absolute path or start with ~/; repository ignored`);
+    return null;
+  }
+  const rawWorktreeRoot = rawText(raw.worktree_root);
+  const worktreeRoot = rawWorktreeRoot ? absolutePath(rawWorktreeRoot) : join(WORKTREES_DIR, key);
+  if (!worktreeRoot) {
+    problems.push(`${where}: worktree_root must be an absolute path or start with ~/; repository ignored`);
+    return null;
+  }
+  let baseBranch = rawText(raw.base_branch).replace(/^origin\//, "") || "main";
+  if (!BRANCH_NAME_PATTERN.test(baseBranch)) {
+    problems.push(`${where}: base_branch "${baseBranch}" is not a valid branch name; using main`);
+    baseBranch = "main";
+  }
+  const fallbackPlatform: RepoPlatform = legacyLayout ? "ios" : "generic";
+  let platform = fallbackPlatform;
+  if (raw.platform === "ios" || raw.platform === "generic") {
+    platform = raw.platform;
+  } else if (raw.platform !== undefined) {
+    problems.push(`${where}: platform must be "ios" or "generic"; using ${fallbackPlatform}`);
+  }
+  return {
+    key,
+    project_id: projectId,
+    repo,
+    repo_path: repoPath,
+    worktree_root: worktreeRoot,
+    base_branch: baseBranch,
+    role: rawText(raw.role),
+    description: rawText(raw.description),
+    platform,
+    legacy_task_ids: legacyLayout || raw.legacy_task_ids === true,
+  };
+}
+
+function dropConflictingRepos(projects: ProjectConfig[], problems: string[]): void {
+  const all = projects.flatMap((project) => project.repos);
+  const dropped = new Set<RepoConfig>();
+
+  const byKey = new Map<string, RepoConfig[]>();
+  for (const repo of all) {
+    byKey.set(repo.key, [...(byKey.get(repo.key) ?? []), repo]);
+  }
+  for (const [key, group] of byKey) {
+    if (group.length > 1) {
+      for (const repo of group) {
+        dropped.add(repo);
+      }
+      problems.push(
+        `Repository key "${key}" is defined in projects ${group.map((repo) => repo.project_id).join(", ")}; none of them is loaded`
+      );
+    }
+  }
+
+  const flagged = all.filter((repo) => repo.legacy_task_ids && !dropped.has(repo));
+  if (flagged.length > 1) {
+    for (const repo of flagged) {
+      dropped.add(repo);
+    }
+    problems.push(
+      `legacy_task_ids is set on ${flagged.map((repo) => repo.key).join(", ")}; only one repository may set it, so none of them is loaded`
+    );
+  }
+
+  const kept: RepoConfig[] = [];
+  for (const repo of all) {
+    if (dropped.has(repo)) {
+      continue;
+    }
+    const mine = [repo.repo_path, repo.worktree_root];
+    const sameSlug = kept.find((other) => sameRepoSlug(other.repo, repo.repo));
+    const overlapping = kept.find((other) =>
+      [other.repo_path, other.worktree_root].some((theirs) => mine.some((path) => pathsOverlap(theirs, path)))
+    );
+    const clash = sameSlug
+      ? `${repo.repo} is already configured as "${sameSlug.key}"`
+      : overlapping
+        ? `its repo_path or worktree_root overlaps a path of "${overlapping.key}"`
+        : mine.some((path) => isPathInside(path, PROJECTS_DIR))
+          ? `its repo_path or worktree_root is inside ${PROJECTS_DIR}`
+          : null;
+    if (clash) {
+      dropped.add(repo);
+      problems.push(`[projects.${repo.project_id}.repos.${repo.key}]: ${clash}; repository ignored`);
+      continue;
+    }
+    kept.push(repo);
+  }
+
+  for (const project of projects) {
+    project.repos = project.repos.filter((repo) => !dropped.has(repo));
+  }
+}
+
+function normalizeProjects(root: RawTable): {
+  projects: ProjectConfig[];
+  layout: ConfigLayout;
+  problems: string[];
+} {
+  const problems: string[] = [];
+  const projects: ProjectConfig[] = [];
+  let layout: ConfigLayout = "empty";
+
+  if (root.projects !== undefined) {
+    layout = "projects";
+    if (REPO_FIELD_KEYS.some((key) => root[key] !== undefined)) {
+      problems.push(
+        "Root keys repo, repo_path, worktree_root and base_branch are ignored because [projects] is defined"
+      );
+    }
+    if (!isTable(root.projects)) {
+      problems.push("projects must be written as [projects.<id>] tables; ignored");
+    }
+    for (const [id, rawProject] of Object.entries(isTable(root.projects) ? root.projects : {})) {
+      const where = `[projects.${id}]`;
+      if (!SLUG_PATTERN.test(id)) {
+        problems.push(`${where}: project ids use 1 to 32 lowercase letters, digits or "-"; project ignored`);
+        continue;
+      }
+      if (!isTable(rawProject)) {
+        problems.push(`${where} is not a table; ignored`);
+        continue;
+      }
+      if (rawProject.instructions !== undefined) {
+        problems.push(`${where}: instructions is not supported; the shared document is ${projectDocumentPath(id)}`);
+      }
+      const project: ProjectConfig = {
+        id,
+        name: rawText(rawProject.name) || id,
+        description: rawText(rawProject.description),
+        instructions_path: projectDocumentPath(id),
+        repos: [],
+      };
+      if (rawProject.repos !== undefined && !isTable(rawProject.repos)) {
+        problems.push(`${where}.repos must be written as [projects.${id}.repos.<key>] tables; ignored`);
+      }
+      for (const [key, rawRepo] of Object.entries(isTable(rawProject.repos) ? rawProject.repos : {})) {
+        const repoWhere = `[projects.${id}.repos.${key}]`;
+        if (!SLUG_PATTERN.test(key)) {
+          problems.push(`${repoWhere}: repository keys use 1 to 32 lowercase letters, digits or "-"; repository ignored`);
+          continue;
+        }
+        const repo = normalizeRepo(id, key, rawRepo, false, repoWhere, problems);
+        if (repo) {
+          project.repos.push(repo);
+        }
+      }
+      projects.push(project);
+    }
+  } else if (rawText(root.repo)) {
+    layout = "legacy";
+    const name = repoNameOf(rawText(root.repo));
+    const key = slugify(name) || "repo";
+    const repo = normalizeRepo(
+      key,
+      key,
+      {
+        repo: root.repo,
+        repo_path: root.repo_path,
+        worktree_root: root.worktree_root,
+        base_branch: root.base_branch,
+      },
+      true,
+      "config.toml root keys",
+      problems
+    );
+    if (repo) {
+      projects.push({
+        id: key,
+        name: name || key,
+        description: "",
+        instructions_path: projectDocumentPath(key),
+        repos: [repo],
+      });
+    }
+  }
+
+  dropConflictingRepos(projects, problems);
+  return { projects, layout, problems };
+}
+
 export function loadConfig(): K9Config {
   ensureK9Home();
   const raw = readFileSync(CONFIG_PATH, "utf8");
   const parsed = Bun.TOML.parse(raw) as unknown as K9Config;
+  const root = parsed as unknown as RawTable;
+  const { projects, layout, problems } = normalizeProjects(root);
+  const rest: RawTable = { ...root };
+  for (const key of [...SCOPED_ONLY_KEYS, "current_repo"]) {
+    delete rest[key];
+  }
 
   const cacheRoot = expandHome(parsed.build_cache?.root || "~/.k9/cache");
   const rawDeviceDerived =
@@ -151,14 +404,18 @@ export function loadConfig(): K9Config {
       : "";
   const deviceDerivedPath = rawDeviceDerived ? expandHome(rawDeviceDerived) : "";
 
-  const repoOwner = (parsed.repo || "").split("/")[0]?.trim() || "";
+  const repoOwners: string[] = [];
+  for (const repo of projects.flatMap((project) => project.repos)) {
+    const owner = repoOwnerOf(repo.repo);
+    if (owner && !repoOwners.some((seen) => seen.toLowerCase() === owner.toLowerCase())) {
+      repoOwners.push(owner);
+    }
+  }
   const rawSelfAuthors = Array.isArray(parsed.pr_policy?.self_authors)
     ? parsed.pr_policy.self_authors
         .map((author) => (typeof author === "string" ? author.trim() : ""))
         .filter(Boolean)
-    : repoOwner
-      ? [repoOwner]
-      : [];
+    : repoOwners;
   const rawSelfPRMode = parsed.pr_policy?.self_pr_mode;
   const selfPRMode: SelfPRMode =
     rawSelfPRMode === "ignore" || rawSelfPRMode === "auto" || rawSelfPRMode === "track_only"
@@ -214,10 +471,11 @@ export function loadConfig(): K9Config {
         : DEFAULT_AUTONOMY_CONFIG.auto_restack_children,
   };
 
-  return {
-    ...parsed,
-    repo_path: expandHome(parsed.repo_path),
-    worktree_root: expandHome(parsed.worktree_root),
+  return guardInstanceConfig({
+    ...(rest as unknown as K9Config),
+    projects,
+    config_layout: layout,
+    config_problems: problems,
     max_concurrency: Math.max(1, Number(parsed.max_concurrency || 2)),
     poll_interval_seconds: Math.max(15, Number(parsed.poll_interval_seconds || 120)),
     stall_timeout_minutes: Math.max(5, Number(parsed.stall_timeout_minutes || 30)),
@@ -270,7 +528,7 @@ export function loadConfig(): K9Config {
       device_derived_path: deviceDerivedPath,
       enable_cas: parsed.build_cache?.enable_cas !== false,
     },
-  };
+  });
 }
 
 export function resolveDeviceDerivedPath(config: K9Config): string {
@@ -593,7 +851,7 @@ function removeTomlTable(lines: string[], section: string): void {
 function readTomlPath(root: unknown, path: string[]): unknown {
   let node = root;
   for (const part of path) {
-    if (!node || typeof node !== "object" || Array.isArray(node)) {
+    if (!node || typeof node !== "object" || Array.isArray(node) || !Object.hasOwn(node, part)) {
       return undefined;
     }
     node = (node as Record<string, unknown>)[part];

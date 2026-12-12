@@ -13,6 +13,7 @@ You are verifying Pull Request #{{NUMBER}} for `{{REPO}}` in an isolated worktre
 - **Shared Device DerivedData (for maintainer `make install`):** `{{DEVICE_DERIVED_PATH}}`
 - **Report Language:** `{{REPORT_LANGUAGE}}`
 
+{{PROJECT_CONTEXT}}
 ## PR Description
 
 {{BODY}}
@@ -26,7 +27,7 @@ Example milestones: `10` (diff review), `35` (checks & simulator build), `65` (s
 ## Workflow
 
 ### Step 1: Diff Review, Value Assessment, and Build Safety Audit (Before Running Any Build)
-1. Inspect the PR diff via `gh pr diff {{NUMBER}} --repo {{REPO}}` and `git diff origin/main...HEAD --stat`.
+1. Inspect the PR diff via `gh pr diff {{NUMBER}} --repo {{REPO}}` and `git diff {{BASE_REF}}...HEAD --stat`.
 2. Evaluate whether the PR is valuable and aligned with `AGENTS.md` and Heeler's architecture.
    - If the PR is spam, off-scope, or low value, do NOT run builds. Write `status: "close_recommended"` with a polite `draft_github_comment` explaining why, and finish.
 3. Audit any changes to executable build/script/dependency files (`Makefile`, `project.yml`, `Package.swift`, `scripts/**`, `.github/**`, `ci_scripts/**`).

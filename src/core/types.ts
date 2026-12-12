@@ -56,11 +56,34 @@ export interface PRPolicyConfig {
   self_pr_mode: SelfPRMode;
 }
 
-export interface K9Config {
+export type RepoPlatform = "ios" | "generic";
+export type ConfigLayout = "legacy" | "projects" | "empty";
+
+export interface RepoConfig {
+  key: string;
+  project_id: string;
   repo: string;
   repo_path: string;
   worktree_root: string;
-  base_branch?: string;
+  base_branch: string;
+  role: string;
+  description: string;
+  platform: RepoPlatform;
+  legacy_task_ids: boolean;
+}
+
+export interface ProjectConfig {
+  id: string;
+  name: string;
+  description: string;
+  instructions_path: string;
+  repos: RepoConfig[];
+}
+
+export interface K9Config {
+  projects: ProjectConfig[];
+  config_layout: ConfigLayout;
+  config_problems: string[];
   max_concurrency: number;
   poll_interval_seconds: number;
   stall_timeout_minutes: number;
@@ -90,6 +113,51 @@ export interface K9Config {
     names: string[];
   };
   build_cache: BuildCacheConfig;
+}
+
+export interface RepoScopedConfig extends K9Config {
+  project: ProjectConfig;
+  current_repo: RepoConfig;
+  repo_key: string;
+  repo: string;
+  repo_path: string;
+  worktree_root: string;
+  base_branch: string;
+  platform: RepoPlatform;
+}
+
+export interface RepoSummary {
+  key: string;
+  project_id: string;
+  repo: string;
+  repo_path: string;
+  worktree_root: string;
+  base_branch: string;
+  role: string;
+  description: string;
+  platform: RepoPlatform;
+  legacy_task_ids: boolean;
+  label_suffix: string;
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  description: string;
+  instructions_path: string;
+  repos: RepoSummary[];
+}
+
+export interface ProjectDocumentPayload {
+  project_id: string;
+  path: string;
+  exists: boolean;
+  text: string;
+  inline_chars: number;
+  inline_limit: number;
+  max_chars: number;
+  truncated: boolean;
+  revision: string;
 }
 
 export type TaskKind = "pr" | "issue_bug" | "issue_feature" | "issue_question" | "local";
@@ -165,6 +233,7 @@ export type ArchiveReason =
 
 export interface TaskRecord {
   id: string;
+  repo_key: string | null;
   kind: TaskKind;
   number: number;
   title: string;
@@ -444,6 +513,7 @@ export type WorkbenchSessionStatus = "active" | "archived";
 
 export interface WorkbenchSessionRecord {
   id: string;
+  project_id: string | null;
   title: string;
   status: WorkbenchSessionStatus;
   preview: string | null;
@@ -493,6 +563,8 @@ export interface ServerSnapshot {
   engine_effort: EffortLevel;
   available_engines: string[];
   repo: string;
+  projects: ProjectSummary[];
+  config_problems: string[];
   autonomy: AutonomyConfig;
   tasks: TaskRecord[];
   open_runs: OpenRunSummary[];
@@ -578,6 +650,12 @@ export interface IpcRequest {
     | "settings_upsert_engine"
     | "settings_remove_engine"
     | "settings_create_simulator"
+    | "settings_upsert_project"
+    | "settings_remove_project"
+    | "settings_upsert_repo"
+    | "settings_remove_repo"
+    | "get_project_document"
+    | "set_project_document"
     | "shutdown";
   payload?: Record<string, unknown>;
 }

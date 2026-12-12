@@ -9,6 +9,7 @@ You are performing a read-only architectural evaluation of Feature Request #{{NU
 - **Run Artifact Directory:** `{{RUN_DIR}}`
 - **Report Language:** `{{REPORT_LANGUAGE}}`
 
+{{PROJECT_CONTEXT}}
 ## Issue Description
 
 {{BODY}}

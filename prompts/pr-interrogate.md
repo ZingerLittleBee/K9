@@ -11,6 +11,7 @@ You are conducting a strict **adversarial review** of {{TARGET_LABEL}} in `{{REP
 - **Run Artifact Directory:** `{{RUN_DIR}}`
 - **Report Language:** {{REPORT_LANGUAGE}}
 
+{{PROJECT_CONTEXT}}
 ## Prior Context
 
 {{PRIOR_FINDINGS}}

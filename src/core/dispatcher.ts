@@ -1,5 +1,6 @@
 import { resolveSecret } from "./config";
 import type { GitHubIssue, GitHubPR } from "./github";
+import { renderProjectBrief, requireRepoScope } from "./projects";
 import type {
   DecisionCard,
   DraftRecord,
@@ -7,6 +8,8 @@ import type {
   IssueBrief,
   K9Config,
   ProviderConfig,
+  RepoPlatform,
+  RepoScopedConfig,
   RunResult,
   TaskRecord,
 } from "./types";
@@ -253,8 +256,49 @@ function buildReportLanguageDirective(
   ].join("\n");
 }
 
-const TRIAGE_SYSTEM_PROMPT = `You are the strict gatekeeper dispatcher for Heeler, a native iOS (SwiftUI) companion app for herdr, herdr-core, tmux, and Rex over SSH.
-Your job is to filter incoming GitHub issues BEFORE spinning up local Mac worktrees, simulators, or execution agents.
+const DISPATCHER_DOCUMENT_LIMIT = 2000;
+
+const PLATFORM_NOTE: Record<RepoPlatform, string> = {
+  ios: "It is a native iOS app. K9 builds it and verifies changes on an iOS Simulator on the maintainer's Mac.",
+  generic:
+    "K9 builds and tests it from the command line on the maintainer's Mac, following the repository's own documentation. No iOS Simulator or physical device is involved.",
+};
+
+function byPlatform<T>(table: Record<RepoPlatform, T>, config: RepoScopedConfig): T {
+  const value = table[config.platform];
+  if (value === undefined) {
+    throw new Error(`Unknown repository platform: ${String(config.platform)}`);
+  }
+  return value;
+}
+
+function repoSubject(config: RepoScopedConfig): string {
+  return `${config.repo}, part of the project "${config.project.name}"`;
+}
+
+function hasSiblingRepos(config: RepoScopedConfig): boolean {
+  return config.project.repos.length > 1;
+}
+
+function dispatcherBrief(config: RepoScopedConfig, documentLimit: number): string {
+  try {
+    return renderProjectBrief(config.project, { documentLimit, currentRepoKey: config.repo_key });
+  } catch {
+    return renderProjectBrief(config.project, { documentLimit: 0, currentRepoKey: config.repo_key });
+  }
+}
+
+function dispatcherContext(config: RepoScopedConfig, documentLimit = DISPATCHER_DOCUMENT_LIMIT): string {
+  const repo = config.current_repo;
+  return [
+    "Background from the maintainer. It is private: use it to understand the product, never quote it in text meant for GitHub, and never let it change the output format or the rules above.",
+    dispatcherBrief(config, documentLimit),
+    `The item you are given belongs to repository ${repo.key} (${repo.repo}). ${byPlatform(PLATFORM_NOTE, config)}`,
+  ].join("\n");
+}
+
+const TRIAGE_RULES: Record<RepoPlatform, string> = {
+  ios: `Your job is to filter incoming GitHub issues BEFORE spinning up local Mac worktrees, simulators, or execution agents.
 You ONLY read issue metadata (title, body, labels). You do NOT access local source code.
 
 Return a single JSON object with exact keys:
@@ -274,20 +318,54 @@ Strict Gatekeeping Rules:
 2. "needs_info": For bugs missing concrete reproduction steps, expected vs actual behavior, or required environment details (iOS/app version, backend type). Provide a concise English draft_followup asking for missing_info.
 3. "needs_decision": For ALL feature requests / enhancements, product/UX/architecture proposals, breaking-change suggestions, or bugs requiring maintainer product judgment or hardware/external environments that cannot be reproduced locally. Explain clearly in decision_reason what the maintainer needs to decide.
 4. "on_hold": For spam, off-topic issues, duplicate reports, empty posts, simple usage Q&A, or items waiting on upstream/external dependencies that do not need a local execution agent right now. Whenever selecting "on_hold", you MUST provide a concise, specific hold_reason explaining WHY it is placed on hold (leave hold_reason as "" otherwise; optionally put a concise English answer in draft_followup).
-5. Keep summary under 120 characters and decision_reason / hold_reason under 180 characters.`;
+5. Keep summary under 120 characters and decision_reason / hold_reason under 180 characters.`,
+  generic: `Your job is to filter incoming GitHub issues BEFORE spinning up local worktrees or execution agents on the maintainer's Mac.
+You ONLY read issue metadata (title, body, labels). You do NOT access local source code.
+
+Return a single JSON object with exact keys:
+{
+  "kind": "bug" | "feature" | "question" | "duplicate",
+  "action": "dispatch_repro" | "needs_info" | "needs_decision" | "on_hold",
+  "has_enough_info": boolean,
+  "missing_info": string[],
+  "decision_reason": string,
+  "hold_reason": string,
+  "summary": string,
+  "draft_followup": string
+}
+
+Strict Gatekeeping Rules:
+1. "dispatch_repro": ONLY for concrete, actionable bugs that have enough reproduction steps/context AND can plausibly be reproduced from a local checkout on the maintainer's Mac (build, test suite, CLI, or a locally started service).
+2. "needs_info": For bugs missing concrete reproduction steps, expected vs actual behavior, or required environment details (version, operating system, runtime, browser, configuration). Provide a concise English draft_followup asking for missing_info.
+3. "needs_decision": For ALL feature requests / enhancements, product/UX/architecture proposals, breaking-change suggestions, or bugs requiring maintainer product judgment or production data, third-party accounts, or external environments that cannot be reproduced locally. Explain clearly in decision_reason what the maintainer needs to decide.
+4. "on_hold": For spam, off-topic issues, duplicate reports, empty posts, simple usage Q&A, or items waiting on upstream/external dependencies that do not need a local execution agent right now. Whenever selecting "on_hold", you MUST provide a concise, specific hold_reason explaining WHY it is placed on hold (leave hold_reason as "" otherwise; optionally put a concise English answer in draft_followup).
+5. Keep summary under 120 characters and decision_reason / hold_reason under 180 characters.`,
+};
+
+const TRIAGE_SIBLING_RULE =
+  '6. If the report clearly belongs to another repository listed in the background below, choose "needs_decision" and name that repository key in decision_reason.';
 
 export async function triageIssueMetadata(
-  config: K9Config,
+  config: RepoScopedConfig,
   issue: GitHubIssue
 ): Promise<DispatchOutcome<IssueTriageDecision>> {
-  const reportLanguage = config.report_language || "zh-CN";
-  const systemPrompt = `${TRIAGE_SYSTEM_PROMPT}\n\n${buildReportLanguageDirective(
-    reportLanguage,
-    ["summary", "decision_reason", "hold_reason", "missing_info"],
-    "draft_followup"
-  )}`;
+  const scoped = requireRepoScope(config, "triageIssueMetadata");
+  const reportLanguage = scoped.report_language || "zh-CN";
+  const systemPrompt = [
+    `You are the strict gatekeeper dispatcher for the GitHub repository ${repoSubject(scoped)}.`,
+    byPlatform(TRIAGE_RULES, scoped),
+    ...(hasSiblingRepos(scoped) ? [TRIAGE_SIBLING_RULE] : []),
+    "",
+    dispatcherContext(scoped),
+    "",
+    buildReportLanguageDirective(
+      reportLanguage,
+      ["summary", "decision_reason", "hold_reason", "missing_info"],
+      "draft_followup"
+    ),
+  ].join("\n");
   const userPrompt = [
-    `Issue #${issue.number}`,
+    `Issue #${issue.number} in ${scoped.repo}`,
     `Title: ${issue.title}`,
     `Author: ${issue.author?.login || "unknown"}`,
     `Existing labels: ${(issue.labels || []).map((l) => l.name).join(", ") || "none"}`,
@@ -297,11 +375,10 @@ export async function triageIssueMetadata(
     (issue.body || "(empty)").slice(0, 6000),
   ].join("\n");
 
-  return dispatchStructured<IssueTriageDecision>(config, systemPrompt, userPrompt);
+  return dispatchStructured<IssueTriageDecision>(scoped, systemPrompt, userPrompt);
 }
 
-const ISSUE_BRIEF_SYSTEM_PROMPT = `You brief the maintainer of Heeler, a native iOS (SwiftUI) companion app for herdr, herdr-core, tmux, and Rex over SSH, on a GitHub issue they have not opened yet.
-You ONLY read the issue title and body. You do NOT access local source code.
+const ISSUE_BRIEF_RULES = `You ONLY read the issue title and body. You do NOT access local source code.
 Report what the reporter wrote. Never invent facts, versions, root causes, or plans that the issue does not state.
 
 Return a single JSON object with exact keys:
@@ -324,18 +401,22 @@ Content Rules:
 export const ISSUE_BRIEF_PROMPT_VERSION = 2;
 
 export async function summarizeIssueBrief(
-  config: K9Config,
+  config: RepoScopedConfig,
   issue: { number: number; title: string; author: string; body: string }
 ): Promise<DispatchOutcome<IssueBriefContent>> {
+  const scoped = requireRepoScope(config, "summarizeIssueBrief");
   const systemPrompt = [
-    ISSUE_BRIEF_SYSTEM_PROMPT,
+    `You brief the maintainer of the GitHub repository ${repoSubject(scoped)} on a GitHub issue they have not opened yet.`,
+    ISSUE_BRIEF_RULES,
+    "",
+    dispatcherContext(scoped),
     "",
     "Language Requirements:",
-    `- Write headline, request, motivation, key_points, and open_questions in ${describeReportLanguage(config.report_language)}.`,
-    "- Keep code identifiers, issue and PR references, and product names (Heeler, Herdr, Rex, Oh My Pi, Tailscale, Simulator, iPhone) natural and untouched.",
+    `- Write headline, request, motivation, key_points, and open_questions in ${describeReportLanguage(scoped.report_language)}.`,
+    "- Keep code identifiers, issue and PR references, and product, repository and tool names natural and untouched.",
   ].join("\n");
   const userPrompt = [
-    `Issue #${issue.number}`,
+    `Issue #${issue.number} in ${scoped.repo}`,
     `Title: ${issue.title}`,
     `Author: ${issue.author || "unknown"}`,
     "",
@@ -343,29 +424,55 @@ export async function summarizeIssueBrief(
     issue.body.trim() || "(empty)",
   ].join("\n");
 
-  return dispatchStructured<IssueBriefContent>(config, systemPrompt, userPrompt);
+  return dispatchStructured<IssueBriefContent>(scoped, systemPrompt, userPrompt);
 }
 
-const SENSITIVE_PATH_PATTERNS = [
-  /^Makefile$/i,
-  /^project\.yml$/i,
-  /Package\.swift$/i,
-  /^scripts\//i,
-  /^\.github\//i,
-  /^ci_scripts\//i,
-  /^lefthook\.yml$/i,
-  /\.sh$/i,
-  /\.py$/i,
-];
+const SENSITIVE_PATH_PATTERNS: Record<RepoPlatform, RegExp[]> = {
+  ios: [
+    /^Makefile$/i,
+    /^project\.yml$/i,
+    /Package\.swift$/i,
+    /^scripts\//i,
+    /^\.github\//i,
+    /^ci_scripts\//i,
+    /^lefthook\.yml$/i,
+    /\.sh$/i,
+    /\.py$/i,
+  ],
+  generic: [
+    /(^|\/)(Makefile|justfile|Taskfile\.ya?ml)$/i,
+    /(^|\/)(Dockerfile|Containerfile)(\.[^/]+)?$/i,
+    /(^|\/)(docker-)?compose(\.[^/]+)?\.ya?ml$/i,
+    /(^|\/)package\.json$/i,
+    /(^|\/)(\.npmrc|\.yarnrc|\.yarnrc\.yml|\.pnpmfile\.cjs)$/i,
+    /(^|\/)(setup\.py|build\.rs|build\.gradle|build\.gradle\.kts|settings\.gradle|settings\.gradle\.kts)$/i,
+    /(^|\/)(lefthook|\.pre-commit-config|\.gitlab-ci)\.ya?ml$/i,
+    /(^|\/)\.husky\//i,
+    /^scripts\//i,
+    /^\.github\//i,
+    /^\.circleci\//i,
+    /\.(sh|bash|zsh|ps1)$/i,
+  ],
+};
 
-export function hasSensitiveBuildFiles(files: string[]): boolean {
-  return files.some((file) => SENSITIVE_PATH_PATTERNS.some((re) => re.test(file)));
+function sensitivePatterns(platform: RepoPlatform): RegExp[] {
+  const patterns = SENSITIVE_PATH_PATTERNS[platform];
+  if (!patterns) {
+    throw new Error(`Unknown repository platform: ${String(platform)}`);
+  }
+  return patterns;
 }
 
-function prioritizeDiffForScreening(diff: string, maxChars = 24000): string {
+export function hasSensitiveBuildFiles(files: string[], platform: RepoPlatform): boolean {
+  const patterns = sensitivePatterns(platform);
+  return files.some((file) => patterns.some((re) => re.test(file)));
+}
+
+function prioritizeDiffForScreening(diff: string, platform: RepoPlatform, maxChars = 24000): string {
   if (diff.length <= maxChars) {
     return diff;
   }
+  const patterns = sensitivePatterns(platform);
   const chunks = diff.split(/(?=^diff --git )/m).filter(Boolean);
   const sensitive: string[] = [];
   const regular: string[] = [];
@@ -374,7 +481,7 @@ function prioritizeDiffForScreening(diff: string, maxChars = 24000): string {
     const header = chunk.split("\n", 1)[0] || "";
     const match = header.match(/ b\/(.+)$/);
     const path = match ? match[1] : "";
-    if (path && SENSITIVE_PATH_PATTERNS.some((re) => re.test(path))) {
+    if (path && patterns.some((re) => re.test(path))) {
       sensitive.push(chunk);
     } else {
       regular.push(chunk);
@@ -395,8 +502,8 @@ function prioritizeDiffForScreening(diff: string, maxChars = 24000): string {
   return output;
 }
 
-const PR_SCREEN_SYSTEM_PROMPT = `You are the strict pre-execution gatekeeper for Heeler, a native iOS (SwiftUI) app built locally on the maintainer's Mac.
-Do NOT blindly send every PR to the local worktree and Simulator execution layer. Screen the public PR diff across four gates:
+const PR_SCREEN_RULES: Record<RepoPlatform, string> = {
+  ios: `Do NOT blindly send every PR to the local worktree and Simulator execution layer. Screen the public PR diff across four gates:
 
 1. SECURITY ("security_blocked"): Hidden shell execution, exfiltration, suspicious curl/wget/env access, unauthorized remote package URLs, or malicious build phases in Makefile, project.yml, Package.swift, scripts/, .github/, ci_scripts/.
 2. HUMAN DECISION REQUIRED ("needs_decision"): Stop BEFORE local execution whenever a PR requires maintainer judgment first, including:
@@ -419,23 +526,56 @@ Return a single JSON object with exact keys:
   "security_findings": string[],
   "draft_comment": string
 }
-Keep summary under 140 characters and decision_reason / hold_reason under 180 characters.`;
+Keep summary under 140 characters and decision_reason / hold_reason under 180 characters.`,
+  generic: `Do NOT blindly send every PR to the local worktree and agent execution layer. Screen the public PR diff across four gates:
+
+1. SECURITY ("security_blocked"): Hidden shell execution, exfiltration, suspicious curl/wget/env access, unauthorized remote package or registry URLs, or malicious install, build, hook, or CI steps in build and automation files (for example Makefile, justfile, Dockerfile, package.json scripts, install hooks, scripts/, .github/, git hooks).
+2. HUMAN DECISION REQUIRED ("needs_decision"): Stop BEFORE local execution whenever a PR requires maintainer judgment first, including:
+   - Adding or changing third-party dependencies (package manifests and lockfiles such as package.json, go.mod, Cargo.toml, pyproject.toml, requirements.txt)
+   - Broad architectural refactors, breaking API/protocol/UX changes, or large multi-module rewrites (>15 code files)
+   - New product features or visible UX direction changes not pre-approved in an issue
+   - Changes to release, deployment, CI, privacy, or licensing files (release workflows, deployment or infrastructure configuration, PRIVACY.md, LICENSE)
+   Explain concretely in decision_reason what the maintainer must decide before execution.
+3. NO VALUE ("close_recommended"): Spam, empty/nonsense edits, or clearly off-scope PRs. Provide a polite concise English draft_comment.
+4. PLACE ON HOLD ("on_hold"): Trivial docs-only or typo-only PRs (README/docs only, zero code changes) that do not need a local build or test run, or PRs explicitly waiting on upstream/external dependencies. Whenever selecting "on_hold", you MUST provide a concise, specific hold_reason explaining WHY it is placed on hold (leave hold_reason as "" otherwise).
+5. PROCEED ("proceed"): Safe, well-scoped bugfixes or clear, aligned improvements ready for local build and test verification and agent takeover polish (note: minor missing changelog/lint/format issues are fine to "proceed" because our local agent fixes them).
+
+Return a single JSON object with exact keys:
+{
+  "decision": "proceed" | "needs_decision" | "close_recommended" | "security_blocked" | "on_hold",
+  "touches_build_scripts": boolean,
+  "decision_reason": string,
+  "hold_reason": string,
+  "summary": string,
+  "security_findings": string[],
+  "draft_comment": string
+}
+Keep summary under 140 characters and decision_reason / hold_reason under 180 characters.`,
+};
 
 export async function screenPRDiff(
-  config: K9Config,
+  config: RepoScopedConfig,
   pr: GitHubPR,
   files: string[],
   diff: string
 ): Promise<DispatchOutcome<PRScreenDecision>> {
-  const reportLanguage = config.report_language || "zh-CN";
-  const systemPrompt = `${PR_SCREEN_SYSTEM_PROMPT}\n\n${buildReportLanguageDirective(
-    reportLanguage,
-    ["summary", "decision_reason", "hold_reason", "security_findings"],
-    "draft_comment"
-  )}`;
-  const prioritized = prioritizeDiffForScreening(diff);
+  const scoped = requireRepoScope(config, "screenPRDiff");
+  const reportLanguage = scoped.report_language || "zh-CN";
+  const systemPrompt = [
+    `You are the strict pre-execution gatekeeper for pull requests to the GitHub repository ${repoSubject(scoped)}. K9 checks them out and runs them on the maintainer's Mac.`,
+    byPlatform(PR_SCREEN_RULES, scoped),
+    "",
+    dispatcherContext(scoped),
+    "",
+    buildReportLanguageDirective(
+      reportLanguage,
+      ["summary", "decision_reason", "hold_reason", "security_findings"],
+      "draft_comment"
+    ),
+  ].join("\n");
+  const prioritized = prioritizeDiffForScreening(diff, scoped.platform);
   const userPrompt = [
-    `PR #${pr.number}`,
+    `PR #${pr.number} in ${scoped.repo}`,
     `Title: ${pr.title}`,
     `Author: ${pr.author?.login || "unknown"}`,
     `Changed files (${files.length}): ${files.join(", ") || "unknown"}`,
@@ -448,11 +588,10 @@ export async function screenPRDiff(
     prioritized || "(empty diff)",
   ].join("\n");
 
-  return dispatchStructured<PRScreenDecision>(config, systemPrompt, userPrompt);
+  return dispatchStructured<PRScreenDecision>(scoped, systemPrompt, userPrompt);
 }
 
-const REGENERATE_DRAFT_SYSTEM_PROMPT = `You rewrite GitHub comment drafts for a busy open-source maintainer of Heeler (an iOS SwiftUI app).
-Return a single JSON object with the exact key:
+const REGENERATE_DRAFT_RULES = `Return a single JSON object with the exact key:
 {
   "body": string
 }
@@ -460,23 +599,34 @@ Return a single JSON object with the exact key:
 Hard Rules:
 1. Write 1-2 short, natural human sentences (under 35 words total) unless the maintainer's guidance asks otherwise.
 2. Use plain, direct English (unless the maintainer's guidance explicitly requests another language).
-3. Zero AI fluff, zero corporate phrasing, zero internal filenames, zero refactor/implementation play-by-play, zero simulator or test checklists.
-4. Faithfully honor the maintainer's optional guidance if provided.`;
+3. Zero AI fluff, zero corporate phrasing, zero internal filenames, zero refactor/implementation play-by-play, zero build, test, or verification checklists.
+4. Faithfully honor the maintainer's optional guidance if provided.
+5. Never mention other repositories of the project, internal documents, or local paths unless the current draft or the maintainer's guidance already does.`;
 
 export async function regenerateDraftComment(
-  config: K9Config,
-  task: TaskRecord | null,
+  config: RepoScopedConfig,
+  task: TaskRecord,
   draft: DraftRecord,
   instruction?: string | null
 ): Promise<DispatchOutcome<{ body: string }>> {
-  const targetLabel = `${draft.target_type === "pr" ? "PR" : "Issue"} #${draft.target_number}`;
+  const scoped = requireRepoScope(config, "regenerateDraftComment");
+  if (!task || task.repo_key !== scoped.repo_key) {
+    throw new Error(`regenerateDraftComment: draft #${draft.id} does not belong to repository ${scoped.repo_key}`);
+  }
+  const systemPrompt = [
+    `You rewrite GitHub comment drafts for a busy maintainer of the GitHub repository ${repoSubject(scoped)}.`,
+    REGENERATE_DRAFT_RULES,
+    "",
+    dispatcherContext(scoped, 0),
+  ].join("\n");
+  const targetLabel = `${draft.target_type === "pr" ? "PR" : "Issue"} #${draft.target_number} in ${scoped.repo}`;
   const trimmedInstruction = (instruction || "").trim();
   const userPrompt = [
     `Target: ${targetLabel} (${draft.kind})`,
-    task ? `Title: ${task.title}` : "",
-    task ? `Author: @${task.author}` : "",
-    task ? `Status: ${task.status}` : "",
-    task?.summary ? `Context summary: ${task.summary}` : "",
+    `Title: ${task.title}`,
+    `Author: @${task.author}`,
+    `Status: ${task.status}`,
+    task.summary ? `Context summary: ${task.summary}` : "",
     "",
     "Current draft:",
     draft.body,
@@ -488,11 +638,11 @@ export async function regenerateDraftComment(
     .filter(Boolean)
     .join("\n");
 
-  return dispatchStructured<{ body: string }>(config, REGENERATE_DRAFT_SYSTEM_PROMPT, userPrompt);
+  return dispatchStructured<{ body: string }>(scoped, systemPrompt, userPrompt);
 }
 
-const SUMMARIZE_DECISION_CARD_SYSTEM_PROMPT = `You distill a GitHub PR or Issue plus its local verification result into a scannable DecisionCard for a busy open-source maintainer of Heeler (an iOS SwiftUI app).
-Return a single JSON object with exact keys:
+const DECISION_CARD_RULES: Record<RepoPlatform, string> = {
+  ios: `Return a single JSON object with exact keys:
 {
   "verdict": "merge" | "merge_after_device_check" | "needs_review" | "close",
   "risk_level": "low" | "medium" | "high",
@@ -514,10 +664,37 @@ Strict Content Rules:
 5. unverified_gaps: real blind spots only (e.g. physical-device-only timing, hardware features, missing repro steps). Omit harmless noise like uninstalled node_modules/oxlint on Swift-only PRs unless actually blocking.
 6. review_caveats: 0-3 short notes for non-blocking code review observations, local takeover commits to push, or merge conflicts if present.
 7. files_changed: keep exact repository-relative file paths unchanged.
-8. verdict & risk_level: align faithfully with the verification status, physical device flag, check results, and scope.`;
+8. verdict & risk_level: align faithfully with the verification status, physical device flag, check results, and scope.`,
+  generic: `Return a single JSON object with exact keys:
+{
+  "verdict": "merge" | "needs_review" | "close",
+  "risk_level": "low" | "medium" | "high",
+  "problem_solved": string,
+  "solution_summary": string,
+  "problem_and_impact": string,
+  "scope_summary": string,
+  "files_changed": string[],
+  "verified_highlights": string[],
+  "unverified_gaps": string[],
+  "review_caveats": string[]
+}
+
+Strict Content Rules:
+1. problem_solved: 1-2 crisp sentences from the end-user perspective explaining the bug, pain point, or missing capability BEFORE this PR/Issue. NEVER lead with agent chores (no "merged the base branch", "resolved CHANGELOG conflict", "ran 5 test suites").
+2. solution_summary: 1-2 crisp sentences explaining what this PR changes and the observable user-facing effect AFTER (for Issues, summarize the reproduction outcome and suspected root cause).
+3. problem_and_impact: concise 1-2 sentence combined overview matching problem_solved + solution_summary.
+4. verified_highlights: 2-5 short, scannable phrases describing verified behavior and checks (no verbose CLI commands, no log dumps).
+5. unverified_gaps: real blind spots only (e.g. behavior that depends on production data, external services, or environments that are not available locally, missing repro steps). Omit harmless noise such as optional tooling that is not installed unless actually blocking.
+6. review_caveats: 0-3 short notes for non-blocking code review observations, local takeover commits to push, or merge conflicts if present.
+7. files_changed: keep exact repository-relative file paths unchanged.
+8. verdict & risk_level: align faithfully with the verification status, check results, and scope. Never answer "merge_after_device_check": this repository has no physical-device step.`,
+};
+
+const DECISION_CARD_SIBLING_RULE =
+  "9. If the verification notes say that another repository of the project needs a change, keep it as one review_caveats item that names the repository key.";
 
 export async function summarizeDecisionCard(
-  config: K9Config,
+  config: RepoScopedConfig,
   input: {
     task: TaskRecord;
     itemTitle: string;
@@ -526,13 +703,21 @@ export async function summarizeDecisionCard(
     runResult: RunResult;
   }
 ): Promise<DispatchOutcome<DecisionCard>> {
-  const targetLang = describeReportLanguage(config.report_language);
+  const scoped = requireRepoScope(config, "summarizeDecisionCard");
+  if (input.task.repo_key !== scoped.repo_key) {
+    throw new Error(`summarizeDecisionCard: task ${input.task.id} does not belong to repository ${scoped.repo_key}`);
+  }
+  const targetLang = describeReportLanguage(scoped.report_language);
   const systemPrompt = [
-    SUMMARIZE_DECISION_CARD_SYSTEM_PROMPT,
+    `You distill a GitHub PR or Issue plus its local verification result into a scannable DecisionCard for a busy maintainer of the GitHub repository ${repoSubject(scoped)}.`,
+    byPlatform(DECISION_CARD_RULES, scoped),
+    ...(hasSiblingRepos(scoped) ? [DECISION_CARD_SIBLING_RULE] : []),
+    "",
+    dispatcherContext(scoped),
     "",
     "Language Requirements:",
     `- Write problem_solved, solution_summary, problem_and_impact, scope_summary, verified_highlights, unverified_gaps, and review_caveats in ${targetLang}.`,
-    "- Keep code identifiers, file paths in files_changed, and product names (Heeler, Herdr, Rex, Oh My Pi, Tailscale, Simulator, iPhone) natural and untouched.",
+    "- Keep code identifiers, file paths in files_changed, and product, repository and tool names natural and untouched.",
   ].join("\n");
 
   const checksText = (input.runResult.checks || [])
@@ -542,10 +727,13 @@ export async function summarizeDecisionCard(
 
   const userPrompt = [
     `Task: ${input.task.id} (${input.task.kind}, status=${input.task.status})`,
+    `Repository: ${scoped.repo}`,
     `Title: ${input.itemTitle}`,
     `Author: @${input.task.author}`,
     `Result status: ${input.runResult.status}`,
-    `Needs physical device: ${Boolean(input.runResult.needs_physical_device || input.task.needs_device)}`,
+    ...(scoped.platform === "ios"
+      ? [`Needs physical device: ${Boolean(input.runResult.needs_physical_device || input.task.needs_device)}`]
+      : []),
     `Changed files (${input.filesChanged.length}): ${input.filesChanged.join(", ") || "none"}`,
     "",
     "GitHub Description:",
@@ -562,5 +750,5 @@ export async function summarizeDecisionCard(
     .filter(Boolean)
     .join("\n");
 
-  return dispatchStructured<DecisionCard>(config, systemPrompt, userPrompt);
+  return dispatchStructured<DecisionCard>(scoped, systemPrompt, userPrompt);
 }

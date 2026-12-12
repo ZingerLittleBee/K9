@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import { resolveAgentModel } from "./agent-model";
 import {
   DEFAULT_RISK_CONFIG,
@@ -12,7 +12,25 @@ import {
 import type { K9Database } from "./db";
 import type { LogFn } from "./engine";
 import { runCommand } from "./exec";
-import { collapseHome, CONFIG_PATH, ENV_PATH, expandHome, K9_HOME } from "./paths";
+import { collapseHome, CONFIG_PATH, ENV_PATH, expandHome, K9_HOME, PROJECTS_DIR, WORKTREES_DIR } from "./paths";
+import {
+  BRANCH_NAME_PATTERN,
+  PROJECT_DOCUMENT_INLINE_LIMIT,
+  REPO_SLUG_PATTERN,
+  SLUG_PATTERN,
+  ensureProjectInstructions,
+  findProject,
+  findRepo,
+  idFormProblems,
+  isPathInside,
+  legacyRepo,
+  listRepos,
+  pathsOverlap,
+  readProjectInstructions,
+  sameRepoSlug,
+  summarizeProjects,
+  taskUrlSlug,
+} from "./projects";
 import {
   familyOf,
   listAvailableSimulators,
@@ -20,7 +38,17 @@ import {
   type PoolReason,
   type SimDevice,
 } from "./sim-pool";
-import type { AutonomyConfig, EffortLevel, K9Config, PromptMode, ProviderType, SelfPRMode } from "./types";
+import type {
+  AutonomyConfig,
+  ConfigLayout,
+  EffortLevel,
+  K9Config,
+  ProjectSummary,
+  PromptMode,
+  ProviderType,
+  RepoSummary,
+  SelfPRMode,
+} from "./types";
 
 export type SettingsDeviceFamily = "iphone" | "ipad" | "other";
 
@@ -105,6 +133,18 @@ export interface SettingsRuntime {
   supported_device_types: string[];
 }
 
+export interface SettingsRepo extends RepoSummary {
+  open_task_count: number;
+  repo_path_ok: boolean;
+}
+
+export interface SettingsProject extends Omit<ProjectSummary, "repos"> {
+  repos: SettingsRepo[];
+  instructions_exists: boolean;
+  instructions_chars: number;
+  instructions_error: string | null;
+}
+
 export interface SettingsPayload {
   config_path: string;
   k9_home: string;
@@ -118,6 +158,10 @@ export interface SettingsPayload {
   simulators: SettingsSimulator[];
   simulator_device_types: SettingsDeviceType[];
   simulator_runtimes: SettingsRuntime[];
+  projects: SettingsProject[];
+  config_layout: ConfigLayout;
+  config_problems: string[];
+  document_inline_limit: number;
 }
 
 export interface SettingsEffects {
@@ -131,7 +175,11 @@ export type SettingsMutation =
   | "settings_remove_provider"
   | "settings_upsert_engine"
   | "settings_remove_engine"
-  | "settings_create_simulator";
+  | "settings_create_simulator"
+  | "settings_upsert_project"
+  | "settings_remove_project"
+  | "settings_upsert_repo"
+  | "settings_remove_repo";
 
 type Payload = Record<string, unknown> | undefined;
 type SettingParser = (value: unknown, config: K9Config, key: string) => TomlValue;
@@ -361,10 +409,11 @@ function simulatorSettings(
 }
 
 function settingsValues(config: K9Config): SettingsValues {
+  const first = legacyRepo(config) ?? listRepos(config)[0];
   return {
-    repo: config.repo || "",
-    repo_path: collapseHome(config.repo_path || ""),
-    worktree_root: collapseHome(config.worktree_root || ""),
+    repo: first?.repo ?? "",
+    repo_path: first ? collapseHome(first.repo_path) : "",
+    worktree_root: first ? collapseHome(first.worktree_root) : "",
     max_concurrency: config.max_concurrency,
     poll_interval_seconds: config.poll_interval_seconds,
     stall_timeout_minutes: config.stall_timeout_minutes,
@@ -432,6 +481,37 @@ function agentModelLabel(config: K9Config): string | null {
   }
 }
 
+function projectSettings(config: K9Config, db: K9Database): SettingsProject[] {
+  const open = db.openTaskCountsByRepo();
+  return summarizeProjects(config).map((summary) => {
+    const project = findProject(config, summary.id)!;
+    let exists = false;
+    let chars = 0;
+    let error: string | null = null;
+    try {
+      const doc = readProjectInstructions(project);
+      exists = doc.exists;
+      chars = doc.total_chars;
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+    return {
+      ...summary,
+      instructions_exists: exists,
+      instructions_chars: chars,
+      instructions_error: error,
+      repos: summary.repos.map((repo) => {
+        const expanded = expandHome(repo.repo_path);
+        return {
+          ...repo,
+          open_task_count: Object.hasOwn(open, repo.key) ? open[repo.key] : 0,
+          repo_path_ok: isDirectory(expanded) && existsSync(join(expanded, ".git")),
+        };
+      }),
+    };
+  });
+}
+
 export async function buildSettingsPayload(db: K9Database, server: SettingsServerInfo): Promise<SettingsPayload> {
   const config = loadConfig();
   const [githubLogin, catalog] = await Promise.all([currentGitHubLogin(), loadSimulatorCatalog()]);
@@ -446,6 +526,13 @@ export async function buildSettingsPayload(db: K9Database, server: SettingsServe
     github_login: githubLogin,
     server,
     ...simulatorSettings(config, db, catalog),
+    projects: projectSettings(config, db),
+    config_layout: config.config_layout,
+    config_problems: [
+      ...config.config_problems,
+      ...idFormProblems(config, db.idFormsByRepo(), db.unassignedOpenTaskUrls()).map((problem) => problem.message),
+    ],
+    document_inline_limit: PROJECT_DOCUMENT_INLINE_LIMIT,
   };
 }
 
@@ -687,6 +774,12 @@ function effectiveNumber(
   return typeof value === "number" ? value : fallback;
 }
 
+function assertRepoSettingKey(config: K9Config, key: string): void {
+  if ((key === "repo_path" || key === "worktree_root") && config.config_layout !== "legacy") {
+    throw new Error(`${key} is set per repository. Edit the repository in Settings > Projects`);
+  }
+}
+
 function applySettingsChanges(rawChanges: unknown, log: LogFn): SettingsEffects {
   if (!Array.isArray(rawChanges) || rawChanges.length === 0) {
     throw new Error("No settings to change");
@@ -699,6 +792,7 @@ function applySettingsChanges(rawChanges: unknown, log: LogFn): SettingsEffects 
     if (key === "repo") {
       throw new Error("repo is read-only");
     }
+    assertRepoSettingKey(config, key);
     if (!Object.hasOwn(SETTING_RULES, key)) {
       throw new Error(`Unknown setting: ${key || "(empty)"}`);
     }
@@ -989,10 +1083,331 @@ async function createSimulator(payload: Payload, log: LogFn): Promise<SettingsEf
   return { decisionBriefs: false, simulatorPool: true };
 }
 
+const NAME_LIMIT = 60;
+const ROLE_LIMIT = 60;
+const DESCRIPTION_LIMIT = 300;
+
+function slugField(payload: Payload, field: string, label: string): string {
+  const value = payloadText(payload, field);
+  if (!SLUG_PATTERN.test(value)) {
+    throw new Error(`${label} use 1 to 32 lowercase letters, digits or "-", starting with a letter or digit`);
+  }
+  return value;
+}
+
+function lineField(payload: Payload, field: string, limit: number, label: string): string {
+  const value = payloadText(payload, field).replace(/\s+/g, " ");
+  if (value.length > limit) {
+    throw new Error(`${label} can be at most ${limit} characters`);
+  }
+  return value;
+}
+
+function rootRepoKeyRemovals(): ConfigEdit[] {
+  const root = Bun.TOML.parse(readFileSync(CONFIG_PATH, "utf8")) as Record<string, unknown>;
+  return ["repo", "repo_path", "worktree_root", "base_branch"]
+    .filter((key) => Object.hasOwn(root, key))
+    .map((key) => ({ section: "", key, value: null }));
+}
+
+function legacyMaterializationEdits(config: K9Config): ConfigEdit[] {
+  if (config.config_layout !== "legacy") {
+    return rootRepoKeyRemovals();
+  }
+  if (config.projects.length !== 1 || config.projects[0].repos.length !== 1) {
+    throw new Error(
+      `config.toml has root repository keys that could not be loaded (${config.config_problems.join("; ")}). Fix them before editing projects`
+    );
+  }
+  const project = config.projects[0];
+  const repo = project.repos[0];
+  const projectSection = `projects.${project.id}`;
+  const repoSection = `${projectSection}.repos.${repo.key}`;
+  return [
+    ...rootRepoKeyRemovals(),
+    { section: projectSection, key: "name", value: project.name },
+    { section: projectSection, key: "description", value: project.description },
+    { section: repoSection, key: "repo", value: repo.repo },
+    { section: repoSection, key: "repo_path", value: collapseHome(repo.repo_path) },
+    { section: repoSection, key: "worktree_root", value: collapseHome(repo.worktree_root) },
+    { section: repoSection, key: "base_branch", value: repo.base_branch },
+    { section: repoSection, key: "role", value: repo.role },
+    { section: repoSection, key: "description", value: repo.description },
+    { section: repoSection, key: "platform", value: "ios" },
+    { section: repoSection, key: "legacy_task_ids", value: true },
+  ];
+}
+
+function projectEdits(prefix: ConfigEdit[], own: ConfigEdit[], removedTables: string[]): ConfigEdit[] {
+  const under = (edit: ConfigEdit) =>
+    removedTables.some((table) => edit.section === table || edit.section.startsWith(`${table}.`));
+  const overridden = (edit: ConfigEdit) =>
+    own.some((other) => other.section === edit.section && other.key === edit.key);
+  return [...prefix.filter((edit) => !under(edit) && !overridden(edit)), ...own];
+}
+
+function backupLegacyConfig(config: K9Config): void {
+  if (config.config_layout !== "legacy") {
+    return;
+  }
+  const backup = `${CONFIG_PATH}.pre-projects`;
+  if (!existsSync(backup)) {
+    copyFileSync(CONFIG_PATH, backup);
+  }
+}
+
+function upsertProject(payload: Payload, log: LogFn, db: K9Database): SettingsEffects {
+  if (!db) {
+    throw new Error("Settings mutation needs the database");
+  }
+  const has = (field: string) => Object.hasOwn(payload ?? {}, field);
+  const config = loadConfig();
+  const id = slugField(payload, "id", "Project ids");
+  const create = payload?.create === true;
+  const exists = findProject(config, id) !== null;
+  if (create && exists) {
+    throw new Error(`Project ${id} already exists`);
+  }
+  if (!create && !exists) {
+    throw new Error(`Unknown project: ${id}`);
+  }
+
+  const section = `projects.${id}`;
+  const own: ConfigEdit[] = [];
+  if (create || has("name")) {
+    const name = lineField(payload, "name", NAME_LIMIT, "Project name");
+    if (!name) {
+      throw new Error("Project name cannot be empty");
+    }
+    own.push({ section, key: "name", value: name });
+  }
+  if (create || has("description")) {
+    own.push({
+      section,
+      key: "description",
+      value: lineField(payload, "description", DESCRIPTION_LIMIT, "Project description"),
+    });
+  }
+
+  const removedTables: string[] = [];
+  const prefix = legacyMaterializationEdits(config);
+  const edits = projectEdits(prefix, own, removedTables);
+  backupLegacyConfig(config);
+  writeConfigEdits(edits, removedTables);
+  logEdits(edits, removedTables, log);
+  if (create) {
+    try {
+      ensureProjectInstructions(findProject(loadConfig(), id)!);
+    } catch (err) {
+      log(`Settings: could not create the project document: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return NO_EFFECTS;
+}
+
+function removeProject(payload: Payload, log: LogFn, db: K9Database): SettingsEffects {
+  if (!db) {
+    throw new Error("Settings mutation needs the database");
+  }
+  const config = loadConfig();
+  const id = payloadText(payload, "id");
+  const project = findProject(config, id);
+  if (!project) {
+    throw new Error(`Unknown project: ${id || "(empty)"}`);
+  }
+  for (const repo of project.repos) {
+    const open = db.countOpenTasksForRepo(repo.key);
+    if (open > 0) {
+      throw new Error(
+        `Repository ${repo.key} still has ${open} open task(s). Archive them before removing the project`
+      );
+    }
+  }
+
+  const removedTables = [`projects.${project.id}`];
+  const prefix = legacyMaterializationEdits(config);
+  const edits = projectEdits(prefix, [], removedTables);
+  backupLegacyConfig(config);
+  writeConfigEdits(edits, removedTables);
+  logEdits(edits, removedTables, log);
+  return NO_EFFECTS;
+}
+
+async function gitOutput(path: string, args: string[]): Promise<string | null> {
+  try {
+    const res = await runCommand(["git", "-C", path, ...args], { timeoutMs: 5000 });
+    return res.exitCode === 0 ? res.stdout.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function checkoutOriginSlug(path: string): Promise<string | null> {
+  const url = (await gitOutput(path, ["remote", "get-url", "origin"])) ?? "";
+  const parts = url
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "")
+    .split(/[\/:]/)
+    .filter(Boolean);
+  return parts.length >= 2 ? parts.slice(-2).join("/") : null;
+}
+
+async function checkoutBaseBranch(path: string): Promise<string | null> {
+  const ref = (await gitOutput(path, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])) ?? "";
+  return ref.replace(/^origin\//, "") || null;
+}
+
+async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise<SettingsEffects> {
+  if (!db) {
+    throw new Error("Settings mutation needs the database");
+  }
+  const has = (field: string) => Object.hasOwn(payload ?? {}, field);
+  const projectId = payloadText(payload, "project_id");
+  const key = slugField(payload, "key", "Repository keys");
+  const create = payload?.create === true;
+  const before = loadConfig();
+
+  const repoText = payloadText(payload, "repo");
+  const repoPath =
+    create || has("repo_path") ? (repositoryPath(payload?.repo_path, before, "repo_path") as string) : null;
+  const platform =
+    create || has("platform") ? (oneOf(["ios", "generic"])(payload?.platform, before, "platform") as string) : null;
+  const worktreeText = payloadText(payload, "worktree_root");
+  let worktreeRoot: string | null = null;
+  if (create && !worktreeText) {
+    worktreeRoot = collapseHome(join(WORKTREES_DIR, key));
+  } else if (create || has("worktree_root")) {
+    worktreeRoot = directoryPath(false)(worktreeText, before, "worktree_root") as string;
+  }
+  const baseText = payloadText(payload, "base_branch").replace(/^origin\//, "");
+  if (!create && has("base_branch") && !baseText) {
+    throw new Error("base_branch cannot be empty");
+  }
+  const role = create || has("role") ? lineField(payload, "role", ROLE_LIMIT, "Role") : null;
+  const description =
+    create || has("description")
+      ? lineField(payload, "description", DESCRIPTION_LIMIT, "Repository description")
+      : null;
+
+  const current = create ? null : findRepo(before, key);
+  const probePath = repoPath ?? (repoText && current ? collapseHome(current.repo_path) : null);
+  const originSlug = probePath ? await checkoutOriginSlug(expandHome(probePath)) : null;
+  const detectedBase = probePath && create && !baseText ? await checkoutBaseBranch(expandHome(probePath)) : null;
+
+  const config = loadConfig();
+  if (!findProject(config, projectId)) {
+    throw new Error(`Unknown project: ${projectId || "(empty)"}`);
+  }
+  const found = findRepo(config, key);
+  if (create && found) {
+    throw new Error(`Repository key ${key} is already used in project ${found.project_id}`);
+  }
+  if (!create && found?.project_id !== projectId) {
+    throw new Error(`Unknown repository: ${key} in project ${projectId}`);
+  }
+  const existing = create ? null : found;
+  if (probePath && !originSlug) {
+    throw new Error(`${probePath} has no origin remote`);
+  }
+  const slug = repoText || (existing ? existing.repo : originSlug) || "";
+  if (!REPO_SLUG_PATTERN.test(slug)) {
+    throw new Error("Enter the GitHub repository as owner/name");
+  }
+  if (originSlug && !sameRepoSlug(originSlug, slug)) {
+    throw new Error(`${probePath} tracks ${originSlug}, not ${slug}`);
+  }
+  const others = listRepos(config).filter((repo) => repo.key !== key);
+  const sameSlug = others.find((repo) => sameRepoSlug(repo.repo, slug));
+  if (sameSlug) {
+    throw new Error(`${slug} is already configured as ${sameSlug.key}`);
+  }
+  const usage = db.repoKeyUsage(key);
+  if (existing && !sameRepoSlug(existing.repo, slug) && usage.total > 0) {
+    throw new Error(`${key} has ${usage.total} task(s) of ${existing.repo}. Add ${slug} under a new key`);
+  }
+  const previousSlug = create && usage.total > 0 ? taskUrlSlug(usage.sample_url) : null;
+  if (previousSlug && !sameRepoSlug(previousSlug, slug)) {
+    throw new Error(
+      `Repository key ${key} was used before by ${previousSlug} and still has ${usage.total} task(s). Choose another key`
+    );
+  }
+  const folders = [
+    { field: "repo_path", path: repoPath ? resolve(expandHome(repoPath)) : existing?.repo_path },
+    { field: "worktree_root", path: worktreeRoot ? resolve(expandHome(worktreeRoot)) : existing?.worktree_root },
+  ];
+  for (const { field, path } of folders) {
+    if (!path) {
+      continue;
+    }
+    const other = others.find((repo) => pathsOverlap(path, repo.repo_path) || pathsOverlap(path, repo.worktree_root));
+    if (other) {
+      throw new Error(`${field} overlaps a folder of ${other.key}. Choose another folder`);
+    }
+    if (isPathInside(path, PROJECTS_DIR)) {
+      throw new Error(`${field} cannot be inside ${collapseHome(PROJECTS_DIR)}`);
+    }
+  }
+  const baseBranch = create ? baseText || detectedBase || "main" : baseText || null;
+  if (baseBranch !== null && !BRANCH_NAME_PATTERN.test(baseBranch)) {
+    throw new Error("base_branch is not a valid branch name");
+  }
+
+  const section = `projects.${projectId}.repos.${key}`;
+  const fields: Array<[string, TomlValue | null]> = [
+    ["repo", create || repoText ? slug : null],
+    ["repo_path", repoPath],
+    ["worktree_root", worktreeRoot],
+    ["base_branch", baseBranch],
+    ["role", role],
+    ["description", description],
+    ["platform", platform],
+    ["legacy_task_ids", create && usage.unsuffixed > 0 && legacyRepo(config) === null ? true : null],
+  ];
+  const own = fields.flatMap(([field, value]): ConfigEdit[] =>
+    value === null ? [] : [{ section, key: field, value }]
+  );
+
+  const removedTables: string[] = [];
+  const prefix = legacyMaterializationEdits(config);
+  const edits = projectEdits(prefix, own, removedTables);
+  if (worktreeRoot !== null) {
+    mkdirSync(expandHome(worktreeRoot), { recursive: true });
+  }
+  backupLegacyConfig(config);
+  writeConfigEdits(edits, removedTables);
+  logEdits(edits, removedTables, log);
+  return NO_EFFECTS;
+}
+
+function removeRepo(payload: Payload, log: LogFn, db: K9Database): SettingsEffects {
+  if (!db) {
+    throw new Error("Settings mutation needs the database");
+  }
+  const config = loadConfig();
+  const key = payloadText(payload, "key");
+  const repo = findRepo(config, key);
+  if (!repo) {
+    throw new Error(`Unknown repository: ${key || "(empty)"}`);
+  }
+  const open = db.countOpenTasksForRepo(repo.key);
+  if (open > 0) {
+    throw new Error(`Repository ${repo.key} still has ${open} open task(s). Archive them first`);
+  }
+
+  const removedTables = [`projects.${repo.project_id}.repos.${repo.key}`];
+  const prefix = legacyMaterializationEdits(config);
+  const edits = projectEdits(prefix, [], removedTables);
+  backupLegacyConfig(config);
+  writeConfigEdits(edits, removedTables);
+  logEdits(edits, removedTables, log);
+  return NO_EFFECTS;
+}
+
 export async function applySettingsMutation(
   action: SettingsMutation,
   payload: Payload,
-  log: LogFn
+  log: LogFn,
+  db: K9Database
 ): Promise<SettingsEffects> {
   switch (action) {
     case "settings_set":
@@ -1007,5 +1422,13 @@ export async function applySettingsMutation(
       return removeEngine(payload, log);
     case "settings_create_simulator":
       return createSimulator(payload, log);
+    case "settings_upsert_project":
+      return upsertProject(payload, log, db);
+    case "settings_remove_project":
+      return removeProject(payload, log, db);
+    case "settings_upsert_repo":
+      return upsertRepo(payload, log, db);
+    case "settings_remove_repo":
+      return removeRepo(payload, log, db);
   }
 }

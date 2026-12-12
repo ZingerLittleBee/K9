@@ -12,6 +12,8 @@ export type WorktreeSafetyBucket =
 
 export interface WorktreeAuditItem {
   path: string;
+  repoKey: string;
+  repoPath: string;
   branch: string | null;
   headSha: string | null;
   isMainWorktree: boolean;
@@ -52,6 +54,22 @@ export interface DerivedDataAuditItem {
   reason: string;
 }
 
+export interface DiskAuditRepo {
+  key: string;
+  repoPath: string;
+  worktreeRoot: string;
+  baseBranch: string;
+  openPrBranches: Set<string>;
+}
+
+export interface DiskAuditRepoSummary {
+  key: string;
+  repoPath: string;
+  worktreeRoot: string;
+  mainRef: string | null;
+  error: string | null;
+}
+
 export interface DiskAuditReport {
   generatedAt: string;
   repoPath: string;
@@ -60,6 +78,7 @@ export interface DiskAuditReport {
   coreSimulatorTotalBytes: number;
   totalBytes: number;
   reclaimableBytes: number;
+  repos: DiskAuditRepoSummary[];
   worktrees: WorktreeAuditItem[];
   simulators: SimulatorAuditItem[];
   derivedData: DerivedDataAuditItem[];
@@ -202,8 +221,8 @@ function parseWorkspacePathFromInfoPlist(dirPath: string): string | null {
   }
 }
 
-async function resolveMainRef(repoPath: string): Promise<string | null> {
-  for (const ref of ["origin/main", "main", "origin/master", "master"]) {
+async function resolveMainRef(repoPath: string, baseBranch: string): Promise<string | null> {
+  for (const ref of [`origin/${baseBranch}`, baseBranch]) {
     const check = await runCommand(
       ["git", "-C", repoPath, "rev-parse", "--verify", "--quiet", ref],
       { timeoutMs: 10000 }
@@ -216,14 +235,13 @@ async function resolveMainRef(repoPath: string): Promise<string | null> {
 }
 
 export async function auditDiskUsage(options: {
-  repoPath: string;
-  worktreeRoot: string;
+  repos: DiskAuditRepo[];
   derivedDataRoot: string;
   activeWorktreePaths: Set<string>;
-  openPrBranches: Set<string>;
 }): Promise<DiskAuditReport> {
-  const resolvedRepoPath = resolve(options.repoPath);
-  const resolvedWorktreeRoot = resolve(options.worktreeRoot);
+  if (!Array.isArray(options.repos)) {
+    throw new Error("auditDiskUsage requires options.repos");
+  }
   const resolvedDerivedDataRoot = resolve(options.derivedDataRoot);
 
   const normalizedActivePaths = new Set<string>();
@@ -232,121 +250,149 @@ export async function auditDiskUsage(options: {
       normalizedActivePaths.add(resolve(activePath));
     }
   }
-  const normalizedOpenPrBranches = new Set<string>();
-  for (const branch of options.openPrBranches) {
-    const normalized = normalizeBranchName(branch);
-    if (normalized) {
-      normalizedOpenPrBranches.add(normalized);
-    }
-  }
 
-  const [worktreeListRes, mainRef, simctlRes] = await Promise.all([
-    runCommand(["git", "-C", resolvedRepoPath, "worktree", "list", "--porcelain"], {
-      timeoutMs: 20000,
-    }),
-    resolveMainRef(resolvedRepoPath),
-    runCommand(["xcrun", "simctl", "list", "devices", "-j"], { timeoutMs: 25000 }),
-  ]);
-
-  const parsedWorktrees =
-    worktreeListRes.exitCode === 0 ? parseWorktreeListPorcelain(worktreeListRes.stdout) : [];
+  const mainCheckouts = new Set(options.repos.map((repo) => resolve(repo.repoPath)));
+  const simctlPromise = runCommand(["xcrun", "simctl", "list", "devices", "-j"], {
+    timeoutMs: 25000,
+  });
+  simctlPromise.catch(() => {});
 
   const worktrees: WorktreeAuditItem[] = [];
   const worktreeBucketsByPath = new Map<string, WorktreeSafetyBucket>();
+  const repoSummaries: DiskAuditRepoSummary[] = [];
 
-  for (const wt of parsedWorktrees) {
-    const resolvedWtPath = resolve(wt.path);
-    const exists = existsSync(resolvedWtPath);
-    const isMainWorktree = resolvedWtPath === resolvedRepoPath;
-    const isActiveTask = isMainWorktree || normalizedActivePaths.has(resolvedWtPath);
-    const hasOpenPr = Boolean(wt.branch && normalizedOpenPrBranches.has(wt.branch));
-
-    let wipCount = 0;
-    let scratchCount = 0;
-    let sizeBytes = 0;
-    let isMergedToMain = false;
-
-    if (exists) {
-      const [statusRes, measuredBytes] = await Promise.all([
-        runCommand(["git", "-C", resolvedWtPath, "status", "--porcelain"], {
-          timeoutMs: 15000,
-        }),
-        measureDirectoryBytes(resolvedWtPath),
-      ]);
-      sizeBytes = measuredBytes;
-
-      if (statusRes.exitCode === 0) {
-        for (const line of statusRes.stdout.split(/\r?\n/)) {
-          if (!line) {
-            continue;
-          }
-          if (line.startsWith("?? ")) {
-            scratchCount += 1;
-          } else {
-            wipCount += 1;
-          }
+  for (const repo of options.repos) {
+    const resolvedRepoPath = resolve(repo.repoPath);
+    const resolvedWorktreeRoot = resolve(repo.worktreeRoot);
+    const summary: DiskAuditRepoSummary = {
+      key: repo.key,
+      repoPath: resolvedRepoPath,
+      worktreeRoot: resolvedWorktreeRoot,
+      mainRef: null,
+      error: null,
+    };
+    repoSummaries.push(summary);
+    try {
+      const normalizedOpenPrBranches = new Set<string>();
+      for (const branch of repo.openPrBranches) {
+        const normalized = normalizeBranchName(branch);
+        if (normalized) {
+          normalizedOpenPrBranches.add(normalized);
         }
       }
+      const [worktreeListRes, mainRef] = await Promise.all([
+        runCommand(["git", "-C", resolvedRepoPath, "worktree", "list", "--porcelain"], {
+          timeoutMs: 20000,
+        }),
+        resolveMainRef(resolvedRepoPath, repo.baseBranch),
+      ]);
+      summary.mainRef = mainRef;
+      if (worktreeListRes.exitCode !== 0) {
+        throw new Error(
+          worktreeListRes.stderr.trim() || `git worktree list exited ${worktreeListRes.exitCode}`
+        );
+      }
+      for (const wt of parseWorktreeListPorcelain(worktreeListRes.stdout)) {
+        const resolvedWtPath = resolve(wt.path);
+        const exists = existsSync(resolvedWtPath);
+        const isMainWorktree = resolvedWtPath === resolvedRepoPath || mainCheckouts.has(resolvedWtPath);
+        const isActiveTask = isMainWorktree || normalizedActivePaths.has(resolvedWtPath);
+        const hasOpenPr = Boolean(wt.branch && normalizedOpenPrBranches.has(wt.branch));
+
+        let wipCount = 0;
+        let scratchCount = 0;
+        let sizeBytes = 0;
+        let isMergedToMain = false;
+
+        if (exists) {
+          const [statusRes, measuredBytes] = await Promise.all([
+            runCommand(["git", "-C", resolvedWtPath, "status", "--porcelain"], {
+              timeoutMs: 15000,
+            }),
+            measureDirectoryBytes(resolvedWtPath),
+          ]);
+          sizeBytes = measuredBytes;
+
+          if (statusRes.exitCode === 0) {
+            for (const line of statusRes.stdout.split(/\r?\n/)) {
+              if (!line) {
+                continue;
+              }
+              if (line.startsWith("?? ")) {
+                scratchCount += 1;
+              } else {
+                wipCount += 1;
+              }
+            }
+          }
+        }
+
+        const mergeCheckRef = wt.headSha || wt.branch;
+        if (mainRef && mergeCheckRef && !isMainWorktree) {
+          const ancestorRes = await runCommand(
+            ["git", "-C", resolvedRepoPath, "merge-base", "--is-ancestor", mergeCheckRef, mainRef],
+            { timeoutMs: 10000 }
+          );
+          isMergedToMain = ancestorRes.exitCode === 0;
+        }
+
+        const insideManagedRoot = isInsideDirectory(resolvedWorktreeRoot, resolvedWtPath);
+        let bucket: WorktreeSafetyBucket;
+        let reason: string;
+
+        if (isActiveTask) {
+          bucket = "active-task";
+          reason = isMainWorktree ? "Main repository worktree" : "Active K9 task worktree";
+        } else if (wipCount > 0) {
+          bucket = "hold-wip";
+          reason = `Has ${wipCount} uncommitted tracked change(s)`;
+        } else if (hasOpenPr) {
+          bucket = "hold-open-pr";
+          reason = `Branch ${wt.branch} belongs to an open PR`;
+        } else if (wt.isPrunable || !exists) {
+          bucket = "safe";
+          reason = "Prunable or missing worktree metadata";
+        } else if (isMergedToMain && scratchCount === 0 && insideManagedRoot) {
+          bucket = "safe";
+          reason = `Merged into ${mainRef} with clean working tree`;
+        } else if (isMergedToMain && scratchCount > 0) {
+          bucket = "review";
+          reason = `Merged into ${mainRef} but has ${scratchCount} untracked scratch file(s)`;
+        } else if (!insideManagedRoot) {
+          bucket = "review";
+          reason = "Worktree is outside managed worktree root";
+        } else {
+          bucket = "review";
+          reason = "Unmerged branch with no open PR; review before deleting";
+        }
+
+        worktreeBucketsByPath.set(resolvedWtPath, bucket);
+        worktrees.push({
+          path: resolvedWtPath,
+          repoKey: repo.key,
+          repoPath: resolvedRepoPath,
+          branch: wt.branch,
+          headSha: wt.headSha,
+          isMainWorktree,
+          isDetached: wt.isDetached,
+          isPrunable: wt.isPrunable,
+          exists,
+          sizeBytes,
+          wipCount,
+          scratchCount,
+          isMergedToMain,
+          hasOpenPr,
+          isActiveTask,
+          bucket,
+          reason,
+        });
+      }
+    } catch (err) {
+      summary.error = err instanceof Error ? err.message : String(err);
     }
-
-    const mergeCheckRef = wt.headSha || wt.branch;
-    if (mainRef && mergeCheckRef && !isMainWorktree) {
-      const ancestorRes = await runCommand(
-        ["git", "-C", resolvedRepoPath, "merge-base", "--is-ancestor", mergeCheckRef, mainRef],
-        { timeoutMs: 10000 }
-      );
-      isMergedToMain = ancestorRes.exitCode === 0;
-    }
-
-    const insideManagedRoot = isInsideDirectory(resolvedWorktreeRoot, resolvedWtPath);
-    let bucket: WorktreeSafetyBucket;
-    let reason: string;
-
-    if (isActiveTask) {
-      bucket = "active-task";
-      reason = isMainWorktree ? "Main repository worktree" : "Active K9 task worktree";
-    } else if (wipCount > 0) {
-      bucket = "hold-wip";
-      reason = `Has ${wipCount} uncommitted tracked change(s)`;
-    } else if (hasOpenPr) {
-      bucket = "hold-open-pr";
-      reason = `Branch ${wt.branch} belongs to an open PR`;
-    } else if (wt.isPrunable || !exists) {
-      bucket = "safe";
-      reason = "Prunable or missing worktree metadata";
-    } else if (isMergedToMain && scratchCount === 0 && insideManagedRoot) {
-      bucket = "safe";
-      reason = `Merged into ${mainRef} with clean working tree`;
-    } else if (isMergedToMain && scratchCount > 0) {
-      bucket = "review";
-      reason = `Merged into ${mainRef} but has ${scratchCount} untracked scratch file(s)`;
-    } else if (!insideManagedRoot) {
-      bucket = "review";
-      reason = "Worktree is outside managed worktree root";
-    } else {
-      bucket = "review";
-      reason = "Unmerged branch with no open PR; review before deleting";
-    }
-
-    worktreeBucketsByPath.set(resolvedWtPath, bucket);
-    worktrees.push({
-      path: resolvedWtPath,
-      branch: wt.branch,
-      headSha: wt.headSha,
-      isMainWorktree,
-      isDetached: wt.isDetached,
-      isPrunable: wt.isPrunable,
-      exists,
-      sizeBytes,
-      wipCount,
-      scratchCount,
-      isMergedToMain,
-      hasOpenPr,
-      isActiveTask,
-      bucket,
-      reason,
-    });
   }
+  const worktreeScanComplete = repoSummaries.every((repo) => repo.error === null);
+  const simctlRes = await simctlPromise;
 
   const coreSimDevicesRoot = join(
     homedir(),
@@ -479,6 +525,9 @@ export async function auditDiskUsage(options: {
       } else if (activeWorktreeNames.has(entry.name)) {
         bucket = "active-task";
         reason = `Matches active worktree ${entry.name}`;
+      } else if (!worktreeScanComplete && /^(pr|issue|local)-/.test(entry.name)) {
+        bucket = "review";
+        reason = "Worktree scan failed for at least one repository; review before deleting";
       } else if (
         /^(pr|issue|local)-/.test(entry.name) &&
         !knownWorktreeNames.has(entry.name)
@@ -526,12 +575,13 @@ export async function auditDiskUsage(options: {
 
   return {
     generatedAt: new Date().toISOString(),
-    repoPath: resolvedRepoPath,
-    worktreeRoot: resolvedWorktreeRoot,
+    repoPath: repoSummaries[0]?.repoPath ?? "",
+    worktreeRoot: repoSummaries[0]?.worktreeRoot ?? "",
     derivedDataRoot: resolvedDerivedDataRoot,
     coreSimulatorTotalBytes: simulatorTotalBytes,
     totalBytes: worktreeTotalBytes + simulatorTotalBytes + derivedTotalBytes,
     reclaimableBytes,
+    repos: repoSummaries,
     worktrees,
     simulators,
     derivedData,
@@ -541,7 +591,6 @@ export async function auditDiskUsage(options: {
 export async function cleanSafeDiskItems(
   report: DiskAuditReport,
   options: {
-    repoPath: string;
     cleanWorktrees?: boolean;
     cleanUnavailableSimulators?: boolean;
     cleanOrphanDerivedData?: boolean;
@@ -551,7 +600,6 @@ export async function cleanSafeDiskItems(
   const cleanUnavailableSimulators = options.cleanUnavailableSimulators ?? true;
   const cleanOrphanDerivedData = options.cleanOrphanDerivedData ?? true;
 
-  const resolvedRepoPath = resolve(options.repoPath);
   const removedWorktrees: string[] = [];
   const removedSimulatorUdids: string[] = [];
   const removedDerivedData: string[] = [];
@@ -559,19 +607,31 @@ export async function cleanSafeDiskItems(
   const errors: string[] = [];
   let reclaimedBytes = 0;
 
+  if (!Array.isArray(report.repos)) {
+    throw new Error("cleanSafeDiskItems requires a report with repos");
+  }
+
   if (cleanWorktrees) {
+    const mainCheckouts = new Set(report.repos.map((repo) => resolve(repo.repoPath)));
+    const prunedRepoPaths = new Set<string>();
     const safeWorktrees = report.worktrees.filter(
       (item) => item.bucket === "safe" && !item.isMainWorktree
     );
 
     for (const wt of safeWorktrees) {
       const targetPath = resolve(wt.path);
-      if (targetPath === resolvedRepoPath) {
+      const ownerRepoPath = wt.repoPath ? resolve(wt.repoPath) : "";
+      if (!ownerRepoPath || !mainCheckouts.has(ownerRepoPath)) {
+        errors.push(`Refused to remove worktree of an unknown repository: ${targetPath}`);
         continue;
       }
+      if (mainCheckouts.has(targetPath)) {
+        continue;
+      }
+      prunedRepoPaths.add(ownerRepoPath);
       if (existsSync(targetPath)) {
         const res = await runCommand(
-          ["git", "-C", resolvedRepoPath, "worktree", "remove", "--force", targetPath],
+          ["git", "-C", ownerRepoPath, "worktree", "remove", "--force", targetPath],
           { timeoutMs: 30000 }
         );
         if (res.exitCode !== 0) {
@@ -584,13 +644,12 @@ export async function cleanSafeDiskItems(
       reclaimedBytes += wt.sizeBytes;
     }
 
-    if (safeWorktrees.length > 0) {
-      const pruneRes = await runCommand(
-        ["git", "-C", resolvedRepoPath, "worktree", "prune"],
-        { timeoutMs: 20000 }
-      );
+    for (const repoPath of prunedRepoPaths) {
+      const pruneRes = await runCommand(["git", "-C", repoPath, "worktree", "prune"], {
+        timeoutMs: 20000,
+      });
       if (pruneRes.exitCode !== 0) {
-        errors.push(`git worktree prune failed: ${pruneRes.stderr.trim()}`);
+        errors.push(`git worktree prune failed in ${repoPath}: ${pruneRes.stderr.trim()}`);
       }
     }
   }

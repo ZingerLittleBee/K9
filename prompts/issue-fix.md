@@ -15,6 +15,7 @@ You are implementing a clean fix or feature for Issue #{{NUMBER}} in `{{REPO}}` 
 - **Report Language:** `{{REPORT_LANGUAGE}}`
 - **Existing Fix Detected:** {{EXISTING_FIX_REF}}
 
+{{PROJECT_CONTEXT}}
 ## Issue Description
 
 {{BODY}}
@@ -35,7 +36,7 @@ Example milestones: `15` (reading codebase & prior findings), `45` (implementing
 
 ## Workflow
 
-1. Work cleanly inside `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}` (based on latest `origin/main`). If `.agents/skills/verify-heeler/SKILL.md` exists in the worktree, read it and run `bash .agents/skills/verify-heeler/scripts/doctor.sh` before building.
+1. Work cleanly inside `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}` (based on latest `{{BASE_REF}}`). If `.agents/skills/verify-heeler/SKILL.md` exists in the worktree, read it and run `bash .agents/skills/verify-heeler/scripts/doctor.sh` before building.
 2. **Verify-Existing-Fix Guard**: If `Existing Fix Detected` above is NOT `(none)`, inspect that PR/commit first. Do NOT author a redundant competing fix if the existing ref already fixes the issue; instead verify it and report clearly in `summary` and `decision_card`.
 3. Read `AGENTS.md` and the prior investigation findings above. For bug fixes without prior confirmed repro, confirm the bug reproduces twice independently before editing code. Implement the minimal, clean fix or feature:
    - Write ZERO code comments (`//`, `/* */`, doc comments, TODOs) and ZERO lint/type suppressions (`swiftlint:disable`, `nonisolated(unsafe)`, `@ts-ignore`).

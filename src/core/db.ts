@@ -203,12 +203,17 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN issue_brief_json TEXT",
       "ALTER TABLE tasks ADD COLUMN archive_reason TEXT",
       "ALTER TABLE simulator_leases ADD COLUMN family TEXT",
+      "ALTER TABLE tasks ADD COLUMN repo_key TEXT",
+      "ALTER TABLE workbench_sessions ADD COLUMN project_id TEXT",
+      "CREATE INDEX IF NOT EXISTS tasks_repo_key_number ON tasks (repo_key, number)",
     ];
     for (const sql of additions) {
       try {
         this.db.exec(sql);
       } catch {}
     }
+    this.assertColumn("tasks", "repo_key");
+    this.assertColumn("workbench_sessions", "project_id");
 
     this.db.exec(`
       UPDATE tasks
@@ -241,6 +246,38 @@ export class K9Database {
     `);
   }
 
+  private assertColumn(table: string, column: string): void {
+    const rows = this.db.query(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!rows.some((row) => row.name === column)) {
+      throw new Error(`state.db is missing ${table}.${column}`);
+    }
+  }
+
+  backfillRepoKeys(repoKey: string, urlMarker: string): { assigned: number; left: number } {
+    const res = this.db
+      .query(
+        "UPDATE tasks SET repo_key = ? WHERE repo_key IS NULL AND (url NOT LIKE 'http%' OR instr(lower(url), ?) > 0)"
+      )
+      .run(repoKey, urlMarker);
+    const row = this.db.query("SELECT COUNT(*) AS count FROM tasks WHERE repo_key IS NULL").get() as { count: number };
+    return { assigned: Number(res.changes), left: row.count };
+  }
+
+  adoptRenamedRepoRows(repoKey: string, currentSlug: string, configuredSlug: string): number {
+    const from = `/${currentSlug}/`;
+    const res = this.db
+      .query("UPDATE tasks SET repo_key = ?, url = replace(url, ?, ?) WHERE repo_key IS NULL AND instr(url, ?) > 0")
+      .run(repoKey, from, `/${configuredSlug}/`, from);
+    return Number(res.changes);
+  }
+
+  unassignedOpenTaskUrls(): string[] {
+    const rows = this.db
+      .query("SELECT url FROM tasks WHERE repo_key IS NULL AND status != 'archived'")
+      .all() as Array<{ url: string }>;
+    return rows.map((row) => row.url);
+  }
+
   close(): void {
     this.db.close();
   }
@@ -254,7 +291,7 @@ export class K9Database {
   listWorkbenchSessions(limit = 300): WorkbenchSessionRow[] {
     return this.db
       .query(
-        "SELECT id, title, status, preview, message_count, created_at, updated_at FROM workbench_sessions ORDER BY updated_at DESC LIMIT ?"
+        "SELECT id, project_id, title, status, preview, message_count, created_at, updated_at FROM workbench_sessions ORDER BY updated_at DESC LIMIT ?"
       )
       .all(limit) as WorkbenchSessionRow[];
   }
@@ -270,11 +307,11 @@ export class K9Database {
     return this.db.query("SELECT * FROM workbench_sessions WHERE id = ?").get(id) as WorkbenchSessionRecord | null;
   }
 
-  createWorkbenchSession(id: string, title: string): WorkbenchSessionRecord {
+  createWorkbenchSession(id: string, title: string, projectId: string | null): WorkbenchSessionRecord {
     const now = new Date().toISOString();
     this.db
-      .query("INSERT INTO workbench_sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)")
-      .run(id, title, now, now);
+      .query("INSERT INTO workbench_sessions (id, title, project_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+      .run(id, title, projectId ?? null, now, now);
     return this.getWorkbenchSession(id)!;
   }
 
@@ -325,12 +362,69 @@ export class K9Database {
       .all(parentTaskId) as TaskRecord[];
   }
 
+  listTasksForRepo(repoKey: string, includeArchived = false): TaskRecord[] {
+    const filter = includeArchived ? "" : "AND status != 'archived'";
+    return this.db
+      .query(`SELECT * FROM tasks WHERE repo_key = ? ${filter} ${TASK_ORDER_SQL}`)
+      .all(repoKey) as TaskRecord[];
+  }
+
+  listIssueTasksLinkedToPR(repoKey: string, prNumber: number): TaskRecord[] {
+    return this.db
+      .query(
+        `SELECT * FROM tasks
+         WHERE repo_key = ? AND linked_pr_number = ? AND kind IN ('issue_bug', 'issue_feature', 'issue_question')
+         ORDER BY number ASC`
+      )
+      .all(repoKey, prNumber) as TaskRecord[];
+  }
+
+  countOpenTasksForRepo(repoKey: string): number {
+    const row = this.db
+      .query("SELECT COUNT(*) AS count FROM tasks WHERE repo_key = ? AND status != 'archived'")
+      .get(repoKey) as { count: number };
+    return row.count;
+  }
+
+  openTaskCountsByRepo(): Record<string, number> {
+    const rows = this.db
+      .query(
+        "SELECT repo_key, COUNT(*) AS count FROM tasks WHERE status != 'archived' AND repo_key IS NOT NULL GROUP BY repo_key"
+      )
+      .all() as Array<{ repo_key: string; count: number }>;
+    return Object.fromEntries(rows.map((row) => [row.repo_key, row.count]));
+  }
+
+  repoKeyUsage(repoKey: string): { total: number; unsuffixed: number; sample_url: string | null } {
+    return this.db
+      .query(
+        `SELECT COUNT(*) AS total,
+                COALESCE(SUM(CASE WHEN instr(id, '@') = 0 THEN 1 ELSE 0 END), 0) AS unsuffixed,
+                MAX(CASE WHEN url LIKE 'http%' THEN url END) AS sample_url
+         FROM tasks WHERE repo_key = ?`
+      )
+      .get(repoKey) as { total: number; unsuffixed: number; sample_url: string | null };
+  }
+
+  idFormsByRepo(): Array<{ repo_key: string; unsuffixed: number; suffixed: number }> {
+    return this.db
+      .query(
+        `SELECT repo_key,
+                SUM(CASE WHEN instr(id, '@') = 0 THEN 1 ELSE 0 END) AS unsuffixed,
+                SUM(CASE WHEN instr(id, '@') > 0 THEN 1 ELSE 0 END) AS suffixed
+         FROM tasks WHERE repo_key IS NOT NULL AND status != 'archived' GROUP BY repo_key`
+      )
+      .all() as Array<{ repo_key: string; unsuffixed: number; suffixed: number }>;
+  }
+
   getTask(id: string): TaskRecord | null {
     return this.db.query("SELECT * FROM tasks WHERE id = ?").get(id) as TaskRecord | null;
   }
 
   upsertTask(input: {
     id: string;
+    repo_key: string;
+    base_branch: string;
     kind: TaskKind;
     number: number;
     title: string;
@@ -341,17 +435,29 @@ export class K9Database {
     engine?: string | null;
     summary?: string | null;
   }): TaskRecord {
+    if (typeof input.repo_key !== "string" || !input.repo_key) {
+      throw new Error(`upsertTask requires repo_key (task ${input.id})`);
+    }
+    if (typeof input.base_branch !== "string" || !input.base_branch) {
+      throw new Error(`upsertTask requires base_branch (task ${input.id})`);
+    }
     const now = new Date().toISOString();
     const existing = this.getTask(input.id);
+    if (existing && existing.repo_key && existing.repo_key !== input.repo_key) {
+      throw new Error(
+        `Task ${input.id} belongs to repository ${existing.repo_key}, not ${input.repo_key}`
+      );
+    }
     if (!existing) {
       this.db
         .query(
           `INSERT INTO tasks (
-            id, kind, number, title, url, author, head_sha, status, engine, summary, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            id, repo_key, kind, number, title, url, author, head_sha, status, engine, summary, base_branch, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           input.id,
+          input.repo_key,
           input.kind,
           input.number,
           input.title,
@@ -361,6 +467,7 @@ export class K9Database {
           input.status,
           input.engine ?? null,
           input.summary ?? null,
+          input.base_branch,
           now,
           now
         );
@@ -369,7 +476,8 @@ export class K9Database {
         .query(
           `UPDATE tasks
            SET kind = ?, title = ?, url = ?, author = ?, head_sha = COALESCE(?, head_sha),
-               status = ?, engine = COALESCE(?, engine), summary = COALESCE(?, summary), updated_at = ?
+               status = ?, engine = COALESCE(?, engine), summary = COALESCE(?, summary),
+               repo_key = COALESCE(repo_key, ?), updated_at = ?
            WHERE id = ?`
         )
         .run(
@@ -381,6 +489,7 @@ export class K9Database {
           input.status,
           input.engine ?? null,
           input.summary ?? null,
+          input.repo_key,
           now,
           input.id
         );
@@ -388,7 +497,10 @@ export class K9Database {
     return this.getTask(input.id)!;
   }
 
-  updateTask(id: string, patch: Partial<Omit<TaskRecord, "id" | "created_at">>): TaskRecord | null {
+  updateTask(id: string, patch: Partial<Omit<TaskRecord, "id" | "created_at" | "repo_key">>): TaskRecord | null {
+    if (Object.hasOwn(patch, "repo_key")) {
+      throw new Error("repo_key cannot be changed with updateTask");
+    }
     const keys = Object.keys(patch) as (keyof typeof patch)[];
     if (keys.length === 0) {
       return this.getTask(id);

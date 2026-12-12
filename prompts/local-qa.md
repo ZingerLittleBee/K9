@@ -13,6 +13,7 @@ You are verifying a local feature/fix branch `{{BRANCH_NAME}}` in `{{REPO}}` BEF
 - **Shared Device DerivedData:** `{{DEVICE_DERIVED_PATH}}`
 - **Report Language:** {{REPORT_LANGUAGE}}
 
+{{PROJECT_CONTEXT}}
 ## Maintainer Guidance
 
 {{MAINTAINER_GUIDANCE}}

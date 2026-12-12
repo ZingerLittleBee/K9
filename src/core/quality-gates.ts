@@ -3,6 +3,7 @@ import { dirname, extname, join } from "node:path";
 import { readDecisionLog } from "./decision-log";
 import { runCommand } from "./exec";
 import type { RunResult } from "./types";
+import { requireBaseRef } from "./worktree";
 
 export type CommentSlopKind = "suppression" | "comment" | "todo_marker";
 export type CommentSlopSeverity = "must_kill" | "warn";
@@ -216,10 +217,11 @@ function detectHashStyleComment(
 
 export async function scanDiffForCommentSlop(
   worktreePath: string,
-  baseRef = "origin/main"
+  baseRef: string
 ): Promise<CommentSlopReport> {
+  const base = requireBaseRef(baseRef, "scanDiffForCommentSlop");
   const diffRes = await runCommand(
-    ["git", "-C", worktreePath, "diff", "-U0", `${baseRef}...HEAD`],
+    ["git", "-C", worktreePath, "diff", "-U0", `${base}...HEAD`],
     { timeoutMs: 25000 }
   );
 

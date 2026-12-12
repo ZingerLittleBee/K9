@@ -56,8 +56,27 @@ import {
   unarchiveTaskAction,
   unholdTaskAction,
 } from "./engine";
+import { getCanonicalRepoSlug } from "./github";
 import { isServerAlive } from "./ipc";
 import { LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
+import {
+  ensureProjectInstructions,
+  findProject,
+  findRepo,
+  idFormProblems,
+  legacyRepo,
+  listRepos,
+  readProjectDocument,
+  repoNameOf,
+  repoOwnerOf,
+  repoUrlMarker,
+  resolveRepoSelector,
+  rexLabelSuffix,
+  sameRepoSlug,
+  summarizeProjects,
+  tryScopeConfigForTask,
+  writeProjectInstructions,
+} from "./projects";
 import { getRexFinalLogPath } from "./prompts";
 import {
   applySettingsMutation,
@@ -84,7 +103,17 @@ import {
   formatRexTabLabel,
   listRexSessionsWithWindows,
 } from "./rex";
-import type { AgentCli, AutonomyLevel, IpcEvent, IpcRequest, RexSessionInfo, ServerSnapshot } from "./types";
+import type {
+  AgentCli,
+  AutonomyLevel,
+  IpcEvent,
+  IpcRequest,
+  K9Config,
+  ProjectConfig,
+  RepoConfig,
+  RexSessionInfo,
+  ServerSnapshot,
+} from "./types";
 
 export async function runServerDaemon(): Promise<void> {
   ensureK9Home();
@@ -146,6 +175,81 @@ export async function runServerDaemon(): Promise<void> {
     }
   };
 
+  let lastConfigProblems = "";
+  const noteConfigProblems = (problems: string[]) => {
+    const joined = problems.join("\n");
+    if (joined === lastConfigProblems) return;
+    lastConfigProblems = joined;
+    for (const problem of problems) {
+      log(`Config problem: ${problem}`);
+    }
+  };
+
+  const requireProject = (cfg: K9Config, raw: unknown): ProjectConfig => {
+    const id = typeof raw === "string" ? raw.trim() : "";
+    if (!id) {
+      throw new Error("project_id is required");
+    }
+    const project = findProject(cfg, id);
+    if (!project) {
+      throw new Error(`Unknown project: ${id}`);
+    }
+    return project;
+  };
+
+  const requireItemNumber = (raw: unknown, what: string): number => {
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value <= 0) {
+      throw new Error(`number must be a positive ${what} number`);
+    }
+    return value;
+  };
+
+  const adoptRenamedLegacyRows = async (legacy: RepoConfig) => {
+    try {
+      const current = await getCanonicalRepoSlug(legacy.repo);
+      if (sameRepoSlug(current, legacy.repo)) {
+        return;
+      }
+      const adopted = db.adoptRenamedRepoRows(
+        legacy.key,
+        current,
+        `${repoOwnerOf(legacy.repo)}/${repoNameOf(legacy.repo)}`
+      );
+      if (adopted > 0) {
+        log(
+          `Assigned ${adopted} existing task(s) of ${current} to repository ${legacy.key}: GitHub reports ${current} as the current name of ${legacy.repo}`
+        );
+      }
+    } catch (err) {
+      log(`Could not check the current GitHub name of ${legacy.repo}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const archiveOpenTasks = async (cfg: K9Config, repoKeys: string[], reason: string) => {
+    for (const key of repoKeys) {
+      for (const task of db.listTasksForRepo(key)) {
+        await archiveTaskAction(cfg, db, task.id, reason, log);
+      }
+    }
+  };
+
+  try {
+    const legacy = legacyRepo(loadConfig());
+    if (legacy) {
+      const { assigned, left } = db.backfillRepoKeys(legacy.key, repoUrlMarker(legacy));
+      if (assigned > 0) {
+        log(`Assigned ${assigned} existing task(s) to repository ${legacy.key}`);
+      }
+      if (left > 0) {
+        log(`${left} task(s) from before projects do not belong to ${legacy.repo} and stay unassigned`);
+        void adoptRenamedLegacyRows(legacy);
+      }
+    }
+  } catch (err) {
+    log(`Repository backfill error: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
   const refreshRexSessions = async () => {
     try {
       cachedRexSessions = await listRexSessionsWithWindows();
@@ -154,6 +258,11 @@ export async function runServerDaemon(): Promise<void> {
 
   const buildSnapshot = (): ServerSnapshot => {
     const cfg = loadConfig();
+    const configProblems = [
+      ...cfg.config_problems,
+      ...idFormProblems(cfg, db.idFormsByRepo(), db.unassignedOpenTaskUrls()).map((problem) => problem.message),
+    ];
+    noteConfigProblems(configProblems);
     const allTasks = db.listTasks(true);
     const archivedCount = allTasks.filter((t) => t.status === "archived").length;
     return {
@@ -172,7 +281,9 @@ export async function runServerDaemon(): Promise<void> {
       fallback_engines: cfg.executor.fallback_engines,
       engine_effort: cfg.executor.effort,
       available_engines: Object.keys(cfg.executor.engines),
-      repo: cfg.repo,
+      repo: (legacyRepo(cfg) ?? listRepos(cfg)[0])?.repo ?? "",
+      projects: summarizeProjects(cfg),
+      config_problems: configProblems,
       autonomy: cfg.autonomy,
       tasks: allTasks,
       open_runs: db.listOpenRuns(),
@@ -383,8 +494,8 @@ export async function runServerDaemon(): Promise<void> {
               break;
             }
             case "enqueue_pr": {
-              const cfg = loadConfig();
-              const num = Number(req.payload?.number);
+              const cfg = resolveRepoSelector(loadConfig(), req.payload?.repo);
+              const num = requireItemNumber(req.payload?.number, "PR");
               const preferredEngine =
                 typeof req.payload?.engine === "string" ? req.payload.engine : null;
               const task = await enqueuePR(cfg, db, num, { preferredEngine, log });
@@ -394,8 +505,8 @@ export async function runServerDaemon(): Promise<void> {
               break;
             }
             case "enqueue_issue": {
-              const cfg = loadConfig();
-              const num = Number(req.payload?.number);
+              const cfg = resolveRepoSelector(loadConfig(), req.payload?.repo);
+              const num = requireItemNumber(req.payload?.number, "issue");
               const preferredEngine =
                 typeof req.payload?.engine === "string" ? req.payload.engine : null;
               const task = await enqueueIssue(cfg, db, num, { preferredEngine, log });
@@ -455,13 +566,17 @@ export async function runServerDaemon(): Promise<void> {
               const explicitWindowId =
                 typeof req.payload?.window_id === "string" ? req.payload.window_id : null;
               const task = taskId ? db.getTask(taskId) : null;
+              const scoped = task ? tryScopeConfigForTask(cfg, task) : null;
               const tabLabel = task
-                ? formatRexTabLabel(task.kind, task.number, false, task.branch_name)
+                ? scoped
+                  ? formatRexTabLabel(task.kind, task.number, false, task.branch_name, rexLabelSuffix(scoped))
+                  : task.rex_session_label || task.id
                 : String(req.payload?.label || taskId || "Shell");
               const agentCommand = task
                 ? await buildAgentResumeCommand(cfg, task.engine, {
                     kind: task.kind,
                     number: task.number,
+                    taskId: task.id,
                   })
                 : null;
               const result = await focusRexTaskTab({
@@ -560,7 +675,8 @@ export async function runServerDaemon(): Promise<void> {
                 await applySettingsMutation(
                   "settings_set",
                   { changes: [{ key: "dispatcher.active_provider", value: next }] },
-                  log
+                  log,
+                  db
                 );
                 log(`Switched active API provider -> ${next}`);
               }
@@ -577,7 +693,8 @@ export async function runServerDaemon(): Promise<void> {
                 await applySettingsMutation(
                   "settings_set",
                   { changes: [{ key: "executor.active_engine", value: next }] },
-                  log
+                  log,
+                  db
                 );
                 log(`Switched active Rex execution engine -> ${next}`);
               }
@@ -595,7 +712,8 @@ export async function runServerDaemon(): Promise<void> {
                 await applySettingsMutation(
                   "settings_set",
                   { changes: [{ key: "dispatcher.active_provider", value: target }] },
-                  log
+                  log,
+                  db
                 );
                 log(`Switched active API provider -> ${target}`);
               }
@@ -613,7 +731,8 @@ export async function runServerDaemon(): Promise<void> {
                 await applySettingsMutation(
                   "settings_set",
                   { changes: [{ key: "executor.active_engine", value: target }] },
-                  log
+                  log,
+                  db
                 );
                 log(`Switched active Rex execution engine -> ${target}`);
               }
@@ -981,7 +1100,7 @@ export async function runServerDaemon(): Promise<void> {
               break;
             }
             case "enqueue_local_branch": {
-              const cfg = loadConfig();
+              const cfg = resolveRepoSelector(loadConfig(), req.payload?.repo);
               const branch = String(req.payload?.branch || "");
               const preferredEngine =
                 typeof req.payload?.engine === "string" ? req.payload.engine : null;
@@ -998,7 +1117,7 @@ export async function runServerDaemon(): Promise<void> {
               break;
             }
             case "create_issue": {
-              const cfg = loadConfig();
+              const cfg = resolveRepoSelector(loadConfig(), req.payload?.repo);
               const title = String(req.payload?.title || "");
               const body = String(req.payload?.body || "");
               const labels = Array.isArray(req.payload?.labels)
@@ -1022,7 +1141,7 @@ export async function runServerDaemon(): Promise<void> {
               break;
             }
             case "dispatch_adhoc": {
-              const cfg = loadConfig();
+              const cfg = resolveRepoSelector(loadConfig(), req.payload?.repo);
               const title = String(req.payload?.title || "");
               const instructions = String(req.payload?.instructions || "");
               const rawCli = typeof req.payload?.agent_cli === "string" ? req.payload.agent_cli.trim() : "";
@@ -1071,7 +1190,14 @@ export async function runServerDaemon(): Promise<void> {
               const taskIds = Array.isArray(rawTaskIds)
                 ? rawTaskIds.filter((id: unknown): id is string => typeof id === "string")
                 : [];
-              const sessionId = sendWorkbenchMessage(workbenchHost, requestedId, { text: message, taskIds });
+              const rawProjectId = req.payload?.project_id;
+              const projectId =
+                typeof rawProjectId === "string" && rawProjectId.trim() ? rawProjectId.trim() : null;
+              const sessionId = sendWorkbenchMessage(workbenchHost, requestedId, {
+                text: message,
+                taskIds,
+                projectId,
+              });
               sendResp(true, { session_id: sessionId }, undefined, buildSnapshot());
               break;
             }
@@ -1108,10 +1234,56 @@ export async function runServerDaemon(): Promise<void> {
             case "settings_remove_provider":
             case "settings_upsert_engine":
             case "settings_remove_engine":
-            case "settings_create_simulator": {
-              applySettingsEffects(await applySettingsMutation(req.action, req.payload, log));
+            case "settings_create_simulator":
+            case "settings_upsert_project":
+            case "settings_remove_project":
+            case "settings_upsert_repo":
+            case "settings_remove_repo": {
+              if (req.payload?.archive_open_tasks === true) {
+                const cfg = loadConfig();
+                if (req.action === "settings_remove_repo") {
+                  const key = typeof req.payload?.key === "string" ? req.payload.key.trim() : "";
+                  if (findRepo(cfg, key)) {
+                    await archiveOpenTasks(cfg, [key], `Repository ${key} removed`);
+                  }
+                } else if (req.action === "settings_remove_project") {
+                  const projectId = typeof req.payload?.id === "string" ? req.payload.id.trim() : "";
+                  const project = findProject(cfg, projectId);
+                  if (project) {
+                    await archiveOpenTasks(
+                      cfg,
+                      project.repos.map((repo) => repo.key),
+                      `Project ${project.id} removed`
+                    );
+                  }
+                }
+              }
+              applySettingsEffects(await applySettingsMutation(req.action, req.payload, log, db));
               broadcastSnapshot();
               sendResp(true, await buildSettingsPayload(db, settingsServerInfo()), undefined, buildSnapshot());
+              break;
+            }
+            case "get_project_document": {
+              const cfg = loadConfig();
+              const project = requireProject(cfg, req.payload?.project_id);
+              try {
+                ensureProjectInstructions(project);
+              } catch (err) {
+                log(
+                  `Could not create the project document for ${project.id}: ${err instanceof Error ? err.message : String(err)}`
+                );
+              }
+              sendResp(true, readProjectDocument(project));
+              break;
+            }
+            case "set_project_document": {
+              const cfg = loadConfig();
+              const project = requireProject(cfg, req.payload?.project_id);
+              const baseRevision =
+                typeof req.payload?.base_revision === "string" ? req.payload.base_revision : null;
+              const document = writeProjectInstructions(project, req.payload?.text as string, baseRevision);
+              log(`Saved the project document of ${project.id} (${document.inline_chars} characters for agents)`);
+              sendResp(true, document);
               break;
             }
             case "shutdown": {

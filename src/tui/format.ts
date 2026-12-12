@@ -1,6 +1,30 @@
 import { existsSync, readFileSync } from "node:fs";
+import { parseTaskId } from "../core/projects";
 import { getResultPath } from "../core/prompts";
-import type { RunResult, TaskRecord } from "../core/types";
+import type { RepoSummary, RunResult, ServerSnapshot, TaskRecord } from "../core/types";
+
+export function snapshotRepos(snapshot: ServerSnapshot): RepoSummary[] {
+  return (snapshot.projects ?? []).flatMap((project) => project.repos);
+}
+
+export function headerScopeLabel(snapshot: ServerSnapshot, compact: boolean): string {
+  const projects = snapshot.projects ?? [];
+  const repos = projects.flatMap((project) => project.repos);
+  if (repos.length === 0) {
+    return snapshot.repo || "no repositories";
+  }
+  if (repos.length === 1) {
+    return compact ? repos[0].repo.split("/").pop() || repos[0].repo : repos[0].repo;
+  }
+  if (projects.length === 1) {
+    return `${projects[0].name} · ${repos.length} repos`;
+  }
+  return `${projects.length} projects · ${repos.length} repos`;
+}
+
+export function taskBaseId(task: TaskRecord): string {
+  return parseTaskId(task.id).base;
+}
 
 export function stripAnsi(text: string): string {
   return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\r/g, "");

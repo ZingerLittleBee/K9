@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runCommand } from "./exec";
 import { RUNTIME_DIR } from "./paths";
+import { TASK_ID_SEPARATOR } from "./projects";
 import type { EngineConfig, K9Config, RexSessionInfo, RexWindowInfo, TaskKind } from "./types";
 
 export const K9_REX_SESSION_LABEL = "k9";
@@ -62,15 +63,19 @@ interface RexClientEntry {
 export function formatRexTabLabel(
   kind: TaskKind,
   number: number,
-  awaitingInput = false,
-  branchName?: string | null
+  awaitingInput: boolean,
+  branchName: string | null | undefined,
+  suffix: string
 ): string {
+  if (typeof suffix !== "string") {
+    throw new Error("formatRexTabLabel requires a label suffix; pass rexLabelSuffix(config)");
+  }
   const base =
-    kind === "pr"
+    (kind === "pr"
       ? `PR #${number}`
       : kind === "local"
         ? `Local ${branchName || number}`
-        : `Issue #${number}`;
+        : `Issue #${number}`) + suffix;
   return awaitingInput ? `⚠ ${base}` : base;
 }
 
@@ -638,8 +643,12 @@ async function findLocalRexAppClientId(): Promise<string | null> {
 
 async function findAgyConversationIdForTask(
   kind: TaskKind,
-  number: number
+  number: number,
+  taskId: string
 ): Promise<string | null> {
+  if (typeof taskId !== "string" || !taskId) {
+    throw new Error("findAgyConversationIdForTask requires a task id");
+  }
   const res = await runCommand(["agy", "conversations", "list", "--sort", "age", "--limit", "0"], {
     timeoutMs: 8000,
   });
@@ -647,7 +656,12 @@ async function findAgyConversationIdForTask(
     return null;
   }
   const prefix = kind === "pr" ? "pr" : "issue";
-  const pattern = new RegExp(`\\b${prefix}[\\s#-]+${number}\\b`, "i");
+  const suffixed = taskId.includes(TASK_ID_SEPARATOR);
+  const pattern = new RegExp(`\\b${prefix}[\\s#-]+${number}\\b(?!${TASK_ID_SEPARATOR})`, "i");
+  const escapedTaskId = taskId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const idPattern = new RegExp(`(?<![a-z0-9-])${escapedTaskId}(?![a-z0-9-])`, "i");
+  const matchesTitle = (title: string): boolean =>
+    suffixed ? idPattern.test(title) : pattern.test(title);
   const lines = res.stdout.split("\n").reverse();
   for (const line of lines) {
     const trimmed = line.trim();
@@ -655,7 +669,7 @@ async function findAgyConversationIdForTask(
     const match = trimmed.match(/^([0-9a-f-]{36})\s+\S+\s+\S+\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+\S+\s+(.+)$/i);
     if (!match) continue;
     const [, convId, title] = match;
-    if (pattern.test(title)) {
+    if (matchesTitle(title)) {
       return convId;
     }
   }
@@ -665,7 +679,7 @@ async function findAgyConversationIdForTask(
 export async function buildAgentResumeCommand(
   config: K9Config,
   preferredEngine?: string | null,
-  taskHint?: { kind: TaskKind; number: number } | null
+  taskHint?: { kind: TaskKind; number: number; taskId: string } | null
 ): Promise<string[] | null> {
   const order = getEngineOrder(config, preferredEngine);
   for (const engineName of order) {
@@ -681,7 +695,7 @@ export async function buildAgentResumeCommand(
 
     if (engine.command === "agy") {
       if (taskHint) {
-        const convId = await findAgyConversationIdForTask(taskHint.kind, taskHint.number);
+        const convId = await findAgyConversationIdForTask(taskHint.kind, taskHint.number, taskHint.taskId);
         if (convId) {
           return [engine.command, ...args, "--resume", convId];
         }

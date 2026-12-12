@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { runCommand } from "./exec";
-import type { K9Config } from "./types";
+import type { RepoScopedConfig } from "./types";
 
 export interface WorktreeInfo {
   worktreePath: string;
@@ -30,7 +30,7 @@ export function isPathInsideWorktreeRoot(worktreeRoot: string, targetPath: strin
   return resolved.startsWith(`${root}${sep}`);
 }
 
-export async function preparePRWorktree(config: K9Config, prNumber: number): Promise<WorktreeInfo> {
+export async function preparePRWorktree(config: RepoScopedConfig, prNumber: number): Promise<WorktreeInfo> {
   mkdirSync(config.worktree_root, { recursive: true });
   const branchName = `k9/pr-${prNumber}`;
   const worktreePath = join(config.worktree_root, `pr-${prNumber}`);
@@ -70,14 +70,14 @@ export async function preparePRWorktree(config: K9Config, prNumber: number): Pro
 }
 
 export async function prepareIssueWorktree(
-  config: K9Config,
+  config: RepoScopedConfig,
   issueNumber: number,
   options: { resetIfClean?: boolean; baseRef?: string } = {}
 ): Promise<WorktreeInfo> {
   mkdirSync(config.worktree_root, { recursive: true });
   const branchName = `k9/issue-${issueNumber}`;
   const worktreePath = join(config.worktree_root, `issue-${issueNumber}`);
-  const baseRef = options.baseRef || "origin/main";
+  const baseRef = options.baseRef || `origin/${config.base_branch}`;
   const remoteBranch = baseRef.startsWith("origin/") ? baseRef.slice("origin/".length) : baseRef;
 
   const fetchRes = await runCommand(["git", "-C", config.repo_path, "fetch", "origin", remoteBranch], {
@@ -125,7 +125,7 @@ export async function prepareIssueWorktree(
 }
 
 export async function prepareScratchWorktree(
-  config: K9Config,
+  config: RepoScopedConfig,
   name: string,
   commit: string
 ): Promise<string> {
@@ -167,16 +167,21 @@ export async function fetchOriginBranch(repoPath: string, branchName: string): P
   return res.exitCode === 0;
 }
 
-export async function fetchOriginMain(repoPath: string): Promise<boolean> {
-  return fetchOriginBranch(repoPath, "main");
+export function requireBaseRef(baseRef: string, where: string): string {
+  const trimmed = typeof baseRef === "string" ? baseRef.trim() : "";
+  if (!trimmed) {
+    throw new Error(`${where} requires a base ref`);
+  }
+  return trimmed;
 }
 
 export async function checkWorktreeMergeability(
   worktreePath: string,
-  baseRef = "origin/main"
+  baseRef: string
 ): Promise<{ clean: boolean; conflictFiles: string[] }> {
+  const base = requireBaseRef(baseRef, "checkWorktreeMergeability");
   const res = await runCommand(
-    ["git", "-C", worktreePath, "merge-tree", "--write-tree", baseRef, "HEAD"],
+    ["git", "-C", worktreePath, "merge-tree", "--write-tree", base, "HEAD"],
     { timeoutMs: 20000 }
   );
   if (res.exitCode === 0) {
@@ -214,10 +219,11 @@ export async function checkWorktreeMergeability(
 
 export async function hasMergeCommits(
   worktreePath: string,
-  baseRef = "origin/main"
+  baseRef: string
 ): Promise<boolean> {
+  const base = requireBaseRef(baseRef, "hasMergeCommits");
   const res = await runCommand(
-    ["git", "-C", worktreePath, "rev-list", "--merges", "--count", `${baseRef}..HEAD`],
+    ["git", "-C", worktreePath, "rev-list", "--merges", "--count", `${base}..HEAD`],
     { timeoutMs: 15000 }
   );
   if (res.exitCode !== 0) {
@@ -228,12 +234,13 @@ export async function hasMergeCommits(
 
 export async function rebaseWorktreeOnto(
   worktreePath: string,
-  baseRef = "origin/main"
+  baseRef: string
 ): Promise<{ ok: boolean; conflicting: boolean; headSha: string | null; error?: string }> {
-  const remoteBranch = baseRef.startsWith("origin/") ? baseRef.slice("origin/".length) : baseRef;
+  const base = requireBaseRef(baseRef, "rebaseWorktreeOnto");
+  const remoteBranch = base.startsWith("origin/") ? base.slice("origin/".length) : base;
   await fetchOriginBranch(worktreePath, remoteBranch);
 
-  const rebaseRes = await runCommand(["git", "-C", worktreePath, "rebase", baseRef], {
+  const rebaseRes = await runCommand(["git", "-C", worktreePath, "rebase", base], {
     timeoutMs: 60000,
   });
   if (rebaseRes.exitCode !== 0) {
@@ -285,7 +292,7 @@ export function slugifyBranchName(branchName: string): string {
 }
 
 export async function inspectLocalBranch(
-  config: K9Config,
+  config: RepoScopedConfig,
   branchName: string
 ): Promise<LocalBranchInspection> {
   const cleanBranch = branchName.trim();
@@ -346,9 +353,9 @@ export async function inspectLocalBranch(
     linkSourcePackagesCache(config.repo_path, worktreePath);
   }
 
-  await fetchOriginMain(config.repo_path);
+  await fetchOriginBranch(config.repo_path, config.base_branch);
   const [aheadRes, subjectRes] = await Promise.all([
-    runCommand(["git", "-C", worktreePath, "rev-list", "--count", "origin/main..HEAD"], { timeoutMs: 15000 }),
+    runCommand(["git", "-C", worktreePath, "rev-list", "--count", `origin/${config.base_branch}..HEAD`], { timeoutMs: 15000 }),
     runCommand(["git", "-C", worktreePath, "log", "-1", "--pretty=format:%s"], { timeoutMs: 10000 }),
   ]);
   const aheadCount = aheadRes.exitCode === 0 ? Number(aheadRes.stdout.trim() || "0") : 0;

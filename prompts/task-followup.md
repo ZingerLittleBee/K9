@@ -15,6 +15,7 @@ You are continuing work on {{TARGET_LABEL}} (`{{TASK_ID}}`) for `{{REPO}}` based
 - **Shared Device DerivedData (for maintainer `make install`):** `{{DEVICE_DERIVED_PATH}}`
 - **Report Language:** `{{REPORT_LANGUAGE}}`
 
+{{PROJECT_CONTEXT}}
 ## Attached Images & Screenshots (Inspect Every One First)
 
 {{ATTACHED_SCREENSHOTS}}
@@ -62,7 +63,7 @@ You MUST include a clear, direct `"reply"` string field in `result.json` written
 Write all human-facing explanation fields (`reply`, `summary`, `decision_card.problem_solved`, `decision_card.solution_summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
 Keep `fixes_applied_by_agent` preserving all prior fixes and appending any new ones you applied in this follow-up.
 Keep `checks` referencing relevant screenshots (including any new `after-followup-*.png` screenshots).
-If this task is an Issue with local commits ahead of `origin/main` ready for a PR, include concise English `pr_title` and `pr_body` and set `status: "fix_ready_for_pr"`.
+If this task is an Issue with local commits ahead of `{{BASE_REF}}` ready for a PR, include concise English `pr_title` and `pr_body` and set `status: "fix_ready_for_pr"`.
 
 When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}` with this JSON schema:
 
@@ -103,7 +104,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 
 Valid `status` values:
 - For PRs: `"took_over_and_fixed"`, `"ready_to_merge"`, `"needs_device"`, `"close_recommended"`, `"security_blocked"`, `"failed"`.
-- For Issues: `"fix_ready_for_pr"` (when commits exist ahead of `origin/main`), `"reproduced"`, `"needs_device"`, `"needs_review"`, `"needs_info"`, `"failed"`.
+- For Issues: `"fix_ready_for_pr"` (when commits exist ahead of `{{BASE_REF}}`), `"reproduced"`, `"needs_device"`, `"needs_review"`, `"needs_info"`, `"failed"`.
 Valid `decision_card.verdict` values: `"merge"`, `"merge_after_device_check"`, `"needs_review"`, `"close"`.
 Valid `decision_card.risk_level` values: `"low"`, `"medium"`, `"high"`.
 Do NOT push to GitHub, do NOT merge, and do NOT post comments directly.

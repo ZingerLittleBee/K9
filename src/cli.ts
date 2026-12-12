@@ -17,12 +17,24 @@ import {
   startServerDetached,
   stopServer,
 } from "./core/ipc";
-import { CONFIG_PATH, ENV_PATH, LOG_PATH, PROJECT_ROOT, RUNS_DIR } from "./core/paths";
+import { CONFIG_PATH, ENV_PATH, LOG_PATH, PROJECT_ROOT, RUNS_DIR, collapseHome } from "./core/paths";
+import {
+  PROJECT_DOCUMENT_INLINE_LIMIT,
+  legacyRepo,
+  listRepos,
+  readProjectInstructions,
+  repoForCwd,
+  repoUrlMarker,
+  resolveRepoSelector,
+  scopeConfig,
+  summarizeProjects,
+} from "./core/projects";
 import { runServerDaemon } from "./core/server";
+import type { K9Config, ProjectConfig, RepoScopedConfig } from "./core/types";
 import { App } from "./tui/App";
 
 function printHelp(): void {
-  console.log(`K9 - Local macOS automation board and orchestrator for Heeler
+  console.log(`K9 - Local macOS automation board and orchestrator for GitHub repositories
 
 Usage:
   k9                              Open TUI board (auto-starts server if stopped)
@@ -31,9 +43,10 @@ Usage:
   k9 server stop                  Stop server (connected TUI boards exit automatically)
   k9 server status                Show server and queue status
   k9 server logs                  Print recent server logs
-  k9 pr <number> [--engine NAME]  Screen and enqueue PR verification and takeover workflow
-  k9 issue <number> [--engine N]  Screen and enqueue issue triage / bug repro
-  k9 local <branch> [--engine N]  Enqueue a local git branch for Pre-PR verification
+  k9 pr <number> [--repo KEY] [--engine NAME]  Screen and enqueue PR verification and takeover workflow
+  k9 issue <number> [--repo KEY] [--engine N]  Screen and enqueue issue triage / bug repro
+  k9 local <branch> [--repo KEY] [--engine N]  Enqueue a local git branch for Pre-PR verification
+  k9 projects                     List projects, repositories and shared document paths
   k9 babysit <task_id>            Run tier-major babysit step on a PR task
   k9 run <task_id> [--engine N]   Approve a needs_decision/on_hold task to run in Rex
   k9 progress <id> <pct> <step>   Report live progress for an active task
@@ -52,6 +65,83 @@ function parseFlag(args: string[], flag: string): string | null {
     return args[idx + 1];
   }
   return null;
+}
+
+function resolveCliRepo(args: string[]): RepoScopedConfig {
+  const cfg = loadConfig();
+  const flagIndex = args.indexOf("--repo");
+  if (flagIndex >= 0) {
+    const value = args[flagIndex + 1];
+    if (!value || value.startsWith("--")) {
+      throw new Error("--repo needs a repository key or owner/name");
+    }
+    return resolveRepoSelector(cfg, value);
+  }
+  const here = repoForCwd(cfg, process.cwd());
+  if (here) {
+    return scopeConfig(cfg, here.key);
+  }
+  const repos = listRepos(cfg);
+  if (repos.length > 1) {
+    throw new Error(
+      `Several repositories are configured (${repos.map((repo) => repo.key).join(", ")}). Pass --repo <key> or run this command inside a repository checkout`
+    );
+  }
+  return resolveRepoSelector(cfg, undefined);
+}
+
+function cliRepoOrExit(args: string[]): RepoScopedConfig {
+  try {
+    return resolveCliRepo(args);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+}
+
+function documentState(project: ProjectConfig): string {
+  try {
+    const doc = readProjectInstructions(project);
+    if (!doc.exists) return "not created yet";
+    if (doc.total_chars === 0) return "empty";
+    return doc.truncated
+      ? `${doc.total_chars} characters, agents get the first ${PROJECT_DOCUMENT_INLINE_LIMIT}`
+      : `${doc.total_chars} characters`;
+  } catch (err) {
+    return `unreadable: ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
+function printProjects(cfg: K9Config): void {
+  if (cfg.projects.length === 0) {
+    console.log(
+      `No projects are configured. Add one in K9.app Settings > Projects, or write [projects.<id>] tables in ${CONFIG_PATH}`
+    );
+  }
+  for (const project of cfg.projects) {
+    console.log(`${project.name} (${project.id})${project.description ? `  ${project.description}` : ""}`);
+    console.log(`  document: ${collapseHome(project.instructions_path)} (${documentState(project)})`);
+    if (!project.description) {
+      console.log("  no description: add one in Settings > Projects so triage and briefs know what the product is");
+    }
+    if (project.repos.length === 0) {
+      console.log("  no repositories");
+    }
+    const keyWidth = Math.max(0, ...project.repos.map((repo) => repo.key.length));
+    const slugWidth = Math.max(0, ...project.repos.map((repo) => repo.repo.length));
+    for (const repo of project.repos) {
+      console.log(
+        `  ${repo.key.padEnd(keyWidth)}  ${repo.repo.padEnd(slugWidth)}  ${repo.platform.padEnd(7)}  ${repo.base_branch}  ${collapseHome(repo.repo_path)}${repo.role ? `  [${repo.role}]` : ""}${repo.legacy_task_ids ? "  (legacy task ids)" : ""}`
+      );
+      console.log(`  ${" ".repeat(keyWidth)}  worktrees: ${collapseHome(repo.worktree_root)}`);
+    }
+  }
+  if (cfg.config_layout === "legacy") {
+    console.log("Layout: root keys (one implicit project). The first project edit in Settings rewrites them as [projects.*] tables.");
+  }
+  for (const problem of cfg.config_problems) {
+    console.log(`Config problem: ${problem}`);
+  }
 }
 
 async function runBoard(): Promise<void> {
@@ -155,7 +245,18 @@ async function main(): Promise<void> {
       ).length;
       const awaitingInput = activeTasks.filter((t) => t.status === "awaiting_input").length;
       console.log(`K9 server: RUNNING (pid=${snap.pid})`);
-      console.log(`Repo: ${snap.repo}`);
+      const projects = snap.projects ?? [];
+      if (projects.length === 0) {
+        console.log(`Repo: ${snap.repo || "(none configured)"}`);
+      }
+      for (const project of projects) {
+        console.log(
+          `Project ${project.id}: ${project.repos.map((repo) => `${repo.key} (${repo.repo})`).join(", ") || "no repositories"}`
+        );
+      }
+      for (const problem of snap.config_problems ?? []) {
+        console.log(`Config problem: ${problem}`);
+      }
       console.log(`API provider: ${snap.active_provider} (${snap.available_providers.join(", ")})`);
       console.log(`Rex engine: ${snap.active_engine} (${snap.available_engines.join(", ")})`);
       console.log(
@@ -183,53 +284,78 @@ async function main(): Promise<void> {
   if (cmd === "pr") {
     const num = Number(args[1]);
     if (!Number.isInteger(num) || num <= 0) {
-      console.error("Usage: k9 pr <number> [--engine agy|claude]");
+      console.error("Usage: k9 pr <number> [--repo KEY] [--engine NAME]");
       process.exit(1);
     }
     const engine = parseFlag(args, "--engine");
+    const target = cliRepoOrExit(args);
     await startServerDetached();
-    const res = await sendIpcRequest("enqueue_pr", { number: num, engine }, 60000);
+    const res = await sendIpcRequest("enqueue_pr", { number: num, engine, repo: target.repo_key }, 60000);
     if (!res.ok) {
-      console.error(`Failed to enqueue PR #${num}: ${res.error}`);
+      console.error(`Failed to enqueue PR #${num} in ${target.repo_key}: ${res.error}`);
       process.exit(1);
     }
-    console.log(`Enqueued PR #${num}`);
+    const taskId = (res.data as { task?: { id?: string } })?.task?.id || "";
+    console.log(`Enqueued PR #${num} in ${target.repo_key} (${taskId})`);
     return;
   }
 
   if (cmd === "issue") {
     const num = Number(args[1]);
     if (!Number.isInteger(num) || num <= 0) {
-      console.error("Usage: k9 issue <number> [--engine agy|claude]");
+      console.error("Usage: k9 issue <number> [--repo KEY] [--engine NAME]");
       process.exit(1);
     }
     const engine = parseFlag(args, "--engine");
+    const target = cliRepoOrExit(args);
     await startServerDetached();
-    const res = await sendIpcRequest("enqueue_issue", { number: num, engine }, 60000);
+    const res = await sendIpcRequest("enqueue_issue", { number: num, engine, repo: target.repo_key }, 60000);
     if (!res.ok) {
-      console.error(`Failed to enqueue Issue #${num}: ${res.error}`);
+      console.error(`Failed to enqueue Issue #${num} in ${target.repo_key}: ${res.error}`);
       process.exit(1);
     }
-    console.log(`Enqueued Issue #${num}`);
+    const taskId = (res.data as { task?: { id?: string } })?.task?.id || "";
+    console.log(`Enqueued Issue #${num} in ${target.repo_key} (${taskId})`);
     return;
   }
 
   if (cmd === "local") {
     const branch = args[1];
     if (!branch) {
-      console.error("Usage: k9 local <branch> [--engine agy|claude] [--guidance TEXT]");
+      console.error("Usage: k9 local <branch> [--repo KEY] [--engine NAME] [--guidance TEXT]");
       process.exit(1);
     }
     const engine = parseFlag(args, "--engine");
     const guidance = parseFlag(args, "--guidance");
+    const target = cliRepoOrExit(args);
     await startServerDetached();
-    const res = await sendIpcRequest("enqueue_local_branch", { branch, engine, guidance }, 60000);
+    const res = await sendIpcRequest(
+      "enqueue_local_branch",
+      { branch, engine, guidance, repo: target.repo_key },
+      60000
+    );
     if (!res.ok) {
-      console.error(`Failed to enqueue local branch ${branch}: ${res.error}`);
+      console.error(`Failed to enqueue local branch ${branch} in ${target.repo_key}: ${res.error}`);
       process.exit(1);
     }
-    const taskId = ((res.data as { task?: { id?: string } })?.task?.id || branch) as string;
-    console.log(`Enqueued local branch ${branch} (${taskId})`);
+    const taskId = (res.data as { task?: { id?: string } })?.task?.id || "";
+    console.log(`Enqueued local branch ${branch} in ${target.repo_key} (${taskId})`);
+    return;
+  }
+
+  if (cmd === "projects") {
+    const cfg = loadConfig();
+    if (args.includes("--json")) {
+      console.log(
+        JSON.stringify(
+          { projects: summarizeProjects(cfg), config_layout: cfg.config_layout, config_problems: cfg.config_problems },
+          null,
+          2
+        )
+      );
+      return;
+    }
+    printProjects(cfg);
     return;
   }
 
@@ -360,6 +486,10 @@ async function main(): Promise<void> {
     const cfg = loadConfig();
     const db = new K9Database();
     try {
+      const legacy = legacyRepo(cfg);
+      if (legacy) {
+        db.backfillRepoKeys(legacy.key, repoUrlMarker(legacy));
+      }
       const cleaned = await runGC(cfg, db, (m) => console.log(m));
       console.log(cleaned.length > 0 ? `Cleaned: ${cleaned.join(", ")}` : "Nothing to clean.");
     } finally {
@@ -372,8 +502,7 @@ async function main(): Promise<void> {
     const cfg = loadConfig();
     console.log(`Config file: ${CONFIG_PATH}`);
     console.log(`Secrets file: ${ENV_PATH} (chmod 600, never passed to Rex)`);
-    console.log(`Repo: ${cfg.repo} (${cfg.repo_path})`);
-    console.log(`Worktree root: ${cfg.worktree_root}`);
+    printProjects(cfg);
     console.log(
       `Active API provider: ${cfg.dispatcher.active_provider} (effort: ${cfg.dispatcher.effort}, fallback: ${cfg.dispatcher.fallback_providers.join(", ") || "none"})`
     );

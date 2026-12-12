@@ -13,6 +13,7 @@ You are attempting to reproduce Issue #{{NUMBER}} for `{{REPO}}` in an isolated 
 - **Report Language:** `{{REPORT_LANGUAGE}}`
 - **Existing Fix Detected:** {{EXISTING_FIX_REF}}
 
+{{PROJECT_CONTEXT}}
 ## Issue Description
 
 {{BODY}}
@@ -26,7 +27,7 @@ Example milestones: `20` (reading code), `50` (building & launching simulator), 
 ## Workflow
 
 1. Read the issue and locate the relevant code in Heeler. If `.agents/skills/verify-heeler/SKILL.md` exists in the worktree, read it and run `bash .agents/skills/verify-heeler/scripts/doctor.sh` first so environment issues fail fast.
-2. **Verify-Existing-Fix Mode**: If `Existing Fix Detected` above is NOT `(none)` (an open PR or recent `main` commit already addresses this issue):
+2. **Verify-Existing-Fix Mode**: If `Existing Fix Detected` above is NOT `(none)` (an open PR or recent `{{BASE_BRANCH}}` commit already addresses this issue):
    - Verify whether that existing fix actually resolves the bug instead of proposing a competing implementation.
    - Confirm baseline failure (if practical) vs patched behavior on Simulator, set `"existing_fix_verified": true` if confirmed, and record the exact ref (`{{EXISTING_FIX_REF}}`) in `summary` and `decision_card.solution_summary`.
 3. First evaluate whether this bug has an **observable UI / visual symptom** (`visual_change: true | false`):

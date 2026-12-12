@@ -1,6 +1,6 @@
 import React from "react";
 import { Box, Text } from "ink";
-import type { DraftRecord } from "../../core/types";
+import type { DraftRecord, RepoSummary } from "../../core/types";
 import { stripAnsi, truncate } from "../format";
 
 export function EnqueueModal(props: {
@@ -8,6 +8,8 @@ export function EnqueueModal(props: {
   value: string;
   activeEngine: string;
   maxWidth: number;
+  repos: RepoSummary[];
+  repoIndex: number;
 }): React.ReactElement {
   const modalWidth = Math.min(props.maxWidth, 72);
   return (
@@ -34,6 +36,16 @@ export function EnqueueModal(props: {
           <Text dimColor>(Tab to switch · Engine: {props.activeEngine})</Text>
         </Text>
       </Box>
+      {props.repos.length > 1 && props.repos[props.repoIndex] && (
+        <Box marginTop={1}>
+          <Text wrap="truncate-end">
+            Repo: <Text bold color="blueBright">{props.repos[props.repoIndex].key}</Text>{" "}
+            <Text dimColor>
+              {props.repos[props.repoIndex].repo} ({props.repoIndex + 1}/{props.repos.length})
+            </Text>
+          </Text>
+        </Box>
+      )}
       <Box marginTop={1}>
         <Text wrap="truncate-end">
           Number: <Text bold color="white">{props.value || ""}</Text>
@@ -42,14 +54,21 @@ export function EnqueueModal(props: {
       </Box>
       <Box marginTop={1}>
         <Text dimColor wrap="truncate-end">
-          [Enter] Screen & Enqueue  [Tab] Toggle PR/Issue  [Esc] Cancel
+          {props.repos.length > 1
+            ? "[Enter] Screen & Enqueue  [Tab] Toggle PR/Issue  [←/→] Repository  [Esc] Cancel"
+            : "[Enter] Screen & Enqueue  [Tab] Toggle PR/Issue  [Esc] Cancel"}
         </Text>
       </Box>
     </Box>
   );
 }
 
-export function ApproveModal(props: { draft: DraftRecord; maxWidth: number; maxHeight: number }): React.ReactElement {
+export function ApproveModal(props: {
+  draft: DraftRecord;
+  maxWidth: number;
+  maxHeight: number;
+  repoLabel?: string;
+}): React.ReactElement {
   const { draft, maxWidth, maxHeight } = props;
   const modalWidth = Math.min(maxWidth, 88);
   const innerWidth = Math.max(24, modalWidth - 8);
@@ -70,7 +89,7 @@ export function ApproveModal(props: { draft: DraftRecord; maxWidth: number; maxH
     >
       <Text bold color="yellow" wrap="truncate-end">
         {truncate(
-          `Confirm Publish to GitHub (${draft.kind.toUpperCase()} on ${draft.target_type} #${draft.target_number})`,
+          `Confirm Publish to GitHub (${draft.kind.toUpperCase()} on ${props.repoLabel ? `${props.repoLabel} ` : ""}${draft.target_type} #${draft.target_number})`,
           modalWidth - 6
         )}
       </Text>
@@ -151,7 +170,7 @@ export function HelpModal(props: { maxWidth: number; maxHeight: number }): React
     ["↑ / ↓ or j / k", "Move selection (auto-scrolls long lists)"],
     ["/", "Live search filter by ID, title, author, or status (Esc to clear)"],
     ["f", "Cycle status filter (active / needs_decision / running / ready / archived)"],
-    ["n", "Open modal to enqueue a PR or Issue number directly"],
+    ["n", "Open modal to enqueue a PR or Issue number (←/→ picks the repository when several exist)"],
     ["v or Enter", "Open scrollable full-screen reader (details, checks, draft, or Rex output)"],
     ["l", "Toggle live Rex terminal preview inside Inspector"],
     ["y", "Approve needs_decision / on_hold / failed task and dispatch to Rex"],

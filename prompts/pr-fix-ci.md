@@ -14,7 +14,8 @@ You are fixing failing GitHub CI check(s) on Pull Request #{{NUMBER}} for `{{REP
 - **Shared Device DerivedData (for maintainer `make install`):** `{{DEVICE_DERIVED_PATH}}`
 - **Report Language:** `{{REPORT_LANGUAGE}}`
 
-## Merge Conflicts with origin/main
+{{PROJECT_CONTEXT}}
+## Merge Conflicts with {{BASE_REF}}
 
 {{MERGE_CONFLICT_SUMMARY}}
 
@@ -39,9 +40,9 @@ Example milestones: `15` (analyzing failing CI logs), `45` (fixing root cause & 
 ## Workflow
 
 1. Work cleanly inside `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}`, preserving all existing commits on this branch.
-2. **If `Merge Conflicts with origin/main` above indicates conflicts**, resolve them FIRST before debugging CI:
-   - Run `git fetch origin main && git merge origin/main`.
-   - Resolve every conflicting file cleanly while preserving both the PR's intent and the latest changes from `origin/main` (follow `AGENTS.md`, write ZERO code comments, and run `make generate` if Swift source files or `project.yml` changed).
+2. **If `Merge Conflicts with {{BASE_REF}}` above indicates conflicts**, resolve them FIRST before debugging CI:
+   - Run `git fetch origin {{BASE_BRANCH}} && git merge {{BASE_REF}}`.
+   - Resolve every conflicting file cleanly while preserving both the PR's intent and the latest changes from `{{BASE_REF}}` (follow `AGENTS.md`, write ZERO code comments, and run `make generate` if Swift source files or `project.yml` changed).
    - Ensure there are no remaining conflict markers before proceeding.
 3. Read the failing GitHub CI job names and logs above carefully, and inspect the corresponding workflow step in `.github/workflows/` if needed so you reproduce the EXACT failing CI command locally on top of the updated branch.
 4. Implement the minimal, clean fix for the failing CI check(s):

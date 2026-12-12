@@ -11,6 +11,7 @@ You have been dispatched by K9 to complete a standalone task or investigation in
 - **Report Language:** {{REPORT_LANGUAGE}}
 {{SIMULATOR_SECTION}}
 
+{{PROJECT_CONTEXT}}
 ## Task Instructions
 
 {{INSTRUCTIONS}}

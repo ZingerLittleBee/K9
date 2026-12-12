@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { runCommand } from "./exec";
 import type { CICheckItem, CIStatus, MergeableStatus } from "./types";
-import { hasMergeCommits } from "./worktree";
+import { hasMergeCommits, requireBaseRef } from "./worktree";
 
 export type BlockerTier =
   | "merge-conflicts"
@@ -480,8 +480,11 @@ export function selectTierMajorDecision(prs: PRWatchSnapshot[]): TierDecision {
 
 export function orderStack(
   prs: StackPRInput[],
-  defaultBranch = "main"
+  defaultBranch: string
 ): StackNode[] {
+  if (!defaultBranch) {
+    throw new Error("orderStack requires the repository default branch");
+  }
   if (prs.length === 0) {
     return [];
   }
@@ -675,7 +678,7 @@ export async function computePatchId(
 }
 
 async function resolveBaseRef(worktreePath: string, baseRef: string): Promise<string> {
-  const trimmed = baseRef.trim() || "origin/main";
+  const trimmed = requireBaseRef(baseRef, "resolveBaseRef");
   if (!trimmed.startsWith("origin/")) {
     const remoteCandidate = `origin/${trimmed}`;
     const remoteCheck = await runCommand(
@@ -734,6 +737,7 @@ export async function evaluatePreMergeRebase(
   rebaseAttempts: number,
   options: PreMergeRebaseOptions = {}
 ): Promise<PreMergeRebaseAssessment> {
+  const requestedBaseRef = requireBaseRef(baseRef, "evaluatePreMergeRebase");
   const skipResult = (
     resolvedBaseRef: string,
     reason: string,
@@ -755,21 +759,21 @@ export async function evaluatePreMergeRebase(
 
   if (options.mergeMethod && options.mergeMethod !== "rebase") {
     return skipResult(
-      baseRef.trim() || "origin/main",
+      requestedBaseRef,
       `Merge method is ${options.mergeMethod}; skipping local pre-merge rebase`
     );
   }
 
   if (options.pushFixes === false) {
     return skipResult(
-      baseRef.trim() || "origin/main",
+      requestedBaseRef,
       "Local fix push is disabled; skipping local pre-merge rebase"
     );
   }
 
   if (options.isCrossRepository) {
     return skipResult(
-      baseRef.trim() || "origin/main",
+      requestedBaseRef,
       "PR originates from a fork repository; skipping local pre-merge rebase"
     );
   }
@@ -782,7 +786,7 @@ export async function evaluatePreMergeRebase(
     const localHeadSha = localHeadRes.exitCode === 0 ? localHeadRes.stdout.trim() : "";
     if (localHeadSha && localHeadSha === remoteHeadSha) {
       return skipResult(
-        baseRef.trim() || "origin/main",
+        requestedBaseRef,
         `Local HEAD matches remote PR head (${remoteHeadSha.slice(0, 7)}); no unpushed commits to rebase`
       );
     }
@@ -794,7 +798,7 @@ export async function evaluatePreMergeRebase(
       unpushedRes.exitCode === 0 ? Number.parseInt(unpushedRes.stdout.trim() || "0", 10) || 0 : 0;
     if (unpushedRes.exitCode !== 0 || unpushedCount <= 0) {
       return skipResult(
-        baseRef.trim() || "origin/main",
+        requestedBaseRef,
         `Local HEAD has no unpushed commits ahead of remote PR head (${remoteHeadSha.slice(0, 7)}); skipping local pre-merge rebase`
       );
     }

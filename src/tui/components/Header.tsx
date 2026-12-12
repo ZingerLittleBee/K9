@@ -1,7 +1,7 @@
 import React from "react";
 import { Box, Text } from "ink";
 import type { ServerSnapshot } from "../../core/types";
-import { formatAge, truncate } from "../format";
+import { formatAge, headerScopeLabel, truncate } from "../format";
 
 export function Header(props: { snapshot: ServerSnapshot; width: number }): React.ReactElement {
   const { snapshot, width } = props;
@@ -29,7 +29,7 @@ export function Header(props: { snapshot: ServerSnapshot; width: number }): Reac
   ].join("→");
 
   const metaRight = `PID ${snapshot.pid} · Sync ${formatAge(snapshot.last_tick_at)}`;
-  const repoLabel = compact ? snapshot.repo.split("/").pop() || snapshot.repo : snapshot.repo;
+  const repoLabel = headerScopeLabel(snapshot, compact);
 
   const pollSeconds = snapshot.poll_interval_effective_seconds ?? snapshot.poll_interval_seconds;
   const leftLine2Plain = `API ${providerChain}(${snapshot.provider_effort})  Rex ${engineChain}(${snapshot.engine_effort})  Poll ${snapshot.paused ? "PAUSED" : `${pollSeconds}s`}`;

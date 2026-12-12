@@ -14,6 +14,7 @@ You are acting as an **independent verifier** with a fresh context for {{TARGET_
 - **Dedicated Simulator DerivedData:** `{{SIM_DERIVED_PATH}}`
 - **Report Language:** {{REPORT_LANGUAGE}}
 
+{{PROJECT_CONTEXT}}
 ## Prior Author Summary (Treat as Claims to Verify, Not Proof)
 
 {{PRIOR_FINDINGS}}

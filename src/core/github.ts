@@ -2,6 +2,7 @@ import { unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCommand } from "./exec";
+import { sameRepoSlug } from "./projects";
 import type { CICheckItem, CIStatus, MergeableStatus } from "./types";
 
 export interface GitHubStatusCheckEntry {
@@ -48,7 +49,11 @@ export interface GitHubPR {
   reviewDecision?: string | null;
   comments?: Array<{ id?: string }>;
   commentsCount: number;
-  closingIssuesReferences?: Array<{ number: number }>;
+  closingIssuesReferences?: Array<{
+    number: number;
+    url?: string;
+    repository?: { name?: string; owner?: { login?: string } } | null;
+  }>;
 }
 
 export interface GitHubReviewThread {
@@ -495,6 +500,21 @@ export async function getItemState(repo: string, type: "pr" | "issue", number: n
   return res.stdout.trim();
 }
 
+export async function getCanonicalRepoSlug(repo: string): Promise<string> {
+  const res = await runCommand(
+    ["gh", "repo", "view", repo, "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
+    { timeoutMs: 15000 }
+  );
+  if (res.exitCode !== 0) {
+    throw new Error(`gh repo view ${repo} failed: ${res.stderr.trim()}`);
+  }
+  const slug = res.stdout.trim();
+  if (!slug) {
+    throw new Error(`gh repo view ${repo} returned no repository name`);
+  }
+  return slug;
+}
+
 export async function addIssueLabels(repo: string, number: number, labels: string[]): Promise<void> {
   const filtered = labels.filter((l) => ALLOWED_ISSUE_LABELS.has(l));
   if (filtered.length === 0) {
@@ -587,12 +607,15 @@ export async function createPullRequest(
   repo: string,
   input: {
     head: string;
-    base?: string;
+    base: string;
     title: string;
     body: string;
     draft?: boolean;
   }
 ): Promise<{ number: number; url: string }> {
+  if (!input.base) {
+    throw new Error("createPullRequest requires a base branch");
+  }
   const args = [
     "gh",
     "pr",
@@ -600,7 +623,7 @@ export async function createPullRequest(
     "--repo",
     repo,
     "--base",
-    input.base || "main",
+    input.base,
     "--head",
     input.head,
     "--title",
@@ -1037,7 +1060,7 @@ export async function readBackPRMergeState(repo: string, prNumber: number): Prom
   return {
     state: (parsed.state || "OPEN").toUpperCase(),
     mergedAt: parsed.mergedAt || null,
-    baseRefName: parsed.baseRefName || "main",
+    baseRefName: parsed.baseRefName || "",
     mergeStateStatus: parsed.mergeStateStatus ? parsed.mergeStateStatus.toUpperCase() : null,
     headRefOid: parsed.headRefOid || null,
   };
@@ -1058,12 +1081,56 @@ export async function retargetPRBase(
   }
 }
 
+const QUALIFIED_REF_PREFIX = /[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+
+export function issueRefIsLocal(text: string, hashIndex: number, repo: string, foreignNames: string[]): boolean {
+  const qualified = QUALIFIED_REF_PREFIX.exec(text.slice(Math.max(0, hashIndex - 200), hashIndex));
+  if (!qualified) {
+    return true;
+  }
+  if (qualified[0].includes("/")) {
+    return sameRepoSlug(qualified[0], repo);
+  }
+  return !foreignNames.includes(qualified[0].toLowerCase());
+}
+
+export function mentionsLocalIssue(
+  text: string,
+  issueNumber: number,
+  repo: string,
+  foreignNames: string[]
+): boolean {
+  for (const match of text.matchAll(new RegExp(`(^|[^0-9#])#${issueNumber}(?![0-9])`, "g"))) {
+    if (issueRefIsLocal(text, (match.index ?? 0) + match[1].length, repo, foreignNames)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function closingReferenceIsLocal(
+  ref: NonNullable<GitHubPR["closingIssuesReferences"]>[number],
+  repo: string
+): boolean {
+  const owner = ref.repository?.owner?.login;
+  const name = ref.repository?.name;
+  if (owner && name) {
+    return sameRepoSlug(`${owner}/${name}`, repo);
+  }
+  const fromUrl = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(?:issues|pull)\/\d+/.exec(ref.url || "");
+  return fromUrl ? sameRepoSlug(fromUrl[1], repo) : true;
+}
+
 export async function findExistingFixesForIssue(
   repo: string,
   issueNumber: number,
-  repoPath?: string
+  repoPath?: string,
+  baseBranch?: string,
+  foreignNames: string[] = []
 ): Promise<ExistingFixMatch | null> {
-  const needle = new RegExp(`(^|[^0-9#])#${issueNumber}(?![0-9])`);
+  if (repoPath && !baseBranch) {
+    throw new Error("findExistingFixesForIssue requires baseBranch together with repoPath");
+  }
   try {
     const prRes = await runCommand(
       [
@@ -1092,7 +1159,10 @@ export async function findExistingFixesForIssue(
       for (const pr of prs) {
         const haystack = `${pr.title || ""}\n${pr.body || ""}\n${pr.headRefName || ""}`;
         const branchPattern = new RegExp(`issue[-_/]?${issueNumber}(?![0-9])`, "i");
-        if (needle.test(haystack) || branchPattern.test(pr.headRefName || "")) {
+        if (
+          mentionsLocalIssue(haystack, issueNumber, repo, foreignNames) ||
+          branchPattern.test(pr.headRefName || "")
+        ) {
           return {
             ref: `PR #${pr.number}`,
             kind: "open_pr",
@@ -1107,13 +1177,13 @@ export async function findExistingFixesForIssue(
   if (repoPath) {
     try {
       const logRes = await runCommand(
-        ["git", "-C", repoPath, "log", "origin/main", "-n", "60", "--pretty=format:%H\t%s"],
+        ["git", "-C", repoPath, "log", `origin/${baseBranch}`, "-n", "60", "--pretty=format:%H\t%s"],
         { timeoutMs: 15000 }
       );
       if (logRes.exitCode === 0 && logRes.stdout.trim()) {
         for (const line of logRes.stdout.split("\n")) {
           const [sha, subject] = line.split("\t");
-          if (sha && subject && needle.test(subject)) {
+          if (sha && subject && mentionsLocalIssue(subject, issueNumber, repo, foreignNames)) {
             return {
               ref: `commit ${sha.slice(0, 8)}`,
               kind: "main_commit",

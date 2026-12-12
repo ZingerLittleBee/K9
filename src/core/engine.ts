@@ -41,12 +41,14 @@ import {
   addIssueLabels,
   approveWorkflowRun,
   closeItem,
+  closingReferenceIsLocal,
   createIssue,
   createPullRequest,
   fetchFailedCILogs,
   fetchPRReviewThreads,
   findExistingFixesForIssue,
   getAwaitingApprovalWorkflowRuns,
+  getCanonicalRepoSlug,
   getIssue,
   getItemState,
   getPR,
@@ -55,6 +57,7 @@ import {
   getPRMergeInfo,
   getPRPushTarget,
   isBranchBehindError,
+  issueRefIsLocal,
   listOpenIssues,
   listOpenPRs,
   mergePR,
@@ -72,6 +75,30 @@ import {
 } from "./github";
 import { notifyMacOS } from "./notify";
 import { LESSONS_PATH, RUNS_DIR } from "./paths";
+import {
+  adhocTaskId,
+  findRepo,
+  guardInstanceConfig,
+  idFormProblems,
+  issueTaskId,
+  legacyRepo,
+  listRepos,
+  localTaskId,
+  parseTaskId,
+  prTaskId,
+  repoNameOf,
+  repoOwnerOf,
+  repoScopes,
+  requireRepoScope,
+  rexLabelSuffix,
+  sameRepoSlug,
+  scopeConfigForTask,
+  taskIdFor,
+  taskIdSuffix,
+  taskMatchesRepo,
+  taskUrlSlug,
+  tryScopeConfigForTask,
+} from "./projects";
 import {
   getAdhocSpecPath,
   getFollowupHistoryPath,
@@ -123,6 +150,7 @@ import type {
   IssueBrief,
   K9Config,
   MergeableStatus,
+  RepoScopedConfig,
   RunKind,
   RunRecord,
   RunRequester,
@@ -146,7 +174,6 @@ import {
 import {
   checkWorktreeMergeability,
   fetchOriginBranch,
-  fetchOriginMain,
   inspectLocalBranch,
   isPathInsideWorktreeRoot,
   prepareIssueWorktree,
@@ -161,8 +188,185 @@ import {
 export type LogFn = (message: string) => void;
 
 export async function syncSimulatorPool(config: K9Config, db: K9Database): Promise<void> {
+  if (!listRepos(config).some((repo) => repo.platform === "ios")) {
+    return;
+  }
   const devices = await discoverSimulators(config);
   db.syncSimulators(devices);
+}
+
+const inertTasksLogged = new Set<string>();
+const foreignTaskIdsLogged = new Set<string>();
+const idFormPausedLogged = new Set<string>();
+const canonicalRepoSlugs = new Map<string, string>();
+
+function scopeTaskOrSkip(config: K9Config, task: TaskRecord, log: LogFn): RepoScopedConfig | null {
+  const scoped = tryScopeConfigForTask(config, task);
+  if (scoped) {
+    inertTasksLogged.delete(task.id);
+    return scoped;
+  }
+  if (!inertTasksLogged.has(task.id)) {
+    inertTasksLogged.add(task.id);
+    log(
+      `Skipping ${task.id}: repository "${task.repo_key ?? "(none)"}" is not configured or no longer matches the task URL`
+    );
+  }
+  return null;
+}
+
+function assertUrlInRepo(config: RepoScopedConfig, what: string, url: string): void {
+  if (!taskMatchesRepo({ url }, config.current_repo)) {
+    throw new Error(`${what} is at ${url}, which is not in ${config.repo}`);
+  }
+}
+
+async function itemUrlInRepo(config: RepoScopedConfig, what: string, url: string): Promise<string> {
+  const slug = taskUrlSlug(url);
+  if (!slug || sameRepoSlug(slug, config.repo)) {
+    return url;
+  }
+  const rewritten = url.replace(
+    /^(https?:\/\/[^/]+\/)[^/]+\/[^/]+/,
+    (_match, origin: string) => `${origin}${repoOwnerOf(config.repo)}/${repoNameOf(config.repo)}`
+  );
+  const cacheKey = config.repo.toLowerCase();
+  const cached = canonicalRepoSlugs.get(cacheKey);
+  if (cached && sameRepoSlug(cached, slug)) {
+    return rewritten;
+  }
+  let fetchError: string | null = null;
+  try {
+    const canonical = await getCanonicalRepoSlug(config.repo);
+    if (sameRepoSlug(canonical, slug)) {
+      canonicalRepoSlugs.set(cacheKey, canonical);
+      return rewritten;
+    }
+  } catch (err) {
+    fetchError = err instanceof Error ? err.message : String(err);
+  }
+  throw new Error(
+    fetchError === null
+      ? `${what} is at ${url}, which is not in ${config.repo}`
+      : `${what} is at ${url}, which is not in ${config.repo}. The current GitHub name of ${config.repo} could not be fetched: ${fetchError}`
+  );
+}
+
+function assertExistingRowInRepo(config: RepoScopedConfig, task: TaskRecord | null): void {
+  if (!task || taskMatchesRepo(task, config.current_repo)) {
+    return;
+  }
+  const slug = taskUrlSlug(task.url);
+  if (task.repo_key) {
+    throw new Error(
+      `Task ${task.id} was created for ${slug} and keeps this id under "${config.repo_key}", which now points at ${config.repo}. Set "repo" of "${config.repo_key}" back to ${slug}; add ${config.repo} under a new key if it is a different repository`
+    );
+  }
+  const canonical = canonicalRepoSlugs.get(config.repo.toLowerCase());
+  if (slug && canonical && sameRepoSlug(slug, canonical)) {
+    return;
+  }
+  if (task.status !== "archived") {
+    throw new Error(
+      `Task ${task.id} was created before projects for another repository and has no repository assigned. Archive it before tracking this item in ${config.repo}`
+    );
+  }
+}
+
+function assertIdFormAllowsNewTasks(config: RepoScopedConfig, db: K9Database): void {
+  const problem = idFormProblems(config, db.idFormsByRepo(), db.unassignedOpenTaskUrls()).find(
+    (entry) => entry.repo_key === config.repo_key
+  );
+  if (problem) {
+    throw new Error(problem.message);
+  }
+}
+
+function upsertRepoTask(
+  config: RepoScopedConfig,
+  db: K9Database,
+  input: Omit<Parameters<K9Database["upsertTask"]>[0], "repo_key" | "base_branch">,
+  baseBranch?: string | null
+): TaskRecord {
+  assertUrlInRepo(config, `Task ${input.id}`, input.url);
+  return db.upsertTask({
+    ...input,
+    repo_key: config.repo_key,
+    base_branch: baseBranch || config.base_branch,
+  });
+}
+
+function getRepoTask(config: RepoScopedConfig, db: K9Database, taskId: string): TaskRecord | null {
+  const task = db.getTask(taskId);
+  if (task && task.repo_key && task.repo_key !== config.repo_key) {
+    throw new Error(
+      findRepo(config, task.repo_key)
+        ? `Task ${taskId} belongs to repository ${task.repo_key}, not ${config.repo_key}. Check legacy_task_ids in config.toml`
+        : `Task ${taskId} belongs to repository ${task.repo_key}, which is not configured, so it cannot be used for ${config.repo_key}. Add ${task.repo_key} back in Settings > Projects`
+    );
+  }
+  return task;
+}
+
+function pollRepoTask(
+  config: RepoScopedConfig,
+  db: K9Database,
+  taskId: string,
+  log: LogFn
+): { task: TaskRecord | null; skip: boolean } {
+  const task = db.getTask(taskId);
+  if (!task) {
+    return { task: null, skip: false };
+  }
+  if (task.repo_key && task.repo_key !== config.repo_key) {
+    const mark = `${config.repo_key} ${taskId}`;
+    if (!foreignTaskIdsLogged.has(mark)) {
+      foreignTaskIdsLogged.add(mark);
+      log(
+        findRepo(config, task.repo_key)
+          ? `Skipping ${taskId} while polling ${config.repo_key}: the id belongs to repository ${task.repo_key}; check legacy_task_ids in config.toml`
+          : `Skipping ${taskId} while polling ${config.repo_key}: the id belongs to repository ${task.repo_key}, which is not configured`
+      );
+    }
+    return { task, skip: true };
+  }
+  return { task, skip: !scopeTaskOrSkip(config, task, log) };
+}
+
+function foreignRepoNames(config: RepoScopedConfig): string[] {
+  const own = repoNameOf(config.repo).toLowerCase();
+  return listRepos(config)
+    .filter((repo) => repo.key !== config.repo_key)
+    .flatMap((repo) => [repo.key, repoNameOf(repo.repo).toLowerCase()])
+    .filter((name) => name !== own);
+}
+
+function resolveStackScope(
+  cfg: K9Config,
+  db: K9Database,
+  stackIdOrTaskId: string
+): { config: RepoScopedConfig; stackTasks: TaskRecord[] } {
+  const stackTasks = resolveStackTasks(db, stackIdOrTaskId);
+  const config = scopeConfigForTask(cfg, stackTasks[0]);
+  if (
+    stackTasks.some((task) => task.repo_key !== config.repo_key || !taskMatchesRepo(task, config.current_repo))
+  ) {
+    throw new Error(`Stack ${stackIdOrTaskId} mixes repositories; refusing to act on it`);
+  }
+  return { config, stackTasks };
+}
+
+function iosPromptPaths(config: RepoScopedConfig, simUdid: string | null) {
+  if (config.platform !== "ios") {
+    return null;
+  }
+  return {
+    sourcePackagesPath: join(config.repo_path, ".ci", "source-packages"),
+    simDerivedPath:
+      config.build_cache.enabled && simUdid ? resolveSimDerivedPath(config, simUdid) : "build/DerivedData-simulator",
+    simBuildFlags: resolveSimBuildFlags(config),
+    deviceDerivedPath: config.build_cache.enabled ? resolveDeviceDerivedPath(config) : "build/DerivedData-device",
+  };
 }
 
 const IPAD_TASK_PATTERN =
@@ -324,7 +528,7 @@ function resolveEffectiveRiskLevel(
   return riskRank(task.risk_floor) > riskRank(reported) ? task.risk_floor : reported;
 }
 
-const RISK_SIZE_EXEMPT_REGEX = /(?:\.lock|\.pbxproj|\.snap|(?:^|\/)Package\.resolved)$/;
+const RISK_SIZE_EXEMPT_REGEX = /(?:\.lock|\.lockb|\.pbxproj|\.snap|(?:^|\/)(?:Package\.resolved|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|go\.sum))$/;
 
 interface RiskFloor {
   level: DecisionRiskLevel;
@@ -392,8 +596,11 @@ function raiseReportedRisk(config: K9Config, result: RunResult, floor: RiskFloor
   return true;
 }
 
-function resolveBaseRef(task: Pick<TaskRecord, "base_branch">): string {
-  const base = (task.base_branch || "main").trim() || "main";
+function resolveBaseRef(task: Pick<TaskRecord, "id" | "base_branch">): string {
+  const base = (task.base_branch || "").trim();
+  if (!base) {
+    throw new Error(`Task ${task.id} has no base branch recorded`);
+  }
   return base.startsWith("origin/") ? base : `origin/${base}`;
 }
 
@@ -612,7 +819,7 @@ function buildWatchSnapshotForTask(
     state: pr?.state ?? (task.status === "archived" ? "CLOSED" : "OPEN"),
     isDraft: pr?.isDraft ?? isHeldAsDraftPR(task),
     headRefName: pr?.headRefName ?? task.head_ref_name ?? undefined,
-    baseRefName: pr?.baseRefName ?? task.base_branch ?? "main",
+    baseRefName: pr?.baseRefName ?? task.base_branch ?? undefined,
     headRefOid: pr?.headRefOid ?? task.head_sha,
     mergeable: pr?.mergeable ?? task.mergeable,
     mergeStateStatus: pr?.mergeStateStatus ?? task.merge_state_status,
@@ -644,7 +851,7 @@ function toReviewThreadSummaries(threads: GitHubReviewThread[]): ReviewThreadSum
 }
 
 async function syncPRWatchMetadata(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   pr: GitHubPR,
@@ -654,6 +861,7 @@ async function syncPRWatchMetadata(
   if (!existing) {
     return null;
   }
+  const config = scopeConfigForTask(cfg, existing);
 
   let threads = parseJsonSafe<ReviewThreadSummary[]>(existing.review_threads_json, []);
   if (options.fetchThreads !== false) {
@@ -666,7 +874,7 @@ async function syncPRWatchMetadata(
   const snapshot = buildWatchSnapshotForTask(existing, pr, threads);
   const decision = selectTierMajorDecision([snapshot]);
 
-  const baseBranch = pr.baseRefName || existing.base_branch || "main";
+  const baseBranch = pr.baseRefName || existing.base_branch || config.base_branch;
   const headRefName = pr.headRefName || existing.head_ref_name || null;
   const reviewDecision = pr.reviewDecision ?? existing.review_decision ?? null;
   const threadsJson = JSON.stringify(threads);
@@ -699,50 +907,52 @@ async function syncPRWatchMetadata(
   return decision;
 }
 
-function syncAllPRStacks(db: K9Database): void {
-  const activePRs = db
-    .listTasks(false)
-    .filter((t) => t.kind === "pr" && Boolean(t.head_ref_name));
-  if (activePRs.length === 0) {
-    return;
-  }
-  const nodes = orderStack(
-    activePRs.map((t) => ({
-      number: t.number,
-      headRefName: t.head_ref_name!,
-      baseRefName: t.base_branch || "main",
-      state: "OPEN",
-    })),
-    "main"
-  );
-  const byNumber = new Map(nodes.map((n) => [n.number, n]));
-  for (const task of activePRs) {
-    const node = byNumber.get(task.number);
-    if (!node) {
+function syncAllPRStacks(cfg: K9Config, db: K9Database): void {
+  for (const config of repoScopes(cfg)) {
+    const activePRs = db
+      .listTasksForRepo(config.repo_key)
+      .filter((t) => t.kind === "pr" && Boolean(t.head_ref_name) && taskMatchesRepo(t, config.current_repo));
+    if (activePRs.length === 0) {
       continue;
     }
-    const parentTaskId = node.parentPrNumber !== null ? `pr-${node.parentPrNumber}` : null;
-    const stackId = node.stackTotal > 1 ? node.stackId : null;
-    const stackOrder = node.stackTotal > 1 ? node.stackOrder : null;
-    const stackTotal = node.stackTotal > 1 ? node.stackTotal : null;
-    if (
-      task.parent_task_id !== parentTaskId ||
-      task.stack_id !== stackId ||
-      task.stack_order !== stackOrder ||
-      task.stack_total !== stackTotal
-    ) {
-      db.updateTask(task.id, {
-        parent_task_id: parentTaskId,
-        stack_id: stackId,
-        stack_order: stackOrder,
-        stack_total: stackTotal,
-      });
+    const nodes = orderStack(
+      activePRs.map((t) => ({
+        number: t.number,
+        headRefName: t.head_ref_name!,
+        baseRefName: t.base_branch || config.base_branch,
+        state: "OPEN",
+      })),
+      config.base_branch
+    );
+    const byNumber = new Map(nodes.map((n) => [n.number, n]));
+    for (const task of activePRs) {
+      const node = byNumber.get(task.number);
+      if (!node) {
+        continue;
+      }
+      const parentTaskId = node.parentPrNumber !== null ? prTaskId(config, node.parentPrNumber) : null;
+      const stackId = node.stackTotal > 1 ? `${node.stackId}${taskIdSuffix(config)}` : null;
+      const stackOrder = node.stackTotal > 1 ? node.stackOrder : null;
+      const stackTotal = node.stackTotal > 1 ? node.stackTotal : null;
+      if (
+        task.parent_task_id !== parentTaskId ||
+        task.stack_id !== stackId ||
+        task.stack_order !== stackOrder ||
+        task.stack_total !== stackTotal
+      ) {
+        db.updateTask(task.id, {
+          parent_task_id: parentTaskId,
+          stack_id: stackId,
+          stack_order: stackOrder,
+          stack_total: stackTotal,
+        });
+      }
     }
   }
 }
 
 async function syncPRMergeState(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   pr: Pick<GitHubPR, "number" | "mergeable" | "mergeStateStatus"> & { baseRefName?: string }
@@ -751,6 +961,7 @@ async function syncPRMergeState(
   if (!existing) {
     return;
   }
+  const config = scopeConfigForTask(cfg, existing);
 
   let mergeable = normalizeMergeable(pr.mergeable);
   let mergeStateStatus = pr.mergeStateStatus ? pr.mergeStateStatus.toUpperCase() : null;
@@ -766,9 +977,9 @@ async function syncPRMergeState(
   let conflictFilesJson: string | null = null;
   if (existing.worktree_path && existsSync(existing.worktree_path)) {
     try {
-      const baseBranch = pr.baseRefName || existing.base_branch || "main";
+      const baseBranch = pr.baseRefName || existing.base_branch || config.base_branch;
       const baseRef = baseBranch.startsWith("origin/") ? baseBranch : `origin/${baseBranch}`;
-      if (baseBranch !== "main") {
+      if (baseBranch !== config.base_branch) {
         await fetchOriginBranch(config.repo_path, baseBranch);
       }
       const check = await checkWorktreeMergeability(existing.worktree_path, baseRef);
@@ -793,7 +1004,7 @@ async function syncPRMergeState(
 }
 
 export async function enqueuePR(
-  config: K9Config,
+  cfg: RepoScopedConfig,
   db: K9Database,
   prNumber: number,
   options: {
@@ -804,12 +1015,16 @@ export async function enqueuePR(
     log?: LogFn;
   } = {}
 ): Promise<TaskRecord> {
+  const config = requireRepoScope(cfg, "enqueuePR");
+  assertIdFormAllowsNewTasks(config, db);
   const log = options.log || (() => {});
   const pr = await getPR(config.repo, prNumber);
-  const taskId = `pr-${pr.number}`;
+  pr.url = await itemUrlInRepo(config, `PR #${pr.number}`, pr.url);
+  const taskId = prTaskId(config, pr.number);
   const ci = await resolvePRCIStatus(config.repo, pr);
   const ciChecksJson = JSON.stringify(ci.checks);
-  const seen = db.getTask(taskId);
+  const seen = getRepoTask(config, db, taskId);
+  assertExistingRowInRepo(config, seen);
 
   if (
     options.fromPoll &&
@@ -818,17 +1033,22 @@ export async function enqueuePR(
     config.pr_policy.self_pr_mode === "track_only"
   ) {
     const trackingSummary = selfPRTrackingSummary(config, Boolean(pr.isDraft));
-    const task = db.upsertTask({
-      id: taskId,
-      kind: "pr",
-      number: pr.number,
-      title: pr.title,
-      url: pr.url,
-      author: pr.author?.login || "unknown",
-      head_sha: pr.headRefOid,
-      status: "tracking",
-      summary: trackingSummary,
-    });
+    const task = upsertRepoTask(
+      config,
+      db,
+      {
+        id: taskId,
+        kind: "pr",
+        number: pr.number,
+        title: pr.title,
+        url: pr.url,
+        author: pr.author?.login || "unknown",
+        head_sha: pr.headRefOid,
+        status: "tracking",
+        summary: trackingSummary,
+      },
+      pr.baseRefName
+    );
     db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
     await syncPRMergeState(config, db, taskId, pr);
     log(`Tracking self-authored ${taskId} (display only)`);
@@ -920,17 +1140,22 @@ export async function enqueuePR(
 
   if (pr.isDraft && !options.force) {
     const reason = draftPRHoldReason(config);
-    const task = db.upsertTask({
-      id: taskId,
-      kind: "pr",
-      number: pr.number,
-      title: pr.title,
-      url: pr.url,
-      author: pr.author?.login || "unknown",
-      head_sha: pr.headRefOid,
-      status: "on_hold",
-      summary: reason,
-    });
+    const task = upsertRepoTask(
+      config,
+      db,
+      {
+        id: taskId,
+        kind: "pr",
+        number: pr.number,
+        title: pr.title,
+        url: pr.url,
+        author: pr.author?.login || "unknown",
+        head_sha: pr.headRefOid,
+        status: "on_hold",
+        summary: reason,
+      },
+      pr.baseRefName
+    );
     db.updateTask(taskId, {
       hold_by: "ai",
       hold_reason: reason,
@@ -973,17 +1198,22 @@ export async function enqueuePR(
             ? `Needs decision: ${screen.decision_reason || screen.summary}`
             : screenSummary;
 
-      const task = db.upsertTask({
-        id: taskId,
-        kind: "pr",
-        number: pr.number,
-        title: pr.title,
-        url: pr.url,
-        author: pr.author?.login || "unknown",
-        head_sha: pr.headRefOid,
-        status: mappedStatus,
-        summary: detailText,
-      });
+      const task = upsertRepoTask(
+        config,
+        db,
+        {
+          id: taskId,
+          kind: "pr",
+          number: pr.number,
+          title: pr.title,
+          url: pr.url,
+          author: pr.author?.login || "unknown",
+          head_sha: pr.headRefOid,
+          status: mappedStatus,
+          summary: detailText,
+        },
+        pr.baseRefName
+      );
 
       const reportStatus =
         mappedStatus === "security_blocked"
@@ -1040,18 +1270,23 @@ export async function enqueuePR(
     }
   } else if (screenError) {
     log(`PR pre-screen error for ${taskId}: ${screenError}`);
-    if (hasSensitiveBuildFiles(files)) {
-      const task = db.upsertTask({
-        id: taskId,
-        kind: "pr",
-        number: pr.number,
-        title: pr.title,
-        url: pr.url,
-        author: pr.author?.login || "unknown",
-        head_sha: pr.headRefOid,
-        status: "security_blocked",
-        summary: `Blocked: touches build/script files and API pre-screen failed (${screenError.slice(0, 90)})`,
-      });
+    if (hasSensitiveBuildFiles(files, config.platform)) {
+      const task = upsertRepoTask(
+        config,
+        db,
+        {
+          id: taskId,
+          kind: "pr",
+          number: pr.number,
+          title: pr.title,
+          url: pr.url,
+          author: pr.author?.login || "unknown",
+          head_sha: pr.headRefOid,
+          status: "security_blocked",
+          summary: `Blocked: touches build/script files and API pre-screen failed (${screenError.slice(0, 90)})`,
+        },
+        pr.baseRefName
+      );
       db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
       await syncPRMergeState(config, db, taskId, pr);
       if (config.notifications.macos_popup) {
@@ -1061,33 +1296,38 @@ export async function enqueuePR(
     }
   }
 
-  const task = db.upsertTask({
-    id: taskId,
-    kind: "pr",
-    number: pr.number,
-    title: pr.title,
-    url: pr.url,
-    author: pr.author?.login || "unknown",
-    head_sha: pr.headRefOid,
-    status: "queued",
-    engine: options.preferredEngine || existing?.engine || null,
-    summary: screenSummary,
-  });
+  const task = upsertRepoTask(
+    config,
+    db,
+    {
+      id: taskId,
+      kind: "pr",
+      number: pr.number,
+      title: pr.title,
+      url: pr.url,
+      author: pr.author?.login || "unknown",
+      head_sha: pr.headRefOid,
+      status: "queued",
+      engine: options.preferredEngine || existing?.engine || null,
+      summary: screenSummary,
+    },
+    pr.baseRefName
+  );
   db.createRun({
     task_id: taskId,
     kind: "default",
     requested_by: options.requestedBy || (options.fromPoll ? "system" : "operator"),
   });
   db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
-  await fetchOriginMain(config.repo_path);
+  await fetchOriginBranch(config.repo_path, config.base_branch);
   await syncPRMergeState(config, db, taskId, pr);
   await syncPRWatchMetadata(config, db, taskId, pr, { log });
-  syncAllPRStacks(db);
+  syncAllPRStacks(config, db);
   recordTaskDecision(taskId, {
     phase: "triage",
     decision: "queued",
     why: screenSummary,
-    evidence: `base=${pr.baseRefName || "main"} sha=${(pr.headRefOid || "").slice(0, 7)}`,
+    evidence: `base=${pr.baseRefName || config.base_branch} sha=${(pr.headRefOid || "").slice(0, 7)}`,
     result: "queued",
   });
   refreshTaskDecisionBrief(config, db, taskId);
@@ -1106,15 +1346,19 @@ export async function enqueuePR(
 }
 
 export async function enqueueIssue(
-  config: K9Config,
+  cfg: RepoScopedConfig,
   db: K9Database,
   issueNumber: number,
   options: { preferredEngine?: string | null; force?: boolean; requestedBy?: RunRequester; log?: LogFn } = {}
 ): Promise<TaskRecord> {
+  const config = requireRepoScope(cfg, "enqueueIssue");
+  assertIdFormAllowsNewTasks(config, db);
   const log = options.log || (() => {});
   const issue = await getIssue(config.repo, issueNumber);
-  const taskId = `issue-${issue.number}`;
-  const existing = db.getTask(taskId);
+  issue.url = await itemUrlInRepo(config, `Issue #${issue.number}`, issue.url);
+  const taskId = issueTaskId(config, issue.number);
+  const existing = getRepoTask(config, db, taskId);
+  assertExistingRowInRepo(config, existing);
   if (existing && (existing.status === "running" || existing.status === "awaiting_input")) {
     return existing;
   }
@@ -1128,7 +1372,13 @@ export async function enqueueIssue(
   let providerName = "manual";
   let existingFixRef: string | null = null;
   try {
-    const existingFix = await findExistingFixesForIssue(config.repo, issue.number, config.repo_path);
+    const existingFix = await findExistingFixesForIssue(
+      config.repo,
+      issue.number,
+      config.repo_path,
+      config.base_branch,
+      foreignRepoNames(config)
+    );
     if (existingFix) {
       existingFixRef = `${existingFix.ref} (${existingFix.title.slice(0, 90)})`;
       log(`Detected existing fix candidate for ${taskId}: ${existingFixRef}`);
@@ -1181,7 +1431,7 @@ export async function enqueueIssue(
   }
 
   if (action === "needs_info") {
-    const task = db.upsertTask({
+    const task = upsertRepoTask(config, db, {
       id: taskId,
       kind,
       number: issue.number,
@@ -1209,7 +1459,7 @@ export async function enqueueIssue(
 
   if (action === "needs_decision") {
     const detail = decisionReason ? `Needs decision: ${decisionReason}` : summary;
-    const task = db.upsertTask({
+    const task = upsertRepoTask(config, db, {
       id: taskId,
       kind,
       number: issue.number,
@@ -1246,7 +1496,7 @@ export async function enqueueIssue(
 
   if (action === "on_hold") {
     const effectiveHoldReason = holdReason || summary;
-    const task = db.upsertTask({
+    const task = upsertRepoTask(config, db, {
       id: taskId,
       kind,
       number: issue.number,
@@ -1276,7 +1526,7 @@ export async function enqueueIssue(
 
   db.closeOpenRuns(taskId);
   db.createRun({ task_id: taskId, kind: "default", requested_by: options.requestedBy || "system" });
-  const task = db.upsertTask({
+  const task = upsertRepoTask(config, db, {
     id: taskId,
     kind,
     number: issue.number,
@@ -1305,7 +1555,7 @@ export async function enqueueIssue(
 }
 
 export async function approveTaskForExecution(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   options: { preferredEngine?: string | null; requestedBy?: RunRequester; log?: LogFn } = {}
@@ -1315,6 +1565,7 @@ export async function approveTaskForExecution(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
+  const config = scopeConfigForTask(cfg, task);
   if (task.status === "running" || task.status === "awaiting_input") {
     if (task.kind === "pr") {
       await tryBestEffortAutoApprovePRWorkflows(config, db, task, {
@@ -1910,7 +2161,7 @@ export async function killTaskSession(
 }
 
 export async function rerunTaskAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   options: { preferredEngine?: string | null; requestedBy?: RunRequester; log?: LogFn } = {}
@@ -1920,6 +2171,7 @@ export async function rerunTaskAction(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
+  const config = scopeConfigForTask(cfg, task);
   await stopOwnedRexSession(task);
   db.releaseSimulator(taskId);
   notifiedInputForTask.delete(taskId);
@@ -2004,11 +2256,11 @@ function claimNextRun(db: K9Database, taskId: string): RunRecord {
 }
 
 async function dispatchQueuedTasksOnce(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   log: LogFn
 ): Promise<void> {
-  await syncSimulatorPool(config, db);
+  await syncSimulatorPool(cfg, db);
   const all = db.listTasks(false);
   const queued = all.filter((t) => t.status === "queued");
   if (queued.length === 0) {
@@ -2023,6 +2275,10 @@ async function dispatchQueuedTasksOnce(
   queued.sort((a, b) => priority(a) - priority(b) || a.created_at.localeCompare(b.created_at));
 
   for (const task of queued) {
+    const config = scopeTaskOrSkip(cfg, task, log);
+    if (!config) {
+      continue;
+    }
     if (db.countRunningTasks() >= config.max_concurrency) {
       break;
     }
@@ -2039,6 +2295,7 @@ async function dispatchQueuedTasksOnce(
     const adhocSpec = task.kind === "local" ? readAdhocSpec(task.id) : null;
     const isAdhocMode = isLocalMode && adhocSpec !== null;
     const needsSim =
+      config.platform === "ios" &&
       !isInterrogateMode &&
       (adhocSpec !== null
         ? adhocSpec.needSimulator && (isAdhocMode || isFollowupMode || isVerifyMode)
@@ -2231,7 +2488,7 @@ async function dispatchQueuedTasksOnce(
       }
 
       if ((task.retry_count || 0) > 0) {
-        const retryNote = `Automatic recovery attempt ${task.retry_count}/${task.max_retries || 3} after an interrupted previous run (${task.last_error || "session interrupted"}). Inspect existing edits in the worktree (git status / git diff) and existing screenshots in ${getRunDir(task.id)} so you continue from prior progress rather than starting over.`;
+        const retryNote = `Automatic recovery attempt ${task.retry_count}/${task.max_retries || 3} after an interrupted previous run (${task.last_error || "session interrupted"}). Inspect existing edits in the worktree (git status / git diff) and existing ${config.platform === "ios" ? "screenshots" : "artifacts"} in ${getRunDir(task.id)} so you continue from prior progress rather than starting over.`;
         maintainerGuidance =
           maintainerGuidance === "(none)" ? retryNote : `${retryNote}\n\n${maintainerGuidance}`;
       }
@@ -2244,7 +2501,7 @@ async function dispatchQueuedTasksOnce(
         }
         agentWorktreePath = await prepareScratchWorktree(
           config,
-          `${task.id}-interrogate-${run.id}`,
+          `${parseTaskId(task.id).base}-interrogate-${run.id}`,
           target.headSha
         );
         request.scratch_worktree = agentWorktreePath;
@@ -2275,15 +2532,7 @@ async function dispatchQueuedTasksOnce(
                         : "issue-feature.md";
 
       const chosenEngine = preferredRunEngine || config.executor.active_engine;
-      const simDerivedPath =
-        config.build_cache.enabled && simUdid
-          ? resolveSimDerivedPath(config, simUdid)
-          : "build/DerivedData-simulator";
-      const simBuildFlags = resolveSimBuildFlags(config);
-      const deviceDerivedPath = config.build_cache.enabled
-        ? resolveDeviceDerivedPath(config)
-        : "build/DerivedData-device";
-      const baseTabLabel = formatRexTabLabel(task.kind, task.number, false, branchName);
+      const baseTabLabel = formatRexTabLabel(task.kind, task.number, false, branchName, rexLabelSuffix(config));
       const tabLabel = isVerifyMode
         ? `${baseTabLabel} · Verify`
         : isInterrogateMode
@@ -2291,12 +2540,15 @@ async function dispatchQueuedTasksOnce(
           : baseTabLabel;
       const effectiveBranchName =
         branchName || (task.kind === "pr" ? `k9/pr-${task.number}` : `k9/issue-${task.number}`);
+      const iosPaths = iosPromptPaths(config, simUdid);
+      const labelSuffix = rexLabelSuffix(config);
+      const targetLabel =
+        labelSuffix && baseTabLabel.endsWith(labelSuffix) ? baseTabLabel.slice(0, -labelSuffix.length) : baseTabLabel;
       const promptPath =
         isAdhocMode && adhocSpec
-          ? renderAdhocPromptFile({
+          ? renderAdhocPromptFile(config, {
               taskId: task.id,
               title: task.title,
-              repo: config.repo,
               branchName: effectiveBranchName,
               baseRef,
               worktreePath: agentWorktreePath,
@@ -2306,15 +2558,11 @@ async function dispatchQueuedTasksOnce(
                   : adhocSpec.instructions,
               engine: chosenEngine,
               reportLanguage: config.report_language,
-              simulatorUdid: simUdid,
-              sourcePackagesPath: join(config.repo_path, ".ci", "source-packages"),
-              simDerivedPath,
-              simBuildFlags,
-              deviceDerivedPath,
+              ...(iosPaths ? { simulatorUdid: simUdid, ...iosPaths } : {}),
             })
-          : renderPromptFile(task.id, templateName, {
+          : renderPromptFile(config, task.id, templateName, {
               TASK_ID: task.id,
-              TARGET_LABEL: baseTabLabel,
+              TARGET_LABEL: targetLabel,
               REPO: config.repo,
               NUMBER: String(task.number),
               TITLE: task.title,
@@ -2324,14 +2572,19 @@ async function dispatchQueuedTasksOnce(
               WORKTREE_PATH: agentWorktreePath,
               BRANCH_NAME: effectiveBranchName,
               BASE_REF: baseRef,
+              BASE_BRANCH: baseRef.replace(/^origin\//, ""),
               EXISTING_FIX_REF: task.existing_fix_ref || "(none)",
-              SIMULATOR_UDID: simUdid || "NONE",
+              ...(iosPaths
+                ? {
+                    SIMULATOR_UDID: simUdid || "NONE",
+                    SOURCE_PACKAGES_PATH: iosPaths.sourcePackagesPath,
+                    SIM_DERIVED_PATH: iosPaths.simDerivedPath,
+                    SIM_BUILD_FLAGS: iosPaths.simBuildFlags,
+                    DEVICE_DERIVED_PATH: iosPaths.deviceDerivedPath,
+                  }
+                : {}),
               RUN_DIR: runDir,
               RESULT_PATH: resultPath,
-              SOURCE_PACKAGES_PATH: join(config.repo_path, ".ci", "source-packages"),
-              SIM_DERIVED_PATH: simDerivedPath,
-              SIM_BUILD_FLAGS: simBuildFlags,
-              DEVICE_DERIVED_PATH: deviceDerivedPath,
               ENGINE: chosenEngine,
               REPORT_LANGUAGE: config.report_language,
               PRIOR_FINDINGS: priorFindings.slice(0, 6000),
@@ -3087,7 +3340,8 @@ function reproductionEnv(config: K9Config): Record<string, string | undefined> {
   return env;
 }
 
-async function releaseScratchWorktree(config: K9Config, scratchPath: string | null): Promise<void> {
+async function releaseScratchWorktree(cfg: K9Config, scratchPath: string | null): Promise<void> {
+  const config = requireRepoScope(cfg, "releaseScratchWorktree");
   if (!scratchPath || !isPathInsideWorktreeRoot(config.worktree_root, scratchPath)) {
     return;
   }
@@ -3097,25 +3351,31 @@ async function releaseScratchWorktree(config: K9Config, scratchPath: string | nu
   } catch {}
 }
 
-async function sweepScratchWorktrees(config: K9Config, db: K9Database): Promise<void> {
-  if (!existsSync(config.worktree_root)) {
-    return;
-  }
-  for (const name of readdirSync(config.worktree_root)) {
-    const match = /-interrogate-(\d+)$/.exec(name);
-    if (!match) {
-      continue;
+async function sweepScratchWorktrees(cfg: K9Config, db: K9Database, log: LogFn): Promise<void> {
+  for (const config of repoScopes(cfg)) {
+    try {
+      if (!existsSync(config.worktree_root)) {
+        continue;
+      }
+      for (const name of readdirSync(config.worktree_root)) {
+        const match = /-interrogate-(\d+)$/.exec(name);
+        if (!match) {
+          continue;
+        }
+        const scratchPath = join(config.worktree_root, name);
+        const run = db.getRun(Number(match[1]));
+        if (
+          scratchWorktreesInUse.has(scratchPath) ||
+          run?.status === "running" ||
+          run?.status === "pending"
+        ) {
+          continue;
+        }
+        await releaseScratchWorktree(config, scratchPath);
+      }
+    } catch (err) {
+      log(`Scratch sweep failed for ${config.repo_key}: ${err instanceof Error ? err.message : String(err)}`);
     }
-    const scratchPath = join(config.worktree_root, name);
-    const run = db.getRun(Number(match[1]));
-    if (
-      scratchWorktreesInUse.has(scratchPath) ||
-      run?.status === "running" ||
-      run?.status === "pending"
-    ) {
-      continue;
-    }
-    await releaseScratchWorktree(config, scratchPath);
   }
 }
 
@@ -3259,10 +3519,11 @@ async function reproduceInterrogateFindings(
 }
 
 async function labelIssueForStatus(
-  config: K9Config,
+  cfg: K9Config,
   task: TaskRecord,
   status: TaskStatus | undefined
 ): Promise<void> {
+  const config = scopeConfigForTask(cfg, task);
   if (!isIssueTask(task)) {
     return;
   }
@@ -3467,12 +3728,13 @@ function applyIssueRejection(task: TaskRecord, runKind: RunKind, result: RunResu
 }
 
 async function deferredIssueHold(
-  config: K9Config,
+  cfg: K9Config,
   task: TaskRecord,
   runKind: RunKind,
   result: RunResult,
   log: LogFn
 ): Promise<Partial<TaskRecord>> {
+  const config = scopeConfigForTask(cfg, task);
   if (
     runKind !== "default" ||
     !isIssueTask(task) ||
@@ -3782,7 +4044,7 @@ export async function reapCompletedAndStalledRuns(
   }
 }
 
-async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promise<boolean> {
+async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<boolean> {
   const active = db
     .listTasks(false)
     .filter((t) => t.status === "running" || t.status === "awaiting_input");
@@ -3793,9 +4055,13 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
   let changed = false;
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
-  const stallLimitMs = config.stall_timeout_minutes * 60 * 1000;
+  const stallLimitMs = cfg.stall_timeout_minutes * 60 * 1000;
 
   for (const task of active) {
+    const config = scopeTaskOrSkip(cfg, task, log);
+    if (!config) {
+      continue;
+    }
     const resultPath = getResultPath(task.id);
     const shotCount = countRunScreenshots(task.id);
 
@@ -3826,7 +4092,7 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
           }
         } catch {}
 
-        const cleanTabLabel = formatRexTabLabel(task.kind, task.number, false, task.branch_name);
+        const cleanTabLabel = formatRexTabLabel(task.kind, task.number, false, task.branch_name, rexLabelSuffix(config));
         if (task.rex_session_id && task.rex_window_id && task.rex_session_label !== cleanTabLabel) {
           await renameRexTaskTab(task.rex_session_id, task.rex_window_id, cleanTabLabel);
         }
@@ -4238,7 +4504,7 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
 
     if (waitingLabel) {
       if (task.status !== "awaiting_input") {
-        const alertTabLabel = formatRexTabLabel(task.kind, task.number, true, task.branch_name);
+        const alertTabLabel = formatRexTabLabel(task.kind, task.number, true, task.branch_name, rexLabelSuffix(config));
         await renameRexTaskTab(task.rex_session_id, effectiveWindowId, alertTabLabel);
         patch.status = "awaiting_input";
         patch.rex_session_label = alertTabLabel;
@@ -4259,7 +4525,7 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
     } else {
       if (task.status === "awaiting_input") {
         notifiedInputForTask.delete(task.id);
-        const normalTabLabel = formatRexTabLabel(task.kind, task.number, false, task.branch_name);
+        const normalTabLabel = formatRexTabLabel(task.kind, task.number, false, task.branch_name, rexLabelSuffix(config));
         await renameRexTaskTab(task.rex_session_id, effectiveWindowId, normalTabLabel);
         patch.status = "running";
         patch.rex_session_label = normalTabLabel;
@@ -4498,15 +4764,16 @@ function autoArchiveSummary(
 }
 
 async function settleIssuesLinkedToPR(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   prNumber: number,
   state: "MERGED" | "CLOSED",
   log: LogFn
 ): Promise<void> {
+  const config = requireRepoScope(cfg, "settleIssuesLinkedToPR");
   const isZh = (config.report_language || "zh-CN").toLowerCase().startsWith("zh");
-  for (const issue of db.listTasks(true)) {
-    if (!isIssueTask(issue) || issue.linked_pr_number !== prNumber) {
+  for (const issue of db.listIssueTasksLinkedToPR(config.repo_key, prNumber)) {
+    if (!taskMatchesRepo(issue, config.current_repo)) {
       continue;
     }
     const handedOff = issue.status === "archived" && issue.archive_reason === "handed_to_pr";
@@ -4572,32 +4839,48 @@ const PR_ADDRESSES_ISSUE =
 
 const K9_WORKING_STATUSES = new Set<TaskStatus>(["queued", "triaging", "running", "awaiting_input"]);
 
-function issueNumbersAddressedByPR(pr: GitHubPR): number[] {
-  const numbers = new Set((pr.closingIssuesReferences || []).map((ref) => ref.number));
-  for (const match of `${pr.title}\n${pr.body || ""}`.matchAll(PR_ADDRESSES_ISSUE)) {
-    numbers.add(Number(match[1]));
+function issueNumbersAddressedByPR(config: RepoScopedConfig, pr: GitHubPR): number[] {
+  const numbers = new Set<number>();
+  const localSlugs = [
+    config.repo,
+    taskUrlSlug(pr.url),
+    canonicalRepoSlugs.get(config.repo.toLowerCase()),
+  ].filter((slug): slug is string => Boolean(slug));
+  for (const ref of pr.closingIssuesReferences || []) {
+    if (localSlugs.some((slug) => closingReferenceIsLocal(ref, slug))) {
+      numbers.add(ref.number);
+    }
+  }
+  const text = `${pr.title}\n${pr.body || ""}`;
+  const foreign = foreignRepoNames(config);
+  for (const match of text.matchAll(PR_ADDRESSES_ISSUE)) {
+    const hashIndex = (match.index ?? 0) + match[0].length - match[1].length - 1;
+    if (issueRefIsLocal(text, hashIndex, config.repo, foreign)) {
+      numbers.add(Number(match[1]));
+    }
   }
   numbers.delete(pr.number);
-  return [...numbers];
+  return [...numbers].filter((n) => Number.isSafeInteger(n) && n > 0);
 }
 
 async function linkIssuesToOpenPRs(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   prs: GitHubPR[],
   log: LogFn
 ): Promise<void> {
+  const config = requireRepoScope(cfg, "linkIssuesToOpenPRs");
   const claims = new Map<number, GitHubPR>();
   for (const pr of prs) {
-    for (const issueNumber of issueNumbersAddressedByPR(pr)) {
+    for (const issueNumber of issueNumbersAddressedByPR(config, pr)) {
       if (!claims.has(issueNumber)) {
         claims.set(issueNumber, pr);
       }
     }
   }
   for (const [issueNumber, pr] of claims) {
-    const task = db.getTask(`issue-${issueNumber}`);
-    if (!task || task.status === "archived" || task.linked_pr_number !== null) {
+    const { task, skip } = pollRepoTask(config, db, issueTaskId(config, issueNumber), log);
+    if (!task || skip || task.status === "archived" || task.linked_pr_number !== null) {
       continue;
     }
     const link = { linked_pr_number: pr.number, linked_pr_url: pr.url };
@@ -4644,29 +4927,35 @@ async function linkIssuesToOpenPRs(
 }
 
 export async function runGC(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   log: LogFn = () => {}
 ): Promise<string[]> {
   const cleaned: string[] = [];
-  const tasks = db.listTasks(false).filter((t) => t.kind !== "local" && t.number > 0);
+  const targets = db
+    .listTasks(false)
+    .filter((t) => t.kind !== "local" && t.number > 0)
+    .flatMap((task) => {
+      const config = scopeTaskOrSkip(cfg, task, log);
+      return config ? [{ task, config }] : [];
+    });
   const batchSize = 6;
 
-  for (let i = 0; i < tasks.length; i += batchSize) {
-    const batch = tasks.slice(i, i + batchSize);
+  for (let i = 0; i < targets.length; i += batchSize) {
+    const batch = targets.slice(i, i + batchSize);
     const states = await Promise.all(
-      batch.map(async (task) => {
+      batch.map(async ({ task, config }) => {
         const type = task.kind === "pr" ? "pr" : "issue";
         try {
           const state = await getItemState(config.repo, type, task.number);
-          return { task, state };
+          return { task, config, state };
         } catch {
-          return { task, state: null as string | null };
+          return { task, config, state: null as string | null };
         }
       })
     );
 
-    for (const { task, state } of states) {
+    for (const { task, config, state } of states) {
       if (state !== "MERGED" && state !== "CLOSED") {
         continue;
       }
@@ -4763,24 +5052,55 @@ async function runAutoBabysitIfEligible(
 }
 
 export async function pollGitHubNewItems(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   log: LogFn = () => {}
 ): Promise<void> {
-  if (!config.auto_poll_github) {
+  if (!cfg.auto_poll_github) {
     return;
   }
+  const paused = new Map(
+    idFormProblems(cfg, db.idFormsByRepo(), db.unassignedOpenTaskUrls()).map((problem) => [
+      problem.repo_key,
+      problem.message,
+    ])
+  );
+  for (const key of [...idFormPausedLogged]) {
+    if (!paused.has(key)) {
+      idFormPausedLogged.delete(key);
+    }
+  }
+  for (const config of repoScopes(cfg)) {
+    const reason = paused.get(config.repo_key);
+    if (reason) {
+      if (!idFormPausedLogged.has(config.repo_key)) {
+        idFormPausedLogged.add(config.repo_key);
+        log(reason);
+      }
+      continue;
+    }
+    try {
+      await pollRepoGitHubItems(config, db, log);
+    } catch (err) {
+      log(`Poll error for ${config.repo_key}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+}
 
+async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log: LogFn): Promise<void> {
   let openPRs: GitHubPR[] | null = null;
   try {
     const prs = await listOpenPRs(config.repo, 50);
     openPRs = prs;
     if (prs.length > 0) {
-      await fetchOriginMain(config.repo_path);
+      await fetchOriginBranch(config.repo_path, config.base_branch);
     }
     for (const pr of prs) {
-      const taskId = `pr-${pr.number}`;
-      const existing = db.getTask(taskId);
+      const taskId = prTaskId(config, pr.number);
+      const { task: existing, skip } = pollRepoTask(config, db, taskId, log);
+      if (skip) {
+        continue;
+      }
       const ci = await resolvePRCIStatus(config.repo, pr);
       const ciChecksJson = JSON.stringify(ci.checks);
       const withinApprovalGrace = Boolean(
@@ -4856,17 +5176,23 @@ export async function pollGitHubNewItems(
       if (isSelfPR && selfMode === "track_only") {
         if (!existing) {
           const trackingSummary = selfPRTrackingSummary(config, Boolean(pr.isDraft));
-          db.upsertTask({
-            id: taskId,
-            kind: "pr",
-            number: pr.number,
-            title: pr.title,
-            url: pr.url,
-            author: pr.author?.login || "unknown",
-            head_sha: pr.headRefOid,
-            status: "tracking",
-            summary: trackingSummary,
-          });
+          const prUrl = await itemUrlInRepo(config, `PR #${pr.number}`, pr.url);
+          upsertRepoTask(
+            config,
+            db,
+            {
+              id: taskId,
+              kind: "pr",
+              number: pr.number,
+              title: pr.title,
+              url: prUrl,
+              author: pr.author?.login || "unknown",
+              head_sha: pr.headRefOid,
+              status: "tracking",
+              summary: trackingSummary,
+            },
+            pr.baseRefName
+          );
           db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
           await syncPRMergeState(config, db, taskId, pr);
           await syncPRWatchMetadata(config, db, taskId, pr, { log });
@@ -4948,16 +5274,19 @@ export async function pollGitHubNewItems(
       }
       await runAutoBabysitIfEligible(config, db, taskId, log);
     }
-    syncAllPRStacks(db);
+    syncAllPRStacks(config, db);
   } catch (err) {
-    log(`PR poll error: ${err instanceof Error ? err.message : String(err)}`);
+    log(`PR poll error (${config.repo_key}): ${err instanceof Error ? err.message : String(err)}`);
   }
 
   try {
     const issues = await listOpenIssues(config.repo, 50);
     for (const issue of issues) {
-      const taskId = `issue-${issue.number}`;
-      const existing = db.getTask(taskId);
+      const taskId = issueTaskId(config, issue.number);
+      const { task: existing, skip } = pollRepoTask(config, db, taskId, log);
+      if (skip) {
+        continue;
+      }
       if (existing?.status === "on_hold") {
         if (
           typeof existing.hold_comment_count === "number" &&
@@ -4982,21 +5311,21 @@ export async function pollGitHubNewItems(
       }
     }
     for (const issue of issues) {
-      const task = db.getTask(`issue-${issue.number}`);
+      const { task, skip } = pollRepoTask(config, db, issueTaskId(config, issue.number), log);
       const body = (issue.body || "").slice(0, ISSUE_BODY_LIMIT);
-      if (task && task.status !== "archived" && task.issue_body !== body) {
+      if (task && !skip && task.status !== "archived" && task.issue_body !== body) {
         db.setIssueBody(task.id, body);
       }
     }
   } catch (err) {
-    log(`Issue poll error: ${err instanceof Error ? err.message : String(err)}`);
+    log(`Issue poll error (${config.repo_key}): ${err instanceof Error ? err.message : String(err)}`);
   }
 
   if (openPRs) {
     try {
       await linkIssuesToOpenPRs(config, db, openPRs, log);
     } catch (err) {
-      log(`Issue-PR link error: ${err instanceof Error ? err.message : String(err)}`);
+      log(`Issue-PR link error (${config.repo_key}): ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 }
@@ -5019,7 +5348,7 @@ function issueBriefSourceHash(task: TaskRecord): string | null {
 }
 
 export async function refreshIssueBriefs(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   log: LogFn = () => {}
 ): Promise<number> {
@@ -5035,6 +5364,10 @@ export async function refreshIssueBriefs(
   const failures: string[] = [];
   const worker = async () => {
     for (let task = queue.shift(); task; task = queue.shift()) {
+      const config = scopeTaskOrSkip(cfg, task, log);
+      if (!config) {
+        continue;
+      }
       try {
         const outcome = await summarizeIssueBrief(config, {
           number: task.number,
@@ -5079,7 +5412,7 @@ export async function runTick(
 ): Promise<void> {
   await syncSimulatorPool(config, db);
   await reapCompletedAndStalledRuns(config, db, log);
-  await sweepScratchWorktrees(config, db);
+  await sweepScratchWorktrees(config, db, log);
   await checkActiveCIFixLoops(config, db, log);
   await checkArmedAutoMerges(config, db, log);
   await runGC(config, db, log);
@@ -5120,7 +5453,7 @@ export async function archiveTaskAction(
 }
 
 export function unarchiveTaskAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   log: LogFn = () => {}
@@ -5129,6 +5462,7 @@ export function unarchiveTaskAction(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
+  const config = scopeConfigForTask(cfg, task);
   if (task.status !== "archived") {
     return task;
   }
@@ -5156,7 +5490,7 @@ export function unarchiveTaskAction(
 }
 
 export async function approveDraftAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   draftId: number,
   editedBody?: string,
@@ -5169,12 +5503,16 @@ export async function approveDraftAction(
   if (draft.status !== "pending") {
     return draft;
   }
+  const task = db.getTask(draft.task_id);
+  if (!task) {
+    throw new Error(`Draft #${draftId} belongs to task ${draft.task_id}, which no longer exists`);
+  }
+  const config = scopeConfigForTask(cfg, task);
   const finalBody =
     typeof editedBody === "string" && editedBody.trim() ? editedBody.trim() : draft.body;
   if (draft.kind === "close") {
     await closeItem(config.repo, draft.target_type, draft.target_number, finalBody);
     const resolved = db.resolveDraft(draftId, "approved", finalBody)!;
-    const task = db.getTask(draft.task_id);
     if (task && task.status !== "archived") {
       await cleanupAndArchiveTask(
         config,
@@ -5190,7 +5528,6 @@ export async function approveDraftAction(
     return resolved;
   }
   await postComment(config.repo, draft.target_type, draft.target_number, finalBody);
-  const task = db.getTask(draft.task_id);
   if (task?.status === "on_hold" && typeof task.hold_comment_count === "number") {
     db.updateTask(task.id, { hold_comment_count: task.hold_comment_count + 1 });
   }
@@ -5206,7 +5543,7 @@ export function dismissDraftAction(db: K9Database, draftId: number): DraftRecord
 }
 
 export async function regenerateDraftAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   draftId: number,
   instruction?: string | null,
@@ -5217,6 +5554,10 @@ export async function regenerateDraftAction(
     throw new Error(`Draft #${draftId} not found`);
   }
   const task = db.getTask(draft.task_id);
+  if (!task) {
+    throw new Error(`Task ${draft.task_id} of draft #${draftId} not found`);
+  }
+  const config = scopeConfigForTask(cfg, task);
   const outcome = await regenerateDraftComment(config, task, draft, instruction);
   const nextBody = typeof outcome.result?.body === "string" ? outcome.result.body.trim() : "";
   if (!nextBody) {
@@ -5256,7 +5597,7 @@ function normalizeDecisionRisk(value: unknown, fallback: DecisionRiskLevel): Dec
 }
 
 export async function refreshDecisionSummaryAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   log: LogFn = () => {}
@@ -5265,6 +5606,7 @@ export async function refreshDecisionSummaryAction(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
+  const config = scopeConfigForTask(cfg, task);
 
   const resultPath = getResultPath(taskId);
   if (!existsSync(resultPath)) {
@@ -5366,7 +5708,7 @@ export async function refreshDecisionSummaryAction(
 }
 
 export async function implementIssueAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   options: {
@@ -5381,6 +5723,7 @@ export async function implementIssueAction(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
+  const config = scopeConfigForTask(cfg, task);
   if (task.kind === "pr" || task.kind === "local") {
     throw new Error(`Task ${taskId} is not an issue`);
   }
@@ -5399,7 +5742,7 @@ export async function implementIssueAction(
 }
 
 export async function createPRFromIssueAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   options: { title: string; body: string; draft?: boolean; log?: LogFn }
@@ -5415,6 +5758,8 @@ export async function createPRFromIssueAction(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
+  const config = scopeConfigForTask(cfg, task);
+  assertIdFormAllowsNewTasks(config, db);
   if (task.kind === "pr") {
     throw new Error(`Task ${taskId} is already a pull request`);
   }
@@ -5428,7 +5773,7 @@ export async function createPRFromIssueAction(
     throw new Error(`Worktree not found for ${taskId}; implement the fix first`);
   }
   const branchName = task.branch_name || task.head_ref_name || `k9/issue-${task.number}`;
-  const baseBranch = task.base_branch || "main";
+  const baseBranch = task.base_branch || config.base_branch;
   const baseRef = resolveBaseRef(task);
 
   await fetchOriginBranch(config.repo_path, baseBranch);
@@ -5467,11 +5812,13 @@ export async function createPRFromIssueAction(
     draft: Boolean(options.draft),
   });
 
-  const prTaskId = `pr-${created.number}`;
+  const prTaskId = taskIdFor(config, `pr-${created.number}`);
   const worktreePath = task.worktree_path;
   const rexSessionId = task.rex_session_id;
   const rexWindowId = task.rex_window_id;
-  const rexSessionLabel = rexWindowId ? formatRexTabLabel("pr", created.number) : task.rex_session_label;
+  const rexSessionLabel = rexWindowId
+    ? formatRexTabLabel("pr", created.number, false, null, rexLabelSuffix(config))
+    : task.rex_session_label;
   if (rexSessionId && rexWindowId && rexSessionLabel) {
     await renameRexTaskTab(rexSessionId, rexWindowId, rexSessionLabel);
   }
@@ -5480,6 +5827,33 @@ export async function createPRFromIssueAction(
   const needsDevice = task.needs_device;
   const screenshotCount = task.screenshot_count;
   const fixesJson = task.fixes_json;
+
+  let fetchedPR: GitHubPR | null = null;
+  try {
+    fetchedPR = await getPR(config.repo, created.number);
+  } catch {}
+  const prUrl = await itemUrlInRepo(config, `PR #${created.number}`, fetchedPR?.url || created.url);
+
+  const handoffStatus: TaskStatus = needsDevice ? "needs_device" : "ready_to_merge";
+  const nowIso = new Date().toISOString();
+
+  const prTaskBase = upsertRepoTask(
+    config,
+    db,
+    {
+      id: prTaskId,
+      kind: "pr",
+      number: created.number,
+      title: fetchedPR?.title || title,
+      url: prUrl,
+      author: fetchedPR?.author?.login || task.author,
+      head_sha: fetchedPR?.headRefOid || localHeadSha,
+      status: handoffStatus,
+      engine,
+      summary,
+    },
+    baseBranch
+  );
 
   const updatedIssue = db.updateTask(taskId, {
     status: "archived",
@@ -5492,27 +5866,6 @@ export async function createPRFromIssueAction(
     rex_session_label: null,
     summary: autoArchiveSummary(config, "handed_to_pr", String(created.number)),
   })!;
-
-  let fetchedPR: GitHubPR | null = null;
-  try {
-    fetchedPR = await getPR(config.repo, created.number);
-  } catch {}
-
-  const handoffStatus: TaskStatus = needsDevice ? "needs_device" : "ready_to_merge";
-  const nowIso = new Date().toISOString();
-
-  const prTaskBase = db.upsertTask({
-    id: prTaskId,
-    kind: "pr",
-    number: created.number,
-    title: fetchedPR?.title || title,
-    url: fetchedPR?.url || created.url,
-    author: fetchedPR?.author?.login || task.author,
-    head_sha: fetchedPR?.headRefOid || localHeadSha,
-    status: handoffStatus,
-    engine,
-    summary,
-  });
 
   const issueRunDir = getRunDir(taskId);
   const prRunDir = getRunDir(prTaskId);
@@ -5575,7 +5928,7 @@ export async function createPRFromIssueAction(
     db.copyFinishedRuns(taskId, prTaskId);
   }
   await syncVerdictCache(db, prTaskId);
-  syncAllPRStacks(db);
+  syncAllPRStacks(config, db);
   refreshTaskDecisionBrief(config, db, prTaskId);
 
   if (fetchedPR) {
@@ -5607,7 +5960,7 @@ export async function createPRFromIssueAction(
 }
 
 export async function fixPRCIAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   options: {
@@ -5624,6 +5977,7 @@ export async function fixPRCIAction(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
+  const config = scopeConfigForTask(cfg, task);
   if (task.kind !== "pr") {
     throw new Error(`Task ${taskId} is not a pull request`);
   }
@@ -5637,7 +5991,7 @@ export async function fixPRCIAction(
   let liveChecks: import("./types").CICheckItem[] = [];
   let livePR: GitHubPR | null = null;
   try {
-    await fetchOriginMain(config.repo_path);
+    await fetchOriginBranch(config.repo_path, config.base_branch);
   } catch {}
   try {
     livePR = await getPR(config.repo, task.number);
@@ -5670,15 +6024,17 @@ export async function fixPRCIAction(
     refreshedForConflict.merge_state_status === "DIRTY" ||
     refreshedForConflict.local_merge_clean === 0 ||
     conflictFiles.length > 0;
+  const conflictBaseRef = resolveBaseRef(refreshedForConflict);
+  const conflictBaseBranch = conflictBaseRef.slice("origin/".length);
   const mergeConflictSummary = hasMergeConflict
     ? [
-        "THIS PR HAS MERGE CONFLICTS WITH `origin/main`.",
+        `THIS PR HAS MERGE CONFLICTS WITH \`${conflictBaseRef}\`.`,
         conflictFiles.length > 0
           ? `Conflicting file(s): ${conflictFiles.map((f) => `\`${f}\``).join(", ")}`
-          : "GitHub reports `CONFLICTING` / `DIRTY` against `origin/main`.",
-        "FIRST run `git fetch origin main && git merge origin/main` in the worktree and resolve all conflicts cleanly before running and fixing CI checks.",
+          : `GitHub reports \`CONFLICTING\` / \`DIRTY\` against \`${conflictBaseRef}\`.`,
+        `FIRST run \`git fetch origin ${conflictBaseBranch} && git merge ${conflictBaseRef}\` in the worktree and resolve all conflicts cleanly before running and fixing CI checks.`,
       ].join("\n")
-    : "No merge conflicts with origin/main.";
+    : `No merge conflicts with ${conflictBaseRef}.`;
 
   const failedEntries = await fetchFailedCILogs(config.repo, liveChecks);
   const failedCISummary =
@@ -5701,8 +6057,8 @@ export async function fixPRCIAction(
 
   const roundNote = hasMergeConflict
     ? attempt > 1
-      ? `Automated conflict & CI fix round ${attempt} of ${maxAttempts}. Merge latest origin/main to clear all conflicts first, then fix every failing CI check and run the FULL failing test suite locally before committing.`
-      : `Automated conflict & CI fix round 1 of ${maxAttempts}. FIRST merge origin/main and resolve all conflicts cleanly, then fix all failing CI checks and run the FULL failing test suite locally before committing; K9 will auto-push and monitor until conflicts are cleared and CI passes.`
+      ? `Automated conflict & CI fix round ${attempt} of ${maxAttempts}. Merge latest ${conflictBaseRef} to clear all conflicts first, then fix every failing CI check and run the FULL failing test suite locally before committing.`
+      : `Automated conflict & CI fix round 1 of ${maxAttempts}. FIRST merge ${conflictBaseRef} and resolve all conflicts cleanly, then fix all failing CI checks and run the FULL failing test suite locally before committing; K9 will auto-push and monitor until conflicts are cleared and CI passes.`
     : attempt > 1
       ? `This is automated CI fix round ${attempt} of ${maxAttempts}. Previous push still failed GitHub CI; inspect the fresh logs above carefully and run the FULL failing test suite locally before committing.`
       : `Automated CI fix round 1 of ${maxAttempts}. Run the FULL failing CI check locally before committing; K9 will automatically push your commit and monitor GitHub CI until all checks pass.`;
@@ -5794,7 +6150,7 @@ export async function cancelFixCILoopAction(
 }
 
 export async function followupTaskAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   options: {
@@ -5813,6 +6169,7 @@ export async function followupTaskAction(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
+  const config = scopeConfigForTask(cfg, task);
 
   const explicitEngine =
     typeof options.preferredEngine === "string" && options.preferredEngine.trim()
@@ -6030,7 +6387,7 @@ export async function followupTaskAction(
 }
 
 async function cleanupAndArchiveTask(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   task: TaskRecord,
   { reason, summary }: ArchiveOutcome,
@@ -6044,10 +6401,16 @@ async function cleanupAndArchiveTask(
   lastTailHash.delete(task.id);
   clearWorkflowApprovalState(task.id);
 
-  const resolvedRepoPath = resolve(config.repo_path);
-  if (
+  const config = tryScopeConfigForTask(cfg, task);
+  if (!config) {
+    if (task.worktree_path) {
+      log(
+        `Archiving ${task.id} without worktree cleanup: repository "${task.repo_key ?? "(none)"}" is not configured (worktree left at ${task.worktree_path})`
+      );
+    }
+  } else if (
     task.worktree_path &&
-    resolve(task.worktree_path) !== resolvedRepoPath &&
+    resolve(task.worktree_path) !== resolve(config.repo_path) &&
     isPathInsideWorktreeRoot(config.worktree_root, task.worktree_path)
   ) {
     await removeWorktree(config.repo_path, task.worktree_path, task.branch_name);
@@ -6096,7 +6459,7 @@ const SAFE_RESTORE_STATUSES = new Set<TaskStatus>([
 ]);
 
 export async function holdTaskAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   reason?: string | null,
@@ -6106,6 +6469,7 @@ export async function holdTaskAction(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
+  const config = scopeConfigForTask(cfg, task);
 
   let commentsCount: number | null = task.hold_comment_count ?? null;
   try {
@@ -6183,12 +6547,14 @@ export function unholdTaskAction(
 }
 
 async function pushPRWorktreeFixes(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   task: TaskRecord,
   log: LogFn,
   pushOptions: { forceWithLease?: boolean; expectedHeadSha?: string | null } = {}
 ): Promise<{ pushed: boolean; aheadCount: number; pushedSha: string | null }> {
+  const config = scopeConfigForTask(cfg, task);
+  const baseRef = resolveBaseRef(task);
   if (!task.worktree_path || !existsSync(task.worktree_path)) {
     throw new Error(`Worktree not found for ${task.id}; cannot push local fixes`);
   }
@@ -6203,7 +6569,6 @@ async function pushPRWorktreeFixes(
     if (!localHeadSha || localHeadSha === target.headRefOid) {
       return { pushed: false, aheadCount: 0, pushedSha: null };
     }
-    const baseRef = resolveBaseRef(task);
     const rebasedAheadRes = await runCommand(
       ["git", "-C", task.worktree_path, "rev-list", "--count", `${baseRef}..HEAD`],
       { timeoutMs: 15000 }
@@ -6283,7 +6648,7 @@ async function pushPRWorktreeFixes(
   let localClean = 1;
   let remainingConflicts: string[] = [];
   try {
-    const check = await checkWorktreeMergeability(task.worktree_path);
+    const check = await checkWorktreeMergeability(task.worktree_path, baseRef);
     localClean = check.clean ? 1 : 0;
     remainingConflicts = check.conflictFiles;
   } catch {}
@@ -6370,7 +6735,7 @@ function holdPushForGateLoosening(
 }
 
 async function publishThreadActions(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   task: TaskRecord,
   actions: RunThreadAction[],
@@ -6381,6 +6746,7 @@ async function publishThreadActions(
   pushedSha: string | null;
   gateHold: Partial<TaskRecord> | null;
 }> {
+  const config = scopeConfigForTask(cfg, task);
   const botThreadIds = new Set(
     parseJsonSafe<ReviewThreadSummary[]>(task.review_threads_json, [])
       .filter((thread) => thread.isBot)
@@ -6436,7 +6802,7 @@ async function publishThreadActions(
 }
 
 export async function checkActiveCIFixLoops(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   log: LogFn = () => {}
 ): Promise<boolean> {
@@ -6447,6 +6813,10 @@ export async function checkActiveCIFixLoops(
 
   let changed = false;
   for (const task of activeLoops) {
+    const config = scopeTaskOrSkip(cfg, task, log);
+    if (!config) {
+      continue;
+    }
     if (task.kind !== "pr") {
       db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
       changed = true;
@@ -6631,10 +7001,10 @@ export async function checkActiveCIFixLoops(
     if (ci.ciStatus === "passing") {
       if (stillConflicting && currentAttempt < maxAttempts) {
         const nextAttempt = currentAttempt + 1;
-        log(
-          `CI passed for ${task.id} but merge conflicts with origin/main remain; starting round ${nextAttempt}/${maxAttempts}...`
-        );
         try {
+          log(
+            `CI passed for ${task.id} but merge conflicts with ${resolveBaseRef(task)} remain; starting round ${nextAttempt}/${maxAttempts}...`
+          );
           await fixPRCIAction(config, db, task.id, {
             attempt: nextAttempt,
             maxAttempts,
@@ -6862,7 +7232,7 @@ function isWithinWorkflowApprovalGrace(
 }
 
 async function autoApproveAwaitingPRWorkflows(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   task: TaskRecord,
   headSha: string | null | undefined,
@@ -6870,6 +7240,7 @@ async function autoApproveAwaitingPRWorkflows(
   log: LogFn = () => {},
   options: AutoApproveWorkflowsOptions = {}
 ): Promise<AutoApproveWorkflowsResult> {
+  const config = scopeConfigForTask(cfg, task);
   if (task.kind !== "pr" || AUTO_WORKFLOW_APPROVAL_BLOCKED_STATUSES.has(task.status)) {
     return { approvedCount: 0, runIds: [], skippedReason: "ineligible" };
   }
@@ -7021,7 +7392,7 @@ async function tryBestEffortAutoApprovePRWorkflows(
 }
 
 export async function approvePRWorkflowsAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   log: LogFn = () => {}
@@ -7030,6 +7401,7 @@ export async function approvePRWorkflowsAction(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
+  const config = scopeConfigForTask(cfg, task);
   if (task.kind !== "pr") {
     throw new Error(`Task ${taskId} is not a pull request`);
   }
@@ -7136,7 +7508,7 @@ async function pollUpdatedPRHead(
 }
 
 async function updateBehindPRBranchAndArm(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   task: TaskRecord,
   options: {
@@ -7149,6 +7521,7 @@ async function updateBehindPRBranchAndArm(
     log: LogFn;
   }
 ): Promise<{ task: TaskRecord; headSha: string | null; readBack: PRMergeReadBack | null }> {
+  const config = scopeConfigForTask(cfg, task);
   const { method, previousHeadSha, mergeable, localClean, conflictFilesJson, reason, log } = options;
   const useRebase = method === "rebase";
   log(
@@ -7158,7 +7531,7 @@ async function updateBehindPRBranchAndArm(
 
   const readBack = await pollUpdatedPRHead(config.repo, task.number, previousHeadSha);
   const newHeadSha = readBack?.headRefOid || previousHeadSha;
-  const baseBranch = readBack?.baseRefName || task.base_branch || "main";
+  const baseBranch = readBack?.baseRefName || task.base_branch || config.base_branch;
 
   if (newHeadSha) {
     db.updateTask(task.id, { head_sha: newHeadSha });
@@ -7210,7 +7583,7 @@ async function updateBehindPRBranchAndArm(
 }
 
 export async function mergePRAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   options: { method?: MergeMethod; pushFixes?: boolean; waitForCI?: boolean; log?: LogFn } = {}
@@ -7223,11 +7596,12 @@ export async function mergePRAction(
   if (task.kind !== "pr") {
     throw new Error(`Task ${taskId} is not a pull request`);
   }
+  const config = scopeConfigForTask(cfg, task);
 
   const method: MergeMethod =
     options.method === "squash" || options.method === "rebase" ? options.method : "merge";
 
-  const baseBranch = task.base_branch || "main";
+  const baseBranch = task.base_branch || config.base_branch;
   const baseRef = resolveBaseRef(task);
   const requireVerifiedLanding = async (landingRef: string): Promise<void> => {
     const blocked = await checkVerifierGate(config, db, task, landingRef);
@@ -7350,14 +7724,14 @@ export async function mergePRAction(
     const fileSummary =
       localConflictFiles.length > 0 ? ` (${localConflictFiles.slice(0, 5).join(", ")})` : "";
     throw new Error(
-      `Cannot merge PR #${task.number}: merge conflicts detected against latest origin/main${fileSummary}. Resolve conflicts in Rex first.`
+      `Cannot merge PR #${task.number}: merge conflicts detected against latest ${baseRef}${fileSummary}. Resolve conflicts in Rex first.`
     );
   }
 
   const remoteConflicting = remoteMergeable === "CONFLICTING" || remoteMergeState === "DIRTY";
   if (remoteConflicting && (!options.pushFixes || localClean !== true)) {
     throw new Error(
-      `Cannot merge PR #${task.number}: GitHub reports merge conflicts with main. Resolve conflicts in Rex or push a verified conflict-free local resolution first.`
+      `Cannot merge PR #${task.number}: GitHub reports merge conflicts with ${baseRef}. Resolve conflicts in Rex or push a verified conflict-free local resolution first.`
     );
   }
 
@@ -7527,7 +7901,7 @@ export async function mergePRAction(
   if (config.autonomy.auto_restack_children) {
     await restackChildrenAfterParentMerge(config, db, task.number, readBack.baseRefName || baseBranch, log);
   }
-  syncAllPRStacks(db);
+  syncAllPRStacks(config, db);
   if (config.notifications.macos_popup) {
     notifyMacOS(`K9 · Merged PR #${task.number}`, `Merged (${method}) and cleaned up worktree`, task.title);
   }
@@ -7551,7 +7925,7 @@ export function cancelAutoMergeAction(
 }
 
 export async function checkArmedAutoMerges(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   log: LogFn = () => {}
 ): Promise<boolean> {
@@ -7562,6 +7936,10 @@ export async function checkArmedAutoMerges(
 
   let changed = false;
   for (const task of armedTasks) {
+    const config = scopeTaskOrSkip(cfg, task, log);
+    if (!config) {
+      continue;
+    }
     if (task.kind !== "pr" || !task.auto_merge_method) {
       continue;
     }
@@ -7849,11 +8227,11 @@ export async function checkArmedAutoMerges(
             config,
             db,
             task.number,
-            readBack.baseRefName || task.base_branch || "main",
+            readBack.baseRefName || task.base_branch || config.base_branch,
             log
           );
         }
-        syncAllPRStacks(db);
+        syncAllPRStacks(config, db);
         if (config.notifications.macos_popup) {
           notifyMacOS(`K9 · Auto-Merged PR #${task.number}`, "CI passed; merged and cleaned up", task.title);
         }
@@ -7874,7 +8252,7 @@ export async function checkArmedAutoMerges(
 }
 
 export async function closeTaskAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   options: { comment?: string; log?: LogFn } = {}
@@ -7883,6 +8261,10 @@ export async function closeTaskAction(
   const task = db.getTask(taskId);
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
+  }
+  const config = scopeConfigForTask(cfg, task);
+  if (task.kind === "local") {
+    throw new Error(`Task ${taskId} is a local task with no GitHub item to close; archive it instead`);
   }
   const targetType = task.kind === "pr" ? "pr" : "issue";
   log(`Closing ${targetType} #${task.number} on GitHub...`);
@@ -7906,7 +8288,7 @@ export async function closeTaskAction(
 let installingDeviceInFlight: string | null = null;
 
 export async function installOnDeviceAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   options: { log?: LogFn } = {}
@@ -7915,6 +8297,12 @@ export async function installOnDeviceAction(
   const task = db.getTask(taskId);
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
+  }
+  const config = scopeConfigForTask(cfg, task);
+  if (config.platform !== "ios") {
+    throw new Error(
+      `Install on device is only available for iOS repositories; "${config.repo_key}" is ${config.platform}`
+    );
   }
   if (!task.worktree_path || !existsSync(task.worktree_path)) {
     throw new Error(`Worktree not found for ${taskId}; rerun task to recreate worktree`);
@@ -8014,7 +8402,7 @@ function readPriorFindingsSummary(
 }
 
 export async function replyReviewThreadAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   options: { threadId: string; commentId?: string | null; body: string; resolve?: boolean; log?: LogFn }
@@ -8024,6 +8412,7 @@ export async function replyReviewThreadAction(
   if (!task || task.kind !== "pr") {
     throw new Error(`PR task ${taskId} not found`);
   }
+  const config = scopeConfigForTask(cfg, task);
   const targetId = (options.commentId || options.threadId || "").trim();
   if (!targetId) {
     throw new Error("Review thread ID is required");
@@ -8053,7 +8442,7 @@ export async function replyReviewThreadAction(
 }
 
 export async function triageReviewThreadsAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   options: {
@@ -8068,6 +8457,7 @@ export async function triageReviewThreadsAction(
   if (!task || task.kind !== "pr") {
     throw new Error(`PR task ${taskId} not found`);
   }
+  const config = scopeConfigForTask(cfg, task);
 
   const livePR = await getPR(config.repo, task.number);
   await syncPRWatchMetadata(config, db, taskId, livePR, { fetchThreads: true, log });
@@ -8113,7 +8503,7 @@ export async function triageReviewThreadsAction(
 }
 
 export async function babysitPRAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   log: LogFn = () => {}
@@ -8122,6 +8512,7 @@ export async function babysitPRAction(
   if (!task || task.kind !== "pr") {
     throw new Error(`PR task ${taskId} not found`);
   }
+  const config = scopeConfigForTask(cfg, task);
 
   const livePR = await getPR(config.repo, task.number);
   const ci = await resolvePRCIStatus(config.repo, livePR);
@@ -8129,7 +8520,7 @@ export async function babysitPRAction(
   if (!inGrace) {
     db.updateTaskCI(taskId, ci.ciStatus, JSON.stringify(ci.checks));
   }
-  await fetchOriginBranch(config.repo_path, livePR.baseRefName || task.base_branch || "main");
+  await fetchOriginBranch(config.repo_path, livePR.baseRefName || task.base_branch || config.base_branch);
   await syncPRMergeState(config, db, taskId, livePR);
   const approval = await tryBestEffortAutoApprovePRWorkflows(config, db, db.getTask(taskId) || task, {
     pr: livePR,
@@ -8140,7 +8531,7 @@ export async function babysitPRAction(
   const decision =
     (await syncPRWatchMetadata(config, db, taskId, livePR, { fetchThreads: true, log })) ||
     selectTierMajorDecision([buildWatchSnapshotForTask(db.getTask(taskId) || task, livePR)]);
-  syncAllPRStacks(db);
+  syncAllPRStacks(config, db);
 
   let actionTaken = "none";
   if (decision.tier === "merge-conflicts" || decision.tier === "failing-checks") {
@@ -8194,7 +8585,7 @@ export function setTaskAutonomyAction(
 }
 
 async function requestReviewRun(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   kind: "verify" | "interrogate",
@@ -8205,6 +8596,7 @@ async function requestReviewRun(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
+  const config = scopeConfigForTask(cfg, task);
   const reviewEngine = options.preferredEngine || resolveVerifierHarness(config, task.engine);
   const requestedBy = options.requestedBy || "operator";
   const label = kind === "verify" ? "independent verification" : "adversarial interrogation";
@@ -8248,13 +8640,14 @@ export function getDecisionLogAction(taskId: string): DecisionEntry[] {
 }
 
 async function restackSingleChildPR(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   child: TaskRecord,
   newBaseBranch: string,
   retargetRemote: boolean,
   log: LogFn
 ): Promise<{ taskId: string; ok: boolean; verdictRetained: boolean; error?: string }> {
+  const config = scopeConfigForTask(cfg, child);
   const targetBaseRef = newBaseBranch.startsWith("origin/") ? newBaseBranch : `origin/${newBaseBranch}`;
   if (retargetRemote && child.base_branch !== newBaseBranch) {
     try {
@@ -8335,17 +8728,18 @@ async function restackSingleChildPR(
 }
 
 async function restackChildrenAfterParentMerge(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   mergedPrNumber: number,
   targetBaseBranch: string,
   log: LogFn
 ): Promise<Array<{ taskId: string; ok: boolean; verdictRetained: boolean; error?: string }>> {
-  const parentTaskId = `pr-${mergedPrNumber}`;
+  const config = requireRepoScope(cfg, "restackChildrenAfterParentMerge");
+  const parentTaskId = prTaskId(config, mergedPrNumber);
   const children = db.listChildTasks(parentTaskId);
   const results: Array<{ taskId: string; ok: boolean; verdictRetained: boolean; error?: string }> = [];
   for (const child of children) {
-    if (child.kind !== "pr") {
+    if (child.kind !== "pr" || !scopeTaskOrSkip(config, child, log) || child.repo_key !== config.repo_key) {
       continue;
     }
     const res = await restackSingleChildPR(config, db, child, targetBaseBranch, true, log);
@@ -8373,13 +8767,13 @@ function resolveStackTasks(db: K9Database, stackIdOrTaskId: string): TaskRecord[
 }
 
 export async function restackStackAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   stackIdOrTaskId: string,
   log: LogFn = () => {}
 ): Promise<{ results: Array<{ taskId: string; ok: boolean; verdictRetained: boolean; error?: string }> }> {
-  syncAllPRStacks(db);
-  const stackTasks = resolveStackTasks(db, stackIdOrTaskId);
+  syncAllPRStacks(cfg, db);
+  const { config, stackTasks } = resolveStackScope(cfg, db, stackIdOrTaskId);
   const results: Array<{ taskId: string; ok: boolean; verdictRetained: boolean; error?: string }> = [];
 
   for (let i = 0; i < stackTasks.length; i++) {
@@ -8390,8 +8784,8 @@ export async function restackStackAction(
     const parent = current.parent_task_id ? db.getTask(current.parent_task_id) : null;
     const parentMerged = parent ? parent.status === "archived" : false;
     const targetBase = parentMerged
-      ? parent?.base_branch || "main"
-      : current.base_branch || "main";
+      ? parent?.base_branch || config.base_branch
+      : current.base_branch || config.base_branch;
     const res = await restackSingleChildPR(config, db, current, targetBase, parentMerged, log);
     results.push(res);
     if (!res.ok) {
@@ -8399,12 +8793,12 @@ export async function restackStackAction(
     }
   }
 
-  syncAllPRStacks(db);
+  syncAllPRStacks(config, db);
   return { results };
 }
 
 export async function shipStackAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   stackIdOrTaskId: string,
   options: { method?: MergeMethod; log?: LogFn } = {}
@@ -8416,8 +8810,8 @@ export async function shipStackAction(
 }> {
   const log = options.log || (() => {});
   const method = options.method || "merge";
-  syncAllPRStacks(db);
-  const stackTasks = resolveStackTasks(db, stackIdOrTaskId);
+  syncAllPRStacks(cfg, db);
+  const { config, stackTasks } = resolveStackScope(cfg, db, stackIdOrTaskId);
   const shipped: string[] = [];
   const restacked: string[] = [];
   let stoppedAt: string | null = null;
@@ -8470,7 +8864,7 @@ export async function shipStackAction(
           config,
           db,
           nextChild,
-          refreshed.base_branch || "main",
+          refreshed.base_branch || config.base_branch,
           true,
           log
         );
@@ -8489,7 +8883,7 @@ export async function shipStackAction(
     }
   }
 
-  syncAllPRStacks(db);
+  syncAllPRStacks(config, db);
   return { shipped, restacked, stoppedAt, reason };
 }
 
@@ -8499,7 +8893,7 @@ export async function auditDiskAction(
 ): Promise<DiskAuditReport> {
   const activeTasks = db.listTasks(false);
   const activeWorktreePaths = new Set<string>();
-  const openPrBranches = new Set<string>();
+  const openPrBranchesByRepo = new Map<string, Set<string>>();
   for (const scratchPath of scratchWorktreesInUse) {
     activeWorktreePaths.add(resolve(scratchPath));
   }
@@ -8514,21 +8908,30 @@ export async function auditDiskAction(
     if (scratchPath) {
       activeWorktreePaths.add(resolve(scratchPath));
     }
-    if (task.kind === "pr") {
+    if (task.kind === "pr" && task.repo_key) {
+      const branches = openPrBranchesByRepo.get(task.repo_key) ?? new Set<string>();
       if (task.head_ref_name) {
-        openPrBranches.add(task.head_ref_name);
+        branches.add(task.head_ref_name);
       }
       if (task.branch_name) {
-        openPrBranches.add(task.branch_name);
+        branches.add(task.branch_name);
       }
+      openPrBranchesByRepo.set(task.repo_key, branches);
     }
   }
+  const legacy = legacyRepo(config);
+  const repos = listRepos(config);
+  const ordered = legacy ? [legacy, ...repos.filter((repo) => repo.key !== legacy.key)] : repos;
   return auditDiskUsage({
-    repoPath: config.repo_path,
-    worktreeRoot: config.worktree_root,
+    repos: ordered.map((repo) => ({
+      key: repo.key,
+      repoPath: repo.repo_path,
+      worktreeRoot: repo.worktree_root,
+      baseBranch: repo.base_branch,
+      openPrBranches: openPrBranchesByRepo.get(repo.key) ?? new Set<string>(),
+    })),
     derivedDataRoot: config.build_cache.root,
     activeWorktreePaths,
-    openPrBranches,
   });
 }
 
@@ -8545,7 +8948,6 @@ export async function cleanDiskAction(
   const log = options.log || (() => {});
   const report = await auditDiskAction(config, db);
   const cleanup = await cleanSafeDiskItems(report, {
-    repoPath: config.repo_path,
     cleanWorktrees: options.cleanWorktrees,
     cleanUnavailableSimulators: options.cleanUnavailableSimulators,
     cleanOrphanDerivedData: options.cleanOrphanDerivedData,
@@ -8558,14 +8960,20 @@ export async function cleanDiskAction(
 }
 
 export async function enqueueLocalBranchAction(
-  config: K9Config,
+  cfg: RepoScopedConfig,
   db: K9Database,
   branchName: string,
   options: { preferredEngine?: string | null; guidance?: string | null; requestedBy?: RunRequester; log?: LogFn } = {}
 ): Promise<TaskRecord> {
+  const config = requireRepoScope(cfg, "enqueueLocalBranchAction");
+  assertIdFormAllowsNewTasks(config, db);
   const log = options.log || (() => {});
+  if (branchName.trim()) {
+    getRepoTask(config, db, localTaskId(config, slugifyBranchName(branchName)));
+  }
   const inspected = await inspectLocalBranch(config, branchName);
-  const taskId = `local-${inspected.slug}`;
+  const taskId = localTaskId(config, inspected.slug);
+  getRepoTask(config, db, taskId);
 
   db.closeOpenRuns(taskId);
   const guidance = options.guidance?.trim();
@@ -8575,7 +8983,7 @@ export async function enqueueLocalBranchAction(
     requested_by: options.requestedBy || "operator",
     request: guidance ? { guidance } : undefined,
   });
-  const task = db.upsertTask({
+  const task = upsertRepoTask(config, db, {
     id: taskId,
     kind: "local",
     number: 0,
@@ -8587,12 +8995,12 @@ export async function enqueueLocalBranchAction(
     engine: options.preferredEngine || config.executor.active_engine,
     summary:
       (options.guidance && options.guidance.trim()) ||
-      `Local branch ${inspected.branchName} (${inspected.aheadCount} commit(s) ahead of origin/main)`,
+      `Local branch ${inspected.branchName} (${inspected.aheadCount} commit(s) ahead of origin/${config.base_branch})`,
   });
 
   let slopJson: string | null = null;
   try {
-    const slop = await scanDiffForCommentSlop(inspected.worktreePath, "origin/main");
+    const slop = await scanDiffForCommentSlop(inspected.worktreePath, `origin/${config.base_branch}`);
     slopJson = JSON.stringify(slop);
   } catch {}
 
@@ -8600,7 +9008,7 @@ export async function enqueueLocalBranchAction(
     worktree_path: inspected.worktreePath,
     branch_name: inspected.branchName,
     head_ref_name: inspected.branchName,
-    base_branch: "main",
+    base_branch: config.base_branch,
     comment_slop_json: slopJson,
   });
   await syncVerdictCache(db, taskId);
@@ -8619,7 +9027,7 @@ export async function enqueueLocalBranchAction(
 }
 
 export async function scanCommentSlopAction(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   taskId: string,
   log: LogFn = () => {}
@@ -8628,6 +9036,7 @@ export async function scanCommentSlopAction(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
+  const config = scopeConfigForTask(cfg, task);
   if (!task.worktree_path || !existsSync(task.worktree_path)) {
     throw new Error(`Worktree not found for ${taskId}`);
   }
@@ -8706,7 +9115,7 @@ export function readAdhocSpec(taskId: string): AdhocTaskSpec | null {
     return {
       title: typeof parsed.title === "string" && parsed.title.trim() ? parsed.title.trim() : taskId,
       instructions: parsed.instructions.trim(),
-      baseBranch: typeof parsed.baseBranch === "string" && parsed.baseBranch.trim() ? parsed.baseBranch.trim() : "main",
+      baseBranch: typeof parsed.baseBranch === "string" && parsed.baseBranch.trim() ? parsed.baseBranch.trim() : "",
       needSimulator: parsed.needSimulator === true,
     };
   } catch {
@@ -8738,7 +9147,7 @@ function resolveLaunchConfigForAgent(
   }
   if (requested === "codex") {
     return {
-      launchConfig: {
+      launchConfig: guardInstanceConfig({
         ...config,
         executor: {
           ...config.executor,
@@ -8752,13 +9161,13 @@ function resolveLaunchConfigForAgent(
             },
           },
         },
-      },
+      }),
       preferredEngine: "codex",
     };
   }
   if (requested === "agy") {
     return {
-      launchConfig: {
+      launchConfig: guardInstanceConfig({
         ...config,
         executor: {
           ...config.executor,
@@ -8771,13 +9180,13 @@ function resolveLaunchConfigForAgent(
             },
           },
         },
-      },
+      }),
       preferredEngine: "agy",
     };
   }
   if (requested === "claude") {
     return {
-      launchConfig: {
+      launchConfig: guardInstanceConfig({
         ...config,
         executor: {
           ...config.executor,
@@ -8790,7 +9199,7 @@ function resolveLaunchConfigForAgent(
             },
           },
         },
-      },
+      }),
       preferredEngine: "claude",
     };
   }
@@ -8798,11 +9207,12 @@ function resolveLaunchConfigForAgent(
 }
 
 async function prepareAdhocWorktree(
-  config: K9Config,
+  cfg: K9Config,
   branchName: string,
   worktreeDirName: string,
   baseBranch: string
 ): Promise<{ worktreePath: string; branchName: string; headSha: string | null }> {
+  const config = requireRepoScope(cfg, "prepareAdhocWorktree");
   const cleanBase = baseBranch.startsWith("origin/") ? baseBranch.slice("origin/".length) : baseBranch;
   const baseRef = `origin/${cleanBase}`;
   const fetched = await fetchOriginBranch(config.repo_path, cleanBase);
@@ -8839,8 +9249,9 @@ async function prepareAdhocWorktree(
   return { worktreePath, branchName, headSha };
 }
 
-async function nextAdhocSequence(config: K9Config, db: K9Database, slug: string): Promise<number> {
-  const existingTasks = db.listTasks(true);
+async function nextAdhocSequence(cfg: K9Config, db: K9Database, slug: string): Promise<number> {
+  const config = requireRepoScope(cfg, "nextAdhocSequence");
+  const existingTasks = db.listTasksForRepo(config.repo_key, true);
   let nextNum = 1;
   for (const task of existingTasks) {
     if (
@@ -8853,7 +9264,7 @@ async function nextAdhocSequence(config: K9Config, db: K9Database, slug: string)
     }
   }
   while (true) {
-    const candidateId = `local-adhoc-${slug}-${nextNum}`;
+    const candidateId = adhocTaskId(config, slug, nextNum);
     const candidateBranch = `k9/adhoc-${slug}-${nextNum}`;
     if (db.getTask(candidateId)) {
       nextNum += 1;
@@ -8890,11 +9301,17 @@ export interface CreateIssueActionResult {
 }
 
 export async function createIssueAction(
-  config: K9Config,
+  cfg: RepoScopedConfig,
   db: K9Database,
   opts: CreateIssueActionOptions,
   log: LogFn = () => {}
 ): Promise<CreateIssueActionResult> {
+  const config = requireRepoScope(cfg, "createIssueAction");
+  const shouldImplement = opts.implement === true;
+  const shouldEnqueue = opts.enqueue !== false || shouldImplement;
+  if (shouldEnqueue) {
+    assertIdFormAllowsNewTasks(config, db);
+  }
   const title = (opts.title || "").trim();
   if (!title) {
     throw new Error("Issue title is required");
@@ -8907,12 +9324,10 @@ export async function createIssueAction(
   });
   log(`Created GitHub issue #${created.number}: ${created.title} (${created.url})`);
 
-  const shouldImplement = opts.implement === true;
-  const shouldEnqueue = opts.enqueue !== false || shouldImplement;
   let task: TaskRecord | null = null;
 
   if (shouldImplement) {
-    const taskId = `issue-${created.number}`;
+    const taskId = issueTaskId(config, created.number);
     let author = config.pr_policy.self_authors[0] || "maintainer";
     let issueBody = body;
     let labelNames = (opts.labels || []).map((l) => l.trim().toLowerCase()).filter(Boolean);
@@ -8926,12 +9341,13 @@ export async function createIssueAction(
     } catch {}
     const kind: TaskKind =
       labelNames.includes("enhancement") || labelNames.includes("feature") ? "issue_feature" : "issue_bug";
-    db.upsertTask({
+    const issueUrl = await itemUrlInRepo(config, `Issue #${created.number}`, created.url);
+    upsertRepoTask(config, db, {
       id: taskId,
       kind,
       number: created.number,
       title: created.title,
-      url: created.url,
+      url: issueUrl,
       author,
       status: "needs_decision",
       engine: opts.agentCli || config.executor.active_engine,
@@ -8991,11 +9407,13 @@ export interface DispatchAdhocTaskResult {
 }
 
 export async function dispatchAdhocTaskAction(
-  config: K9Config,
+  cfg: RepoScopedConfig,
   db: K9Database,
   opts: DispatchAdhocTaskOptions,
   log: LogFn = () => {}
 ): Promise<DispatchAdhocTaskResult> {
+  const config = requireRepoScope(cfg, "dispatchAdhocTaskAction");
+  assertIdFormAllowsNewTasks(config, db);
   const title = (opts.title || "").trim();
   if (!title) {
     throw new Error("Ad-hoc task title is required");
@@ -9004,13 +9422,18 @@ export async function dispatchAdhocTaskAction(
   if (!instructions) {
     throw new Error("Ad-hoc task instructions are required");
   }
+  if (opts.needSimulator === true && config.platform !== "ios") {
+    throw new Error(
+      `Repository "${config.repo_key}" is ${config.platform}; a simulator can only be leased for iOS repositories`
+    );
+  }
 
-  const rawBase = (opts.baseBranch || config.base_branch || "main").trim() || "main";
+  const rawBase = (opts.baseBranch || config.base_branch).trim() || config.base_branch;
   const baseBranch = rawBase.startsWith("origin/") ? rawBase.slice("origin/".length) : rawBase;
   const baseRef = `origin/${baseBranch}`;
   const slug = slugifyBranchName(title).slice(0, 32) || "task";
   const num = await nextAdhocSequence(config, db, slug);
-  const taskId = `local-adhoc-${slug}-${num}`;
+  const taskId = adhocTaskId(config, slug, num);
   const branchName = `k9/adhoc-${slug}-${num}`;
   const worktreeDirName = `adhoc-${slug}-${num}`;
   const needSimulator = opts.needSimulator === true;
@@ -9021,7 +9444,7 @@ export async function dispatchAdhocTaskAction(
 
   const wt = await prepareAdhocWorktree(config, branchName, worktreeDirName, baseBranch);
 
-  const task = db.upsertTask({
+  const task = upsertRepoTask(config, db, {
     id: taskId,
     kind: "local",
     number: num,
@@ -9032,7 +9455,7 @@ export async function dispatchAdhocTaskAction(
     status: "queued",
     engine: chosenEngine,
     summary: title,
-  });
+  }, baseBranch);
   db.updateTask(taskId, {
     worktree_path: wt.worktreePath,
     branch_name: branchName,
@@ -9079,32 +9502,20 @@ export async function dispatchAdhocTaskAction(
   try {
     preservePriorResult(taskId, run);
     const resultPath = getResultPath(taskId);
-    const simDerivedPath =
-      config.build_cache.enabled && simUdid
-        ? resolveSimDerivedPath(config, simUdid)
-        : "build/DerivedData-simulator";
-    const simBuildFlags = resolveSimBuildFlags(config);
-    const deviceDerivedPath = config.build_cache.enabled
-      ? resolveDeviceDerivedPath(config)
-      : "build/DerivedData-device";
-    const promptPath = renderAdhocPromptFile({
+    const iosPaths = iosPromptPaths(config, simUdid);
+    const promptPath = renderAdhocPromptFile(config, {
       taskId,
       title,
-      repo: config.repo,
       branchName,
       baseRef,
       worktreePath: wt.worktreePath,
       instructions,
       engine: chosenEngine,
       reportLanguage: config.report_language,
-      simulatorUdid: simUdid,
-      sourcePackagesPath: join(config.repo_path, ".ci", "source-packages"),
-      simDerivedPath,
-      simBuildFlags,
-      deviceDerivedPath,
+      ...(iosPaths ? { simulatorUdid: simUdid, ...iosPaths } : {}),
     });
 
-    const tabLabel = formatRexTabLabel("local", num, false, branchName);
+    const tabLabel = formatRexTabLabel("local", num, false, branchName, rexLabelSuffix(config));
     const rex = await launchRexAgent({
       config: launchConfig,
       label: tabLabel,

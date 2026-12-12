@@ -31,6 +31,12 @@ export const PID_PATH = join(RUNTIME_DIR, "k9.pid");
 export const SOCK_PATH = join(RUNTIME_DIR, "k9.sock");
 export const LOG_PATH = join(RUNTIME_DIR, "server.log");
 export const RUNS_DIR = join(K9_HOME, "runs");
+export const PROJECTS_DIR = join(K9_HOME, "projects");
+export const WORKTREES_DIR = join(K9_HOME, "worktrees");
 export const LESSONS_PATH = join(K9_HOME, "lessons.json");
 export const PROJECT_ROOT = resolve(dirname(import.meta.dir), "..");
 export const PROMPTS_DIR = join(PROJECT_ROOT, "prompts");
+
+export function projectDocumentPath(projectId: string): string {
+  return join(PROJECTS_DIR, projectId, "PROJECT.md");
+}
