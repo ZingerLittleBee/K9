@@ -126,10 +126,12 @@ struct K9FramelessWindowConfigurator: NSViewRepresentable {
 
     private final class TrackingView: NSView {
         var colorScheme: ColorScheme = .dark
+        private var observedButtons: [NSButton] = []
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             applyStyle()
+            observeTrafficLights()
         }
 
         func applyStyle() {
@@ -145,6 +147,49 @@ struct K9FramelessWindowConfigurator: NSViewRepresentable {
             window.backgroundColor = colorScheme == .dark
                 ? NSColor(srgbRed: 23 / 255, green: 23 / 255, blue: 24 / 255, alpha: 1)
                 : NSColor.white
+            alignTrafficLights()
+        }
+
+        private var trafficLights: [NSButton] {
+            guard let window else { return [] }
+            return [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+                .compactMap { window.standardWindowButton($0) }
+        }
+
+        private func observeTrafficLights() {
+            for button in observedButtons {
+                NotificationCenter.default.removeObserver(self, name: NSView.frameDidChangeNotification, object: button)
+            }
+            observedButtons = trafficLights
+            for button in observedButtons {
+                button.postsFrameChangedNotifications = true
+                NotificationCenter.default.addObserver(
+                    self,
+                    selector: #selector(trafficLightFrameDidChange),
+                    name: NSView.frameDidChangeNotification,
+                    object: button
+                )
+            }
+            alignTrafficLights()
+        }
+
+        @objc private func trafficLightFrameDidChange(_ notification: Notification) {
+            alignTrafficLights()
+        }
+
+        private func alignTrafficLights() {
+            guard let window, !window.styleMask.contains(.fullScreen) else { return }
+            let centerFromTop = K9Surface.topChromeHeight / 2
+            for button in trafficLights {
+                guard let container = button.superview else { continue }
+                let height = button.frame.height
+                let y = container.isFlipped
+                    ? centerFromTop - height / 2
+                    : container.bounds.height - centerFromTop - height / 2
+                if abs(button.frame.origin.y - y) > 0.25 {
+                    button.setFrameOrigin(NSPoint(x: button.frame.origin.x, y: y))
+                }
+            }
         }
     }
 }
