@@ -229,7 +229,7 @@ public final class K9Store {
             return 1
         case .needsDecision, .queued:
             return 2
-        case .readyToMerge, .tookOverAndFixed, .fixReadyForPr, .prCreated, .reproduced, .needsDevice, .needsReview, .needsInfo, .tracking, .closeRecommended:
+        case .readyToMerge, .tookOverAndFixed, .fixReadyForPr, .reproduced, .needsDevice, .needsReview, .needsInfo, .tracking, .closeRecommended:
             return 3
         case .failed, .stalled, .securityBlocked:
             return 4
@@ -1251,17 +1251,20 @@ public final class K9Store {
     }
 
     public func openLinkedPR(for task: TaskRecord) {
-        if let prNumber = task.linkedPrNumber {
-            let prTaskId = "pr-\(String(prNumber))"
-            if self.task(for: prTaskId) != nil {
-                selectedTab = .prs
-                selectTask(prTaskId)
-                return
-            }
+        if let prNumber = task.linkedPrNumber, let prTask = self.task(for: "pr-\(String(prNumber))") {
+            jumpToTaskDetail(prTask)
+            return
         }
         if let url = task.linkedPrUrl, !url.isEmpty {
             openURL(url)
         }
+    }
+
+    public func linkedIssues(for pr: TaskRecord) -> [TaskRecord] {
+        guard pr.isPR else { return [] }
+        return tasks
+            .filter { $0.isIssue && $0.linkedPrNumber == pr.number }
+            .sorted { $0.number < $1.number }
     }
 
     @discardableResult

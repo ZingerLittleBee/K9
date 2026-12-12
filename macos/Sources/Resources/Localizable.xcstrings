@@ -3274,23 +3274,6 @@
         }
       }
     },
-    "Created PR #%@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Created PR #%@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已创建 PR #%@"
-          }
-        }
-      }
-    },
     "Created PR #%@ and handed off to PR queue": {
       "extractionState": "manual",
       "localizations": {
@@ -7491,23 +7474,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "PID %1$@ · 已运行 %2$@"
-          }
-        }
-      }
-    },
-    "PR Created": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "PR Created"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已创建 PR"
           }
         }
       }
@@ -12149,23 +12115,6 @@
         }
       }
     },
-    "Worktree, Simulator screenshots, and CI monitoring have been handed off to PR #%@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Worktree, Simulator screenshots, and CI monitoring have been handed off to PR #%@."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Worktree、模拟器截图和 CI 监控已无缝交接至 PR #%@。"
-          }
-        }
-      }
-    },
     "Yesterday": {
       "extractionState": "manual",
       "localizations": {
@@ -12643,23 +12592,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "运行中"
-          }
-        }
-      }
-    },
-    "pr-opened": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "pr-opened"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已建 PR"
           }
         }
       }
@@ -16931,6 +16863,142 @@
           "stringUnit": {
             "state": "translated",
             "value": "验证通过且没有遗留的审查问题后，把本地修复推送到 PR；Issue 的修复则自动创建 PR。"
+          }
+        }
+      }
+    },
+    "Handed off to PR #%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handed off to PR #%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已交给 PR #%@"
+          }
+        }
+      }
+    },
+    "This issue continues in PR #%@. It returns here if the PR closes without merging.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This issue continues in PR #%@. It returns here if the PR closes without merging."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后续工作都在 PR #%@ 里进行。如果这个 PR 未合并就关闭，Issue 会自动回到这里。"
+          }
+        }
+      }
+    },
+    "PR #%@ also addresses this issue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR #%@ also addresses this issue"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR #%@ 也在解决这个 Issue"
+          }
+        }
+      }
+    },
+    "Autonomy is paused here. Keep one of them: archive this issue or close the PR.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autonomy is paused here. Keep one of them: archive this issue or close the PR."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 Issue 的自动推进已暂停。请二选一：归档这个 Issue，或关闭那个 PR。"
+          }
+        }
+      }
+    },
+    "Resolves Issue #%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolves Issue #%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解决 Issue #%@"
+          }
+        }
+      }
+    },
+    "K9 is also working on Issue #%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 is also working on Issue #%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 也在 Issue #%@ 上做同样的工作"
+          }
+        }
+      }
+    },
+    "Autonomy is paused on that issue. Keep one of them: archive the issue or close this PR.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autonomy is paused on that issue. Keep one of them: archive the issue or close this PR."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "那个 Issue 的自动推进已暂停。请二选一：归档那个 Issue，或关闭这个 PR。"
+          }
+        }
+      }
+    },
+    "Open Issue #%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Issue #%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看 Issue #%@"
           }
         }
       }

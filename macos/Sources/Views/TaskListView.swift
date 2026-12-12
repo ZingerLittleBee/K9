@@ -367,9 +367,20 @@ struct TaskListView: View {
                         rowMiniPill(
                             text: "PR #\(String(prNumber))",
                             symbol: "arrow.triangle.pull",
-                            hue: .blue,
+                            hue: task.hasCompetingPR ? .amber : .blue,
                             inverted: isEmphasized
                         )
+                    }
+
+                    if task.isPR {
+                        ForEach(store.linkedIssues(for: task)) { issue in
+                            rowMiniPill(
+                                text: "Issue #\(String(issue.number))",
+                                symbol: "exclamationmark.circle",
+                                hue: issue.hasCompetingPR ? .amber : .blue,
+                                inverted: isEmphasized
+                            )
+                        }
                     }
 
                     if task.isIssue, let fixRef = task.existingFixRef?.trimmingCharacters(in: .whitespacesAndNewlines), !fixRef.isEmpty {
@@ -590,7 +601,6 @@ struct TaskListView: View {
                 Divider()
             } else if !task.isPR
                 && task.status != .archived
-                && task.status != .prCreated
                 && !task.isRunningInRex
                 && (task.kind == .issueBug || task.kind == .issueFeature)
             {

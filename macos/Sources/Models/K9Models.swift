@@ -791,7 +791,6 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
     case needsDevice = "needs_device"
     case reproduced = "reproduced"
     case fixReadyForPr = "fix_ready_for_pr"
-    case prCreated = "pr_created"
     case needsInfo = "needs_info"
     case needsReview = "needs_review"
     case closeRecommended = "close_recommended"
@@ -829,7 +828,6 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         case .needsDevice: return String(localized: "needs-dev")
         case .reproduced: return String(localized: "reproduced")
         case .fixReadyForPr: return String(localized: "pr-ready")
-        case .prCreated: return String(localized: "pr-opened")
         case .needsInfo: return String(localized: "needs-info")
         case .needsReview: return String(localized: "review")
         case .closeRecommended: return String(localized: "close-rec")
@@ -854,7 +852,6 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         case .needsDevice: return String(localized: "Needs Device")
         case .reproduced: return String(localized: "Reproduced")
         case .fixReadyForPr: return String(localized: "Ready for PR")
-        case .prCreated: return String(localized: "PR Created")
         case .needsInfo: return String(localized: "Needs Info")
         case .needsReview: return String(localized: "Needs Review")
         case .closeRecommended: return String(localized: "Close Recommended")
@@ -876,7 +873,6 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         case .readyToMerge: return "checkmark.circle.fill"
         case .reproduced: return "checkmark.seal.fill"
         case .fixReadyForPr: return "arrow.up.doc.fill"
-        case .prCreated: return "arrow.triangle.pull"
         case .tookOverAndFixed: return "wand.and.stars"
         case .needsDecision: return "diamond.fill"
         case .needsDevice: return "iphone"
@@ -895,7 +891,7 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .readyToMerge, .tookOverAndFixed, .reproduced, .fixReadyForPr:
             return .green
-        case .running, .queued, .triaging, .prCreated:
+        case .running, .queued, .triaging:
             return .blue
         case .needsDecision:
             return .purple
@@ -1141,6 +1137,7 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public let holdCommentCount: Int?
     public let linkedPrNumber: Int?
     public let linkedPrUrl: String?
+    public let archiveReason: String?
     public let baseBranch: String?
     public let headRefName: String?
     public let parentTaskId: String?
@@ -1218,6 +1215,7 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         case holdCommentCount = "hold_comment_count"
         case linkedPrNumber = "linked_pr_number"
         case linkedPrUrl = "linked_pr_url"
+        case archiveReason = "archive_reason"
         case baseBranch = "base_branch"
         case headRefName = "head_ref_name"
         case parentTaskId = "parent_task_id"
@@ -1315,6 +1313,7 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         holdCommentCount = try? container.decodeIfPresent(Int.self, forKey: .holdCommentCount)
         linkedPrNumber = try? container.decodeIfPresent(Int.self, forKey: .linkedPrNumber)
         linkedPrUrl = try container.decodeIfPresent(String.self, forKey: .linkedPrUrl)
+        archiveReason = try container.decodeIfPresent(String.self, forKey: .archiveReason)
         baseBranch = try container.decodeIfPresent(String.self, forKey: .baseBranch)
         headRefName = try container.decodeIfPresent(String.self, forKey: .headRefName)
         parentTaskId = try container.decodeIfPresent(String.self, forKey: .parentTaskId)
@@ -1592,6 +1591,14 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
             return rexSessionLabel
         }
         return displayBadgeTag
+    }
+
+    public var isHandedToPR: Bool {
+        isIssue && status == .archived && archiveReason == "handed_to_pr" && linkedPrNumber != nil
+    }
+
+    public var hasCompetingPR: Bool {
+        isIssue && status != .archived && linkedPrNumber != nil
     }
 
     public var isFinishedForDecisionCard: Bool {

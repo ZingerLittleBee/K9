@@ -70,7 +70,7 @@ struct InspectorView: View {
                         : effectiveSummary
                 )
 
-                    if task.status == .archived {
+                    if task.status == .archived && !task.isHandedToPR {
                         archivedBanner(task: task)
                     }
 
@@ -126,8 +126,14 @@ struct InspectorView: View {
                         physicalDeviceBanner(task: task, hasWorktree: hasWorktree)
                     }
 
-                    if !task.isPR && task.status == .prCreated, let prNumber = task.linkedPrNumber {
+                    if let prNumber = task.linkedPrNumber, task.isHandedToPR || task.hasCompetingPR {
                         linkedPRBanner(task: task, prNumber: prNumber)
+                    }
+
+                    if task.isPR {
+                        ForEach(store.linkedIssues(for: task)) { issue in
+                            linkedIssueBanner(issue: issue)
+                        }
                     }
 
                     if isReadyForPR(task: task, artifacts: artifacts) {
@@ -1919,17 +1925,61 @@ struct InspectorView: View {
     }
 
     private func linkedPRBanner(task: TaskRecord, prNumber: Int) -> some View {
+        let number = String(prNumber)
+        return taskLinkBanner(
+            hue: task.hasCompetingPR ? .amber : .blue,
+            symbolName: "arrow.triangle.pull",
+            title: task.hasCompetingPR
+                ? String(localized: "PR #\(number) also addresses this issue")
+                : String(localized: "Handed off to PR #\(number)"),
+            detail: task.hasCompetingPR
+                ? String(localized: "Autonomy is paused here. Keep one of them: archive this issue or close the PR.")
+                : String(localized: "This issue continues in PR #\(number). It returns here if the PR closes without merging."),
+            buttonTitle: String(localized: "Open PR #\(number)"),
+            buttonSymbol: "arrow.triangle.pull"
+        ) {
+            store.openLinkedPR(for: task)
+        }
+    }
+
+    private func linkedIssueBanner(issue: TaskRecord) -> some View {
+        let number = String(issue.number)
+        return taskLinkBanner(
+            hue: issue.hasCompetingPR ? .amber : .blue,
+            symbolName: "exclamationmark.circle",
+            title: issue.hasCompetingPR
+                ? String(localized: "K9 is also working on Issue #\(number)")
+                : String(localized: "Resolves Issue #\(number)"),
+            detail: issue.hasCompetingPR
+                ? String(localized: "Autonomy is paused on that issue. Keep one of them: archive the issue or close this PR.")
+                : issue.title,
+            buttonTitle: String(localized: "Open Issue #\(number)"),
+            buttonSymbol: "exclamationmark.circle"
+        ) {
+            store.jumpToTaskDetail(issue)
+        }
+    }
+
+    private func taskLinkBanner(
+        hue: K9Hue,
+        symbolName: String,
+        title: String,
+        detail: String,
+        buttonTitle: String,
+        buttonSymbol: String,
+        action: @escaping () -> Void
+    ) -> some View {
         HStack(alignment: .center, spacing: 11) {
             K9SheetHeaderIcon(
-                symbolName: "arrow.triangle.pull",
-                color: K9Hue.blue.symbolColor,
+                symbolName: symbolName,
+                color: hue.symbolColor,
                 size: 32
             )
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(String(localized: "Created PR #\(String(prNumber))"))
+                Text(title)
                     .font(.system(size: 12.5, weight: .bold))
-                Text(String(localized: "Worktree, Simulator screenshots, and CI monitoring have been handed off to PR #\(String(prNumber))."))
+                Text(detail)
                     .font(.system(size: 12))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1937,30 +1987,28 @@ struct InspectorView: View {
 
             Spacer(minLength: 8)
 
-            Button {
-                store.openLinkedPR(for: task)
-            } label: {
+            Button(action: action) {
                 K9ActionButtonLabel(
-                    title: String(localized: "Open PR #\(String(prNumber))"),
-                    symbolName: "arrow.triangle.pull",
+                    title: buttonTitle,
+                    symbolName: buttonSymbol,
                     iconSize: 11,
                     fontSize: 11.5,
                     weight: .semibold
                 )
             }
             .buttonStyle(.borderedProminent)
-            .tint(K9Hue.blue.solidFillColor)
+            .tint(hue.solidFillColor)
             .controlSize(.regular)
             .fixedSize(horizontal: true, vertical: false)
         }
         .padding(12)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .systemBlue).opacity(0.10))
+                .fill(hue.baseColor.opacity(0.10))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color(nsColor: .systemBlue).opacity(0.30), lineWidth: 0.75)
+                .strokeBorder(hue.baseColor.opacity(0.30), lineWidth: 0.75)
         )
     }
 
@@ -2713,19 +2761,6 @@ struct InspectorView: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
-            } else if !task.isPR && task.status == .prCreated, let prNumber = task.linkedPrNumber {
-                Button {
-                    store.openLinkedPR(for: task)
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Open PR #\(String(prNumber))"),
-                        symbolName: "arrow.triangle.pull",
-                        weight: .semibold
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(K9Hue.blue.solidFillColor)
-                .fixedSize(horizontal: true, vertical: false)
             } else if isReadyForPR(task: task, artifacts: artifacts) {
                 Button {
                     Task { await store.rerunTask(task.id) }
