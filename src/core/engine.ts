@@ -5,11 +5,12 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { resolveDeviceDerivedPath, resolveSimBuildFlags, resolveSimDerivedPath } from "./config";
 import type { K9Database } from "./db";
 import {
@@ -1355,6 +1356,143 @@ export async function approveTaskForExecution(
 }
 
 const MAX_SNAPSHOT_FOLLOWUP_MESSAGES = 40;
+const FOLLOWUP_MESSAGE_MAX_CHARS = 24000;
+const MAX_FOLLOWUP_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+const ALLOWED_FOLLOWUP_ATTACHMENT_EXTENSIONS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".heic",
+  ".heif",
+  ".webp",
+  ".gif",
+  ".tiff",
+]);
+
+function defaultImageOnlyFollowupPrompt(count: number): string {
+  return count === 1
+    ? "Please inspect the attached image, explain what you observe in the context of this task, and address any issue shown."
+    : "Please inspect the attached images, explain what you observe in the context of this task, and address any issues shown.";
+}
+
+function sanitizeAttachmentStem(rawStem: string): string {
+  const cleaned = rawStem
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[.-]+|[.-]+$/g, "")
+    .slice(0, 48);
+  return cleaned || "image";
+}
+
+interface ValidatedFollowupAttachment {
+  sourcePath: string;
+  ext: string;
+  alreadyStored: boolean;
+}
+
+function validateUserFollowupAttachment(
+  runDir: string,
+  rawPath: string
+): ValidatedFollowupAttachment {
+  const trimmed = rawPath.trim();
+  const attachmentsDir = join(runDir, "attachments");
+  const resolvedAttachmentsDir = resolve(attachmentsDir);
+  let sourcePath: string;
+  if (trimmed.startsWith("attachments/")) {
+    const relName = trimmed.slice("attachments/".length);
+    if (!relName || relName.includes("/") || relName.includes("\\") || relName === "." || relName === "..") {
+      throw new Error(`Invalid attachment path: ${trimmed}`);
+    }
+    sourcePath = join(attachmentsDir, relName);
+  } else if (isAbsolute(trimmed)) {
+    sourcePath = trimmed;
+  } else {
+    throw new Error(`Attachment path must be absolute: ${trimmed}`);
+  }
+
+  const label = basename(sourcePath) || trimmed;
+  if (!existsSync(sourcePath)) {
+    throw new Error(`Attachment not found: ${label}`);
+  }
+  const stats = statSync(sourcePath);
+  if (!stats.isFile()) {
+    throw new Error(`Attachment is not a regular file: ${label}`);
+  }
+  if (stats.size > MAX_FOLLOWUP_ATTACHMENT_BYTES) {
+    throw new Error(`Attachment exceeds 20MB limit: ${label}`);
+  }
+  const ext = extname(sourcePath).toLowerCase();
+  if (!ALLOWED_FOLLOWUP_ATTACHMENT_EXTENSIONS.has(ext)) {
+    throw new Error(`Unsupported attachment image type (${ext || "none"}): ${label}`);
+  }
+
+  const resolvedSource = resolve(sourcePath);
+  return {
+    sourcePath: resolvedSource,
+    ext,
+    alreadyStored: dirname(resolvedSource) === resolvedAttachmentsDir,
+  };
+}
+
+function materializeUserFollowupAttachment(
+  runDir: string,
+  validated: ValidatedFollowupAttachment
+): { filename: string; path: string; caption: string } {
+  if (validated.alreadyStored) {
+    const existingName = basename(validated.sourcePath);
+    return {
+      filename: `attachments/${existingName}`,
+      path: validated.sourcePath,
+      caption: "User-attached image",
+    };
+  }
+
+  const attachmentsDir = join(runDir, "attachments");
+  mkdirSync(attachmentsDir, { recursive: true });
+  const stem = sanitizeAttachmentStem(basename(validated.sourcePath, extname(validated.sourcePath)));
+  let uniqueName = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${stem}${validated.ext}`;
+  let destPath = join(attachmentsDir, uniqueName);
+  let counter = 1;
+  while (existsSync(destPath)) {
+    uniqueName = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${counter}-${stem}${validated.ext}`;
+    destPath = join(attachmentsDir, uniqueName);
+    counter += 1;
+  }
+  copyFileSync(validated.sourcePath, destPath);
+  return {
+    filename: `attachments/${uniqueName}`,
+    path: resolve(destPath),
+    caption: "User-attached image",
+  };
+}
+
+function buildFollowupConversationSummary(
+  history: FollowupMessage[],
+  excludeUserIds?: Set<string>
+): string {
+  const recentTurns = history
+    .filter(
+      (m) =>
+        m.status !== "running" &&
+        m.status !== "queued" &&
+        (!excludeUserIds || !excludeUserIds.has(m.id)) &&
+        (m.content.trim().length > 0 || m.attachments.length > 0)
+    )
+    .slice(-6);
+  if (recentTurns.length === 0) {
+    return "";
+  }
+  return `Recent Follow-Up Conversation:\n${recentTurns
+    .map((m) => {
+      const speaker = m.role === "user" ? "Maintainer" : "Agent";
+      const text = m.content.trim().slice(0, 600);
+      const attachNote =
+        m.attachments.length > 0 ? `[attachments: ${m.attachments.join(", ")}]` : "";
+      const body = [text, attachNote].filter(Boolean).join(" ");
+      return `${speaker}: ${body}`;
+    })
+    .join("\n")}`;
+}
 
 function makeFollowupMessageId(prefix: "u" | "a"): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -1382,7 +1520,12 @@ function normalizeFollowupMessage(raw: unknown): FollowupMessage | null {
     attachments,
     createdAt,
   };
-  if (item.status === "running" || item.status === "done" || item.status === "failed") {
+  if (
+    item.status === "queued" ||
+    item.status === "running" ||
+    item.status === "done" ||
+    item.status === "failed"
+  ) {
     msg.status = item.status;
   }
   if (item.commitSha !== undefined) {
@@ -1518,25 +1661,86 @@ async function resolveFollowupCommitSha(
   return null;
 }
 
-function updateRunningFollowupEngine(taskId: string, engine: string | null): string | undefined {
+function updateRunningFollowupEngine(
+  taskId: string,
+  engine: string | null,
+  assistantMessageId?: string
+): string | undefined {
   if (!engine) {
     return undefined;
   }
   const history = getFollowupHistory(taskId);
-  let changed = false;
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    const item = history[i];
-    if (item.role === "assistant" && item.status === "running") {
-      if (item.engine !== engine) {
-        history[i] = { ...item, engine };
-        changed = true;
+  let targetIdx = -1;
+  if (assistantMessageId) {
+    targetIdx = history.findIndex(
+      (item) =>
+        item.id === assistantMessageId &&
+        item.role === "assistant" &&
+        (item.status === "running" || item.status === "queued")
+    );
+  }
+  if (targetIdx < 0) {
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const item = history[i];
+      if (item.role === "assistant" && item.status === "running") {
+        targetIdx = i;
+        break;
       }
-      break;
     }
   }
-  if (!changed) {
+  if (targetIdx < 0 || history[targetIdx].engine === engine) {
     return undefined;
   }
+  history[targetIdx] = { ...history[targetIdx], engine };
+  writeFollowupHistory(taskId, history);
+  return serializeSnapshotFollowupMessages(history) ?? undefined;
+}
+
+function activateFollowupAssistantMessage(
+  taskId: string,
+  assistantMessageId: string | undefined,
+  engine: string | null,
+  runId: number,
+  startedAt: string
+): string | undefined {
+  const history = getFollowupHistory(taskId);
+  let targetIdx = -1;
+  if (assistantMessageId) {
+    targetIdx = history.findIndex(
+      (item) =>
+        item.id === assistantMessageId &&
+        item.role === "assistant" &&
+        (item.status === "queued" || item.status === "running")
+    );
+  }
+  if (targetIdx < 0) {
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const item = history[i];
+      if (item.role === "assistant" && (item.status === "queued" || item.status === "running")) {
+        targetIdx = i;
+        break;
+      }
+    }
+  }
+  if (targetIdx < 0) {
+    return undefined;
+  }
+  const existing = history[targetIdx];
+  const nextEngine = engine || existing.engine || null;
+  const nextCreatedAt = existing.status === "queued" ? startedAt : existing.createdAt;
+  if (
+    existing.status === "running" &&
+    existing.engine === nextEngine &&
+    existing.createdAt === nextCreatedAt
+  ) {
+    return undefined;
+  }
+  history[targetIdx] = {
+    ...existing,
+    status: "running",
+    engine: nextEngine,
+    createdAt: nextCreatedAt,
+  };
   writeFollowupHistory(taskId, history);
   return serializeSnapshotFollowupMessages(history) ?? undefined;
 }
@@ -1545,14 +1749,25 @@ async function completePendingFollowupMessage(
   task: TaskRecord,
   result: RunResult,
   finishedAt: string,
-  headShaBefore: string | null
+  headShaBefore: string | null,
+  assistantMessageId?: string
 ): Promise<string | undefined> {
   const history = getFollowupHistory(task.id);
   let targetIdx = -1;
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    if (history[i].role === "assistant" && history[i].status === "running") {
-      targetIdx = i;
-      break;
+  if (assistantMessageId) {
+    targetIdx = history.findIndex(
+      (item) =>
+        item.id === assistantMessageId &&
+        item.role === "assistant" &&
+        (item.status === "running" || item.status === "queued")
+    );
+  }
+  if (targetIdx < 0) {
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      if (history[i].role === "assistant" && history[i].status === "running") {
+        targetIdx = i;
+        break;
+      }
     }
   }
   if (targetIdx < 0) {
@@ -1582,7 +1797,10 @@ function failPendingFollowupMessages(taskId: string, errorMessage: string): stri
   const cleanMsg = errorMessage.trim() || "Agent run failed";
   let changed = false;
   for (let i = 0; i < history.length; i += 1) {
-    if (history[i].role === "assistant" && history[i].status === "running") {
+    if (
+      history[i].role === "assistant" &&
+      (history[i].status === "running" || history[i].status === "queued")
+    ) {
       history[i] = {
         ...history[i],
         content: cleanMsg,
@@ -1827,8 +2045,14 @@ async function dispatchQueuedTasksOnce(
       let body = "";
       let priorFindings = "(none)";
       let maintainerGuidance = request.guidance?.trim() || "(none)";
+      const runDir = getRunDir(task.id);
       let attachedScreenshots = "(none)";
-      const followupMessage = (request.message || "").trim();
+      const rawFollowupMessage = (request.message || "").trim();
+      const followupMessage =
+        rawFollowupMessage ||
+        (Array.isArray(request.screenshots) && request.screenshots.length > 0
+          ? defaultImageOnlyFollowupPrompt(request.screenshots.length)
+          : "");
       const failedCISummary = request.failed_ci_summary?.trim() || "(none)";
       const mergeConflictSummary =
         request.merge_conflict_summary?.trim() || `No merge conflicts with ${baseRef}.`;
@@ -1836,6 +2060,18 @@ async function dispatchQueuedTasksOnce(
       const openInRexAfterLaunch = isFollowupMode && Boolean(request.open_in_rex);
       const forceFreshRexTab = isReviewRunKind(run.kind);
       const preferredRunEngine = run.engine || task.engine;
+      if (isFollowupMode) {
+        const excludedUserIds = new Set(
+          Array.isArray(request.queued_user_message_ids) ? request.queued_user_message_ids : []
+        );
+        const freshConversation = buildFollowupConversationSummary(
+          getFollowupHistory(task.id),
+          excludedUserIds
+        );
+        if (freshConversation) {
+          request.conversation = freshConversation;
+        }
+      }
       if (run.kind !== "default") {
         if (request.prior_findings) {
           priorFindings = request.prior_findings;
@@ -1869,6 +2105,15 @@ async function dispatchQueuedTasksOnce(
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         }
+        if (worktreePath && existsSync(worktreePath)) {
+          const shaRes = await runCommand(["git", "-C", worktreePath, "rev-parse", "HEAD"], {
+            timeoutMs: 10000,
+          });
+          if (shaRes.exitCode === 0 && shaRes.stdout.trim()) {
+            request.head_sha_before = shaRes.stdout.trim();
+            db.updateRun(run.id, { request_json: JSON.stringify(request) });
+          }
+        }
         if (adhocSpec && adhocSpec.instructions.trim()) {
           const adhocHeader = `Original Ad-Hoc Task Instructions:\n${adhocSpec.instructions.trim()}`;
           if (!priorFindings.includes("Original Ad-Hoc Task Instructions:")) {
@@ -1877,10 +2122,10 @@ async function dispatchQueuedTasksOnce(
         }
         if (Array.isArray(request.screenshots) && request.screenshots.length > 0) {
           attachedScreenshots = request.screenshots
-            .map(
-              (shot, idx) =>
-                `${idx + 1}. \`${shot.path}\` (${shot.filename})${shot.caption ? `: ${shot.caption}` : ""}`
-            )
+            .map((shot, idx) => {
+              const absPath = isAbsolute(shot.path) ? shot.path : resolve(runDir, shot.path);
+              return `${idx + 1}. \`${absPath}\` (${shot.filename})${shot.caption ? `: ${shot.caption}` : ""}`;
+            })
             .join("\n");
         }
       } else if (isThreadsMode) {
@@ -1982,7 +2227,6 @@ async function dispatchQueuedTasksOnce(
         db.updateRun(run.id, { request_json: JSON.stringify(request) });
       }
 
-      const runDir = getRunDir(task.id);
       const resultPath = getResultPath(task.id);
       preservePriorResult(task.id, run);
 
@@ -2069,7 +2313,7 @@ async function dispatchQueuedTasksOnce(
               PRIOR_FINDINGS: priorFindings.slice(0, 6000),
               MAINTAINER_GUIDANCE: maintainerGuidance.slice(0, 2000),
               ATTACHED_SCREENSHOTS: attachedScreenshots,
-              FOLLOWUP_MESSAGE: followupMessage.slice(0, 4000),
+              FOLLOWUP_MESSAGE: followupMessage.slice(0, FOLLOWUP_MESSAGE_MAX_CHARS),
               FAILED_CI_SUMMARY: failedCISummary.slice(0, 15000),
               MERGE_CONFLICT_SUMMARY: mergeConflictSummary.slice(0, 4000),
               REVIEW_THREADS_SUMMARY: reviewThreadsSummary.slice(0, 15000),
@@ -2104,7 +2348,13 @@ async function dispatchQueuedTasksOnce(
                   ? `Pre-PR local QA (${rex.engine})`
                   : `Launched in Rex (${rex.engine})`;
       const updatedFollowupEngineJson = isFollowupMode
-        ? updateRunningFollowupEngine(task.id, rex.engine)
+        ? activateFollowupAssistantMessage(
+            task.id,
+            request.assistant_message_id,
+            rex.engine,
+            run.id,
+            nowIso
+          )
         : undefined;
       db.updateRun(run.id, { status: "running", engine: rex.engine, started_at: nowIso });
       db.updateTask(task.id, {
@@ -2173,12 +2423,35 @@ async function dispatchQueuedTasksOnce(
   }
 }
 
-const INPUT_PROMPT_PATTERNS: Array<{ re: RegExp; label: string }> = [
+const INPUT_PROMPT_PATTERNS: Array<{ re: RegExp; label: string; explicitPermission?: boolean }> = [
+  {
+    re: /Antigravity CLI requires permission/i,
+    label: "Waiting for Antigravity CLI permission in Rex",
+    explicitPermission: true,
+  },
+  {
+    re: /requires permission/i,
+    label: "Waiting for tool permission in Rex",
+    explicitPermission: true,
+  },
+  {
+    re: /allow .* to (?:read|edit|execute)/i,
+    label: "Waiting for tool permission in Rex",
+    explicitPermission: true,
+  },
+  {
+    re: /Allow once|Allow always/i,
+    label: "Waiting for tool permission in Rex",
+    explicitPermission: true,
+  },
+  {
+    re: /Do you want to proceed\?/i,
+    label: "Waiting for confirmation prompt in Rex",
+    explicitPermission: true,
+  },
   { re: /Do you trust the contents of this project/i, label: "Waiting for folder trust confirmation in Rex" },
   { re: /Yes,\s*I trust this folder/i, label: "Waiting for folder trust confirmation in Rex" },
   { re: /trust the files in this folder/i, label: "Waiting for folder trust confirmation in Rex" },
-  { re: /Do you want to proceed\?/i, label: "Waiting for confirmation prompt in Rex" },
-  { re: /Allow once|Allow always/i, label: "Waiting for tool permission in Rex" },
 ];
 
 const INFERRED_PHASE_RULES: Array<{ re: RegExp; percent: number; step: string }> = [
@@ -2326,8 +2599,11 @@ async function requeueTaskForAutoRetry(
   if (interrupted) {
     db.updateRun(interrupted.id, { status: "pending", started_at: null, engine: retryEngine });
   }
+  const interruptedReq = parseJsonSafe<RunRequestPayload>(interrupted?.request_json, {});
   const updatedFollowupEngineJson =
-    interrupted?.kind === "followup" ? updateRunningFollowupEngine(task.id, retryEngine) : undefined;
+    interrupted?.kind === "followup"
+      ? updateRunningFollowupEngine(task.id, retryEngine, interruptedReq.assistant_message_id)
+      : undefined;
   db.updateTask(task.id, {
     status: "queued",
     engine: keepsOwnEngine ? task.engine : retryEngine,
@@ -2365,6 +2641,8 @@ async function stopOwnedRexSession(
 
 interface RunRequestPayload {
   message?: string;
+  queued_messages?: string[];
+  queued_user_message_ids?: string[];
   screenshots?: Array<{ filename: string; path: string; caption?: string | null }>;
   conversation?: string;
   open_in_rex?: boolean;
@@ -2382,6 +2660,63 @@ interface RunRequestPayload {
   adhoc?: boolean;
   instructions?: string;
   need_simulator?: boolean;
+}
+
+function mergeFollowupRequest(
+  existing: RunRequestPayload,
+  incoming: RunRequestPayload
+): RunRequestPayload {
+  const existingMessages = Array.isArray(existing.queued_messages)
+    ? existing.queued_messages.filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+    : typeof existing.message === "string" && existing.message.trim().length > 0
+      ? [existing.message.trim()]
+      : [];
+  const incomingMessages = Array.isArray(incoming.queued_messages)
+    ? incoming.queued_messages.filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+    : typeof incoming.message === "string" && incoming.message.trim().length > 0
+      ? [incoming.message.trim()]
+      : [];
+  const combinedMessages = [...existingMessages, ...incomingMessages];
+
+  const seenPaths = new Set<string>();
+  const combinedScreenshots: Array<{ filename: string; path: string; caption?: string | null }> = [];
+  for (const shot of [...(existing.screenshots || []), ...(incoming.screenshots || [])]) {
+    if (!shot || typeof shot.path !== "string" || !shot.path.trim()) continue;
+    const key = shot.path.trim();
+    if (seenPaths.has(key)) continue;
+    seenPaths.add(key);
+    combinedScreenshots.push(shot);
+  }
+
+  const combinedUserIds = Array.from(
+    new Set([
+      ...(Array.isArray(existing.queued_user_message_ids) ? existing.queued_user_message_ids : []),
+      ...(Array.isArray(incoming.queued_user_message_ids) ? incoming.queued_user_message_ids : []),
+    ])
+  );
+
+  const combinedMessage =
+    combinedMessages.length > 0
+      ? combinedMessages.join("\n\n")
+      : combinedScreenshots.length > 0
+        ? defaultImageOnlyFollowupPrompt(combinedScreenshots.length)
+        : (incoming.message || existing.message || "").trim();
+
+  return {
+    ...existing,
+    ...incoming,
+    message: combinedMessage,
+    queued_messages: combinedMessages,
+    queued_user_message_ids: combinedUserIds,
+    screenshots: combinedScreenshots,
+    open_in_rex: Boolean(existing.open_in_rex || incoming.open_in_rex),
+    head_sha_before: incoming.head_sha_before ?? existing.head_sha_before,
+    gate_fix: incoming.gate_fix ?? existing.gate_fix,
+    assistant_message_id: incoming.assistant_message_id || existing.assistant_message_id,
+    prior_status: existing.prior_status,
+    prior_summary: existing.prior_summary,
+    prior_findings: undefined,
+  };
 }
 
 function isReviewRunKind(kind: RunKind): boolean {
@@ -2445,6 +2780,7 @@ async function requestRun(
     requestedBy: RunRequester;
     request?: RunRequestPayload;
     runEngine?: string | null;
+    preservePendingEngine?: boolean;
     queuedStep: string;
     taskPatch?: Partial<TaskRecord>;
     log: LogFn;
@@ -2454,13 +2790,19 @@ async function requestRun(
   const pending = db.findPendingRun(task.id, spec.kind);
   if (pending) {
     const stamped = parseJsonSafe<RunRequestPayload>(pending.request_json, {});
+    const mergedRequest =
+      spec.kind === "followup"
+        ? mergeFollowupRequest(stamped, spec.request || {})
+        : {
+            ...spec.request,
+            prior_status: stamped.prior_status,
+            prior_summary: stamped.prior_summary,
+          };
+    const nextRunEngine =
+      spec.preservePendingEngine && pending.engine ? pending.engine : spec.runEngine ?? pending.engine ?? null;
     db.updateRun(pending.id, {
-      engine: spec.runEngine ?? null,
-      request_json: JSON.stringify({
-        ...spec.request,
-        prior_status: stamped.prior_status,
-        prior_summary: stamped.prior_summary,
-      }),
+      engine: nextRunEngine,
+      request_json: JSON.stringify(mergedRequest),
     });
   } else {
     db.createRun({
@@ -2512,6 +2854,10 @@ async function advanceRunQueue(
   }
   if (task.status === "security_blocked") {
     db.closeOpenRuns(taskId);
+    const failedFollowupJson = failPendingFollowupMessages(taskId, "Cancelled: task is security blocked");
+    if (failedFollowupJson !== undefined) {
+      db.updateTask(taskId, { followup_messages_json: failedFollowupJson });
+    }
     log(`Cancelled queued runs for ${taskId}: task is security blocked`);
     return;
   }
@@ -2564,13 +2910,9 @@ function stripAnsi(raw: string): string {
 function hasActiveExecutionSignal(
   cleanTail: string,
   hasProgressFile: boolean,
-  effectivePercent: number,
-  shotCount: number
+  effectivePercent: number
 ): boolean {
   if (hasProgressFile && effectivePercent > 0) {
-    return true;
-  }
-  if (shotCount > 0) {
     return true;
   }
   if (/\bctx\b[^|\n]*\b[1-9]\d*%/i.test(cleanTail)) {
@@ -2579,9 +2921,23 @@ function hasActiveExecutionSignal(
   return false;
 }
 
-function detectWaitingInput(cleanTail: string): string | null {
+function detectWaitingInput(cleanTail: string, activeSignal = false): string | null {
+  const recentTail = cleanTail
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(-20)
+    .join("\n");
   for (const rule of INPUT_PROMPT_PATTERNS) {
-    if (rule.re.test(cleanTail)) {
+    if (rule.explicitPermission && rule.re.test(recentTail)) {
+      return rule.label;
+    }
+  }
+  if (activeSignal) {
+    return null;
+  }
+  for (const rule of INPUT_PROMPT_PATTERNS) {
+    if (!rule.explicitPermission && rule.re.test(cleanTail)) {
       return rule.label;
     }
   }
@@ -3262,6 +3618,9 @@ async function runPostRunAutonomy(
   if (!task) {
     return;
   }
+  if (db.findPendingRun(taskId, "followup")) {
+    return;
+  }
   const level = effectiveAutonomyLevel(config, task);
   if (level === "manual" || runKind === "interrogate") {
     return;
@@ -3550,11 +3909,13 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
         }
 
         if (runKind === "followup") {
+          const runRequest = parseJsonSafe<RunRequestPayload>(run?.request_json, {});
           const completedFollowupJson = await completePendingFollowupMessage(
             task,
             result,
             nowIso,
-            parseJsonSafe<RunRequestPayload>(run?.request_json, {}).head_sha_before?.trim() || null
+            runRequest.head_sha_before?.trim() || null,
+            runRequest.assistant_message_id
           );
           if (completedFollowupJson !== undefined) {
             completionPatch.followup_messages_json = completedFollowupJson;
@@ -3848,8 +4209,8 @@ async function reapRunsOnce(config: K9Config, db: K9Database, log: LogFn): Promi
     }
 
     const percentSoFar = patch.progress_percent ?? task.progress_percent;
-    const activeSignal = hasActiveExecutionSignal(cleanTail, hasProgressFile, percentSoFar, shotCount);
-    const waitingLabel = cleanTail && !activeSignal ? detectWaitingInput(cleanTail) : null;
+    const activeSignal = hasActiveExecutionSignal(cleanTail, hasProgressFile, percentSoFar);
+    const waitingLabel = cleanTail ? detectWaitingInput(cleanTail, activeSignal) : null;
 
     if (waitingLabel) {
       if (task.status !== "awaiting_input") {
@@ -5413,8 +5774,9 @@ export async function followupTaskAction(
   db: K9Database,
   taskId: string,
   options: {
-    message: string;
+    message?: string;
     screenshots?: string[];
+    attachments?: string[];
     openInRex?: boolean;
     preferredEngine?: string | null;
     requestedBy?: RunRequester;
@@ -5423,31 +5785,23 @@ export async function followupTaskAction(
   }
 ): Promise<TaskRecord> {
   const log = options.log || (() => {});
-  const trimmedMessage = (options.message || "").trim();
-  if (!trimmedMessage) {
-    throw new Error("Follow-up message cannot be empty");
-  }
-
   const task = db.getTask(taskId);
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
-  if (task.status === "running" || task.status === "awaiting_input") {
-    throw new Error("Task is already running in Rex; wait for it to finish or open Rex directly");
+
+  const explicitEngine =
+    typeof options.preferredEngine === "string" && options.preferredEngine.trim()
+      ? options.preferredEngine.trim()
+      : null;
+  if (explicitEngine) {
+    resolveLaunchConfigForAgent(config, explicitEngine);
   }
 
   const runDir = getRunDir(taskId);
   const resultPath = getResultPath(taskId);
   const captionByFile = new Map<string, string>();
   const history = getFollowupHistory(taskId);
-
-  const recentHistoryTurns = history.filter((m) => m.status !== "running" && m.content.trim()).slice(-6);
-  const conversation =
-    recentHistoryTurns.length > 0
-      ? `Recent Follow-Up Conversation:\n${recentHistoryTurns
-          .map((m) => `${m.role === "user" ? "Maintainer" : "Agent"}: ${m.content.slice(0, 600)}`)
-          .join("\n")}`
-      : "";
 
   if (existsSync(resultPath)) {
     try {
@@ -5463,24 +5817,65 @@ export async function followupTaskAction(
     } catch {}
   }
 
-  const seenShots = new Set<string>();
+  const seenAttachments = new Set<string>();
   const resolvedScreenshots: Array<{ filename: string; path: string; caption: string | null }> = [];
+  const validatedUserAttachments: ValidatedFollowupAttachment[] = [];
+  const seenUserSources = new Set<string>();
   for (const rawName of options.screenshots || []) {
     if (typeof rawName !== "string") continue;
-    const safeName = basename(rawName.trim());
-    if (!safeName || seenShots.has(safeName)) continue;
+    const trimmed = rawName.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("attachments/")) {
+      const validated = validateUserFollowupAttachment(runDir, trimmed);
+      if (seenUserSources.has(validated.sourcePath)) continue;
+      seenUserSources.add(validated.sourcePath);
+      validatedUserAttachments.push(validated);
+      continue;
+    }
+    const safeName = basename(trimmed);
+    if (!safeName || seenAttachments.has(safeName)) continue;
     const fullPath = join(runDir, safeName);
     if (!existsSync(fullPath)) continue;
-    seenShots.add(safeName);
+    seenAttachments.add(safeName);
     resolvedScreenshots.push({
       filename: safeName,
-      path: fullPath,
+      path: resolve(fullPath),
       caption: captionByFile.get(safeName) || null,
     });
   }
 
+  for (const rawPath of options.attachments || []) {
+    if (typeof rawPath !== "string") continue;
+    const trimmed = rawPath.trim();
+    if (!trimmed) continue;
+    const validated = validateUserFollowupAttachment(runDir, trimmed);
+    if (seenUserSources.has(validated.sourcePath)) continue;
+    seenUserSources.add(validated.sourcePath);
+    validatedUserAttachments.push(validated);
+  }
+
+  const trimmedMessage = (options.message || "").trim();
+  if (!trimmedMessage && resolvedScreenshots.length === 0 && validatedUserAttachments.length === 0) {
+    throw new Error("Follow-up message or at least one image attachment is required");
+  }
+
+  for (const validated of validatedUserAttachments) {
+    const resolved = materializeUserFollowupAttachment(runDir, validated);
+    if (seenAttachments.has(resolved.filename)) continue;
+    seenAttachments.add(resolved.filename);
+    resolvedScreenshots.push(resolved);
+  }
+  const effectiveMessage =
+    trimmedMessage || defaultImageOnlyFollowupPrompt(resolvedScreenshots.length);
+
+  const busy = task.status === "running" || task.status === "awaiting_input";
+  const existingPendingFollowup = db.findPendingRun(taskId, "followup");
+  const existingPendingRequest = existingPendingFollowup
+    ? parseJsonSafe<RunRequestPayload>(existingPendingFollowup.request_json, {})
+    : null;
+
   let headShaBefore: string | null = null;
-  if (task.worktree_path && existsSync(task.worktree_path)) {
+  if (!busy && task.worktree_path && existsSync(task.worktree_path)) {
     const shaRes = await runCommand(["git", "-C", task.worktree_path, "rev-parse", "HEAD"], {
       timeoutMs: 10000,
     });
@@ -5490,19 +5885,66 @@ export async function followupTaskAction(
   }
 
   const nowIso = new Date().toISOString();
-  const nextEngine = options.preferredEngine || task.engine || config.executor.active_engine;
+  const nextEngine =
+    explicitEngine ||
+    existingPendingFollowup?.engine ||
+    task.engine ||
+    config.executor.active_engine;
 
-  for (let i = 0; i < history.length; i += 1) {
-    if (history[i].role === "assistant" && history[i].status === "running") {
-      history[i] = {
-        ...history[i],
-        status: "failed",
-        content: "Superseded by a newer follow-up message",
-        createdAt: nowIso,
-      };
+  if (!busy) {
+    for (let i = 0; i < history.length; i += 1) {
+      if (history[i].role === "assistant" && history[i].status === "running") {
+        history[i] = {
+          ...history[i],
+          status: "failed",
+          content: "Superseded by a newer follow-up message",
+          createdAt: nowIso,
+        };
+      }
     }
   }
 
+  let reusedAssistant: FollowupMessage | null = null;
+  if (existingPendingFollowup) {
+    const targetId = existingPendingRequest?.assistant_message_id;
+    let queuedIdx = targetId
+      ? history.findIndex(
+          (item) =>
+            item.id === targetId &&
+            item.role === "assistant" &&
+            item.status === "queued"
+        )
+      : -1;
+    if (queuedIdx < 0) {
+      for (let i = history.length - 1; i >= 0; i -= 1) {
+        if (history[i].role === "assistant" && history[i].status === "queued") {
+          queuedIdx = i;
+          break;
+        }
+      }
+    }
+    if (queuedIdx >= 0) {
+      const [removed] = history.splice(queuedIdx, 1);
+      reusedAssistant = {
+        ...removed,
+        createdAt: nowIso,
+        engine: nextEngine,
+      };
+    }
+  } else if (!busy) {
+    for (let i = 0; i < history.length; i += 1) {
+      if (history[i].role === "assistant" && history[i].status === "queued") {
+        history[i] = {
+          ...history[i],
+          status: "failed",
+          content: "Superseded by a newer follow-up message",
+          createdAt: nowIso,
+        };
+      }
+    }
+  }
+
+  const requestedBy = options.requestedBy || "operator";
   const userMessage: FollowupMessage = {
     id: makeFollowupMessageId("u"),
     role: "user",
@@ -5510,29 +5952,35 @@ export async function followupTaskAction(
     attachments: resolvedScreenshots.map((s) => s.filename),
     createdAt: nowIso,
   };
-  const assistantPlaceholder: FollowupMessage = {
+  const assistantPlaceholder: FollowupMessage = reusedAssistant || {
     id: makeFollowupMessageId("a"),
     role: "assistant",
     content: "",
     attachments: [],
     createdAt: nowIso,
-    status: "running",
+    status: "queued",
     commitSha: null,
     newScreenshots: [],
     engine: nextEngine,
   };
+  const conversation = buildFollowupConversationSummary(history);
   history.push(userMessage, assistantPlaceholder);
   writeFollowupHistory(taskId, history);
   const followupMessagesJson = serializeSnapshotFollowupMessages(history);
+  if (busy) {
+    db.updateTask(taskId, { followup_messages_json: followupMessagesJson });
+  }
 
   log(
-    `Queued follow-up for ${taskId} (${resolvedScreenshots.length} screenshot(s), engine=${nextEngine})`
+    `Queued follow-up for ${taskId} (${resolvedScreenshots.length} attachment(s), engine=${nextEngine}${busy ? ", behind active run" : ""})`
   );
   const queued = await requestRun(config, db, task, {
     kind: "followup",
-    requestedBy: options.requestedBy || "operator",
+    requestedBy,
     request: {
-      message: trimmedMessage,
+      message: effectiveMessage,
+      queued_messages: trimmedMessage ? [trimmedMessage] : [],
+      queued_user_message_ids: [userMessage.id],
       screenshots: resolvedScreenshots,
       conversation,
       open_in_rex: Boolean(options.openInRex),
@@ -5541,11 +5989,12 @@ export async function followupTaskAction(
       assistant_message_id: assistantPlaceholder.id,
     },
     runEngine: nextEngine,
+    preservePendingEngine: !explicitEngine,
     queuedStep: RUN_QUEUE_STEP.followup,
     taskPatch: { engine: nextEngine, followup_messages_json: followupMessagesJson },
     log,
   });
-  if (queued.kind === "pr") {
+  if (!busy && queued.kind === "pr") {
     await tryBestEffortAutoApprovePRWorkflows(config, db, queued, {
       headSha: queued.head_sha,
       reason: "follow-up on PR",

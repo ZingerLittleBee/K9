@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct IssueOverviewCardView: View {
@@ -181,12 +182,43 @@ struct IssueBulletList: View {
     }
 }
 
+enum K9MarkdownTableAlignment: Hashable {
+    case leading
+    case center
+    case trailing
+
+    var horizontalAlignment: HorizontalAlignment {
+        switch self {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
+    }
+
+    var alignment: Alignment {
+        switch self {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
+    }
+
+    var textAlignment: TextAlignment {
+        switch self {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
+    }
+}
+
 enum K9MarkdownBlock: Hashable {
     case heading(level: Int, text: String)
     case paragraph(String)
     case listItem(marker: String, indent: Int, text: String)
     case quote(String)
-    case code(String)
+    case code(language: String?, text: String)
+    case table(headers: [String], alignments: [K9MarkdownTableAlignment], rows: [[String]])
     case rule
 
     static func parse(_ source: String) -> [K9MarkdownBlock] {
@@ -203,7 +235,10 @@ enum K9MarkdownBlock: Hashable {
         var blocks: [K9MarkdownBlock] = []
         var paragraph: [String] = []
         var quote: [String] = []
-        var code: [String]? = nil
+        var codeLines: [String]? = nil
+        var codeLanguage: String? = nil
+        var codeFenceChar: Character = "`"
+        var codeFenceLength = 3
 
         func flush() {
             if !paragraph.isEmpty {
@@ -216,34 +251,56 @@ enum K9MarkdownBlock: Hashable {
             }
         }
 
-        for rawLine in text.components(separatedBy: "\n") {
+        let lines = text.components(separatedBy: "\n")
+        var index = 0
+        while index < lines.count {
+            let rawLine = lines[index]
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-            if code != nil {
-                if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                    blocks.append(.code(code?.joined(separator: "\n") ?? ""))
-                    code = nil
+            if codeLines != nil {
+                let closingCount = trimmed.prefix(while: { $0 == codeFenceChar }).count
+                let rest = trimmed.dropFirst(closingCount).trimmingCharacters(in: .whitespaces)
+                if closingCount >= codeFenceLength && rest.isEmpty {
+                    blocks.append(.code(language: codeLanguage, text: codeLines?.joined(separator: "\n") ?? ""))
+                    codeLines = nil
+                    codeLanguage = nil
                 } else {
-                    code?.append(rawLine)
+                    codeLines?.append(rawLine)
                 }
+                index += 1
                 continue
             }
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+            if let fence = parseFenceStart(trimmed) {
                 flush()
-                code = []
+                codeFenceChar = fence.char
+                codeFenceLength = fence.length
+                codeLanguage = fence.language
+                codeLines = []
+                index += 1
                 continue
             }
             if trimmed.isEmpty {
                 flush()
+                index += 1
+                continue
+            }
+            if index + 1 < lines.count,
+               let table = parseTable(lines: lines, startIndex: index)
+            {
+                flush()
+                blocks.append(.table(headers: table.headers, alignments: table.alignments, rows: table.rows))
+                index = table.nextIndex
                 continue
             }
             if let match = trimmed.firstMatch(of: /^(#{1,6})\s+(.+?)\s*#*$/) {
                 flush()
                 blocks.append(.heading(level: match.1.count, text: String(match.2)))
+                index += 1
                 continue
             }
             if trimmed.wholeMatch(of: /(-\s*){3,}|(\*\s*){3,}|(_\s*){3,}/) != nil {
                 flush()
                 blocks.append(.rule)
+                index += 1
                 continue
             }
             if let match = rawLine.firstMatch(of: /^(\s*)([-*+]|\d+[.)])\s+(.*)$/) {
@@ -256,6 +313,7 @@ enum K9MarkdownBlock: Hashable {
                     content = String(task.2)
                 }
                 blocks.append(.listItem(marker: marker, indent: indent, text: content))
+                index += 1
                 continue
             }
             if let match = trimmed.firstMatch(of: /^>\s?(.*)$/) {
@@ -263,18 +321,120 @@ enum K9MarkdownBlock: Hashable {
                     flush()
                 }
                 quote.append(String(match.1))
+                index += 1
                 continue
             }
             if !quote.isEmpty {
                 flush()
             }
             paragraph.append(trimmed)
+            index += 1
         }
-        if let code {
-            blocks.append(.code(code.joined(separator: "\n")))
+        if let codeLines {
+            blocks.append(.code(language: codeLanguage, text: codeLines.joined(separator: "\n")))
         }
         flush()
         return blocks
+    }
+
+    private static func parseFenceStart(_ trimmed: String) -> (char: Character, length: Int, language: String?)? {
+        guard let first = trimmed.first, first == "`" || first == "~" else { return nil }
+        let length = trimmed.prefix(while: { $0 == first }).count
+        guard length >= 3 else { return nil }
+        let info = trimmed.dropFirst(length).trimmingCharacters(in: .whitespaces)
+        if first == "`" && info.contains("`") {
+            return nil
+        }
+        let rawLanguage = info.split(whereSeparator: \.isWhitespace).first.map(String.init)
+        let language = rawLanguage?.isEmpty == false ? rawLanguage : nil
+        return (first, length, language)
+    }
+
+    private static func splitTableCells(_ line: String) -> [String]? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.contains("|") else { return nil }
+        var body = trimmed
+        if body.hasPrefix("|") {
+            body.removeFirst()
+        }
+        if body.hasSuffix("|") && !body.hasSuffix("\\|") {
+            body.removeLast()
+        }
+        var cells: [String] = []
+        var current = ""
+        var escaped = false
+        for ch in body {
+            if escaped {
+                if ch == "|" {
+                    current.append("|")
+                } else {
+                    current.append("\\")
+                    current.append(ch)
+                }
+                escaped = false
+            } else if ch == "\\" {
+                escaped = true
+            } else if ch == "|" {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+            } else {
+                current.append(ch)
+            }
+        }
+        if escaped {
+            current.append("\\")
+        }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+        return cells
+    }
+
+    private static func parseTable(
+        lines: [String],
+        startIndex: Int
+    ) -> (headers: [String], alignments: [K9MarkdownTableAlignment], rows: [[String]], nextIndex: Int)? {
+        guard let headers = splitTableCells(lines[startIndex]), !headers.isEmpty else { return nil }
+        guard let delimiterCells = splitTableCells(lines[startIndex + 1]),
+              delimiterCells.count == headers.count
+        else { return nil }
+        if headers.count == 1 {
+            let trimmedHeader = lines[startIndex].trimmingCharacters(in: .whitespaces)
+            guard trimmedHeader.hasPrefix("|") || trimmedHeader.hasSuffix("|") else { return nil }
+        }
+        var alignments: [K9MarkdownTableAlignment] = []
+        for cell in delimiterCells {
+            let clean = cell.trimmingCharacters(in: .whitespaces)
+            guard clean.wholeMatch(of: /^:?-{1,}:?$/) != nil else { return nil }
+            let startsColon = clean.hasPrefix(":")
+            let endsColon = clean.hasSuffix(":")
+            if startsColon && endsColon {
+                alignments.append(.center)
+            } else if endsColon {
+                alignments.append(.trailing)
+            } else {
+                alignments.append(.leading)
+            }
+        }
+        var rows: [[String]] = []
+        var cursor = startIndex + 2
+        while cursor < lines.count {
+            let candidate = lines[cursor]
+            let trimmed = candidate.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty
+                || parseFenceStart(trimmed) != nil
+                || trimmed.hasPrefix("#")
+                || trimmed.hasPrefix(">")
+            {
+                break
+            }
+            guard let rawRow = splitTableCells(candidate) else { break }
+            var normalized = Array(rawRow.prefix(headers.count))
+            while normalized.count < headers.count {
+                normalized.append("")
+            }
+            rows.append(normalized)
+            cursor += 1
+        }
+        return (headers, alignments, rows, cursor)
     }
 
     static func inline(_ text: String) -> AttributedString {
@@ -338,23 +498,10 @@ struct K9MarkdownBody: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .fixedSize(horizontal: false, vertical: true)
-        case .code(let text):
-            Text(text)
-                .font(K9Type.code)
-                .lineSpacing(2)
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(9)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                        .fill(K9Surface.inputFill(colorScheme))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                )
+        case .code(let language, let text):
+            K9MarkdownCodeBlockView(language: language, code: text)
+        case .table(let headers, let alignments, let rows):
+            K9MarkdownTableView(headers: headers, alignments: alignments, rows: rows)
         case .rule:
             Divider()
         }
@@ -367,5 +514,153 @@ struct K9MarkdownBody: View {
             .foregroundStyle(.primary)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct K9MarkdownCodeBlockView: View {
+    let language: String?
+    let code: String
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var copied = false
+
+    private var displayLanguage: String {
+        if let language, !language.isEmpty {
+            return language
+        }
+        return String(localized: "Code")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(displayLanguage)
+                    .font(K9Type.microMono)
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Button {
+                    copyCode()
+                } label: {
+                    HStack(alignment: .center, spacing: 4) {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(copied ? String(localized: "Copied") : String(localized: "Copy"))
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundStyle(copied ? K9Hue.green.symbolColor : K9TextColor.secondary)
+                    .padding(.horizontal, 6)
+                    .frame(height: 20)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(String(localized: "Copy code"))
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 26)
+            .background(K9Surface.cardHeaderFill(colorScheme))
+
+            Rectangle()
+                .fill(K9Surface.hairlineBorder(colorScheme))
+                .frame(height: 0.5)
+
+            ScrollView(.horizontal, showsIndicators: true) {
+                Text(code)
+                    .font(K9Type.code)
+                    .lineSpacing(2.5)
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: true, vertical: true)
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                .fill(K9Surface.inputFill(colorScheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
+    }
+
+    private func copyCode() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(code, forType: .string)
+        withAnimation(K9Motion.hoverEase) {
+            copied = true
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            withAnimation(K9Motion.hoverEase) {
+                copied = false
+            }
+        }
+    }
+}
+
+private struct K9MarkdownTableView: View {
+    let headers: [String]
+    let alignments: [K9MarkdownTableAlignment]
+    let rows: [[String]]
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: true) {
+            Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+                GridRow {
+                    ForEach(Array(headers.enumerated()), id: \.offset) { colIndex, header in
+                        let colAlign = alignments.indices.contains(colIndex) ? alignments[colIndex] : .leading
+                        Text(K9MarkdownBlock.inline(header))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(colAlign.textAlignment)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .frame(minWidth: 64, maxWidth: 280, alignment: colAlign.alignment)
+                            .gridColumnAlignment(colAlign.horizontalAlignment)
+                    }
+                }
+                .background(K9Surface.cardHeaderFill(colorScheme))
+
+                ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
+                    Rectangle()
+                        .fill(K9Surface.hairlineBorder(colorScheme))
+                        .frame(height: 0.5)
+                        .gridCellUnsizedAxes(.horizontal)
+
+                    GridRow {
+                        ForEach(Array(row.enumerated()), id: \.offset) { colIndex, cell in
+                            let colAlign = alignments.indices.contains(colIndex) ? alignments[colIndex] : .leading
+                            Text(K9MarkdownBlock.inline(cell))
+                                .font(.system(size: 12))
+                                .lineSpacing(2)
+                                .foregroundStyle(.primary)
+                                .multilineTextAlignment(colAlign.textAlignment)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .frame(minWidth: 64, maxWidth: 280, alignment: colAlign.alignment)
+                        }
+                    }
+                    .background(rowIndex % 2 == 1 ? K9Surface.subtleFill(colorScheme).opacity(0.55) : Color.clear)
+                }
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                .fill(K9Surface.cardFill(colorScheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
     }
 }

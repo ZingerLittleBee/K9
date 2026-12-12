@@ -132,7 +132,7 @@ export interface FollowupMessage {
   content: string;
   attachments: string[];
   createdAt: string;
-  status?: "running" | "done" | "failed";
+  status?: "queued" | "running" | "done" | "failed";
   commitSha?: string | null;
   newScreenshots?: string[];
   engine?: string | null;

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct InspectorAutonomyMenu: View {
@@ -1549,6 +1550,12 @@ struct DecisionTrailCardView: View {
     }
 }
 
+struct FollowupFailedTurn: Hashable {
+    let text: String
+    let rawAttachments: [String]
+    let engine: String?
+}
+
 struct FollowupThreadListView: View {
     let store: K9Store
     let taskId: String
@@ -1556,76 +1563,197 @@ struct FollowupThreadListView: View {
     let liveActivity: String?
     let progressStep: String?
     let compact: Bool
+    var maxContentWidth: CGFloat? = nil
+    var scrollToBottomTrigger: Int = 0
     var onSelectScreenshot: ((String) -> Void)?
+    var onRetryFailed: ((FollowupFailedTurn) -> Void)? = nil
+    var onEditFailedDraft: ((FollowupFailedTurn) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var isNearBottom = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isFollowing = true
+    @State private var isUserScrolling = false
+    @State private var isOverflowing = false
+    @State private var lastScrollMetrics = FollowupScrollMetrics(offset: 0, distanceFromBottom: 0, isOverflowing: false)
+
+    private static let bottomAnchorId = "k9-followup-bottom-anchor"
+    private static let bottomTolerance: CGFloat = 32
 
     private var lastTranscriptRowCount: Int {
         guard let lastId = messages.last?.id else { return 0 }
         return store.followupTranscriptsByMessageId[lastId]?.rows.count ?? 0
     }
 
+    private var showsJumpToBottom: Bool {
+        !isFollowing && isOverflowing
+    }
+
+    private func failedTurn(for index: Int) -> FollowupFailedTurn? {
+        guard messages.indices.contains(index) else { return nil }
+        let message = messages[index]
+        guard message.role == .assistant, message.status == .failed else { return nil }
+        var userMessages: [FollowupMessage] = []
+        var cursor = index - 1
+        while cursor >= 0, messages[cursor].role == .user {
+            userMessages.append(messages[cursor])
+            cursor -= 1
+        }
+        userMessages.reverse()
+        guard !userMessages.isEmpty else { return nil }
+        let combinedText = userMessages
+            .map { $0.content.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+        var seen = Set<String>()
+        var attachments: [String] = []
+        for msg in userMessages {
+            for raw in msg.attachments where !raw.isEmpty && !seen.contains(raw) {
+                seen.insert(raw)
+                attachments.append(raw)
+            }
+        }
+        guard !combinedText.isEmpty || !attachments.isEmpty else { return nil }
+        return FollowupFailedTurn(text: combinedText, rawAttachments: attachments, engine: message.engine)
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: compact ? 8 : 10) {
-                    ForEach(messages) { message in
-                        FollowupMessageBubbleView(
-                            store: store,
-                            taskId: taskId,
-                            message: message,
-                            liveActivity: message.status == .running ? liveActivity : nil,
-                            progressStep: message.status == .running ? progressStep : nil,
-                            compact: compact,
-                            onSelectScreenshot: onSelectScreenshot
+            ZStack(alignment: .bottom) {
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: compact ? 8 : 10) {
+                        ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                            let turn = failedTurn(for: index)
+                            FollowupMessageBubbleView(
+                                store: store,
+                                taskId: taskId,
+                                message: message,
+                                liveActivity: message.status == .running ? liveActivity : nil,
+                                progressStep: message.status == .running ? progressStep : nil,
+                                compact: compact,
+                                failedTurn: turn,
+                                onSelectScreenshot: onSelectScreenshot,
+                                onRetryFailed: turn == nil ? nil : onRetryFailed,
+                                onEditFailedDraft: turn == nil ? nil : onEditFailedDraft
+                            )
+                            .id(message.id)
+                        }
+                        Color.clear
+                            .frame(height: 1)
+                            .id(Self.bottomAnchorId)
+                    }
+                    .frame(maxWidth: maxContentWidth ?? .infinity, alignment: .leading)
+                    .padding(.vertical, compact ? 4 : 14)
+                    .padding(.horizontal, compact ? 2 : 20)
+                    .frame(maxWidth: .infinity)
+                }
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .onScrollPhaseChange { _, newPhase in
+                    let active = newPhase == .interacting || newPhase == .decelerating
+                    isUserScrolling = active
+                    if newPhase == .idle && lastScrollMetrics.distanceFromBottom <= Self.bottomTolerance {
+                        isFollowing = true
+                    }
+                }
+                .onScrollGeometryChange(for: FollowupScrollMetrics.self) { geometry in
+                    let maxOffset = max(0, geometry.contentSize.height - geometry.containerSize.height)
+                    let distance = max(0, maxOffset - geometry.contentOffset.y)
+                    let overflowing = geometry.contentSize.height > geometry.containerSize.height + 24
+                    return FollowupScrollMetrics(
+                        offset: geometry.contentOffset.y,
+                        distanceFromBottom: distance,
+                        isOverflowing: overflowing
+                    )
+                } action: { previous, current in
+                    lastScrollMetrics = current
+                    if isOverflowing != current.isOverflowing {
+                        isOverflowing = current.isOverflowing
+                    }
+                    guard previous.offset != current.offset else { return }
+                    let scrolledUp = current.offset < previous.offset - 2
+                    if scrolledUp && current.distanceFromBottom > Self.bottomTolerance {
+                        if isFollowing {
+                            isFollowing = false
+                        }
+                    } else if current.distanceFromBottom <= Self.bottomTolerance {
+                        if !isFollowing {
+                            isFollowing = true
+                        }
+                    }
+                }
+                .onAppear {
+                    isFollowing = true
+                    proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
+                }
+                .onChange(of: scrollToBottomTrigger) { _, _ in
+                    isFollowing = true
+                    scrollToBottom(proxy: proxy, animated: !reduceMotion)
+                }
+                .onChange(of: lastTranscriptRowCount) { _, _ in
+                    if isFollowing && !isUserScrolling {
+                        scrollToBottom(proxy: proxy, animated: false)
+                    }
+                }
+                .onChange(of: messages.last?.id) { _, _ in
+                    if isFollowing && !isUserScrolling {
+                        scrollToBottom(proxy: proxy, animated: !reduceMotion)
+                    }
+                }
+                .onChange(of: messages.last?.status) { _, _ in
+                    if isFollowing && !isUserScrolling {
+                        scrollToBottom(proxy: proxy, animated: !reduceMotion)
+                    }
+                }
+                .onChange(of: messages.last?.content) { _, _ in
+                    if isFollowing && !isUserScrolling {
+                        scrollToBottom(proxy: proxy, animated: false)
+                    }
+                }
+                .onChange(of: messages.count) { _, _ in
+                    if isFollowing && !isUserScrolling {
+                        scrollToBottom(proxy: proxy, animated: false)
+                    }
+                }
+
+                if showsJumpToBottom {
+                    Button {
+                        isFollowing = true
+                        scrollToBottom(proxy: proxy, animated: !reduceMotion)
+                    } label: {
+                        HStack(alignment: .center, spacing: 5) {
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 10, weight: .bold))
+                            Text(String(localized: "Jump to bottom"))
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                        .background(
+                            Capsule()
+                                .fill(.regularMaterial)
                         )
-                        .id(message.id)
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
+                        )
+                        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.14), radius: 8, x: 0, y: 3)
                     }
-                }
-                .padding(.vertical, compact ? 4 : 14)
-                .padding(.horizontal, compact ? 2 : 20)
-            }
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .onScrollGeometryChange(for: FollowupScrollPosition.self) { geometry in
-                FollowupScrollPosition(
-                    offset: geometry.contentOffset.y,
-                    isNearBottom: geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 48
-                )
-            } action: { previous, current in
-                if previous.offset != current.offset {
-                    isNearBottom = current.isNearBottom
+                    .buttonStyle(K9PressableStyle(pressedScale: 0.96))
+                    .padding(.bottom, compact ? 8 : 12)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
-            .onChange(of: lastTranscriptRowCount) { _, _ in
-                if isNearBottom, let lastId = messages.last?.id {
-                    proxy.scrollTo(lastId, anchor: .bottom)
-                }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showsJumpToBottom)
+        }
+    }
+
+    private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
+        if animated {
+            withAnimation(.easeOut(duration: 0.18)) {
+                proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
             }
-            .onAppear {
-                if let lastId = messages.last?.id {
-                    proxy.scrollTo(lastId, anchor: .bottom)
-                }
-            }
-            .onChange(of: messages.last?.id) { _, newId in
-                if let newId {
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        proxy.scrollTo(newId, anchor: .bottom)
-                    }
-                }
-            }
-            .onChange(of: messages.last?.status) { _, _ in
-                if let lastId = messages.last?.id {
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        proxy.scrollTo(lastId, anchor: .bottom)
-                    }
-                }
-            }
-            .onChange(of: messages.last?.content) { _, _ in
-                if let lastId = messages.last?.id {
-                    proxy.scrollTo(lastId, anchor: .bottom)
-                }
-            }
+        } else {
+            proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
         }
     }
 }
@@ -1654,9 +1782,10 @@ private struct FollowupEngineGlyph: View {
     }
 }
 
-private struct FollowupScrollPosition: Equatable {
+private struct FollowupScrollMetrics: Equatable {
     let offset: CGFloat
-    let isNearBottom: Bool
+    let distanceFromBottom: CGFloat
+    let isOverflowing: Bool
 }
 
 struct FollowupMessageBubbleView: View {
@@ -1666,19 +1795,47 @@ struct FollowupMessageBubbleView: View {
     let liveActivity: String?
     let progressStep: String?
     let compact: Bool
+    var failedTurn: FollowupFailedTurn? = nil
     var onSelectScreenshot: ((String) -> Void)?
+    var onRetryFailed: ((FollowupFailedTurn) -> Void)? = nil
+    var onEditFailedDraft: ((FollowupFailedTurn) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isExpanded = false
+    @State private var fullTextHeight: CGFloat = 0
+    @State private var collapsedTextHeight: CGFloat = 0
+    @State private var isHovered = false
+    @State private var copiedFeedback = false
+    @State private var lightboxItem: K9ImageLightboxItem?
+
+    private static let collapsedLineLimit = 12
 
     private var isUser: Bool {
         message.role == .user
+    }
+
+    private var isLongContent: Bool {
+        fullTextHeight > collapsedTextHeight + 1
+    }
+
+    private func userBodyText(lineLimit: Int?) -> some View {
+        Text(message.content)
+            .font(.system(size: compact ? 11.5 : 12))
+            .lineSpacing(2)
+            .lineLimit(lineLimit)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var hasCopyableContent: Bool {
+        !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             if isUser {
                 Spacer(minLength: compact ? 22 : 44)
-                userBubble
+                userColumn
                     .frame(maxWidth: compact ? nil : 640, alignment: .trailing)
             } else {
                 assistantBubble
@@ -1688,21 +1845,76 @@ struct FollowupMessageBubbleView: View {
                 Spacer(minLength: compact ? 12 : 28)
             }
         }
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
+        .sheet(item: $lightboxItem) { item in
+            K9ImageLightboxSheet(urls: item.urls, initialIndex: item.initialIndex, title: item.title)
+        }
+    }
+
+    private var userColumn: some View {
+        let hasBody = !message.content.isEmpty || !message.attachments.isEmpty
+        return VStack(alignment: .trailing, spacing: 5) {
+            if !hasBody {
+                Text(K9Formatter.formatShortTime(message.createdAt))
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .padding(.trailing, 2)
+            }
+            if hasBody {
+                HStack(alignment: .bottom, spacing: 6) {
+                    if (isHovered || copiedFeedback) && hasCopyableContent {
+                        copyIconButton(text: message.content)
+                            .transition(.opacity)
+                    }
+                    userBubble
+                }
+            }
+        }
     }
 
     private var userBubble: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !message.attachments.isEmpty {
-                screenshotPillStrip(filenames: message.attachments, symbolName: "photo", tint: Color.accentColor)
+                attachmentImageGrid(filenames: message.attachments, symbolName: "photo", tint: Color.accentColor)
             }
 
             if !message.content.isEmpty {
-                Text(message.content)
-                    .font(.system(size: compact ? 11.5 : 12))
-                    .lineSpacing(2)
+                userBodyText(lineLimit: isExpanded ? nil : Self.collapsedLineLimit)
                     .foregroundStyle(.primary)
                     .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .background(alignment: .topLeading) {
+                        ZStack(alignment: .topLeading) {
+                            userBodyText(lineLimit: nil)
+                                .onGeometryChange(for: CGFloat.self) { proxy in
+                                    proxy.size.height
+                                } action: { height in
+                                    fullTextHeight = height
+                                }
+                            userBodyText(lineLimit: Self.collapsedLineLimit)
+                                .onGeometryChange(for: CGFloat.self) { proxy in
+                                    proxy.size.height
+                                } action: { height in
+                                    collapsedTextHeight = height
+                                }
+                        }
+                        .hidden()
+                        .accessibilityHidden(true)
+                    }
+            }
+
+            if isLongContent {
+                Button(isExpanded ? String(localized: "Show less") : String(localized: "Show more")) {
+                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                        isExpanded.toggle()
+                    }
+                }
+                .buttonStyle(.link)
+                .font(.system(size: compact ? 10.5 : 11, weight: .medium))
             }
 
             HStack(spacing: 6) {
@@ -1725,6 +1937,7 @@ struct FollowupMessageBubbleView: View {
     }
 
     private var assistantBubble: some View {
+        let isQueued = message.status == .queued
         let isRunning = message.status == .running
         let isFailed = message.status == .failed
         let runningFallback = (liveActivity?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? liveActivity : nil)
@@ -1744,6 +1957,12 @@ struct FollowupMessageBubbleView: View {
                         .font(.system(size: 10.5))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.tertiary)
+                    if isQueued {
+                        Label(String(localized: "Queued"), systemImage: "clock.fill")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(K9Hue.blue.textColor)
+                            .labelStyle(.titleAndIcon)
+                    }
                     if isFailed {
                         Label(String(localized: "Failed"), systemImage: "exclamationmark.triangle.fill")
                             .font(.system(size: 10.5, weight: .medium))
@@ -1758,37 +1977,88 @@ struct FollowupMessageBubbleView: View {
                             .textSelection(.enabled)
                     }
                     Spacer(minLength: 4)
+                    if (isHovered || copiedFeedback) && hasCopyableContent {
+                        copyIconButton(text: message.content)
+                            .transition(.opacity)
+                    }
                 }
                 .frame(height: glyphSize)
                 .padding(.bottom, compact ? -4 : -6)
 
-                FollowupRunActivityView(
-                    store: store,
-                    taskId: taskId,
-                    message: message,
-                    compact: compact,
-                    runningFallback: runningFallback
-                )
+                if isQueued {
+                    Text(String(localized: "Queued. Will start automatically when the current run finishes."))
+                        .font(.system(size: compact ? 11.5 : 12))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    FollowupRunActivityView(
+                        store: store,
+                        taskId: taskId,
+                        message: message,
+                        compact: compact,
+                        runningFallback: runningFallback
+                    )
+                }
 
-                if !isRunning || !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    if isFailed {
+                if !isRunning && !isQueued || !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        EmptyView()
+                    } else if isFailed {
                         Text(message.content)
                             .font(.system(size: compact ? 11.5 : 12))
                             .lineSpacing(2.5)
                             .foregroundStyle(K9Hue.red.textColor)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
-                    } else if !message.content.isEmpty {
+                    } else {
                         K9MarkdownBody(markdown: message.content)
                     }
                 }
 
+                if isFailed, let failedTurn, (onRetryFailed != nil || onEditFailedDraft != nil) {
+                    HStack(alignment: .center, spacing: 6) {
+                        if let onRetryFailed {
+                            Button {
+                                onRetryFailed(failedTurn)
+                            } label: {
+                                K9ActionButtonLabel(
+                                    title: String(localized: "Retry"),
+                                    symbolName: "arrow.clockwise",
+                                    iconSize: 10,
+                                    fontSize: 11,
+                                    weight: .semibold
+                                )
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(store.sendingFollowupTaskId == taskId || !store.connectionState.isConnected)
+                        }
+
+                        if let onEditFailedDraft {
+                            Button {
+                                onEditFailedDraft(failedTurn)
+                            } label: {
+                                K9ActionButtonLabel(
+                                    title: String(localized: "Edit Draft"),
+                                    symbolName: "pencil.line",
+                                    iconSize: 10,
+                                    fontSize: 11,
+                                    weight: .medium
+                                )
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+
                 if !message.newScreenshots.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Text(String(localized: "New Screenshots"))
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(K9TextColor.secondary)
-                        screenshotPillStrip(
+                        attachmentImageGrid(
                             filenames: message.newScreenshots,
                             symbolName: "photo.badge.checkmark",
                             tint: K9Hue.green.symbolColor
@@ -1801,10 +2071,103 @@ struct FollowupMessageBubbleView: View {
         }
     }
 
+    private func copyIconButton(text: String) -> some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            withAnimation(K9Motion.hoverEase) {
+                copiedFeedback = true
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(1.4))
+                withAnimation(K9Motion.hoverEase) {
+                    copiedFeedback = false
+                }
+            }
+        } label: {
+            Image(systemName: copiedFeedback ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(copiedFeedback ? K9Hue.green.symbolColor : K9TextColor.secondary)
+                .frame(width: 22, height: 20)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(K9Surface.subtleFill(colorScheme))
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(copiedFeedback ? String(localized: "Copied") : String(localized: "Copy"))
+    }
+
+    @ViewBuilder
+    private func attachmentImageGrid(filenames: [String], symbolName: String, tint: Color) -> some View {
+        let resolved: [(filename: String, url: URL)] = filenames.compactMap { filename in
+            guard let url = store.resolveFollowupAttachmentURL(taskId: taskId, attachment: filename) else {
+                return nil
+            }
+            return (filename, url)
+        }
+        let resolvedSet = Set(resolved.map(\.filename))
+        let unresolved = filenames.filter { !resolvedSet.contains($0) }
+        let allURLs = resolved.map(\.url)
+
+        VStack(alignment: .leading, spacing: 6) {
+            if resolved.count == 1, let single = resolved.first {
+                let displayName = URL(fileURLWithPath: single.filename).lastPathComponent
+                K9LocalImageThumbnail(
+                    url: single.url,
+                    title: displayName,
+                    height: compact ? 110 : 168,
+                    maxWidth: compact ? 220 : 360
+                ) { _ in
+                    handleImageSelection(filename: single.filename, allURLs: allURLs, index: 0)
+                }
+            } else if resolved.count > 1 {
+                let columns = [
+                    GridItem(.adaptive(minimum: compact ? 110 : 156, maximum: compact ? 160 : 210), spacing: 8)
+                ]
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+                    ForEach(Array(resolved.enumerated()), id: \.offset) { idx, item in
+                        let displayName = URL(fileURLWithPath: item.filename).lastPathComponent
+                        K9LocalImageThumbnail(
+                            url: item.url,
+                            title: displayName,
+                            height: compact ? 92 : 132,
+                            maxWidth: compact ? 160 : 210
+                        ) { _ in
+                            handleImageSelection(filename: item.filename, allURLs: allURLs, index: idx)
+                        }
+                    }
+                }
+            }
+
+            if !unresolved.isEmpty {
+                screenshotPillStrip(filenames: unresolved, symbolName: symbolName, tint: tint)
+            }
+        }
+    }
+
+    private func handleImageSelection(filename: String, allURLs: [URL], index: Int) {
+        if compact,
+           !filename.hasPrefix("attachments/"),
+           let onSelectScreenshot,
+           store.artifacts(for: taskId).screenshots.contains(where: { $0.filename == filename })
+        {
+            onSelectScreenshot(filename)
+            return
+        }
+        lightboxItem = K9ImageLightboxItem(
+            urls: allURLs,
+            initialIndex: index,
+            title: URL(fileURLWithPath: filename).lastPathComponent
+        )
+    }
+
     private func screenshotPillStrip(filenames: [String], symbolName: String, tint: Color) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 5) {
                 ForEach(filenames, id: \.self) { filename in
+                    let displayName = URL(fileURLWithPath: filename).lastPathComponent
                     Button {
                         onSelectScreenshot?(filename)
                     } label: {
@@ -1812,7 +2175,7 @@ struct FollowupMessageBubbleView: View {
                             Image(systemName: symbolName)
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(tint)
-                            Text(filename)
+                            Text(displayName)
                                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
@@ -1829,7 +2192,7 @@ struct FollowupMessageBubbleView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .disabled(onSelectScreenshot == nil)
+                    .disabled(onSelectScreenshot == nil || filename.hasPrefix("attachments/"))
                 }
             }
         }
@@ -1839,11 +2202,12 @@ struct FollowupMessageBubbleView: View {
 struct FollowupConversationPane: View {
     @Bindable var store: K9Store
     let task: TaskRecord
-    var onOpenScreenshotFilename: (String) -> Void
+    var maxContentWidth: CGFloat? = nil
+    var onOpenScreenshotFilename: ((String) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var draftMessage: String = ""
-    @State private var openInRex: Bool = false
+    @State private var composerController = K9RichComposerController()
+    @State private var scrollToBottomTrigger = 0
 
     private var messages: [FollowupMessage] {
         store.followupMessages(for: task)
@@ -1853,19 +2217,99 @@ struct FollowupConversationPane: View {
         store.sendingFollowupTaskId == task.id
     }
 
-    private var trimmedDraft: String {
-        draftMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var draftTextBinding: Binding<String> {
+        Binding<String>(
+            get: { store.followupDraftTexts[task.id] ?? "" },
+            set: { newValue in
+                if newValue.isEmpty {
+                    store.followupDraftTexts.removeValue(forKey: task.id)
+                } else {
+                    store.followupDraftTexts[task.id] = newValue
+                }
+            }
+        )
     }
 
-    private var canSend: Bool {
-        !trimmedDraft.isEmpty && !isSending && store.connectionState.isConnected && !task.isRunningInRex
+    private var draftAttachmentsBinding: Binding<[K9ComposerAttachment]> {
+        Binding<[K9ComposerAttachment]>(
+            get: { store.followupDraftAttachments[task.id] ?? [] },
+            set: { newValue in
+                if newValue.isEmpty {
+                    store.followupDraftAttachments.removeValue(forKey: task.id)
+                } else {
+                    store.followupDraftAttachments[task.id] = newValue
+                }
+            }
+        )
+    }
+
+    private var engineBinding: Binding<String?> {
+        Binding<String?>(
+            get: {
+                guard let value = store.followupDraftEngine[task.id], !value.isEmpty else { return nil }
+                return value
+            },
+            set: { newValue in
+                if let newValue, !newValue.isEmpty {
+                    store.followupDraftEngine[task.id] = newValue
+                } else {
+                    store.followupDraftEngine.removeValue(forKey: task.id)
+                }
+            }
+        )
+    }
+
+    private var openInRexBinding: Binding<Bool> {
+        Binding<Bool>(
+            get: { store.followupDraftOpenInRex[task.id] ?? false },
+            set: { store.followupDraftOpenInRex[task.id] = $0 }
+        )
+    }
+
+    private var availableEngines: [String] {
+        let configured = store.snapshot?.availableEngines ?? []
+        return configured.isEmpty ? ["agy", "claude", "codex"] : configured
+    }
+
+    private var trimmedLiveActivity: String? {
+        guard let raw = task.liveActivity?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    private var trimmedProgressStep: String? {
+        guard let raw = task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    private var needsPermissionOrInput: Bool {
+        if task.status == .awaitingInput {
+            return true
+        }
+        guard task.isRunningInRex || !store.openRuns(for: task.id).isEmpty,
+              let activity = trimmedLiveActivity
+        else {
+            return false
+        }
+        let lower = activity.lowercased()
+        if lower.contains("requires permission")
+            || lower.contains("permission required")
+            || lower.contains("waiting for input")
+            || lower.contains("waiting for approval")
+            || lower.contains("trust this folder")
+        {
+            return true
+        }
+        return lower.contains("allow ") && (lower.contains(" to read") || lower.contains(" to edit") || lower.contains(" to execute"))
     }
 
     var body: some View {
+        let messages = self.messages
         VStack(spacing: 0) {
-            if messages.isEmpty {
-                emptyState
-            } else {
+            if !messages.isEmpty {
                 FollowupThreadListView(
                     store: store,
                     taskId: task.id,
@@ -1873,20 +2317,61 @@ struct FollowupConversationPane: View {
                     liveActivity: task.liveActivity,
                     progressStep: task.progressStep,
                     compact: false,
-                    onSelectScreenshot: { filename in
-                        onOpenScreenshotFilename(filename)
+                    maxContentWidth: maxContentWidth,
+                    scrollToBottomTrigger: scrollToBottomTrigger,
+                    onSelectScreenshot: onOpenScreenshotFilename,
+                    onRetryFailed: { turn in
+                        retryFailedTurn(turn)
+                    },
+                    onEditFailedDraft: { turn in
+                        restoreFailedTurnToDraft(turn)
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                emptyState
+            }
+
+            if needsPermissionOrInput {
+                permissionCalloutBanner
+                    .frame(maxWidth: maxContentWidth ?? .infinity)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
+                    .frame(maxWidth: .infinity)
+            } else if task.isRunningInRex || task.canOpenInRex {
+                quickStatusActionBar
+                    .frame(maxWidth: maxContentWidth ?? .infinity)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 6)
+                    .frame(maxWidth: .infinity)
             }
 
             if task.status != .archived {
                 Rectangle()
                     .fill(K9Surface.columnSeam(colorScheme))
                     .frame(height: 0.5)
-                composer
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
+                K9RichChatComposer(
+                    text: draftTextBinding,
+                    attachments: draftAttachmentsBinding,
+                    isRunning: task.isRunningInRex,
+                    isSending: isSending,
+                    isDisabled: !store.connectionState.isConnected,
+                    selectedEngine: engineBinding,
+                    availableEngines: availableEngines,
+                    defaultEngine: store.snapshot?.activeEngine,
+                    openInRex: openInRexBinding,
+                    controller: composerController,
+                    onSubmit: {
+                        sendFromInspector()
+                    },
+                    onStop: {
+                        Task { await store.killTask(task.id) }
+                    }
+                )
+                .frame(maxWidth: maxContentWidth ?? .infinity)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
             }
         }
         .task(id: task.id) {
@@ -1914,69 +2399,234 @@ struct FollowupConversationPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var composer: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
-                TextField(
-                    String(localized: "Ask the Agent a question or request a follow-up change..."),
-                    text: $draftMessage
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(K9Surface.inputFill(colorScheme))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                )
-                .disabled(isSending || task.isRunningInRex || !store.connectionState.isConnected)
-                .onSubmit {
-                    sendFromInspector()
-                }
+    private var permissionCalloutBanner: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(K9Hue.amber.symbolColor)
+                .padding(.top, 1)
 
+            VStack(alignment: .leading, spacing: 5) {
+                Text(String(localized: "Permission or Input Required"))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.primary)
+                Text(
+                    trimmedLiveActivity
+                        ?? String(localized: "The active Rex session is paused waiting for interactive permission or confirmation.")
+                )
+                .font(.system(size: 11.5))
+                .foregroundStyle(K9TextColor.secondary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+
+                HStack(alignment: .center, spacing: 7) {
+                    if task.canOpenInRex {
+                        Button {
+                            store.openInRex(for: task)
+                        } label: {
+                            K9ActionButtonLabel(
+                                title: String(localized: "Open in Rex"),
+                                symbolName: "arrow.up.right.square",
+                                iconSize: 10.5,
+                                fontSize: 11,
+                                weight: .semibold
+                            )
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(K9Hue.amber.solidFillColor)
+                        .controlSize(.small)
+
+                        Button {
+                            Task { await store.openTaskInLiveRex(task) }
+                        } label: {
+                            K9ActionButtonLabel(
+                                title: String(localized: "Live Rex"),
+                                symbolName: "terminal",
+                                iconSize: 10.5,
+                                fontSize: 11,
+                                weight: .medium
+                            )
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    Button(role: .destructive) {
+                        Task { await store.killTask(task.id) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Stop"),
+                            symbolName: "stop.fill",
+                            iconSize: 10,
+                            fontSize: 11,
+                            weight: .semibold
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                }
+                .padding(.top, 2)
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(11)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .systemOrange).opacity(colorScheme == .dark ? 0.16 : 0.11))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .systemOrange).opacity(0.35), lineWidth: 0.75)
+        )
+    }
+
+    private var quickStatusActionBar: some View {
+        HStack(alignment: .center, spacing: 8) {
+            if task.isRunningInRex {
+                ProgressView()
+                    .controlSize(.mini)
+                Text(
+                    trimmedLiveActivity
+                        ?? trimmedProgressStep
+                        ?? String(localized: "Running in Rex...")
+                )
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(K9TextColor.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            } else if task.canOpenInRex {
+                Image(systemName: "terminal")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(K9TextColor.tertiary)
+                Text(task.rexDisplayTabLabel)
+                    .font(K9Type.microMono)
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: 8)
+
+            if task.canOpenInRex {
                 Button {
-                    sendFromInspector()
+                    store.openInRex(for: task)
                 } label: {
                     K9ActionButtonLabel(
-                        title: String(localized: "Send"),
-                        symbolName: "paperplane.fill",
-                        iconSize: 10.5,
-                        fontSize: 11.5,
-                        weight: .semibold,
-                        isLoading: isSending
+                        title: String(localized: "Open in Rex"),
+                        symbolName: "arrow.up.right.square",
+                        iconSize: 10,
+                        fontSize: 11,
+                        weight: .medium
                     )
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.regular)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(!canSend)
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
             }
 
             if task.isRunningInRex {
-                Text(String(localized: "Task is currently running in Rex. Wait for it to finish before sending a follow-up."))
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(K9Hue.amber.textColor)
+                Button(role: .destructive) {
+                    Task { await store.killTask(task.id) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Stop"),
+                        symbolName: "stop.fill",
+                        iconSize: 9.5,
+                        fontSize: 11,
+                        weight: .semibold
+                    )
+                }
+                .buttonStyle(.bordered)
+                .tint(K9Hue.red.solidFillColor)
+                .controlSize(.mini)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             }
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(K9Surface.subtleFill(colorScheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+        )
     }
 
     private func sendFromInspector() {
-        guard canSend else { return }
-        let message = trimmedDraft
+        guard !isSending, store.connectionState.isConnected else { return }
+        let message = (store.followupDraftTexts[task.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentAttachments = store.followupDraftAttachments[task.id] ?? []
+        guard !currentAttachments.contains(where: \.isPreparing) else { return }
+        let readyPaths = currentAttachments.filter(\.isReady).map(\.url.path)
+        guard !message.isEmpty || !readyPaths.isEmpty else { return }
+        let selectedEngine = store.followupDraftEngine[task.id]
+        let shouldOpenRex = store.followupDraftOpenInRex[task.id] ?? false
+
         Task {
             let ok = await store.followupTask(
                 task,
                 message: message,
                 screenshots: [],
-                openInRex: openInRex
+                attachments: readyPaths,
+                openInRex: shouldOpenRex,
+                engine: selectedEngine
             )
             if ok {
-                draftMessage = ""
+                store.clearFollowupDraft(for: task.id)
+                scrollToBottomTrigger += 1
             }
+        }
+    }
+
+    private func retryFailedTurn(_ turn: FollowupFailedTurn) {
+        guard !isSending, store.connectionState.isConnected else { return }
+        let userAttachments = turn.rawAttachments.filter { $0.hasPrefix("attachments/") }
+        let screenshots = turn.rawAttachments.filter { !$0.hasPrefix("attachments/") }
+        let engine = store.followupDraftEngine[task.id] ?? turn.engine
+        let shouldOpenRex = store.followupDraftOpenInRex[task.id] ?? false
+
+        Task {
+            let ok = await store.followupTask(
+                task,
+                message: turn.text,
+                screenshots: screenshots,
+                attachments: userAttachments,
+                openInRex: shouldOpenRex,
+                engine: engine
+            )
+            if ok {
+                scrollToBottomTrigger += 1
+            }
+        }
+    }
+
+    private func restoreFailedTurnToDraft(_ turn: FollowupFailedTurn) {
+        store.followupDraftTexts[task.id] = turn.text
+        if let engine = turn.engine, !engine.isEmpty {
+            store.followupDraftEngine[task.id] = engine
+        }
+        let taskId = task.id
+        let resolvedURLs: [(url: URL, filename: String)] = turn.rawAttachments.compactMap { raw in
+            guard let url = store.resolveFollowupAttachmentURL(taskId: taskId, attachment: raw) else {
+                return nil
+            }
+            return (url, URL(fileURLWithPath: raw).lastPathComponent)
+        }
+        if resolvedURLs.isEmpty {
+            store.followupDraftAttachments.removeValue(forKey: taskId)
+            composerController.focus()
+            return
+        }
+        Task {
+            var restored: [K9ComposerAttachment] = []
+            for item in resolvedURLs {
+                let attachment = await K9ComposerAttachment.fromExistingFile(url: item.url, filename: item.filename)
+                restored.append(attachment)
+            }
+            store.followupDraftAttachments[taskId] = restored
+            composerController.focus()
         }
     }
 }

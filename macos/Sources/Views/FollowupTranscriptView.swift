@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct FollowupRunActivityView: View {
@@ -388,6 +389,7 @@ private struct TranscriptToolRow: View {
     let toggle: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var copiedOutput = false
 
     private var canExpand: Bool {
         tool.detail?.isEmpty == false || tool.output?.isEmpty == false || tool.title.contains(where: \.isNewline)
@@ -475,16 +477,37 @@ private struct TranscriptToolRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let output = tool.output, !output.isEmpty {
-                ScrollView(.vertical) {
-                    Text(output)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(7)
+                ZStack(alignment: .topTrailing) {
+                    ScrollView(.vertical) {
+                        Text(output)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 7)
+                            .padding(.trailing, 28)
+                            .padding(.vertical, 7)
+                    }
+                    .frame(maxHeight: 180)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                    Button {
+                        copyOutput(output)
+                    } label: {
+                        Image(systemName: copiedOutput ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(copiedOutput ? K9Hue.green.symbolColor : K9TextColor.secondary)
+                            .frame(width: 22, height: 20)
+                            .background(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(K9Surface.cardFill(colorScheme).opacity(0.92))
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(4)
+                    .help(String(localized: "Copy output"))
                 }
-                .frame(maxHeight: 180)
-                .fixedSize(horizontal: false, vertical: true)
                 .background(
                     RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
                         .fill(K9Surface.inputFill(colorScheme))
@@ -502,6 +525,20 @@ private struct TranscriptToolRow: View {
                 Text(String(localized: "No output."))
                     .font(.system(size: 10.5))
                     .foregroundStyle(K9TextColor.tertiary)
+            }
+        }
+    }
+
+    private func copyOutput(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        withAnimation(K9Motion.hoverEase) {
+            copiedOutput = true
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            withAnimation(K9Motion.hoverEase) {
+                copiedOutput = false
             }
         }
     }

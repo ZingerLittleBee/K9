@@ -137,7 +137,12 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         let coordinator = context.coordinator
         textView.onPasteText = { coordinator.parent.onPasteText($0) }
         textView.onFocusChange = { coordinator.parent.onFocusChange($0) }
-        textView.isEditable = isEditable
+        let enabled = context.environment.isEnabled
+        textView.isEditable = isEditable && enabled
+        textView.isSelectable = enabled
+        if !enabled, textView.window?.firstResponder === textView {
+            textView.window?.makeFirstResponder(nil)
+        }
         textView.setAccessibilityLabel(accessibilityLabel)
         if textView.string != text && !textView.hasMarkedText() {
             textView.string = text
@@ -171,9 +176,13 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         }
 
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if textView.hasMarkedText() {
+                return false
+            }
             switch commandSelector {
             case #selector(NSResponder.insertNewline(_:)):
-                if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                let modifiers = NSApp.currentEvent?.modifierFlags.intersection([.shift, .option, .control, .command]) ?? []
+                if modifiers.contains(.shift) || modifiers.contains(.option) || modifiers.contains(.control) {
                     textView.insertText("\n", replacementRange: textView.selectedRange())
                     return true
                 }
@@ -181,6 +190,10 @@ struct WorkbenchTextEditor: NSViewRepresentable {
                     return true
                 }
                 parent.onSubmit()
+                return true
+            case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)),
+                 #selector(NSResponder.insertLineBreak(_:)):
+                textView.insertText("\n", replacementRange: textView.selectedRange())
                 return true
             case #selector(NSResponder.moveUp(_:)):
                 return parent.onKey(.up)

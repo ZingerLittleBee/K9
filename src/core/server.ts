@@ -708,11 +708,16 @@ export async function runServerDaemon(): Promise<void> {
             case "followup_task": {
               const cfg = loadConfig();
               const taskId = String(req.payload?.task_id || "");
-              const message = String(req.payload?.message || "");
+              const message = typeof req.payload?.message === "string" ? req.payload.message : "";
               const screenshots = Array.isArray(req.payload?.screenshots)
                 ? req.payload.screenshots.map((s) => String(s))
                 : Array.isArray(req.payload?.screenshot_paths)
                   ? req.payload.screenshot_paths.map((s) => String(s))
+                  : [];
+              const attachments = Array.isArray(req.payload?.attachments)
+                ? req.payload.attachments.map((s) => String(s))
+                : Array.isArray(req.payload?.attachment_paths)
+                  ? req.payload.attachment_paths.map((s) => String(s))
                   : [];
               const openInRex = Boolean(req.payload?.open_in_rex ?? req.payload?.open_rex);
               const preferredEngine =
@@ -720,14 +725,16 @@ export async function runServerDaemon(): Promise<void> {
               const task = await followupTaskAction(cfg, db, taskId, {
                 message,
                 screenshots,
+                attachments,
                 openInRex,
                 preferredEngine,
                 log,
               });
+              const queued = db.findPendingRun(taskId, "followup") !== null;
               const messages = getFollowupHistory(taskId);
               await refreshRexSessions();
               broadcastSnapshot();
-              sendResp(true, { task, messages }, undefined, buildSnapshot());
+              sendResp(true, { task, messages, queued }, undefined, buildSnapshot());
               break;
             }
             case "get_followup_history": {

@@ -119,6 +119,22 @@ public final class K9Store {
     public var decisionLogByTaskId: [String: [DecisionLogEntry]] = [:]
     public var followupHistoryByTaskId: [String: [FollowupMessage]] = [:]
     public var followupTranscriptsByMessageId: [String: FollowupTranscript] = [:]
+    public var followupDraftTexts: [String: String] = [:] {
+        didSet {
+            if oldValue != followupDraftTexts {
+                scheduleFollowupDraftPersistence()
+            }
+        }
+    }
+    public var followupDraftAttachments: [String: [K9ComposerAttachment]] = [:]
+    public var followupDraftEngine: [String: String] = [:] {
+        didSet {
+            if oldValue != followupDraftEngine {
+                scheduleFollowupDraftPersistence()
+            }
+        }
+    }
+    public var followupDraftOpenInRex: [String: Bool] = [:]
     public var diskAuditReport: DiskAuditReport?
     public var lastDiskCleanupResult: DiskCleanupResult?
     public var reflectReport: ReflectReport?
@@ -136,9 +152,76 @@ public final class K9Store {
     @ObservationIgnored private var lastLoadedSignatureByTaskId: [String: String] = [:]
     @ObservationIgnored private var diffSummaryByTaskId: [String: WorktreeDiffSummary] = [:]
     @ObservationIgnored private var diffLoadingSignatures: Set<String> = []
+    @ObservationIgnored private var followupDraftPersistTask: Task<Void, Never>?
+
+    private static let followupDraftTextsDefaultsKey = "k9.followup.draftTexts.v1"
+    private static let followupDraftEnginesDefaultsKey = "k9.followup.draftEngines.v1"
 
     public init(client: K9SocketClient = K9SocketClient()) {
         self.client = client
+        if let savedTexts = UserDefaults.standard.dictionary(forKey: Self.followupDraftTextsDefaultsKey) as? [String: String] {
+            self.followupDraftTexts = savedTexts.filter { !$0.value.isEmpty }
+        }
+        if let savedEngines = UserDefaults.standard.dictionary(forKey: Self.followupDraftEnginesDefaultsKey) as? [String: String] {
+            self.followupDraftEngine = savedEngines.filter { !$0.value.isEmpty }
+        }
+    }
+
+    private func scheduleFollowupDraftPersistence() {
+        followupDraftPersistTask?.cancel()
+        let textsToSave = followupDraftTexts.filter { !$0.value.isEmpty }
+        let enginesToSave = followupDraftEngine.filter { !$0.value.isEmpty }
+        followupDraftPersistTask = Task { [textsToSave, enginesToSave] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            UserDefaults.standard.set(textsToSave, forKey: Self.followupDraftTextsDefaultsKey)
+            UserDefaults.standard.set(enginesToSave, forKey: Self.followupDraftEnginesDefaultsKey)
+        }
+    }
+
+    public func clearFollowupDraft(for taskId: String) {
+        followupDraftTexts.removeValue(forKey: taskId)
+        followupDraftAttachments.removeValue(forKey: taskId)
+    }
+
+    public func resolveFollowupAttachmentURL(taskId: String, attachment: String) -> URL? {
+        let trimmed = attachment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let fm = FileManager.default
+        if trimmed.hasPrefix("/") {
+            let expanded = URL(fileURLWithPath: trimmed).standardizedFileURL
+            return fm.fileExists(atPath: expanded.path) ? expanded : nil
+        }
+        var rel = trimmed
+        while rel.hasPrefix("./") {
+            rel = String(rel.dropFirst(2))
+        }
+        while rel.hasPrefix("/") {
+            rel = String(rel.dropFirst())
+        }
+        let parts = rel.split(separator: "/").map(String.init)
+        guard !parts.isEmpty, !parts.contains("..") else { return nil }
+
+        let runDir = client.runsDirectoryURL.appendingPathComponent(taskId, isDirectory: true)
+        var candidates: [URL] = [
+            parts.reduce(runDir) { $0.appendingPathComponent($1) }
+        ]
+        if parts.count == 1 {
+            candidates.append(
+                runDir
+                    .appendingPathComponent("attachments", isDirectory: true)
+                    .appendingPathComponent(parts[0])
+            )
+        } else if parts.first == "attachments", let last = parts.last {
+            candidates.append(runDir.appendingPathComponent(last))
+        }
+
+        for candidate in candidates {
+            if fm.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+        }
+        return nil
     }
 
     public var tasks: [TaskRecord] {
@@ -1293,12 +1376,19 @@ public final class K9Store {
     public func followupTask(
         _ task: TaskRecord,
         message: String,
-        screenshots: [String],
+        screenshots: [String] = [],
+        attachments: [String] = [],
         openInRex: Bool = false,
         engine: String? = nil
     ) async -> Bool {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        let cleanScreenshots = screenshots
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let cleanAttachments = attachments
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !trimmed.isEmpty || !cleanScreenshots.isEmpty || !cleanAttachments.isEmpty else {
             errorMessage = String(localized: "Follow-up message cannot be empty")
             return false
         }
@@ -1306,9 +1396,12 @@ public final class K9Store {
         var payload: [String: JSONValue] = [
             "task_id": .string(task.id),
             "message": .string(trimmed),
-            "screenshots": .array(screenshots.map { .string($0) }),
+            "screenshots": .array(cleanScreenshots.map { .string($0) }),
             "open_in_rex": .bool(openInRex)
         ]
+        if !cleanAttachments.isEmpty {
+            payload["attachments"] = .array(cleanAttachments.map { .string($0) })
+        }
         if let engine, !engine.isEmpty {
             payload["engine"] = .string(engine)
         }
@@ -1331,22 +1424,40 @@ public final class K9Store {
                 timeoutSeconds: 60.0
             )
             if response.ok == true {
+                let wasQueued = response.data?["queued"]?.boolValue == true
                 if let messages = response.data?["messages"]?.decoded(as: [FollowupMessage].self) {
                     followupHistoryByTaskId[task.id] = messages
                 }
                 if let updated = response.snapshot {
                     applySnapshot(updated)
                 }
-                if openInRex {
+                if openInRex && !wasQueued {
                     activateRexApp()
                 }
-                if screenshots.isEmpty {
+                let imageCount = cleanScreenshots.count + cleanAttachments.count
+                if wasQueued {
+                    if imageCount == 0 {
+                        noticeMessage = String(localized: "Queued follow-up for \(tabLabel)")
+                    } else if imageCount == 1 {
+                        noticeMessage = String(localized: "Queued follow-up with 1 image for \(tabLabel)")
+                    } else {
+                        let countText = String(imageCount)
+                        noticeMessage = String(localized: "Queued follow-up with \(countText) images for \(tabLabel)")
+                    }
+                } else if imageCount == 0 {
                     noticeMessage = String(localized: "Sent follow-up to \(tabLabel)")
-                } else if screenshots.count == 1 {
-                    noticeMessage = String(localized: "Sent follow-up with 1 screenshot to \(tabLabel)")
+                } else if cleanAttachments.isEmpty {
+                    if cleanScreenshots.count == 1 {
+                        noticeMessage = String(localized: "Sent follow-up with 1 screenshot to \(tabLabel)")
+                    } else {
+                        let countText = String(cleanScreenshots.count)
+                        noticeMessage = String(localized: "Sent follow-up with \(countText) screenshots to \(tabLabel)")
+                    }
+                } else if imageCount == 1 {
+                    noticeMessage = String(localized: "Sent follow-up with 1 image to \(tabLabel)")
                 } else {
-                    let countText = String(screenshots.count)
-                    noticeMessage = String(localized: "Sent follow-up with \(countText) screenshots to \(tabLabel)")
+                    let countText = String(imageCount)
+                    noticeMessage = String(localized: "Sent follow-up with \(countText) images to \(tabLabel)")
                 }
                 return true
             } else {

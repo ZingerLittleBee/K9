@@ -561,6 +561,7 @@ public enum FollowupMessageRole: String, Codable, Hashable, Sendable {
 }
 
 public enum FollowupMessageStatus: String, Codable, Hashable, Sendable {
+    case queued = "queued"
     case running = "running"
     case done = "done"
     case failed = "failed"

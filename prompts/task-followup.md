@@ -1,6 +1,6 @@
 # K9 Screenshot & Maintainer Follow-Up Task
 
-You are continuing work on {{TARGET_LABEL}} (`{{TASK_ID}}`) for `{{REPO}}` based on follow-up feedback and attached Simulator screenshots from the maintainer.
+You are continuing work on {{TARGET_LABEL}} (`{{TASK_ID}}`) for `{{REPO}}` based on follow-up feedback and any attached images or Simulator screenshots from the maintainer.
 
 - **Target:** {{TARGET_LABEL}}
 - **Title:** {{TITLE}}
@@ -15,7 +15,7 @@ You are continuing work on {{TARGET_LABEL}} (`{{TASK_ID}}`) for `{{REPO}}` based
 - **Shared Device DerivedData (for maintainer `make install`):** `{{DEVICE_DERIVED_PATH}}`
 - **Report Language:** `{{REPORT_LANGUAGE}}`
 
-## Attached Screenshots (Inspect Every One First)
+## Attached Images & Screenshots (Inspect Every One First)
 
 {{ATTACHED_SCREENSHOTS}}
 
@@ -35,7 +35,7 @@ Example milestones: `15` (inspecting attached screenshots & code), `50` (applyin
 
 ## Workflow
 
-1. **Inspect EVERY attached screenshot first:** Read/view every image path listed under "Attached Screenshots" above before answering or modifying any code.
+1. **Inspect EVERY attached image and screenshot first:** Read/view every absolute image path listed under "Attached Images & Screenshots" above (including maintainer-attached images under `{{RUN_DIR}}/attachments/` and Simulator screenshots under `{{RUN_DIR}}/`) before answering or modifying any code.
 2. **Read the maintainer's message and prior findings carefully** so you understand the exact question or requested fix in full context.
 3. **Decide and execute cleanly:**
    - **If the maintainer asks for UI, code, or behavior changes:**
