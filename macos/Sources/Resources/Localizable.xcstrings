@@ -17002,6 +17002,23 @@
           }
         }
       }
+    },
+    "Open a new K9 Agent conversation with this task attached": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a new K9 Agent conversation with this task attached"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 K9 Agent 中新开对话，并附上这个任务"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

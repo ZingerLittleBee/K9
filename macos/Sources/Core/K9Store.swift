@@ -1480,6 +1480,18 @@ public final class K9Store {
         renamingWorkbenchSessionId = nil
     }
 
+    public func openInWorkbench(_ task: TaskRecord) {
+        let key = workbenchDraftKey(nil)
+        var draft = workbenchDrafts[key] ?? WorkbenchDraft()
+        if draft.isEmpty {
+            draft.taskIds = [task.id]
+        } else if !draft.taskIds.contains(task.id) {
+            draft.taskIds.append(task.id)
+        }
+        workbenchDrafts[key] = draft
+        startWorkbenchConversation()
+    }
+
     public func renameWorkbenchSession(_ sessionId: String, title: String) async {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard connectionState.isConnected, !trimmed.isEmpty else { return }

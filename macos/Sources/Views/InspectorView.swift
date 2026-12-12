@@ -2620,6 +2620,18 @@ struct InspectorView: View {
                 )
             }
 
+            if task.isPR || task.isIssue {
+                Button {
+                    store.openInWorkbench(task)
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "K9 Agent"), symbolName: "sparkles")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .fixedSize(horizontal: true, vertical: false)
+                .help(String(localized: "Open a new K9 Agent conversation with this task attached"))
+            }
+
             if task.status != .archived && task.status != .onHold && task.status != .needsDecision {
                 Button {
                     Task { await store.holdTask(task) }
