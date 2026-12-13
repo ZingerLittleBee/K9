@@ -18,10 +18,18 @@ settings:
     CODE_SIGNING_REQUIRED: NO
     CODE_SIGNING_ALLOWED: YES
     DEVELOPMENT_TEAM: ""
+  configs:
+    Release:
+      ARCHS: arm64
+      ENABLE_HARDENED_RUNTIME: YES
+      CODE_SIGN_ENTITLEMENTS: K9.entitlements
 packages:
   GhosttyKit:
     url: https://github.com/Lakr233/libghostty-spm.git
     revision: 54ceb7386c124b215b90793d21d7157bfac7e797
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
 targets:
   K9:
     type: application
@@ -36,17 +44,23 @@ targets:
         product: GhosttyTheme
       - package: GhosttyKit
         product: GhosttyKit
+      - package: Sparkle
+        product: Sparkle
     settings:
       base:
         PRODUCT_NAME: K9
         PRODUCT_BUNDLE_IDENTIFIER: com.k9.app
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: K9
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         INFOPLIST_KEY_NSHighResolutionCapable: YES
         INFOPLIST_KEY_NSPrincipalClass: NSApplication
+        INFOPLIST_KEY_NSAppleEventsUsageDescription: A program running within K9 would like to use AppleScript.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: A program running within K9 would like to use your microphone.
+        INFOPLIST_KEY_NSCameraUsageDescription: A program running within K9 would like to use the camera.
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        CURRENT_PROJECT_VERSION: "$(MARKETING_VERSION)"
         COMBINE_HIDPI_IMAGES: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 schemes:

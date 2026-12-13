@@ -83,6 +83,8 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
     case terminalCursor
     case terminalColors
     case terminalPadding
+    case updates
+    case commandLineTool
     case dataLocation
 
     var section: SettingsSection {
@@ -95,7 +97,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .engines, .engineFallback: return .engines
         case .simulatorPool, .buildCache: return .simulators
         case .terminalFont, .terminalCursor, .terminalColors, .terminalPadding: return .terminal
-        case .dataLocation: return .app
+        case .updates, .commandLineTool, .dataLocation: return .app
         }
     }
 
@@ -124,6 +126,8 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .terminalCursor: return String(localized: "Cursor")
         case .terminalColors: return String(localized: "Colors")
         case .terminalPadding: return String(localized: "Padding")
+        case .updates: return String(localized: "Updates")
+        case .commandLineTool: return String(localized: "Command Line Tool")
         case .dataLocation: return String(localized: "Data Location")
         }
     }
@@ -153,6 +157,8 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .terminalCursor: return "character.cursor.ibeam"
         case .terminalColors: return "paintpalette"
         case .terminalPadding: return "rectangle.inset.filled"
+        case .updates: return "arrow.down.circle"
+        case .commandLineTool: return "apple.terminal"
         case .dataLocation: return "house"
         }
     }
@@ -334,6 +340,8 @@ extension EnvironmentValues {
 
 struct SettingsView: View {
     @Bindable var store: K9Store
+    @EnvironmentObject private var appUpdater: K9AppUpdater
+    @EnvironmentObject private var commandLineTool: K9CommandLineTool
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -692,7 +700,7 @@ struct SettingsView: View {
         case .terminal:
             kinds = [.terminalFont, .terminalCursor, .terminalColors, .terminalPadding]
         case .app:
-            kinds = settings == nil ? [] : [.dataLocation]
+            kinds = settings == nil ? [.updates, .commandLineTool] : [.updates, .commandLineTool, .dataLocation]
         }
         return kinds.filter { filter.card($0) }
     }
@@ -744,6 +752,10 @@ struct SettingsView: View {
             terminalColorsCard(store.terminalManager.appearance, filter)
         case .terminalPadding:
             terminalPaddingCard(store.terminalManager.appearance, filter)
+        case .updates:
+            updatesCard(filter)
+        case .commandLineTool:
+            commandLineToolCard(filter)
         default:
             if let settings = store.settings {
                 settingsCard(kind, settings, filter)
@@ -2163,6 +2175,97 @@ struct SettingsView: View {
         rexTerminalDefaults = K9TerminalAppearance.rexDefaults()
     }
 
+    private func updatesCard(_ filter: SettingsFilter) -> some View {
+        SettingsCard(kind: .updates) {
+            if filter.row("appVersion") {
+                row("appVersion", filter) {
+                    SettingsActionButton(
+                        title: String(localized: "Check Now"),
+                        symbolName: "arrow.clockwise",
+                        isEnabled: K9AppUpdater.isEnabled && appUpdater.canCheckForUpdates
+                    ) {
+                        appUpdater.checkForUpdates()
+                    }
+                }
+            }
+            if filter.row("automaticUpdates") {
+                row("automaticUpdates", filter, isDimmed: !K9AppUpdater.isEnabled) {
+                    Toggle(filter.title("automaticUpdates"), isOn: Binding(
+                        get: { appUpdater.automaticallyChecksForUpdates },
+                        set: { appUpdater.setAutomaticallyChecksForUpdates($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(!K9AppUpdater.isEnabled)
+                }
+            }
+        } note: {
+            if !K9AppUpdater.isEnabled {
+                Text("Development builds don't check for updates.")
+            }
+        }
+    }
+
+    private func commandLineToolCard(_ filter: SettingsFilter) -> some View {
+        SettingsCard(kind: .commandLineTool) {
+            if filter.row("commandLineTool") {
+                row("commandLineTool", filter, detail: commandLineToolDetail, chips: [commandLineToolChip]) {
+                    SettingsActionButton(
+                        title: String(localized: "Install Command Line Tool…"),
+                        symbolName: "arrow.down.to.line",
+                        isEnabled: commandLineTool.canInstall && commandLineTool.status != .installed
+                    ) {
+                        commandLineTool.install()
+                    }
+                }
+            }
+        } note: {
+            Text("Agents call the k9 tool inside K9 directly, so they don't need this link.")
+        }
+        .onAppear {
+            commandLineTool.refresh()
+        }
+    }
+
+    private var appVersionDetail: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return String(localized: "K9 \(version) (build \(build))")
+    }
+
+    private var commandLineToolChip: SettingsChip {
+        switch commandLineTool.status {
+        case .installed:
+            return SettingsChip(text: String(localized: "Installed"), tone: .green, style: .badge)
+        case .notInstalled:
+            return SettingsChip(text: String(localized: "Not Installed"), tone: .gray, style: .badge)
+        case .linkedElsewhere, .otherFile:
+            return SettingsChip(text: String(localized: "Points Elsewhere"), tone: .amber, style: .badge)
+        case .unavailable, .temporaryLocation:
+            return SettingsChip(text: String(localized: "Unavailable"), tone: .gray, style: .badge)
+        }
+    }
+
+    private var commandLineToolDetail: String {
+        let path = K9CommandLineTool.linkPath
+        switch commandLineTool.status {
+        case .installed:
+            return String(localized: "\(path) runs the k9 tool inside this copy of K9.")
+        case .notInstalled:
+            return String(localized: "Adds a link at \(path) so you can run k9 in any terminal. Asks for an administrator password.")
+        case .linkedElsewhere(let destination):
+            return String(localized: "\(path) points to \(destination). Installing replaces it after you confirm.")
+        case .otherFile:
+            return String(localized: "\(path) is a file that wasn't installed by K9. Installing replaces it after you confirm.")
+        case .unavailable:
+            return String(localized: "This build of K9 doesn't include the k9 tool. Release builds do.")
+        case .temporaryLocation:
+            return String(localized: "Move K9 to the Applications folder before installing the k9 command.")
+        }
+    }
+
     private func searchEntries(_ settings: SettingsPayload?) -> [SettingsSearchEntry] {
         let projectAware = settings?.projects != nil
         var entries: [SettingsSearchEntry] = []
@@ -2243,6 +2346,21 @@ struct SettingsView: View {
             "terminalPaddingY", .terminalPadding, String(localized: "Vertical"),
             String(localized: "Space above and below the text."),
             ["window-padding-y", "padding"]
+        )
+        add(
+            "appVersion", .updates, String(localized: "Version"),
+            appVersionDetail,
+            ["version", "build", "update", "sparkle", String(localized: "Check Now"), String(localized: "Check for Updates…")]
+        )
+        add(
+            "automaticUpdates", .updates, String(localized: "Check for Updates Automatically"),
+            String(localized: "Looks for a new version once a day and asks before installing it."),
+            ["update", "automatic", "sparkle"]
+        )
+        add(
+            "commandLineTool", .commandLineTool, String(localized: "k9 Command"),
+            commandLineToolDetail,
+            ["cli", "terminal", "PATH", K9CommandLineTool.linkPath, String(localized: "Install Command Line Tool…")]
         )
 
         guard let settings else { return entries }

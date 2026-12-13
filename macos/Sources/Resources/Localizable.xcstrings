@@ -86,6 +86,23 @@
         }
       }
     },
+    "%@ already runs the k9 tool inside this copy of K9.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ already runs the k9 tool inside this copy of K9."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已经在运行这份 K9 内置的 k9 工具。"
+          }
+        }
+      }
+    },
     "%@ Configured": {
       "extractionState": "manual",
       "localizations": {
@@ -99,6 +116,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 已配置"
+          }
+        }
+      }
+    },
+    "%@ currently points to %@. Replace it with a link to the k9 command inside this copy of K9?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ currently points to %@. Replace it with a link to the k9 command inside this copy of K9?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 当前指向 %2$@。要把它替换成指向这份 K9 内置 k9 命令的链接吗？"
           }
         }
       }
@@ -154,6 +188,40 @@
         }
       }
     },
+    "%@ is a file that wasn't installed by K9. Installing replaces it after you confirm.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is a file that wasn't installed by K9. Installing replaces it after you confirm."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 是一个不是由 K9 安装的文件。确认后，安装会替换它。"
+          }
+        }
+      }
+    },
+    "%@ is a file that wasn't installed by K9. Replace it with a link to the k9 command inside this copy of K9?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is a file that wasn't installed by K9. Replace it with a link to the k9 command inside this copy of K9?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 是一个不是由 K9 安装的文件。要把它替换成指向这份 K9 内置 k9 命令的链接吗？"
+          }
+        }
+      }
+    },
     "%@ is larger than 256 KB, so it was not attached": {
       "extractionState": "manual",
       "localizations": {
@@ -201,6 +269,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 不是 Git 仓库。"
+          }
+        }
+      }
+    },
+    "%@ points to %@. Installing replaces it after you confirm.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ points to %@. Installing replaces it after you confirm."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 指向 %2$@。确认后，安装会替换它。"
           }
         }
       }
@@ -592,6 +677,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 个仓库"
+          }
+        }
+      }
+    },
+    "%@ runs the k9 tool inside this copy of K9.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ runs the k9 tool inside this copy of K9."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 运行的是这份 K9 内置的 k9 工具。"
           }
         }
       }
@@ -1371,6 +1473,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "已有同名模拟器，新模拟器会按 UDID 加入模拟器池。"
+          }
+        }
+      }
+    },
+    "Adds a link at %@ so you can run k9 in any terminal. Asks for an administrator password.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adds a link at %@ so you can run k9 in any terminal. Asks for an administrator password."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 创建一个链接，这样在任何终端里都能运行 k9。需要输入管理员密码。"
+          }
+        }
+      }
+    },
+    "Agents call the k9 tool inside K9 directly, so they don't need this link.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents call the k9 tool inside K9 directly, so they don't need this link."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 会直接调用 K9 内置的 k9 工具，不需要这个链接。"
           }
         }
       }
@@ -3476,6 +3612,57 @@
         }
       }
     },
+    "Check for Updates Automatically": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for Updates Automatically"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动检查更新"
+          }
+        }
+      }
+    },
+    "Check for Updates…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for Updates…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检查更新…"
+          }
+        }
+      }
+    },
+    "Check Now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check Now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即检查"
+          }
+        }
+      }
+    },
     "Check these": {
       "extractionState": "manual",
       "localizations": {
@@ -4479,6 +4666,23 @@
         }
       }
     },
+    "Command Line Tool": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command Line Tool"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "命令行工具"
+          }
+        }
+      }
+    },
     "Command-line agents that write the code in Rex tabs.": {
       "extractionState": "manual",
       "localizations": {
@@ -4795,6 +4999,23 @@
         }
       }
     },
+    "Continue Anyway": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue Anyway"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仍然继续"
+          }
+        }
+      }
+    },
     "Conversation": {
       "extractionState": "manual",
       "localizations": {
@@ -4914,6 +5135,40 @@
         }
       }
     },
+    "Could not locate the rex CLI. Install Rex and open it once.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not locate the rex CLI. Install Rex and open it once."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到 rex 命令行工具。请安装 Rex 并打开一次。"
+          }
+        }
+      }
+    },
+    "Couldn't install the k9 command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't install the k9 command"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法安装 k9 命令"
+          }
+        }
+      }
+    },
     "Couldn't load the Rex terminal screen. Retrying…": {
       "extractionState": "manual",
       "localizations": {
@@ -4995,6 +5250,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "深色模式主题"
+          }
+        }
+      }
+    },
+    "Development builds don't check for updates.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Development builds don't check for updates."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开发构建不会检查更新。"
           }
         }
       }
@@ -5356,6 +5628,40 @@
         }
       }
     },
+    "Install Command Line Tool…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Command Line Tool…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装命令行工具…"
+          }
+        }
+      }
+    },
+    "K9 %@ (build %@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 %@ (build %@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 %1$@（构建 %2$@）"
+          }
+        }
+      }
+    },
     "K9 also sends these colors to the Rex server while it controls a terminal, so programs see the same colors.": {
       "extractionState": "manual",
       "localizations": {
@@ -5373,6 +5679,40 @@
         }
       }
     },
+    "k9 Command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "k9 Command"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "k9 命令"
+          }
+        }
+      }
+    },
+    "K9 is running from a disk image or another read-only volume. The K9 server and the k9 command stop working when it is ejected, and updates can't be installed. Quit K9, drag it into the Applications folder, and open it from there.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 is running from a disk image or another read-only volume. The K9 server and the k9 command stop working when it is ejected, and updates can't be installed. Quit K9, drag it into the Applications folder, and open it from there."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 正在从磁盘映像或其他只读卷运行。推出这个卷后，K9 服务和 k9 命令都会停止工作，也无法安装更新。请退出 K9，把它拖到“应用程序”文件夹，然后从那里打开。"
+          }
+        }
+      }
+    },
     "K9 replaced text that looked like a secret with [REDACTED]. Check those places before saving.": {
       "extractionState": "manual",
       "localizations": {
@@ -5386,6 +5726,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "K9 把疑似密钥的内容替换成了 [REDACTED]，保存前请检查这些位置。"
+          }
+        }
+      }
+    },
+    "K9 wants to install the k9 command in %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 wants to install the k9 command in %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 要在 %@ 中安装 k9 命令。"
           }
         }
       }
@@ -5458,6 +5815,23 @@
         }
       }
     },
+    "Looks for a new version once a day and asks before installing it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Looks for a new version once a day and asks before installing it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每天检查一次新版本，安装前会先询问你。"
+          }
+        }
+      }
+    },
     "Lost the Rex terminal stream. Use Resync Terminal to try again.": {
       "extractionState": "manual",
       "localizations": {
@@ -5471,6 +5845,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rex 终端数据流已断开，请点“重新同步终端”重试。"
+          }
+        }
+      }
+    },
+    "macOS is running K9 from a temporary location. The K9 server and the k9 command stop working when this location goes away, and updates can't be installed. Quit K9, drag it into the Applications folder, and open it from there.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS is running K9 from a temporary location. The K9 server and the k9 command stop working when this location goes away, and updates can't be installed. Quit K9, drag it into the Applications folder, and open it from there."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 正在从临时位置运行 K9。这个位置消失后，K9 服务和 k9 命令都会停止工作，也无法安装更新。请退出 K9，把它拖到“应用程序”文件夹，然后从那里打开。"
           }
         }
       }
@@ -5505,6 +5896,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "这台 Mac 上安装的等宽字体。"
+          }
+        }
+      }
+    },
+    "Move K9 to the Applications folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move K9 to the Applications folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请把 K9 移到“应用程序”文件夹"
+          }
+        }
+      }
+    },
+    "Move K9 to the Applications folder before installing the k9 command.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move K9 to the Applications folder before installing the k9 command."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先把 K9 移到“应用程序”文件夹，再安装 k9 命令。"
           }
         }
       }
@@ -5628,6 +6053,40 @@
         }
       }
     },
+    "OK": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "好"
+          }
+        }
+      }
+    },
+    "Open a new terminal window and run k9 --version to try it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a new terminal window and run k9 --version to try it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开一个新的终端窗口，运行 k9 --version 试试。"
+          }
+        }
+      }
+    },
     "Padding": {
       "extractionState": "manual",
       "localizations": {
@@ -5641,6 +6100,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "内边距"
+          }
+        }
+      }
+    },
+    "Points Elsewhere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Points Elsewhere"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "指向其他位置"
           }
         }
       }
@@ -5696,6 +6172,23 @@
         }
       }
     },
+    "Quit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出"
+          }
+        }
+      }
+    },
     "Read file": {
       "extractionState": "manual",
       "localizations": {
@@ -5726,6 +6219,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "相对字体默认行高的比例。"
+          }
+        }
+      }
+    },
+    "Replace": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "替换"
+          }
+        }
+      }
+    },
+    "Replace the existing k9 command?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace the existing k9 command?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要替换现有的 k9 命令吗？"
+          }
+        }
+      }
+    },
+    "Restarting the K9 server: it runs version %@, this app is version %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restarting the K9 server: it runs version %@, this app is version %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重启 K9 服务：它运行的是 %1$@ 版本，这个 App 是 %2$@ 版本。"
+          }
+        }
+      }
+    },
+    "Restarting the K9 server: it was started from another copy of K9 at %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restarting the K9 server: it was started from another copy of K9 at %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重启 K9 服务：它是从另一份 K9（%@）启动的。"
           }
         }
       }
@@ -17541,6 +18102,40 @@
         }
       }
     },
+    "The k9 command is already installed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The k9 command is already installed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "k9 命令已经安装好了"
+          }
+        }
+      }
+    },
+    "The k9 command is installed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The k9 command is installed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "k9 命令已安装"
+          }
+        }
+      }
+    },
     "The K9 server restarted before the draft finished. Start again.": {
       "extractionState": "manual",
       "localizations": {
@@ -17792,6 +18387,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "思考中"
+          }
+        }
+      }
+    },
+    "This build of K9 doesn't include the k9 tool. Release builds do.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This build of K9 doesn't include the k9 tool. Release builds do."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 K9 构建没有内置 k9 工具，正式发布版才有。"
           }
         }
       }
@@ -18156,6 +18768,23 @@
         }
       }
     },
+    "Unknown error": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown error"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未知错误"
+          }
+        }
+      }
+    },
     "Unverified / Blind Spots": {
       "extractionState": "manual",
       "localizations": {
@@ -18186,6 +18815,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "更新于 %@"
+          }
+        }
+      }
+    },
+    "Updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updates"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新"
           }
         }
       }
@@ -18339,6 +18985,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "建议先真机复核"
+          }
+        }
+      }
+    },
+    "Version": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "版本"
           }
         }
       }

@@ -23,22 +23,41 @@ struct K9App: App {
     @NSApplicationDelegateAdaptor(K9AppDelegate.self) private var appDelegate
     @State private var store = K9Store()
     @State private var isEnqueueSheetPresented = false
+    private let appUpdater: K9AppUpdater
+    private let commandLineTool: K9CommandLineTool
 
     init() {
         K9Scrollers.install()
+        appUpdater = K9AppUpdater()
+        commandLineTool = K9CommandLineTool()
     }
 
     var body: some Scene {
         WindowGroup("K9") {
             ContentView(store: store, isEnqueueSheetPresented: $isEnqueueSheetPresented)
+                .environmentObject(appUpdater)
+                .environmentObject(commandLineTool)
                 .onAppear {
                     appDelegate.store = store
-                    store.start()
+                    DispatchQueue.main.async {
+                        guard K9LaunchLocation.confirmLaunch() else { return }
+                        store.start()
+                    }
                 }
         }
         .defaultSize(width: 1320, height: 840)
         .windowStyle(.hiddenTitleBar)
         .commands {
+            #if !DEBUG
+            CommandGroup(after: .appInfo) {
+                CheckForUpdatesView(updater: appUpdater)
+                Button("Install Command Line Tool…") {
+                    commandLineTool.install()
+                }
+                .disabled(!commandLineTool.canInstall)
+            }
+            #endif
+
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
