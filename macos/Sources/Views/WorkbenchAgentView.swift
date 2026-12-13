@@ -423,7 +423,11 @@ struct WorkbenchAgentView: View {
     }
 
     private var userHistory: [String] {
-        messages.filter { $0.role == "user" && !$0.text.isEmpty }.map(\.text).reversed()
+        messages
+            .filter { $0.role == "user" }
+            .map { WorkbenchAttachment.split($0.text).text }
+            .filter { !$0.isEmpty }
+            .reversed()
     }
 
     private var watchedTasks: [TaskRecord] {
@@ -941,8 +945,9 @@ struct WorkbenchAgentView: View {
         let hasCopyableText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasFooterMeta = createdAt != nil || hasCopyableText
         let showsFooter = (isHovered || copiedItemId == id) && hasFooterMeta
-        let lineCount = text.split(separator: "\n", omittingEmptySubsequences: false).count
-        let isLong = text.count > 900 || lineCount > 14
+        let parts = WorkbenchAttachment.split(text)
+        let lineCount = parts.text.split(separator: "\n", omittingEmptySubsequences: false).count
+        let isLong = parts.text.count > 900 || lineCount > 14
         let isExpanded = expandedUserMessages.contains(id)
         let tasks = taskIds.compactMap { store.task(for: $0) }
         let copiedBinding = Binding<Bool>(
@@ -968,9 +973,13 @@ struct WorkbenchAgentView: View {
                         }
                         .padding(.bottom, text.isEmpty ? 0 : 2)
                     }
-                    if !text.isEmpty {
+                    if !parts.attachments.isEmpty {
+                        WorkbenchAttachmentCards(attachments: parts.attachments)
+                            .padding(.bottom, parts.text.isEmpty ? 0 : 2)
+                    }
+                    if !parts.text.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(text)
+                            Text(parts.text)
                                 .font(.system(size: 13))
                                 .lineSpacing(3)
                                 .foregroundStyle(.primary)

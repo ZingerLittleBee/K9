@@ -2871,6 +2871,9 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
 }
 
 public struct WorkbenchAttachment: Identifiable, Hashable, Sendable {
+    private static let pastedHeader = "[Pasted text]"
+    private static let fileHeaderPrefix = "[Attached file: "
+
     public let id: UUID
     public let text: String
     public let filename: String?
@@ -2881,23 +2884,73 @@ public struct WorkbenchAttachment: Identifiable, Hashable, Sendable {
         self.filename = filename
     }
 
+    public var content: String {
+        String(text.reversed().drop(while: \.isNewline).reversed())
+    }
+
     public var lineCount: Int {
-        text.split(separator: "\n", omittingEmptySubsequences: false).count
+        content.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
     }
 
     public var fenced: String {
+        let body = content
         var longestRun = 0
         var run = 0
-        for character in text {
+        for character in body {
             run = character == "`" ? run + 1 : 0
             longestRun = max(longestRun, run)
         }
         let fence = String(repeating: "`", count: max(3, longestRun + 1))
         if let filename {
             let language = URL(fileURLWithPath: filename).pathExtension.lowercased()
-            return "\(filename)\n\(fence)\(language)\n\(text)\n\(fence)"
+            return "\(Self.fileHeaderPrefix)\(filename)]\n\(fence)\(language)\n\(body)\n\(fence)"
         }
-        return "\(fence)text\n\(text)\n\(fence)"
+        return "\(Self.pastedHeader)\n\(fence)text\n\(body)\n\(fence)"
+    }
+
+    public static func split(_ message: String) -> (text: String, attachments: [WorkbenchAttachment]) {
+        let lines = message.components(separatedBy: "\n")
+        var kept: [String] = []
+        var attachments: [WorkbenchAttachment] = []
+        var index = 0
+        while index < lines.count {
+            let startsBlock = index == 0 || lines[index - 1].trimmingCharacters(in: .whitespaces).isEmpty
+            if startsBlock, let found = block(in: lines, at: index) {
+                attachments.append(found.attachment)
+                index = found.next
+            } else {
+                kept.append(lines[index])
+                index += 1
+            }
+        }
+        return (kept.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), attachments)
+    }
+
+    private static func block(in lines: [String], at index: Int) -> (attachment: WorkbenchAttachment, next: Int)? {
+        let line = lines[index]
+        let filename: String?
+        if line == pastedHeader {
+            filename = nil
+        } else if line.hasPrefix(fileHeaderPrefix), line.hasSuffix("]"), line.count > fileHeaderPrefix.count + 1 {
+            filename = String(line.dropFirst(fileHeaderPrefix.count).dropLast())
+        } else {
+            return nil
+        }
+        let fenceIndex = index + 1
+        guard fenceIndex < lines.count, let ticks = fenceTicks(lines[fenceIndex]) else {
+            return nil
+        }
+        let bodyStart = fenceIndex + 1
+        guard let close = lines[bodyStart...].firstIndex(of: ticks) else {
+            return nil
+        }
+        let body = lines[bodyStart..<close].joined(separator: "\n")
+        return (WorkbenchAttachment(text: body, filename: filename), close + 1)
+    }
+
+    private static func fenceTicks(_ line: String) -> String? {
+        let ticks = line.prefix(while: { $0 == "`" })
+        return ticks.count >= 3 ? String(ticks) : nil
     }
 }
 

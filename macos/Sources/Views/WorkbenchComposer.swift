@@ -1012,7 +1012,7 @@ struct WorkbenchComposer: View {
     }
 
     private func handlePaste(_ text: String) -> Bool {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).count
+        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
         guard text.count > Self.attachmentThreshold || lines > Self.attachmentLineThreshold else { return false }
         withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
             updateDraft { $0.attachments.append(WorkbenchAttachment(text: text)) }
