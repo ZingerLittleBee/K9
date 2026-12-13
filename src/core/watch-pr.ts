@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { DEMO_MODE } from "./demo";
 import { runCommand } from "./exec";
 import type { CICheckItem, CIStatus, MergeableStatus } from "./types";
 import { hasMergeCommits, requireBaseRef } from "./worktree";
@@ -636,6 +637,9 @@ export async function computePatchId(
   baseRef: string,
   headRef = "HEAD"
 ): Promise<string | null> {
+  if (DEMO_MODE) {
+    return null;
+  }
   try {
     const diffProc = Bun.spawn(
       ["git", "-C", repoOrWorktreePath, "diff", `${baseRef}...${headRef}`],

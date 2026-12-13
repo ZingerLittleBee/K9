@@ -1,3 +1,5 @@
+import { DEMO_MODE, demoUnavailableMessage } from "./demo";
+
 export interface ExecResult {
   exitCode: number;
   stdout: string;
@@ -8,6 +10,9 @@ export async function runCommand(
   cmd: string[],
   options: { cwd?: string; timeoutMs?: number; env?: Record<string, string | undefined> } = {}
 ): Promise<ExecResult> {
+  if (DEMO_MODE) {
+    return { exitCode: 127, stdout: "", stderr: demoUnavailableMessage("external commands") };
+  }
   const proc = Bun.spawn(cmd, {
     cwd: options.cwd,
     env: options.env ?? process.env,

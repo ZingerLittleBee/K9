@@ -10,6 +10,7 @@ import {
   type TomlValue,
 } from "./config";
 import type { K9Database } from "./db";
+import { DEMO_MODE, readDemoState } from "./demo";
 import type { LogFn } from "./engine";
 import { runCommand } from "./exec";
 import { collapseHome, CONFIG_PATH, ENV_PATH, expandHome, K9_HOME, PROJECTS_DIR, WORKTREES_DIR } from "./paths";
@@ -347,6 +348,9 @@ function refreshGitHubLogin(onUpdated?: () => void): Promise<string | null> {
 }
 
 function currentGitHubLogin(options?: { awaitProbe?: boolean; onUpdated?: () => void }): Promise<string | null> {
+  if (DEMO_MODE) {
+    return Promise.resolve(readDemoState()?.github_login ?? null);
+  }
   if (isGitHubLoginFresh()) {
     return Promise.resolve(githubLoginCache!.value);
   }
@@ -410,6 +414,9 @@ function loadSimulatorCatalog(options?: {
   awaitProbe?: boolean;
   onUpdated?: () => void;
 }): Promise<SimulatorCatalog> {
+  if (DEMO_MODE) {
+    return Promise.resolve(readDemoState()?.simulator_catalog ?? EMPTY_SIMULATOR_CATALOG);
+  }
   if (isSimulatorCatalogFresh()) {
     return Promise.resolve(simulatorCatalogCache!.catalog);
   }

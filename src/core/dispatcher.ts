@@ -1,4 +1,5 @@
 import { resolveSecret } from "./config";
+import { DEMO_MODE, demoUnavailableMessage } from "./demo";
 import type { GitHubIssue, GitHubPR } from "./github";
 import { renderProjectBrief, requireRepoScope } from "./projects";
 import { formatRelatedPRs } from "./prompts";
@@ -291,6 +292,9 @@ export async function dispatchStructured<T>(
   systemPrompt: string,
   userPrompt: string
 ): Promise<DispatchOutcome<T>> {
+  if (DEMO_MODE) {
+    throw new Error(demoUnavailableMessage("model calls"));
+  }
   const order = getProviderOrder(config);
   if (order.length === 0) {
     throw new Error("No API dispatcher providers configured in ~/.k9/config.toml");

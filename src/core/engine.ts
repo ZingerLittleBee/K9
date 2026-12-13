@@ -19,6 +19,7 @@ import {
   readDecisionLog,
   type DecisionEntry,
 } from "./decision-log";
+import { DEMO_MODE } from "./demo";
 import {
   auditDiskUsage,
   cleanSafeDiskItems,
@@ -2467,6 +2468,9 @@ export function dispatchQueuedTasks(
   db: K9Database,
   log: LogFn = () => {}
 ): Promise<void> {
+  if (DEMO_MODE) {
+    return Promise.resolve();
+  }
   return serializeDispatch(() => dispatchQueuedTasksOnce(config, db, log));
 }
 

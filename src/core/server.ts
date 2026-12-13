@@ -4,6 +4,7 @@ import { resolveAgentProviderLabel } from "./agent-model";
 import { ensureK9Home, loadConfig } from "./config";
 import { getTaskConversation } from "./conversation";
 import { K9Database } from "./db";
+import { DEMO_MODE, demoUnavailableMessage, readDemoState } from "./demo";
 import {
   approveDraftAction,
   approveEvaluationAction,
@@ -134,6 +135,41 @@ import type {
   ServerSnapshot,
 } from "./types";
 
+const DEMO_ACTIONS = new Set<IpcRequest["action"]>([
+  "ping",
+  "status",
+  "subscribe",
+  "get_task_conversation",
+  "get_followup_transcript",
+  "get_decision_log",
+  "get_reflect_lessons",
+  "get_api_usage",
+  "get_task_api_usage",
+  "workbench_get_session",
+  "get_project_document",
+  "get_project_document_draft",
+  "settings_get",
+  "capture_rex",
+  "tick",
+  "pause",
+  "resume",
+  "shutdown",
+  "workbench_archive",
+  "workbench_unarchive",
+  "workbench_rename",
+  "set_task_autonomy",
+  "cycle_provider",
+  "cycle_engine",
+  "set_provider",
+  "set_engine",
+  "settings_set",
+  "dismiss_draft",
+  "set_project_document",
+  "stop_project_document_draft",
+  "dismiss_project_document_draft",
+  "run_reflect",
+]);
+
 export async function runServerDaemon(): Promise<void> {
   ensureK9Home();
   if (await isServerAlive()) {
@@ -147,7 +183,7 @@ export async function runServerDaemon(): Promise<void> {
 
   writeFileSync(PID_PATH, String(process.pid), "utf8");
   const db = new K9Database();
-  const startedAt = new Date().toISOString();
+  const startedAt = readDemoState()?.server_started_at ?? new Date().toISOString();
   let pollIntervalEffectiveSeconds = loadConfig().poll_interval_seconds;
   const subscribers = new Set<net.Socket>();
   let paused = false;
@@ -170,7 +206,10 @@ export async function runServerDaemon(): Promise<void> {
         .split("\n")
         .map((l) => l.trim())
         .filter(Boolean)
-        .slice(-40);
+        .slice(-40)
+        .map((l) =>
+          DEMO_MODE ? l.replace(/^\[(\d{4}-\d{2}-\d{2}T[^\]]+)\]/, (_, iso: string) => `[${iso.slice(11, 19)}]`) : l
+        );
       recentLogs.push(...lines);
     } catch {}
   }
@@ -255,7 +294,7 @@ export async function runServerDaemon(): Promise<void> {
   };
 
   try {
-    const legacy = legacyRepo(loadConfig());
+    const legacy = DEMO_MODE ? null : legacyRepo(loadConfig());
     if (legacy) {
       const { assigned, left } = db.backfillRepoKeys(legacy.key, repoUrlMarker(legacy));
       if (assigned > 0) {
@@ -271,7 +310,7 @@ export async function runServerDaemon(): Promise<void> {
   }
 
   try {
-    const updatedCounts = reconcileTaskScreenshotCounts(db);
+    const updatedCounts = DEMO_MODE ? 0 : reconcileTaskScreenshotCounts(db);
     if (updatedCounts > 0) {
       log(`Reconciled curated screenshot_count for ${updatedCounts} task(s)`);
     }
@@ -280,6 +319,10 @@ export async function runServerDaemon(): Promise<void> {
   }
 
   const refreshRexSessions = async () => {
+    if (DEMO_MODE) {
+      cachedRexSessions = readDemoState()?.rex_sessions ?? [];
+      return;
+    }
     try {
       cachedRexSessions = await listRexSessionsWithWindows();
     } catch {}
@@ -352,6 +395,11 @@ export async function runServerDaemon(): Promise<void> {
   const executeTick = async (manual = false) => {
     if (ticking || shuttingDown) return;
     if (paused && !manual) return;
+    if (DEMO_MODE) {
+      db.setMeta("last_tick_at", new Date().toISOString());
+      broadcastSnapshot();
+      return;
+    }
     ticking = true;
     try {
       const cfg = loadConfig();
@@ -384,7 +432,7 @@ export async function runServerDaemon(): Promise<void> {
   };
 
   const executeMonitor = async () => {
-    if (monitoring || shuttingDown) return;
+    if (DEMO_MODE || monitoring || shuttingDown) return;
     monitoring = true;
     try {
       const cfg = loadConfig();
@@ -404,7 +452,7 @@ export async function runServerDaemon(): Promise<void> {
   };
 
   const executeAutoMergeWatch = async () => {
-    if (checkingAutoMerge || shuttingDown) return;
+    if (DEMO_MODE || checkingAutoMerge || shuttingDown) return;
     if (db.listArmedAutoMergeTasks().length === 0 && db.listActiveCIFixLoopTasks().length === 0) {
       return;
     }
@@ -433,6 +481,7 @@ export async function runServerDaemon(): Promise<void> {
   });
 
   const applySettingsEffects = (effects: SettingsEffects) => {
+    if (DEMO_MODE) return;
     if (effects.decisionBriefs) {
       refreshDecisionBriefs(loadConfig(), db);
     }
@@ -500,6 +549,11 @@ export async function runServerDaemon(): Promise<void> {
             socket.write(`${JSON.stringify(ev)}\n`);
           } catch {}
         };
+
+        if (DEMO_MODE && !DEMO_ACTIONS.has(req.action)) {
+          sendResp(false, undefined, demoUnavailableMessage(req.action));
+          continue;
+        }
 
         try {
           switch (req.action) {
@@ -1588,12 +1642,16 @@ export async function runServerDaemon(): Promise<void> {
   process.on("SIGINT", () => shutdown("Received SIGINT"));
 
   server.listen(SOCK_PATH, async () => {
-    log(`K9 server started (pid=${process.pid}, socket=${SOCK_PATH})`);
-    warmSettingsCaches(broadcastSettingsUpdated);
+    if (!DEMO_MODE) {
+      log(`K9 server started (pid=${process.pid}, socket=${SOCK_PATH})`);
+      warmSettingsCaches(broadcastSettingsUpdated);
+    }
     try {
-      const bootCfg = loadConfig();
-      await syncSimulatorPool(bootCfg, db);
-      refreshDecisionBriefs(bootCfg, db, true);
+      if (!DEMO_MODE) {
+        const bootCfg = loadConfig();
+        await syncSimulatorPool(bootCfg, db);
+        refreshDecisionBriefs(bootCfg, db, true);
+      }
       await refreshRexSessions();
       broadcastSnapshot();
     } catch (err) {
@@ -1610,7 +1668,7 @@ export async function runServerDaemon(): Promise<void> {
     autoMergeTimer = setInterval(() => {
       void executeAutoMergeWatch();
     }, 20000);
-    stopWorkbenchMonitor = startWorkbenchMonitor(workbenchHost);
+    stopWorkbenchMonitor = DEMO_MODE ? null : startWorkbenchMonitor(workbenchHost);
     void executeMonitor();
   });
 }

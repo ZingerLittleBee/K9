@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, s
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { K9Database } from "./db";
+import { DEMO_AGENT_HOME, DEMO_MODE } from "./demo";
 import { getFollowupHistory } from "./engine";
 import { RUNS_DIR } from "./paths";
 import { agentSessionKind } from "./rex";
@@ -52,8 +53,9 @@ export interface FollowupTranscript {
   transcript: RunTranscript | null;
 }
 
-const AGY_BRAIN_DIR = join(homedir(), ".gemini", "antigravity-cli", "brain");
-const CLAUDE_PROJECTS_DIR = join(homedir(), ".claude", "projects");
+const AGENT_HOME = DEMO_MODE ? DEMO_AGENT_HOME : homedir();
+const AGY_BRAIN_DIR = join(AGENT_HOME, ".gemini", "antigravity-cli", "brain");
+const CLAUDE_PROJECTS_DIR = join(AGENT_HOME, ".claude", "projects");
 const START_SLACK_MS = 15_000;
 const START_WINDOW_MS = 5 * 60_000;
 const HEAD_BYTES = 128 * 1024;
@@ -1070,7 +1072,7 @@ function outputPreview(raw: string): Pick<TranscriptRow, "output" | "output_trun
 }
 
 function pathDisplay(worktreePath: string | null): (path: string) => string {
-  const home = homedir();
+  const home = AGENT_HOME;
   return (path: string) => {
     if (worktreePath && path.startsWith(`${worktreePath}/`)) {
       return path.slice(worktreePath.length + 1);

@@ -18,6 +18,7 @@ import {
 import { loadConfig } from "./config";
 import type { K9Database } from "./db";
 import { readDecisionLog } from "./decision-log";
+import { readDemoState } from "./demo";
 import { describeReportLanguage } from "./dispatcher";
 import {
   approveEvaluationAction,
@@ -475,6 +476,7 @@ export function workbenchSnapshot(config: K9Config, db: K9Database): WorkbenchSt
   }
   const rows = db.listWorkbenchSessions();
   const usage = db.apiUsageTotalsBySession(rows.map((row) => row.id));
+  const demoActivity = new Map(Object.entries(readDemoState()?.workbench_activity ?? {}));
   return {
     provider: agentProviderLabel(config),
     provider_budget_blocked: agentBudgetBlocked(config),
@@ -485,8 +487,8 @@ export function workbenchSnapshot(config: K9Config, db: K9Database): WorkbenchSt
       return {
         ...row,
         project_id: row.project_id && findProject(config, row.project_id) ? row.project_id : null,
-        busy: liveRuns.has(row.id),
-        activity: liveRuns.has(row.id) ? (activities.get(row.id) ?? null) : null,
+        busy: liveRuns.has(row.id) || demoActivity.has(row.id),
+        activity: liveRuns.has(row.id) ? (activities.get(row.id) ?? null) : (demoActivity.get(row.id) ?? null),
         watching: watching.get(row.id) ?? [],
         usage: usage.get(row.id) ?? null,
       };

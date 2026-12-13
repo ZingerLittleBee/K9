@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
+import { DEMO_MODE, demoUnavailableMessage } from "./demo";
 import { runCommand } from "./exec";
 
 export type WorktreeSafetyBucket =
@@ -596,6 +597,9 @@ export async function cleanSafeDiskItems(
     cleanOrphanDerivedData?: boolean;
   }
 ): Promise<DiskCleanupResult> {
+  if (DEMO_MODE) {
+    throw new Error(demoUnavailableMessage("disk cleanup"));
+  }
   const cleanWorktrees = options.cleanWorktrees ?? true;
   const cleanUnavailableSimulators = options.cleanUnavailableSimulators ?? true;
   const cleanOrphanDerivedData = options.cleanOrphanDerivedData ?? true;

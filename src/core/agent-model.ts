@@ -3,6 +3,7 @@ import { createModels, type Api, type AssistantMessage, type Model, type Thinkin
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { loadConfig, resolveSecret } from "./config";
+import { DEMO_MODE, demoUnavailableMessage } from "./demo";
 import { getProviderOrder } from "./dispatcher";
 import type { K9Config, ProviderConfig, ProviderType } from "./types";
 import { budgetBlockReason, recordApiUsage, type UsageContext } from "./usage";
@@ -127,6 +128,9 @@ function currentConfig(fallback: K9Config): K9Config {
 
 export function meteredAgentStream(launchConfig: K9Config, choice: AgentModelChoice, context: UsageContext): StreamFn {
   return async (model, transcript, options) => {
+    if (DEMO_MODE) {
+      throw new Error(demoUnavailableMessage("model calls"));
+    }
     const config = currentConfig(launchConfig);
     const current = config.dispatcher.providers[choice.name];
     if (!current) {

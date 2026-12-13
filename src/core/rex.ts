@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { DEMO_MODE } from "./demo";
 import { runCommand } from "./exec";
 import { RUNTIME_DIR } from "./paths";
 import { TASK_ID_SEPARATOR, hasGitHubItem } from "./projects";
@@ -683,7 +684,7 @@ export async function captureRexTaskTail(
   fallbackLabel?: string | null,
   finalLogPath?: string | null
 ): Promise<string> {
-  if (sessionId) {
+  if (sessionId && !DEMO_MODE) {
     const inspected = await inspectRexSession(sessionId);
     if (inspected) {
       const targetWin = matchWindowInSession(inspected, windowId, fallbackLabel);
