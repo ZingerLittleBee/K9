@@ -37,6 +37,7 @@ import {
   killTaskSession,
   mergePRAction,
   reapCompletedAndStalledRuns,
+  reconcileTaskScreenshotCounts,
   refreshDecisionBriefs,
   refreshDecisionSummaryAction,
   refreshIssueBriefs,
@@ -263,6 +264,15 @@ export async function runServerDaemon(): Promise<void> {
     }
   } catch (err) {
     log(`Repository backfill error: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  try {
+    const updatedCounts = reconcileTaskScreenshotCounts(db);
+    if (updatedCounts > 0) {
+      log(`Reconciled curated screenshot_count for ${updatedCounts} task(s)`);
+    }
+  } catch (err) {
+    log(`Screenshot count reconciliation error: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   const refreshRexSessions = async () => {

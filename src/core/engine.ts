@@ -126,6 +126,12 @@ import {
 } from "./quality-gates";
 import { renderHtmlReport } from "./report";
 import {
+  archiveAndSupersedeRunScreenshots,
+  countLiveRunScreenshots,
+  resolveDisplayScreenshots,
+  type ResolveDisplayScreenshotsOptions,
+} from "./screenshots";
+import {
   captureRexTaskTail,
   closeRexTaskTab,
   focusRexTaskTab,
@@ -3498,7 +3504,7 @@ async function advanceRunQueue(
   await queueTaskForNextRun(config, db, task, RUN_QUEUE_STEP[next.kind], {}, log);
 }
 
-function archiveRunArtifacts(taskId: string, run: RunRecord): void {
+function archiveRunArtifacts(taskId: string, run: RunRecord, result?: RunResult | null): void {
   try {
     const dir = getRunHistoryDir(taskId, run.id, run.kind);
     const artifacts: Array<[string, string]> = [
@@ -3511,6 +3517,8 @@ function archiveRunArtifacts(taskId: string, run: RunRecord): void {
         copyFileSync(source, join(dir, name));
       }
     }
+    const runResult = result ?? readRunResultFile(getResultPath(taskId));
+    archiveAndSupersedeRunScreenshots(getRunDir(taskId), dir, runResult);
   } catch {}
 }
 
@@ -3611,13 +3619,43 @@ function inferProgressFromTail(
   return null;
 }
 
-function countRunScreenshots(taskId: string): number {
-  const dir = getRunDir(taskId);
-  try {
-    return readdirSync(dir).filter((f) => /\.(png|jpg|jpeg)$/i.test(f)).length;
-  } catch {
+export { resolveDisplayScreenshots };
+
+function countRunScreenshots(
+  taskId: string,
+  options?: ResolveDisplayScreenshotsOptions
+): number {
+  const dir = join(RUNS_DIR, taskId);
+  if (!existsSync(dir)) {
     return 0;
   }
+  return resolveDisplayScreenshots(dir, options).all.length;
+}
+
+function countLiveTaskScreenshots(taskId: string, startedAtIso?: string | null): number {
+  const dir = join(RUNS_DIR, taskId);
+  if (!existsSync(dir)) {
+    return 0;
+  }
+  return countLiveRunScreenshots(dir, startedAtIso);
+}
+
+export function reconcileTaskScreenshotCounts(db: K9Database): number {
+  let updated = 0;
+  for (const task of db.listTasks(false)) {
+    const runningRun =
+      task.status === "running" || task.status === "awaiting_input"
+        ? db.getRunningRun(task.id)
+        : null;
+    const expected = runningRun
+      ? countLiveTaskScreenshots(task.id, runningRun.started_at || task.started_at)
+      : countRunScreenshots(task.id);
+    if (expected !== task.screenshot_count) {
+      db.updateTask(task.id, { screenshot_count: expected });
+      updated += 1;
+    }
+  }
+  return updated;
 }
 
 export function reportTaskProgress(
@@ -4558,7 +4596,6 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
       continue;
     }
     const resultPath = getResultPath(task.id);
-    const shotCount = countRunScreenshots(task.id);
 
     if (existsSync(resultPath)) {
       try {
@@ -4574,7 +4611,11 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           writeFileSync(`${resultPath}.tmp`, JSON.stringify(result, null, 2), "utf8");
           renameSync(`${resultPath}.tmp`, resultPath);
         }
-        const reportPath = renderHtmlReport(task, result);
+        const shotCount = countRunScreenshots(task.id, {
+          currentRunKind: runKind,
+          currentResult: result,
+        });
+        const reportPath = renderHtmlReport(task, result, { currentRunKind: runKind });
 
         try {
           const finalTail = await captureRexTaskTail(
@@ -4613,7 +4654,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           progress_percent: 100,
           progress_step: `Finished (${result.status})`,
           live_activity: null,
-          screenshot_count: result.visual_change === false ? 0 : shotCount,
+          screenshot_count: shotCount,
           last_activity_at: nowIso,
           finished_at: nowIso,
           retry_count: 0,
@@ -4793,7 +4834,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
             verdict: runVerdict,
             finished_at: nowIso,
           });
-          archiveRunArtifacts(task.id, run);
+          archiveRunArtifacts(task.id, run, result);
         }
         if (runKind === "interrogate") {
           const request = parseJsonSafe<RunRequestPayload>(run?.request_json, {});
@@ -5001,8 +5042,13 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
     if (tabState.windowId && tabState.windowId !== task.rex_window_id) {
       patch.rex_window_id = tabState.windowId;
     }
-    if (shotCount !== task.screenshot_count) {
-      patch.screenshot_count = shotCount;
+    const activeRun = db.getRunningRun(task.id);
+    const liveShotCount = countLiveTaskScreenshots(
+      task.id,
+      activeRun?.started_at || task.started_at
+    );
+    if (liveShotCount !== task.screenshot_count) {
+      patch.screenshot_count = liveShotCount;
     }
 
     const progressPath = getProgressPath(task.id);
@@ -6421,7 +6467,6 @@ export async function createPRFromIssueAction(
   const engine = task.engine;
   const summary = task.summary || title;
   const needsDevice = task.needs_device;
-  const screenshotCount = task.screenshot_count;
   const fixesJson = task.fixes_json;
 
   let fetchedPR: GitHubPR | null = null;
@@ -6468,6 +6513,7 @@ export async function createPRFromIssueAction(
   const issueRunDir = getRunDir(taskId);
   const prRunDir = getRunDir(prTaskId);
   let prReportPath: string | null = null;
+  let rewrittenResult: RunResult | null = null;
 
   try {
     for (const file of readdirSync(issueRunDir)) {
@@ -6486,7 +6532,7 @@ export async function createPRFromIssueAction(
             status: handoffStatus,
           };
           writeFileSync(dst, `${JSON.stringify(rewritten, null, 2)}\n`, "utf8");
-          prReportPath = renderHtmlReport(prTaskBase, rewritten);
+          rewrittenResult = rewritten;
         } catch {
           copyFileSync(src, dst);
         }
@@ -6496,11 +6542,16 @@ export async function createPRFromIssueAction(
         } catch {}
       }
     }
+    if (rewrittenResult) {
+      prReportPath = renderHtmlReport(prTaskBase, rewrittenResult);
+    }
     if (!prReportPath && existsSync(join(issueRunDir, "index.html"))) {
       copyFileSync(join(issueRunDir, "index.html"), join(prRunDir, "index.html"));
       prReportPath = join(prRunDir, "index.html");
     }
   } catch {}
+
+  const prScreenshotCount = countRunScreenshots(prTaskId);
 
   db.updateTask(prTaskId, {
     worktree_path: worktreePath,
@@ -6512,7 +6563,7 @@ export async function createPRFromIssueAction(
     rex_session_label: rexSessionLabel,
     needs_device: needsDevice,
     fixes_json: fixesJson,
-    screenshot_count: screenshotCount,
+    screenshot_count: prScreenshotCount,
     comment_slop_json: task.comment_slop_json,
     followup_messages_json: task.followup_messages_json,
     progress_percent: 100,

@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { resolveDisplayScreenshots } from "./screenshots";
 import type { CICheckItem, CIStatus, DecisionRiskLevel, RunResult } from "./types";
 import type { ReviewThreadSummary } from "./watch-pr";
 import { isExemptGateCheck } from "./watch-pr";
@@ -303,17 +304,28 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     }
   }
 
-  if (result?.visual_change === false) {
+  const resolvedShots = input.runDir ? resolveDisplayScreenshots(input.runDir) : null;
+  const visualChangeFalse = resolvedShots
+    ? resolvedShots.visualChangeFalse
+    : result?.visual_change === false;
+  const visualSkipReason =
+    resolvedShots?.visualSkipReason || (result?.visual_skip_reason || "").trim();
+  const effectiveShotCount =
+    task.screenshot_count !== undefined && task.screenshot_count !== null
+      ? task.screenshot_count
+      : resolvedShots?.all.length ?? 0;
+
+  if (visualChangeFalse) {
     signals.push({
       label: isZh ? "非视觉改动" : "Non-visual change",
       tone: "info",
       detail:
-        (result.visual_skip_reason || "").trim() ||
+        visualSkipReason ||
         (isZh ? "已跳过模拟器截图" : "Simulator screenshots skipped"),
     });
-  } else if ((task.screenshot_count ?? 0) > 0) {
+  } else if (effectiveShotCount > 0) {
     signals.push({
-      label: isZh ? `截图 ${task.screenshot_count} 张` : `${task.screenshot_count} screenshots`,
+      label: isZh ? `截图 ${effectiveShotCount} 张` : `${effectiveShotCount} screenshots`,
       tone: "info",
     });
   }

@@ -1,6 +1,10 @@
-import { existsSync, writeFileSync } from "node:fs";
-import { basename, isAbsolute, join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { getRunDir } from "./prompts";
+import {
+  resolveDisplayScreenshots,
+  type ResolveDisplayScreenshotsOptions,
+} from "./screenshots";
 import type { RunResult, TaskRecord } from "./types";
 
 function escapeHtml(value: string): string {
@@ -30,57 +34,30 @@ function badgeColor(status: string): { bg: string; fg: string } {
   }
 }
 
-export function renderHtmlReport(task: TaskRecord, result: RunResult): string {
+export function renderHtmlReport(
+  task: TaskRecord,
+  result: RunResult,
+  options?: ResolveDisplayScreenshotsOptions
+): string {
   const runDir = getRunDir(task.id);
   const reportPath = join(runDir, "index.html");
   const badge = badgeColor(result.status);
   const fixes = result.fixes_applied_by_agent || [];
   const checks = result.checks || [];
 
-  const seenShots = new Set<string>();
-  const screenshots: Array<{ label: string; src: string }> = [];
-  const pushShot = (raw: string | undefined, label: string) => {
-    if (!raw || !raw.trim()) {
-      return;
-    }
-    const candidate = isAbsolute(raw) ? raw : join(runDir, raw);
-    if (!existsSync(candidate)) {
-      return;
-    }
-    const name = basename(candidate);
-    if (seenShots.has(name)) {
-      return;
-    }
-    seenShots.add(name);
-    screenshots.push({ label, src: name });
-  };
-  for (const check of checks) {
-    pushShot(check.screenshot, check.name);
-  }
-  for (const shot of result.screenshots || []) {
-    pushShot(shot, basename(shot));
-  }
-
-  const validPairs: Array<{ before: string; after: string; label: string }> = [];
+  const resolved = resolveDisplayScreenshots(runDir, {
+    ...options,
+    currentResult: result,
+  });
+  const screenshots = resolved.screenshots.map((shot) => ({
+    label: shot.caption || shot.filename,
+    src: shot.filename,
+  }));
+  const validPairs = resolved.pairs;
   const pairedNames = new Set<string>();
-  for (const pair of result.screenshot_pairs || []) {
-    if (!pair?.before || !pair?.after) {
-      continue;
-    }
-    const beforePath = isAbsolute(pair.before) ? pair.before : join(runDir, pair.before);
-    const afterPath = isAbsolute(pair.after) ? pair.after : join(runDir, pair.after);
-    if (!existsSync(beforePath) || !existsSync(afterPath)) {
-      continue;
-    }
-    const beforeName = basename(beforePath);
-    const afterName = basename(afterPath);
-    pairedNames.add(beforeName);
-    pairedNames.add(afterName);
-    validPairs.push({
-      before: beforeName,
-      after: afterName,
-      label: (pair.label || "").trim() || `${beforeName} -> ${afterName}`,
-    });
+  for (const pair of validPairs) {
+    pairedNames.add(pair.before);
+    pairedNames.add(pair.after);
   }
   const unpairedScreenshots = screenshots.filter((s) => !pairedNames.has(s.src));
 
@@ -114,13 +91,14 @@ export function renderHtmlReport(task: TaskRecord, result: RunResult): string {
       : "";
 
   const shotsHtml =
-    result.visual_change === false
+    resolved.visualChangeFalse
       ? `<section class="card">
           <h2>Visual Verification</h2>
           <div class="banner info">
             <strong>Non-Visual Change (Simulator Screenshots Skipped)</strong>
             <p>${escapeHtml(
-              (result.visual_skip_reason || "").trim() ||
+              resolved.visualSkipReason ||
+                (result.visual_skip_reason || "").trim() ||
                 "No observable UI change; verified via deterministic checks and runtime/log evidence."
             )}</p>
           </div>

@@ -38,7 +38,7 @@ Report progress via:
      - Build, install, and launch on ONLY simulator `{{SIMULATOR_UDID}}`:
        `make sim-id SIMULATOR_UDID={{SIMULATOR_UDID}} SIM_DESTINATION="platform=iOS Simulator,id={{SIMULATOR_UDID}}" DERIVED="{{SIM_DERIVED_PATH}}" BUILD_FLAGS="{{SIM_BUILD_FLAGS}}"`
      - Independently drive the real affected user flows on `{{SIMULATOR_UDID}}` via `scripts/sim-driver.py` (and `scripts/isolated-herdr-backend.py` when backend state is involved), testing at least one edge case / failure path in addition to the happy path.
-     - Only capture screenshots that genuinely demonstrate the visual behavior or fix (`verify-1.png`, `verify-2.png`, ...) into `{{RUN_DIR}}/` without deleting existing `before-*.png` or `after-*.png`, and never save unrelated lobby/setup screens as `before-N.png`.
+     - Only capture screenshots that genuinely demonstrate the visual behavior or fix, always naming them `verify-1.png`, `verify-2.png`, ..., `verify-N.png` in `{{RUN_DIR}}/` (reuse `verify-1.png..verify-N.png` for the latest batch; K9 archives prior runs automatically). Never delete existing `before-*.png` or `repro-*.png`, never save unrelated lobby/setup screens as `before-N.png`, and stage any raw or temporary captures in `/tmp` instead of leaving `v<runId>/` or other staging folders inside `{{RUN_DIR}}/`.
      - List verifier screenshots in `"screenshots"` and populate `"screenshot_pairs": [{ "before": "before-1.png", "after": "verify-1.png", "label": "<short description in {{REPORT_LANGUAGE}}>" }]` ONLY for genuine 1:1 same-screen, same-state pairs.
 5. Issue your strict verdict:
    - `"PASS"`: All claims verified on the real artifact with zero regressions or unverified gaps.
