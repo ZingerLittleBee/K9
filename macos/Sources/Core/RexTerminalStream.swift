@@ -26,6 +26,8 @@ struct RexStreamStatus: Equatable, Sendable {
     var hasExited = false
     var sizeControlledElsewhere = false
     var problem: RexStreamProblem?
+    var theme: RexTerminalTheme?
+    var themeIsPristine = false
 }
 
 struct RexAPCDemux {
@@ -240,6 +242,13 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
     private var clientEpoch: Int?
     private var unreachableWork: DispatchWorkItem?
 
+    private var themeRequest: K9TerminalColors?
+    private var themePushPending = false
+    private var remoteTheme: RexTerminalTheme?
+    private var remoteThemeBlock = ""
+    private var remoteThemeSettled = false
+    private var remoteThemePristine = false
+
     private let backlogLock = NSLock()
     private var backlogged = false
 
@@ -300,6 +309,14 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
             } else {
                 self.releaseClaim()
             }
+        }
+    }
+
+    func setThemeRequest(_ colors: K9TerminalColors?) {
+        queue.async {
+            guard self.themeRequest != colors else { return }
+            self.themeRequest = colors
+            self.pushTheme()
         }
     }
 
@@ -367,6 +384,9 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
                 }
             }
             if self.holdsClaim, !self.blockId.isEmpty {
+                if !self.endedPermanently {
+                    self.restoreThemeBaseline()
+                }
                 self.control.disownBlock(self.sessionId, blockId: self.blockId)
             }
             self.holdsClaim = false
@@ -1034,14 +1054,51 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
             }
         case "child_exited":
             markExited()
+        case "theme":
+            if let object {
+                receiveTheme(RexTerminalTheme(apc: object))
+            }
         default:
             break
+        }
+    }
+
+    private func noteRemoteTheme(_ theme: RexTerminalTheme, settled: Bool) {
+        remoteTheme = theme
+        remoteThemeBlock = blockId
+        remoteThemeSettled = settled
+        remoteThemePristine = !blockId.isEmpty && !control.hasThemeBaseline(sessionId, blockId: blockId)
+    }
+
+    private func receiveTheme(_ theme: RexTerminalTheme) {
+        noteRemoteTheme(theme, settled: true)
+        if phase == .live {
+            status.theme = theme
+            status.themeIsPristine = remoteThemePristine
+            publish()
+        }
+        pushThemeIfPending()
+    }
+
+    private func pushThemeIfPending() {
+        guard themePushPending else { return }
+        pushTheme()
+    }
+
+    private func pushTheme() {
+        themePushPending = false
+        guard started, !isShutDown, !endedPermanently, isRunning, holdsClaim, !blockId.isEmpty else { return }
+        let observed = remoteThemeSettled && remoteThemeBlock == blockId ? remoteTheme : nil
+        let outcome = control.pushTheme(sessionId, blockId: blockId, colors: themeRequest, observed: observed)
+        if outcome == .needsBaseline {
+            themePushPending = true
         }
     }
 
     private func reachedSnapshotBoundary() {
         phase = .awaitingSize
         seedBuffer = Data()
+        noteRemoteTheme(RexTerminalTheme(), settled: false)
         let shouldWait = isActive && (localGrid?.isClaimable ?? false) && !remoteMatchesLocal
         guard shouldWait else {
             startSeed()
@@ -1150,7 +1207,13 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
             status.problem = nil
         }
         mirrorSizeMismatch = remoteColumns > 0 && !remoteMatchesLocal
+        if let remoteTheme, remoteThemeBlock == blockId {
+            remoteThemeSettled = true
+            status.theme = remoteTheme
+            status.themeIsPristine = remoteThemePristine
+        }
         publish()
+        pushThemeIfPending()
         armReceive()
     }
 
@@ -1203,6 +1266,9 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
             }
             let previous = clientEpoch
             clientEpoch = epoch
+            if let previous, previous != epoch {
+                remoteThemeSettled = false
+            }
             if let previous, previous != epoch, started, isRunning {
                 owner = .none
                 holdsClaim = false
@@ -1217,6 +1283,9 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
                 openFresh()
             } else if seedWaitingForControl, phase == .seeding {
                 startSeed()
+            }
+            if previous == epoch, holdsClaim {
+                pushTheme()
             }
             schedulePump()
         case .linkDown:
@@ -1281,6 +1350,7 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
                 self.didClaim(.failure(RexCallError(kind: .notConnected, message: "claim withdrawn")), blockId: blockId)
                 return
             }
+            self.pushTheme()
             control.ownBlock(sessionId, blockId: blockId) { [weak self] result in
                 guard let self else { return }
                 self.queue.async {
@@ -1316,10 +1386,16 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
 
     private func releaseClaim() {
         claimAgain = false
+        themePushPending = false
         guard holdsClaim, !blockId.isEmpty else { return }
         holdsClaim = false
         guard !endedPermanently else { return }
+        restoreThemeBaseline()
         control.disownBlock(sessionId, blockId: blockId)
+    }
+
+    private func restoreThemeBaseline() {
+        _ = control.pushTheme(sessionId, blockId: blockId, colors: nil, observed: nil)
     }
 
     private func sendResize(completion: (() -> Void)?) {

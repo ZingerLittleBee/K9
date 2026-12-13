@@ -55,6 +55,13 @@ enum RexControlEvent {
     case childExited(blockId: String)
 }
 
+enum RexThemePushOutcome: Equatable {
+    case sent
+    case unchanged
+    case notNeeded
+    case needsBaseline
+}
+
 protocol RexControlListener: AnyObject {
     func rexControl(_ event: RexControlEvent)
 }
@@ -84,6 +91,8 @@ final class RexControlClient: @unchecked Sendable {
     private static let pingIntervalSeconds: TimeInterval = 30
     private static let pongTimeoutSeconds: TimeInterval = 20
     private static let welcomeTimeoutSeconds: TimeInterval = 5
+    private static let themeBaselinesDefaultsKey = "k9.terminal.rexThemeBaselines"
+    private static let themeBaselineLimit = 64
 
     private enum LinkState {
         case idle
@@ -131,6 +140,17 @@ final class RexControlClient: @unchecked Sendable {
         let sessionId: String
     }
 
+    private struct ThemeKey: Hashable, Codable {
+        let sessionId: String
+        let blockId: String
+    }
+
+    private struct ThemeBaseline: Codable {
+        let key: ThemeKey
+        let theme: RexTerminalTheme
+        let recordedAt: Date
+    }
+
     let queue = DispatchQueue(label: "com.k9.app.rex.control", qos: .userInitiated)
     private let logger = Logger(subsystem: "com.k9.app", category: "rex.control")
     private let limitLock = NSLock()
@@ -161,6 +181,11 @@ final class RexControlClient: @unchecked Sendable {
     private var listeners: [ObjectIdentifier: ListenerEntry] = [:]
     private var closingStreams: [String: Int] = [:]
     private var closingStreamWaiters: [String: [() -> Void]] = [:]
+
+    private let themeLock = NSLock()
+    private var themeEpoch = 0
+    private var themeBaselines: [ThemeKey: ThemeBaseline] = RexControlClient.loadThemeBaselines()
+    private var themeSent: [ThemeKey: String] = [:]
 
     var maxMessageBytes: Int {
         limitLock.lock()
@@ -271,6 +296,47 @@ final class RexControlClient: @unchecked Sendable {
                 _ = self.applyOwnershipResult(result, sessionId: sessionId, blockId: blockId)
             }
         }
+    }
+
+    func hasThemeBaseline(_ sessionId: String, blockId: String) -> Bool {
+        themeLock.lock()
+        defer { themeLock.unlock() }
+        return themeBaselines[ThemeKey(sessionId: sessionId, blockId: blockId)] != nil
+    }
+
+    func pushTheme(_ sessionId: String, blockId: String, colors: K9TerminalColors?, observed: RexTerminalTheme?) -> RexThemePushOutcome {
+        let key = ThemeKey(sessionId: sessionId, blockId: blockId)
+        themeLock.lock()
+        let args: [String: Any]
+        if let colors {
+            if themeBaselines[key] == nil {
+                guard let observed else {
+                    themeLock.unlock()
+                    return .needsBaseline
+                }
+                recordThemeBaselineLocked(observed, key: key)
+            }
+            args = colors.rexThemeArgs()
+        } else {
+            guard let baseline = themeBaselines[key] else {
+                themeLock.unlock()
+                return .notNeeded
+            }
+            args = baseline.theme.rexThemeArgs()
+        }
+        let signature = Self.themeSignature(args)
+        guard themeSent[key] != signature else {
+            themeLock.unlock()
+            return .unchanged
+        }
+        themeSent[key] = signature
+        let epoch = themeEpoch
+        themeLock.unlock()
+        let payload: [String: Any] = ["session_id": sessionId, "block_id": blockId, "args": args]
+        queue.async {
+            self.sendThemeOnQueue(payload, key: key, signature: signature, epoch: epoch, retryOnConflict: true)
+        }
+        return .sent
     }
 
     func reportOwner(_ sessionId: String, blockId: String) {
@@ -491,6 +557,7 @@ final class RexControlClient: @unchecked Sendable {
         }
         if !resumed || newClientId != clientId || clientEpoch == 0 {
             clientEpoch += 1
+            resetThemeRequests(epoch: clientEpoch)
         }
         clientId = newClientId
         welcomed = true
@@ -796,6 +863,7 @@ final class RexControlClient: @unchecked Sendable {
             attachments[sessionId] = attachment
             applyView(view, sessionId: sessionId, seq: response.seq)
             disownUnwantedBlocks(in: view, sessionId: sessionId)
+            pruneThemes(sessionId: sessionId, view: view)
             for waiter in waiters {
                 waiter(.success(view))
             }
@@ -805,6 +873,9 @@ final class RexControlClient: @unchecked Sendable {
         case .failure(let error):
             attachment.phase = .detached
             attachments[sessionId] = attachment
+            if error.isGone {
+                forgetThemes(sessionId: sessionId, blockId: nil)
+            }
             for waiter in waiters {
                 waiter(.failure(error))
             }
@@ -888,6 +959,110 @@ final class RexControlClient: @unchecked Sendable {
                 completion(result)
             }
         }
+    }
+
+    private func sendThemeOnQueue(
+        _ payload: [String: Any],
+        key: ThemeKey,
+        signature: String,
+        epoch: Int,
+        retryOnConflict: Bool
+    ) {
+        ensureAttachedOnQueue(key.sessionId) { [weak self] attachResult in
+            guard let self else { return }
+            guard case .success = attachResult, self.link == .open, self.welcomed, self.clientEpoch == epoch else {
+                self.forgetThemeSent(key, signature: signature, epoch: epoch)
+                return
+            }
+            self.enqueueCall("com.superlogical.terminal.set_theme", payload) { [weak self] result in
+                guard let self, case .failure(let error) = result else { return }
+                if error.isConflict, retryOnConflict {
+                    self.markDetached(key.sessionId)
+                    self.sendThemeOnQueue(payload, key: key, signature: signature, epoch: epoch, retryOnConflict: false)
+                    return
+                }
+                self.logger.error("rex set_theme failed: \(error.message, privacy: .public)")
+                self.forgetThemeSent(key, signature: signature, epoch: epoch)
+            }
+        }
+    }
+
+    private func forgetThemeSent(_ key: ThemeKey, signature: String, epoch: Int) {
+        themeLock.lock()
+        if themeEpoch == epoch, themeSent[key] == signature {
+            themeSent.removeValue(forKey: key)
+        }
+        themeLock.unlock()
+    }
+
+    private func resetThemeRequests(epoch: Int) {
+        themeLock.lock()
+        themeEpoch = epoch
+        themeSent = [:]
+        themeLock.unlock()
+    }
+
+    private func forgetThemes(sessionId: String, blockId: String?) {
+        themeLock.lock()
+        let count = themeBaselines.count
+        if let blockId {
+            let key = ThemeKey(sessionId: sessionId, blockId: blockId)
+            themeBaselines.removeValue(forKey: key)
+            themeSent.removeValue(forKey: key)
+        } else {
+            themeBaselines = themeBaselines.filter { $0.key.sessionId != sessionId }
+            themeSent = themeSent.filter { $0.key.sessionId != sessionId }
+        }
+        if themeBaselines.count != count {
+            saveThemeBaselinesLocked()
+        }
+        themeLock.unlock()
+    }
+
+    private func pruneThemes(sessionId: String, view: [String: Any]) {
+        guard view["windows"] is [[String: Any]] else { return }
+        let liveBlocks = Set(Self.blocks(in: view).compactMap { $0["block_id"] as? String })
+        themeLock.lock()
+        let count = themeBaselines.count
+        themeBaselines = themeBaselines.filter { $0.key.sessionId != sessionId || liveBlocks.contains($0.key.blockId) }
+        if themeBaselines.count != count {
+            saveThemeBaselinesLocked()
+        }
+        themeLock.unlock()
+    }
+
+    private func recordThemeBaselineLocked(_ theme: RexTerminalTheme, key: ThemeKey) {
+        themeBaselines[key] = ThemeBaseline(key: key, theme: theme, recordedAt: Date())
+        let excess = themeBaselines.count - Self.themeBaselineLimit
+        if excess > 0 {
+            let oldest = themeBaselines.values.sorted { $0.recordedAt < $1.recordedAt }.prefix(excess)
+            for entry in oldest {
+                themeBaselines.removeValue(forKey: entry.key)
+            }
+        }
+        saveThemeBaselinesLocked()
+    }
+
+    private func saveThemeBaselinesLocked() {
+        let defaults = UserDefaults.standard
+        guard !themeBaselines.isEmpty else {
+            defaults.removeObject(forKey: Self.themeBaselinesDefaultsKey)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(Array(themeBaselines.values)) else { return }
+        defaults.set(data, forKey: Self.themeBaselinesDefaultsKey)
+    }
+
+    private static func loadThemeBaselines() -> [ThemeKey: ThemeBaseline] {
+        guard let data = UserDefaults.standard.data(forKey: themeBaselinesDefaultsKey),
+              let entries = try? JSONDecoder().decode([ThemeBaseline].self, from: data)
+        else { return [:] }
+        return Dictionary(entries.map { ($0.key, $0) }, uniquingKeysWith: { $0.recordedAt >= $1.recordedAt ? $0 : $1 })
+    }
+
+    private static func themeSignature(_ args: [String: Any]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: args, options: [.sortedKeys]) else { return "" }
+        return String(decoding: data, as: UTF8.self)
     }
 
     private func ownerState(_ owner: String?) -> RexBlockOwner {
@@ -975,6 +1150,7 @@ final class RexControlClient: @unchecked Sendable {
         case "block_closed":
             guard let blockId = fields["block_id"] as? String else { return }
             owners[sessionId]?.removeValue(forKey: blockId)
+            forgetThemes(sessionId: sessionId, blockId: blockId)
             dispatch(.blockClosed(blockId: blockId), sessionId: sessionId)
         case "window_closed":
             guard let windowId = fields["window_id"] as? String else { return }
@@ -982,6 +1158,7 @@ final class RexControlClient: @unchecked Sendable {
         case "session_destroyed":
             owners.removeValue(forKey: sessionId)
             wantedOwned.removeValue(forKey: sessionId)
+            forgetThemes(sessionId: sessionId, blockId: nil)
             if var attachment = attachments[sessionId], attachment.phase == .attached {
                 attachment.phase = .detached
                 attachments[sessionId] = attachment

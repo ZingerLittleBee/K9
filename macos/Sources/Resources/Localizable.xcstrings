@@ -3129,6 +3129,23 @@
         }
       }
     },
+    "Bar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "竖线"
+          }
+        }
+      }
+    },
     "Base Branch": {
       "extractionState": "manual",
       "localizations": {
@@ -3255,6 +3272,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "未覆盖"
+          }
+        }
+      }
+    },
+    "Blinking Cursor": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blinking Cursor"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "光标闪烁"
+          }
+        }
+      }
+    },
+    "Block": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Block"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方块"
           }
         }
       }
@@ -4394,6 +4445,23 @@
         }
       }
     },
+    "Colors": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Colors"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配色"
+          }
+        }
+      }
+    },
     "Command": {
       "extractionState": "manual",
       "localizations": {
@@ -4863,6 +4931,74 @@
         }
       }
     },
+    "Cursor": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cursor"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "光标"
+          }
+        }
+      }
+    },
+    "Cursor Style": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cursor Style"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "光标样式"
+          }
+        }
+      }
+    },
+    "Custom": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义"
+          }
+        }
+      }
+    },
+    "Dark Mode Theme": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dark Mode Theme"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "深色模式主题"
+          }
+        }
+      }
+    },
     "Discard Draft": {
       "extractionState": "manual",
       "localizations": {
@@ -5050,6 +5186,23 @@
         }
       }
     },
+    "Draws text with slightly heavier strokes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draws text with slightly heavier strokes."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用稍粗的笔画绘制文字。"
+          }
+        }
+      }
+    },
     "Failed to load the draft": {
       "extractionState": "manual",
       "localizations": {
@@ -5084,6 +5237,57 @@
         }
       }
     },
+    "Follow Rex": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow Rex"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随 Rex"
+          }
+        }
+      }
+    },
+    "Font": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Font"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "字体"
+          }
+        }
+      }
+    },
+    "Font Size": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Font Size"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "字号"
+          }
+        }
+      }
+    },
     "Git history": {
       "extractionState": "manual",
       "localizations": {
@@ -5097,6 +5301,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "读取 Git"
+          }
+        }
+      }
+    },
+    "Horizontal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Horizontal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "水平"
+          }
+        }
+      }
+    },
+    "How terminals in Live Rex look. Saved on this Mac, not in config.toml.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How terminals in Live Rex look. Saved on this Mac, not in config.toml."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时 Rex 里终端的外观。只保存在这台 Mac 上，不写入 config.toml。"
           }
         }
       }
@@ -5118,6 +5356,23 @@
         }
       }
     },
+    "K9 also sends these colors to the Rex server while it controls a terminal, so programs see the same colors.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 also sends these colors to the Rex server while it controls a terminal, so programs see the same colors."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 控制某个终端时，也会把这些颜色发给 Rex 服务器，让程序看到同样的颜色。"
+          }
+        }
+      }
+    },
     "K9 replaced text that looked like a secret with [REDACTED]. Check those places before saving.": {
       "extractionState": "manual",
       "localizations": {
@@ -5131,6 +5386,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "K9 把疑似密钥的内容替换成了 [REDACTED]，保存前请检查这些位置。"
+          }
+        }
+      }
+    },
+    "Light Mode Theme": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Light Mode Theme"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浅色模式主题"
+          }
+        }
+      }
+    },
+    "Line Height": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Line Height"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "行高"
           }
         }
       }
@@ -5152,6 +5441,23 @@
         }
       }
     },
+    "Live Rex tabs use the colors each Rex terminal reports, the same ones Rex.app shows. Local shells use the most recent Rex colors.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live Rex tabs use the colors each Rex terminal reports, the same ones Rex.app shows. Local shells use the most recent Rex colors."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时 Rex 标签页使用每个 Rex 终端报告的颜色，和 Rex.app 显示的一致。本地终端使用最近一次的 Rex 颜色。"
+          }
+        }
+      }
+    },
     "Lost the Rex terminal stream. Use Resync Terminal to try again.": {
       "extractionState": "manual",
       "localizations": {
@@ -5165,6 +5471,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rex 终端数据流已断开，请点“重新同步终端”重试。"
+          }
+        }
+      }
+    },
+    "Match Rex.app": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Match Rex.app"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与 Rex.app 一致"
+          }
+        }
+      }
+    },
+    "Monospaced fonts installed on this Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monospaced fonts installed on this Mac."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 Mac 上安装的等宽字体。"
           }
         }
       }
@@ -5199,6 +5539,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "没有本地克隆，只按你的说明描述"
+          }
+        }
+      }
+    },
+    "No Matching Themes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Matching Themes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的主题"
           }
         }
       }
@@ -5271,6 +5628,23 @@
         }
       }
     },
+    "Padding": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Padding"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内边距"
+          }
+        }
+      }
+    },
     "Process exited": {
       "extractionState": "manual",
       "localizations": {
@@ -5284,6 +5658,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "进程已退出"
+          }
+        }
+      }
+    },
+    "Programs running in the terminal can still change it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Programs running in the terminal can still change it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端里运行的程序仍然可以改变它。"
           }
         }
       }
@@ -5322,6 +5713,23 @@
         }
       }
     },
+    "Relative to the font's normal line height.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Relative to the font's normal line height."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相对字体默认行高的比例。"
+          }
+        }
+      }
+    },
     "Resync Terminal": {
       "extractionState": "manual",
       "localizations": {
@@ -5352,6 +5760,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜索仓库"
+          }
+        }
+      }
+    },
+    "Search Themes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search Themes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索主题"
           }
         }
       }
@@ -7959,23 +8384,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "跟随系统（%@）"
-          }
-        }
-      }
-    },
-    "Font size of the terminal in Live Rex, from 11 to 20.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Font size of the terminal in Live Rex, from 11 to 20."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "实时 Rex 里终端的字号，范围 11 到 20。"
           }
         }
       }
@@ -15791,6 +16199,40 @@
         }
       }
     },
+    "Space above and below the text.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Space above and below the text."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文字上下两侧的留白。"
+          }
+        }
+      }
+    },
+    "Space to the left and right of the text.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Space to the left and right of the text."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文字左右两侧的留白。"
+          }
+        }
+      }
+    },
     "Squash": {
       "extractionState": "manual",
       "localizations": {
@@ -16674,36 +17116,19 @@
         }
       }
     },
-    "Terminal": {
+    "Terminal Appearance": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal"
+            "value": "Terminal Appearance"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "终端"
-          }
-        }
-      }
-    },
-    "Terminal Font Size": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Terminal Font Size"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "终端字号"
+            "value": "终端外观"
           }
         }
       }
@@ -17320,6 +17745,40 @@
         }
       }
     },
+    "The zoom buttons in Live Rex change it too.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The zoom buttons in Live Rex change it too."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时 Rex 里的缩放按钮也会修改它。"
+          }
+        }
+      }
+    },
+    "Thicken Strokes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thicken Strokes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加粗笔画"
+          }
+        }
+      }
+    },
     "Thinking": {
       "extractionState": "manual",
       "localizations": {
@@ -17663,6 +18122,23 @@
         }
       }
     },
+    "Underline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Underline"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下划线"
+          }
+        }
+      }
+    },
     "Undo": {
       "extractionState": "manual",
       "localizations": {
@@ -17744,6 +18220,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "可使用左右方向键切换，按 +/-/0 或点击图片缩放，按 Esc 关闭预览。"
+          }
+        }
+      }
+    },
+    "Use Rex.app's font, size, stroke and cursor style, and reset the other terminal settings to their defaults.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Rex.app's font, size, stroke and cursor style, and reset the other terminal settings to their defaults."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 Rex.app 的字体、字号、笔画和光标样式，其余终端设置恢复默认。"
           }
         }
       }
@@ -17846,6 +18339,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "建议先真机复核"
+          }
+        }
+      }
+    },
+    "Vertical": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vertical"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "垂直"
           }
         }
       }

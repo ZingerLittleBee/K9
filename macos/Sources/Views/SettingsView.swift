@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyTerminal
 import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
@@ -9,6 +10,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case providers
     case engines
     case simulators
+    case terminal
     case app
 
     var id: String { rawValue }
@@ -22,6 +24,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .providers: return String(localized: "API Providers")
         case .engines: return String(localized: "Rex Engines")
         case .simulators: return String(localized: "Simulators & Build")
+        case .terminal: return String(localized: "Terminal Appearance")
         case .app: return String(localized: "App")
         }
     }
@@ -35,6 +38,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .providers: return String(localized: "Model providers used for triage, summaries and the K9 Agent.")
         case .engines: return String(localized: "Command-line agents that write the code in Rex tabs.")
         case .simulators: return String(localized: "Simulators assigned to tasks, and the shared build cache.")
+        case .terminal: return String(localized: "How terminals in Live Rex look. Saved on this Mac, not in config.toml.")
         case .app: return String(localized: "Nothing here is written to config.toml.")
         }
     }
@@ -48,6 +52,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .providers: return "cpu"
         case .engines: return "terminal"
         case .simulators: return "iphone"
+        case .terminal: return "paintbrush"
         case .app: return "macwindow"
         }
     }
@@ -74,7 +79,10 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
     case engineFallback
     case simulatorPool
     case buildCache
-    case terminal
+    case terminalFont
+    case terminalCursor
+    case terminalColors
+    case terminalPadding
     case dataLocation
 
     var section: SettingsSection {
@@ -86,7 +94,8 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .providers, .providerUsage, .providerFallback: return .providers
         case .engines, .engineFallback: return .engines
         case .simulatorPool, .buildCache: return .simulators
-        case .terminal, .dataLocation: return .app
+        case .terminalFont, .terminalCursor, .terminalColors, .terminalPadding: return .terminal
+        case .dataLocation: return .app
         }
     }
 
@@ -111,7 +120,10 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .engines: return String(localized: "Engines")
         case .simulatorPool: return String(localized: "Simulator Pool")
         case .buildCache: return String(localized: "Build Cache")
-        case .terminal: return String(localized: "Terminal")
+        case .terminalFont: return String(localized: "Font")
+        case .terminalCursor: return String(localized: "Cursor")
+        case .terminalColors: return String(localized: "Colors")
+        case .terminalPadding: return String(localized: "Padding")
         case .dataLocation: return String(localized: "Data Location")
         }
     }
@@ -137,7 +149,10 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .engines: return "terminal"
         case .simulatorPool: return "iphone"
         case .buildCache: return "shippingbox"
-        case .terminal: return "apple.terminal"
+        case .terminalFont: return "f.cursive"
+        case .terminalCursor: return "character.cursor.ibeam"
+        case .terminalColors: return "paintpalette"
+        case .terminalPadding: return "rectangle.inset.filled"
         case .dataLocation: return "house"
         }
     }
@@ -340,6 +355,8 @@ struct SettingsView: View {
     @State private var engineEditor: EngineEditorContext?
     @State private var showsNewSimulator = false
     @State private var lastRemoval: SettingsRemoval?
+    @State private var terminalFontFamilies: [String] = []
+    @State private var rexTerminalDefaults: K9TerminalAppearance?
 
     private static let scrollSpace = "settingsScroll"
     private static let topAnchor = "settingsTop"
@@ -846,6 +863,8 @@ struct SettingsView: View {
             engineCards(filter)
         case .simulators:
             simulatorCards(filter)
+        case .terminal:
+            terminalCards(filter)
         case .app:
             appCards(filter)
         }
@@ -2053,23 +2072,218 @@ struct SettingsView: View {
 
 
     @ViewBuilder
-    private func appCards(_ filter: SettingsFilter) -> some View {
-        if filter.card(.terminal) {
-            SettingsCard(kind: .terminal) {
-                if filter.row("terminalFont") {
-                    row("terminalFont", filter) {
-                        SettingsStepperField(
-                            label: filter.title("terminalFont"),
-                            value: Int(store.terminalFontSize.rounded()),
-                            range: 11...20,
-                            unit: String(localized: "pt")
-                        ) { newValue in
-                            store.terminalFontSize = Double(newValue)
+    private func terminalCards(_ filter: SettingsFilter) -> some View {
+        let appearance = store.terminalManager.appearance
+        if filter.card(.terminalFont) {
+            terminalFontCard(appearance, filter)
+        }
+        if filter.card(.terminalCursor) {
+            terminalCursorCard(appearance, filter)
+        }
+        if filter.card(.terminalColors) {
+            terminalColorsCard(appearance, filter)
+        }
+        if filter.card(.terminalPadding) {
+            terminalPaddingCard(appearance, filter)
+        }
+    }
+
+    private func terminalFontCard(_ appearance: K9TerminalAppearance, _ filter: SettingsFilter) -> some View {
+        SettingsCard(kind: .terminalFont) {
+            SettingsActionButton(
+                title: String(localized: "Match Rex.app"),
+                isEnabled: rexTerminalDefaults.map { $0 != appearance } ?? true
+            ) {
+                store.terminalManager.matchRexApp()
+                rexTerminalDefaults = store.terminalManager.appearance
+            }
+            .help(String(localized: "Use Rex.app's font, size, stroke and cursor style, and reset the other terminal settings to their defaults."))
+        } rows: {
+            if filter.row("terminalFontFamily") {
+                row("terminalFontFamily", filter) {
+                    SettingsTerminalFontPicker(
+                        title: filter.title("terminalFontFamily"),
+                        families: terminalFontChoices(including: appearance.fontFamily),
+                        selection: appearance.fontFamily
+                    ) { family in
+                        store.terminalManager.appearance.fontFamily = family
+                    }
+                    .fixedSize()
+                }
+            }
+            if filter.row("terminalFontSize") {
+                row("terminalFontSize", filter) {
+                    SettingsStepperField(
+                        label: filter.title("terminalFontSize"),
+                        value: appearance.fontSize,
+                        range: K9TerminalAppearance.fontSizeRange,
+                        unit: String(localized: "pt")
+                    ) { newValue in
+                        store.terminalManager.appearance.fontSize = newValue
+                    }
+                }
+            }
+            if filter.row("terminalLineHeight") {
+                row("terminalLineHeight", filter) {
+                    SettingsStepperField(
+                        label: filter.title("terminalLineHeight"),
+                        value: appearance.lineHeight,
+                        range: K9TerminalAppearance.lineHeightRange,
+                        step: K9TerminalAppearance.lineHeightStep,
+                        unit: "%"
+                    ) { newValue in
+                        store.terminalManager.appearance.lineHeight = newValue
+                    }
+                }
+            }
+            if filter.row("terminalThicken") {
+                row("terminalThicken", filter) {
+                    terminalToggle("terminalThicken", filter, \.fontThicken)
+                }
+            }
+        }
+        .onAppear {
+            refreshTerminalFontState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshTerminalFontState()
+        }
+    }
+
+    private func terminalCursorCard(_ appearance: K9TerminalAppearance, _ filter: SettingsFilter) -> some View {
+        SettingsCard(kind: .terminalCursor) {
+            if filter.row("terminalCursorStyle") {
+                row("terminalCursorStyle", filter) {
+                    Picker(filter.title("terminalCursorStyle"), selection: terminalBinding(\.cursorStyle)) {
+                        ForEach(K9TerminalCursorStyle.allCases, id: \.self) { style in
+                            Text(style.settingsTitle)
+                                .tag(style)
                         }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+            }
+            if filter.row("terminalCursorBlink") {
+                row("terminalCursorBlink", filter) {
+                    terminalToggle("terminalCursorBlink", filter, \.cursorBlink)
+                }
+            }
+        }
+    }
+
+    private func terminalColorsCard(_ appearance: K9TerminalAppearance, _ filter: SettingsFilter) -> some View {
+        let isCustom = appearance.colorSource == .custom
+        return SettingsCard(kind: .terminalColors) {
+            if filter.row("terminalColorSource") {
+                row("terminalColorSource", filter, detail: terminalColorSourceDescription(appearance.colorSource)) {
+                    Picker(filter.title("terminalColorSource"), selection: terminalBinding(\.colorSource)) {
+                        ForEach(K9TerminalColorSource.allCases, id: \.self) { source in
+                            Text(source.settingsTitle)
+                                .tag(source)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+            }
+            if filter.row("terminalLightTheme") {
+                row("terminalLightTheme", filter, isDimmed: !isCustom) {
+                    SettingsTerminalThemePicker(
+                        title: filter.title("terminalLightTheme"),
+                        dark: false,
+                        selection: appearance.lightTheme,
+                        isEnabled: isCustom
+                    ) { name in
+                        store.terminalManager.appearance.lightTheme = name
+                    }
+                }
+            }
+            if filter.row("terminalDarkTheme") {
+                row("terminalDarkTheme", filter, isDimmed: !isCustom) {
+                    SettingsTerminalThemePicker(
+                        title: filter.title("terminalDarkTheme"),
+                        dark: true,
+                        selection: appearance.darkTheme,
+                        isEnabled: isCustom
+                    ) { name in
+                        store.terminalManager.appearance.darkTheme = name
                     }
                 }
             }
         }
+    }
+
+    private func terminalPaddingCard(_ appearance: K9TerminalAppearance, _ filter: SettingsFilter) -> some View {
+        SettingsCard(kind: .terminalPadding) {
+            if filter.row("terminalPaddingX") {
+                row("terminalPaddingX", filter) {
+                    SettingsStepperField(
+                        label: filter.title("terminalPaddingX"),
+                        value: appearance.paddingX,
+                        range: K9TerminalAppearance.paddingRange,
+                        unit: String(localized: "pt")
+                    ) { newValue in
+                        store.terminalManager.appearance.paddingX = newValue
+                    }
+                }
+            }
+            if filter.row("terminalPaddingY") {
+                row("terminalPaddingY", filter) {
+                    SettingsStepperField(
+                        label: filter.title("terminalPaddingY"),
+                        value: appearance.paddingY,
+                        range: K9TerminalAppearance.paddingRange,
+                        unit: String(localized: "pt")
+                    ) { newValue in
+                        store.terminalManager.appearance.paddingY = newValue
+                    }
+                }
+            }
+        }
+    }
+
+    private func terminalColorSourceDescription(_ source: K9TerminalColorSource) -> String {
+        switch source {
+        case .rex:
+            return String(localized: "Live Rex tabs use the colors each Rex terminal reports, the same ones Rex.app shows. Local shells use the most recent Rex colors.")
+        case .custom:
+            return String(localized: "K9 also sends these colors to the Rex server while it controls a terminal, so programs see the same colors.")
+        }
+    }
+
+    private func terminalBinding<Value>(_ keyPath: WritableKeyPath<K9TerminalAppearance, Value>) -> Binding<Value> {
+        let manager = store.terminalManager
+        return Binding(
+            get: { manager.appearance[keyPath: keyPath] },
+            set: { manager.appearance[keyPath: keyPath] = $0 }
+        )
+    }
+
+    private func terminalToggle(_ row: String, _ filter: SettingsFilter, _ keyPath: WritableKeyPath<K9TerminalAppearance, Bool>) -> some View {
+        Toggle(filter.title(row), isOn: terminalBinding(keyPath))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+    }
+
+    private func terminalFontChoices(including current: String) -> [String] {
+        guard !terminalFontFamilies.contains(current) else { return terminalFontFamilies }
+        return (terminalFontFamilies + [current]).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    private func refreshTerminalFontState() {
+        terminalFontFamilies = K9TerminalAppearance.monospaceFontFamilies()
+        rexTerminalDefaults = K9TerminalAppearance.rexDefaults()
+    }
+
+
+    @ViewBuilder
+    private func appCards(_ filter: SettingsFilter) -> some View {
         if let settings = store.settings, filter.card(.dataLocation) {
             SettingsCard(kind: .dataLocation) {
                 if filter.row("dataDirectory") {
@@ -2108,10 +2322,61 @@ struct SettingsView: View {
             String(localized: "The app follows your macOS language settings."),
             ["language", "locale", interfaceLanguageName]
         )
+        let terminal = store.terminalManager.appearance
         add(
-            "terminalFont", .terminal, String(localized: "Terminal Font Size"),
-            String(localized: "Font size of the terminal in Live Rex, from 11 to 20."),
-            ["k9.terminal.fontSize", "font"]
+            "terminalFontFamily", .terminalFont, String(localized: "Font"),
+            String(localized: "Monospaced fonts installed on this Mac."),
+            ["font-family", "monospace", "k9.terminal.appearance", terminal.fontFamily, String(localized: "Match Rex.app")]
+        )
+        add(
+            "terminalFontSize", .terminalFont, String(localized: "Font Size"),
+            String(localized: "The zoom buttons in Live Rex change it too."),
+            ["font-size", "zoom"]
+        )
+        add(
+            "terminalLineHeight", .terminalFont, String(localized: "Line Height"),
+            String(localized: "Relative to the font's normal line height."),
+            ["adjust-cell-height", "line-height", "line spacing"]
+        )
+        add(
+            "terminalThicken", .terminalFont, String(localized: "Thicken Strokes"),
+            String(localized: "Draws text with slightly heavier strokes."),
+            ["font-thicken", "bold", "smoothing"]
+        )
+        add(
+            "terminalCursorStyle", .terminalCursor, String(localized: "Cursor Style"),
+            String(localized: "Programs running in the terminal can still change it."),
+            ["cursor-style"] + K9TerminalCursorStyle.allCases.map(\.settingsTitle)
+        )
+        add(
+            "terminalCursorBlink", .terminalCursor, String(localized: "Blinking Cursor"),
+            nil,
+            ["cursor-style-blink", "blink"]
+        )
+        add(
+            "terminalColorSource", .terminalColors, String(localized: "Colors"),
+            terminalColorSourceDescription(terminal.colorSource),
+            ["theme", "palette", "rex"] + K9TerminalColorSource.allCases.map(\.settingsTitle)
+        )
+        add(
+            "terminalLightTheme", .terminalColors, String(localized: "Light Mode Theme"),
+            nil,
+            ["theme", "palette", "light", terminal.lightTheme]
+        )
+        add(
+            "terminalDarkTheme", .terminalColors, String(localized: "Dark Mode Theme"),
+            nil,
+            ["theme", "palette", "dark", terminal.darkTheme]
+        )
+        add(
+            "terminalPaddingX", .terminalPadding, String(localized: "Horizontal"),
+            String(localized: "Space to the left and right of the text."),
+            ["window-padding-x", "padding"]
+        )
+        add(
+            "terminalPaddingY", .terminalPadding, String(localized: "Vertical"),
+            String(localized: "Space above and below the text."),
+            ["window-padding-y", "padding"]
         )
 
         guard let settings else { return entries }
@@ -2968,9 +3233,7 @@ struct SettingsStepperField: View {
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.55 : 1)
         .onChange(of: value) { _, newValue in
-            if !isFocused {
-                text = String(newValue)
-            }
+            text = String(newValue)
         }
         .onChange(of: isFocused) { _, focused in
             if !focused {
@@ -3464,5 +3727,306 @@ struct SettingsOrderedList: View {
     private func remove(_ name: String) {
         guard isEnabled else { return }
         onChange(items.filter { $0 != name })
+    }
+}
+
+extension K9TerminalCursorStyle {
+    var settingsTitle: String {
+        switch self {
+        case .block: return String(localized: "Block")
+        case .bar: return String(localized: "Bar")
+        case .underline: return String(localized: "Underline")
+        }
+    }
+}
+
+extension K9TerminalColorSource {
+    var settingsTitle: String {
+        switch self {
+        case .rex: return String(localized: "Follow Rex")
+        case .custom: return String(localized: "Custom")
+        }
+    }
+}
+
+struct SettingsTerminalFontPicker: NSViewRepresentable {
+    let title: String
+    let families: [String]
+    let selection: String
+    let onSelect: (String) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onSelect: onSelect)
+    }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: true)
+        button.controlSize = .small
+        button.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.select(_:))
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.onSelect = onSelect
+        button.setAccessibilityLabel(title)
+        guard coordinator.families != families || coordinator.selection != selection else { return }
+        coordinator.families = families
+        coordinator.selection = selection
+        guard let menu = button.menu else { return }
+        menu.removeAllItems()
+        menu.addItem(NSMenuItem(title: selection, action: nil, keyEquivalent: ""))
+        for family in families {
+            let item = NSMenuItem(title: family, action: nil, keyEquivalent: "")
+            item.representedObject = family
+            item.state = family == selection ? .on : .off
+            if let font = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: NSFont.systemFontSize) {
+                item.attributedTitle = NSAttributedString(string: family, attributes: [.font: font])
+            }
+            menu.addItem(item)
+        }
+        button.invalidateIntrinsicContentSize()
+    }
+
+    final class Coordinator: NSObject {
+        var onSelect: (String) -> Void
+        var families: [String] = []
+        var selection: String?
+
+        init(onSelect: @escaping (String) -> Void) {
+            self.onSelect = onSelect
+        }
+
+        @objc func select(_ sender: NSPopUpButton) {
+            guard let family = sender.selectedItem?.representedObject as? String, family != selection else { return }
+            onSelect(family)
+        }
+    }
+}
+
+struct SettingsTerminalThemeSwatch: View {
+    let colors: K9TerminalColors
+    var height: CGFloat = 18
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 4) {
+            Text(verbatim: "Aa")
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Color(colors.foregroundColor))
+            HStack(alignment: .center, spacing: 2) {
+                ForEach(Array(colors.swatchColors.enumerated()), id: \.offset) { _, color in
+                    Circle()
+                        .fill(Color(color))
+                        .frame(width: 4, height: 4)
+                }
+            }
+        }
+        .padding(.horizontal, 5)
+        .frame(height: height)
+        .fixedSize()
+        .background(
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(Color(colors.backgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+        )
+        .accessibilityHidden(true)
+    }
+}
+
+struct SettingsTerminalThemePicker: View {
+    let title: String
+    let dark: Bool
+    let selection: String
+    let isEnabled: Bool
+    let onSelect: (String) -> Void
+
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            isPresented = true
+        } label: {
+            HStack(alignment: .center, spacing: 7) {
+                SettingsTerminalThemeSwatch(
+                    colors: K9TerminalThemes.resolvedColors(named: selection, dark: dark),
+                    height: 16
+                )
+                Text(selection)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 180, alignment: .leading)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(K9TextColor.tertiary)
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize()
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.55)
+        .accessibilityLabel(title)
+        .accessibilityValue(selection)
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            SettingsTerminalThemeList(title: title, dark: dark, selection: selection) { name in
+                isPresented = false
+                if name != selection {
+                    onSelect(name)
+                }
+            }
+        }
+    }
+}
+
+struct SettingsTerminalThemeList: View {
+    let title: String
+    let dark: Bool
+    let selection: String
+    let onSelect: (String) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var query = ""
+    @State private var hoveredTheme: String?
+    @FocusState private var isSearchFocused: Bool
+
+    private var choices: [K9TerminalThemeChoice] {
+        var list = K9TerminalThemes.choices(dark: dark)
+        if !list.contains(where: { $0.name == selection }), let current = K9TerminalThemes.choice(named: selection) {
+            list.insert(current, at: 0)
+        }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return list }
+        return list.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+    }
+
+    var body: some View {
+        let visible = choices
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(K9TextColor.secondary)
+                .padding(.horizontal, 4)
+            searchField(visible)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(visible) { choice in
+                            themeRow(choice)
+                        }
+                    }
+                }
+                .frame(height: 320)
+                .overlay {
+                    if visible.isEmpty {
+                        Text("No Matching Themes")
+                            .font(.system(size: 12))
+                            .foregroundStyle(K9TextColor.tertiary)
+                    }
+                }
+                .onAppear {
+                    DispatchQueue.main.async {
+                        proxy.scrollTo(selection, anchor: .center)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .frame(width: 290)
+        .onAppear {
+            DispatchQueue.main.async {
+                isSearchFocused = true
+            }
+        }
+    }
+
+    private func searchField(_ visible: [K9TerminalThemeChoice]) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: K9IconSize.compact, weight: .medium))
+                .foregroundStyle(K9TextColor.tertiary)
+                .frame(width: 14, height: 14, alignment: .center)
+            TextField("Search Themes", text: $query)
+                .textFieldStyle(.plain)
+                .font(K9Type.body)
+                .focused($isSearchFocused)
+                .onSubmit {
+                    if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let first = visible.first {
+                        onSelect(first.name)
+                    }
+                }
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .frame(width: 22, height: 22, alignment: .center)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Clear search"))
+            }
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 3)
+        .frame(height: 28)
+        .background(
+            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                .fill(K9Surface.inputFill(colorScheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                .strokeBorder(
+                    isSearchFocused ? Color.accentColor.opacity(0.65) : K9Surface.hairlineBorder(colorScheme),
+                    lineWidth: isSearchFocused ? 1 : 0.5
+                )
+        )
+    }
+
+    private func themeRow(_ choice: K9TerminalThemeChoice) -> some View {
+        let isSelected = choice.name == selection
+        let isHovered = hoveredTheme == choice.name
+        return Button {
+            onSelect(choice.name)
+        } label: {
+            HStack(alignment: .center, spacing: 9) {
+                SettingsTerminalThemeSwatch(colors: choice.colors)
+                Text(choice.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 8)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 14, height: 14, alignment: .center)
+                    .opacity(isSelected ? 1 : 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? Color.accentColor.opacity(0.12)
+                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .onHover { hovering in
+            hoveredTheme = hovering ? choice.name : (hoveredTheme == choice.name ? nil : hoveredTheme)
+        }
     }
 }

@@ -3192,11 +3192,6 @@ public final class K9Store {
         await startServer()
     }
 
-    public var terminalFontSize: Double {
-        get { Double(terminalManager.fontSize) }
-        set { terminalManager.fontSize = Float(min(20, max(11, newValue))) }
-    }
-
     private func triggerSettingsLoad() {
         guard connectionState.isConnected else { return }
         if isLoadingSettings || settingsLoadTask != nil {

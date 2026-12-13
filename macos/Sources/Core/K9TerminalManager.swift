@@ -290,22 +290,33 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     private var surfaceSizeObservation: AnyCancellable?
     private weak var knownSurface: TerminalSurface?
     private var hasKnownSurface = false
+    private var appearance: K9TerminalAppearance
+    private var lastRexTheme: RexTerminalTheme?
+    private var prefersDarkColors: Bool
+    private var remoteTheme: RexTerminalTheme?
+    private var reportedRexTheme: RexTerminalTheme?
+    private let onRexTheme: (@MainActor (RexTerminalTheme) -> Void)?
 
     init(
         kind: K9TerminalTabKind,
-        fontSize: Float,
+        appearance: K9TerminalAppearance,
+        lastRexTheme: RexTerminalTheme?,
+        prefersDarkColors: Bool,
         control: RexControlClient,
+        onRexTheme: (@MainActor (RexTerminalTheme) -> Void)? = nil,
         onLocalExit: (@MainActor () -> Void)? = nil
     ) {
         self.id = kind.id
         self.kind = kind
+        self.appearance = appearance
+        self.lastRexTheme = lastRexTheme
+        self.prefersDarkColors = prefersDarkColors
+        self.onRexTheme = onRexTheme
 
-        let config = Self.makeTerminalConfiguration(fontSize: fontSize)
-        let theme = Self.makeTerminalTheme()
         let state = TerminalViewState(
             configSource: .none,
-            theme: theme,
-            terminalConfiguration: config
+            theme: Self.terminalTheme(appearance: appearance, remoteTheme: nil, lastRexTheme: lastRexTheme),
+            terminalConfiguration: appearance.terminalConfiguration()
         )
         self.viewState = state
 
@@ -331,6 +342,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
                 suppressesPixelOnlyResizes: true
             )
             stream.attach(terminal: terminal)
+            stream.setThemeRequest(appearance.requestedColors(dark: prefersDarkColors))
             self.stream = stream
             state.configuration = TerminalSurfaceOptions(
                 backend: .inMemory(terminal),
@@ -369,75 +381,42 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         }
     }
 
-    public static func makeTerminalConfiguration(fontSize: Float) -> TerminalConfiguration {
-        TerminalConfiguration(startingFrom: .default) { builder in
-            builder.withFontFamily("Menlo")
-            builder.withFontSize(fontSize)
-            builder.withFontThicken(true)
-            builder.withCursorStyle(.bar)
-            builder.withCursorStyleBlink(true)
-            builder.withWindowPaddingX(12)
-            builder.withWindowPaddingY(10)
-            builder.withCustom("scrollback-limit", "10000000")
-            builder.withCustom("copy-on-select", "false")
-            builder.withCustom("macos-option-as-alt", "true")
-        }
+    public func apply(appearance: K9TerminalAppearance) {
+        self.appearance = appearance
+        _ = viewState.setTerminalConfiguration(appearance.terminalConfiguration())
+        applyColors()
+        stream?.setThemeRequest(appearance.requestedColors(dark: prefersDarkColors))
     }
 
-    public static func makeTerminalTheme() -> TerminalTheme {
-        let dark = TerminalConfiguration { builder in
-            builder.withBackground("14161B")
-            builder.withForeground("E4E7EE")
-            builder.withCursorColor("60A5FA")
-            builder.withSelectionBackground("2B4C7E")
-            builder.withSelectionForeground("FFFFFF")
-            builder.withPalette(0, color: "#1C1F26")
-            builder.withPalette(1, color: "#F87171")
-            builder.withPalette(2, color: "#4ADE80")
-            builder.withPalette(3, color: "#FBBF24")
-            builder.withPalette(4, color: "#60A5FA")
-            builder.withPalette(5, color: "#C084FC")
-            builder.withPalette(6, color: "#22D3EE")
-            builder.withPalette(7, color: "#D1D5DB")
-            builder.withPalette(8, color: "#6B7280")
-            builder.withPalette(9, color: "#FCA5A5")
-            builder.withPalette(10, color: "#86EFAC")
-            builder.withPalette(11, color: "#FDE68A")
-            builder.withPalette(12, color: "#93C5FD")
-            builder.withPalette(13, color: "#D8B4FE")
-            builder.withPalette(14, color: "#67E8F9")
-            builder.withPalette(15, color: "#F9FAFB")
-        }
-
-        let light = TerminalConfiguration { builder in
-            builder.withBackground("F8F9FB")
-            builder.withForeground("1F2329")
-            builder.withCursorColor("007AFF")
-            builder.withSelectionBackground("C7DFFB")
-            builder.withSelectionForeground("111827")
-            builder.withPalette(0, color: "#1F2329")
-            builder.withPalette(1, color: "#CF222E")
-            builder.withPalette(2, color: "#1A7F37")
-            builder.withPalette(3, color: "#9A6700")
-            builder.withPalette(4, color: "#0969DA")
-            builder.withPalette(5, color: "#8250DF")
-            builder.withPalette(6, color: "#1B7C83")
-            builder.withPalette(7, color: "#6E7781")
-            builder.withPalette(8, color: "#57606A")
-            builder.withPalette(9, color: "#D1242F")
-            builder.withPalette(10, color: "#2DA44E")
-            builder.withPalette(11, color: "#BF8700")
-            builder.withPalette(12, color: "#218BFF")
-            builder.withPalette(13, color: "#A475F9")
-            builder.withPalette(14, color: "#3192AA")
-            builder.withPalette(15, color: "#111827")
-        }
-
-        return TerminalTheme(light: light, dark: dark)
+    func apply(lastRexTheme: RexTerminalTheme?) {
+        self.lastRexTheme = lastRexTheme
+        applyColors()
     }
 
-    public func updateFontSize(_ fontSize: Float) {
-        _ = viewState.setTerminalConfiguration(Self.makeTerminalConfiguration(fontSize: fontSize))
+    func apply(prefersDarkColors: Bool) {
+        guard self.prefersDarkColors != prefersDarkColors else { return }
+        self.prefersDarkColors = prefersDarkColors
+        stream?.setThemeRequest(appearance.requestedColors(dark: prefersDarkColors))
+    }
+
+    private func applyColors() {
+        _ = viewState.setTheme(Self.terminalTheme(appearance: appearance, remoteTheme: remoteTheme, lastRexTheme: lastRexTheme))
+    }
+
+    private static func terminalTheme(
+        appearance: K9TerminalAppearance,
+        remoteTheme: RexTerminalTheme?,
+        lastRexTheme: RexTerminalTheme?
+    ) -> TerminalTheme {
+        switch appearance.colorSource {
+        case .custom:
+            return K9TerminalThemes.customTheme(for: appearance)
+        case .rex:
+            if let theme = remoteTheme ?? lastRexTheme {
+                return theme.terminalTheme
+            }
+            return K9TerminalThemes.builtInTheme
+        }
     }
 
     public func setVisible(_ visible: Bool) {
@@ -481,6 +460,15 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         }
         if isSizeControlledElsewhere != status.sizeControlledElsewhere {
             isSizeControlledElsewhere = status.sizeControlledElsewhere
+        }
+        guard let theme = status.theme else { return }
+        if remoteTheme != theme {
+            remoteTheme = theme
+            applyColors()
+        }
+        if status.themeIsPristine, reportedRexTheme != theme {
+            reportedRexTheme = theme
+            onRexTheme?(theme)
         }
     }
 
@@ -549,38 +537,38 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
 @Observable
 @MainActor
 public final class K9TerminalManager {
-    private static let fontSizeDefaultsKey = "k9.terminal.fontSize"
+    private static let lastRexThemeDefaultsKey = "k9.terminal.lastRexTheme"
 
     public var activeTabId: String?
     public var isRailCollapsed: Bool = false
-    public var fontSize: Float {
+    public var appearance: K9TerminalAppearance {
         didSet {
-            let clamped = min(20, max(11, fontSize))
-            if clamped != fontSize {
-                fontSize = clamped
+            let clamped = appearance.clamped()
+            if clamped != appearance {
+                appearance = clamped
                 return
             }
-            UserDefaults.standard.set(Double(clamped), forKey: Self.fontSizeDefaultsKey)
+            guard appearance != oldValue else { return }
+            appearance.save()
             for session in sessionsById.values {
-                session.updateFontSize(clamped)
+                session.apply(appearance: appearance)
             }
         }
     }
+    public private(set) var lastRexTheme: RexTerminalTheme?
     public private(set) var localTabs: [K9TerminalDescriptor] = []
     public private(set) var sessionsById: [String: K9TerminalSession] = [:]
     public var isCreatingTab: Bool = false
 
     @ObservationIgnored private let rexControl = RexControlClient()
+    @ObservationIgnored private var appAppearanceObservation: NSKeyValueObservation?
+    @ObservationIgnored private var prefersDarkColors = false
     private var isLiveRexTabVisible: Bool = false
     private var localCounter: Int = 0
 
     public init() {
-        let saved = UserDefaults.standard.double(forKey: Self.fontSizeDefaultsKey)
-        if saved >= 11 && saved <= 20 {
-            self.fontSize = Float(saved)
-        } else {
-            self.fontSize = 13
-        }
+        self.appearance = K9TerminalAppearance.load()
+        self.lastRexTheme = Self.loadLastRexTheme()
     }
 
     public var activeSession: K9TerminalSession? {
@@ -682,10 +670,16 @@ public final class K9TerminalManager {
                 self?.closeLocalTab(id: tabId)
             }
         }
+        observeAppAppearance()
         let session = K9TerminalSession(
             kind: descriptor.kind,
-            fontSize: fontSize,
+            appearance: appearance,
+            lastRexTheme: lastRexTheme,
+            prefersDarkColors: prefersDarkColors,
             control: rexControl,
+            onRexTheme: { [weak self] theme in
+                self?.noteRexTheme(theme)
+            },
             onLocalExit: localExitHandler
         )
         sessionsById[descriptor.id] = session
@@ -803,15 +797,19 @@ public final class K9TerminalManager {
     }
 
     public func zoomIn() {
-        fontSize = min(20, fontSize + 1)
+        appearance.fontSize = min(K9TerminalAppearance.fontSizeRange.upperBound, appearance.fontSize + 1)
     }
 
     public func zoomOut() {
-        fontSize = max(11, fontSize - 1)
+        appearance.fontSize = max(K9TerminalAppearance.fontSizeRange.lowerBound, appearance.fontSize - 1)
     }
 
     public func resetZoom() {
-        fontSize = 13
+        appearance.fontSize = K9TerminalAppearance.rexDefaults().fontSize
+    }
+
+    public func matchRexApp() {
+        appearance = .rexDefaults()
     }
 
     public func shutdownAll() {
@@ -830,6 +828,49 @@ public final class K9TerminalManager {
         }
         rexControl.closeForTermination(group: group)
         _ = group.wait(timeout: .now() + timeout)
+    }
+
+    private func noteRexTheme(_ theme: RexTerminalTheme) {
+        guard theme != lastRexTheme else { return }
+        lastRexTheme = theme
+        if let data = try? JSONEncoder().encode(theme) {
+            UserDefaults.standard.set(data, forKey: Self.lastRexThemeDefaultsKey)
+        }
+        for session in sessionsById.values {
+            session.apply(lastRexTheme: theme)
+        }
+    }
+
+    private static func loadLastRexTheme() -> RexTerminalTheme? {
+        guard let data = UserDefaults.standard.data(forKey: lastRexThemeDefaultsKey) else { return nil }
+        return try? JSONDecoder().decode(RexTerminalTheme.self, from: data)
+    }
+
+    private func observeAppAppearance() {
+        guard appAppearanceObservation == nil, let app = NSApp else { return }
+        prefersDarkColors = Self.isDark(app.effectiveAppearance)
+        appAppearanceObservation = app.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+            let manager = self
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    manager?.appAppearanceDidChange()
+                }
+            }
+        }
+    }
+
+    private func appAppearanceDidChange() {
+        guard let app = NSApp else { return }
+        let dark = Self.isDark(app.effectiveAppearance)
+        guard dark != prefersDarkColors else { return }
+        prefersDarkColors = dark
+        for session in sessionsById.values {
+            session.apply(prefersDarkColors: dark)
+        }
+    }
+
+    private static func isDark(_ appearance: NSAppearance) -> Bool {
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     }
 
     private func tearDownRexSessions() {

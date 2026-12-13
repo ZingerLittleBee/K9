@@ -534,7 +534,7 @@ struct LiveRexView: View {
             Button {
                 manager.resetZoom()
             } label: {
-                Text("\(String(Int(manager.fontSize)))pt")
+                Text("\(String(manager.appearance.fontSize))pt")
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .frame(minWidth: 30, minHeight: 22)
@@ -561,12 +561,16 @@ struct LiveRexView: View {
 
     private var terminalCanvas: some View {
         let mountedSessions = Array(manager.sessionsById.values).sorted { $0.id < $1.id }
-        let canvasBg = colorScheme == .dark
+        let emptyCanvasBg = colorScheme == .dark
             ? Color(red: 0.078, green: 0.086, blue: 0.106)
             : Color(red: 0.973, green: 0.976, blue: 0.984)
 
         return ZStack {
-            canvasBg
+            if let activeSession = manager.activeSession {
+                LiveRexCanvasBackground(viewState: activeSession.viewState)
+            } else {
+                emptyCanvasBg
+            }
 
             ForEach(mountedSessions) { session in
                 let isActive = session.id == manager.activeTabId
@@ -577,7 +581,7 @@ struct LiveRexView: View {
 
             if manager.activeSession == nil {
                 ZStack {
-                    canvasBg
+                    emptyCanvasBg
                     emptyCanvasState
                 }
             }
@@ -719,7 +723,7 @@ private struct LiveRexSessionControls: View {
                 Button {
                     manager.resetZoom()
                 } label: {
-                    Text("\(String(Int(manager.fontSize)))pt")
+                    Text("\(String(manager.appearance.fontSize))pt")
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.secondary)
@@ -791,6 +795,14 @@ private struct LiveRexSessionControls: View {
                 .help(String(localized: "Close Rex Window"))
             }
         }
+    }
+}
+
+private struct LiveRexCanvasBackground: View {
+    @ObservedObject var viewState: TerminalViewState
+
+    var body: some View {
+        Color(viewState.backgroundColor)
     }
 }
 
