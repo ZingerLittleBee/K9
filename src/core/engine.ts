@@ -4952,6 +4952,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
 
         Object.assign(completionPatch, await deferredIssueHold(config, task, runKind, result, log));
         db.updateTask(task.id, completionPatch);
+        refreshTaskDecisionBrief(config, db, task.id, result);
         if (run) {
           db.updateRun(run.id, {
             status: "done",
@@ -4983,6 +4984,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
               status: "needs_review",
               progress_step: `Reproducing ${claimed.length} interrogation finding(s)`,
             });
+            refreshTaskDecisionBrief(config, db, task.id, result);
             void reproduceInterrogateFindings(config, db, task.id, interrogation, claimed, log).catch(
               (err) =>
                 log(
