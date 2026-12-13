@@ -3832,6 +3832,13 @@ async function shipAfterGates(
         db.updateTask(task.id, holdPushForGateLoosening(config, db, task, pushRes.held, log));
         refreshTaskDecisionBrief(config, db, task.id);
       } else if (pushRes.pushed) {
+        const latest = db.getTask(task.id) || task;
+        if (latest.auto_merge_method && pushRes.pushedSha) {
+          db.setTaskAutoMerge(task.id, latest.auto_merge_method, pushRes.pushedSha);
+          log(
+            `Advanced armed auto-merge (${latest.auto_merge_method}) for ${task.id} to pushed fix ${pushRes.pushedSha.slice(0, 7)}`
+          );
+        }
         log(`Pushed verified fixes for ${task.id} (${head})`);
         recordTaskDecision(task.id, {
           phase: "autonomy",
@@ -4307,7 +4314,14 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
             result.status === "close_recommended" ||
             result.status === "security_blocked";
           if (terminalFailure) {
+            const latestTask = db.getTask(task.id) || task;
             db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+            if (latestTask.auto_merge_method) {
+              autoMergeBranchUpdateAttempts.delete(task.id);
+              clearWorkflowApprovalState(task.id);
+              db.setTaskAutoMerge(task.id, null, null);
+              log(`Disarmed auto-merge for ${task.id}: CI auto-fix finished with ${result.status}`);
+            }
             log(`Stopped CI auto-fix loop for ${task.id} (status=${result.status})`);
             if (config.notifications.macos_popup) {
               notifyMacOS(
@@ -4336,6 +4350,12 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
                   watchedSha: pushRes.pushedSha,
                   pushedAt: new Date().toISOString(),
                 });
+                if (refreshedTask.auto_merge_method) {
+                  db.setTaskAutoMerge(task.id, refreshedTask.auto_merge_method, pushRes.pushedSha);
+                  log(
+                    `Advanced armed auto-merge (${refreshedTask.auto_merge_method}) for ${task.id} to CI fix commit ${pushRes.pushedSha.slice(0, 7)}`
+                  );
+                }
                 db.updateTask(task.id, {
                   progress_step: `Pushed CI fix (${attempt}/${maxAttempts}); monitoring GitHub CI...`,
                 });
@@ -4360,6 +4380,12 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
             } catch (pushErr) {
               const msg = pushErr instanceof Error ? pushErr.message : String(pushErr);
               db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+              if (refreshedTask.auto_merge_method) {
+                autoMergeBranchUpdateAttempts.delete(task.id);
+                clearWorkflowApprovalState(task.id);
+                db.setTaskAutoMerge(task.id, null, null);
+                log(`Disarmed auto-merge for ${task.id}: CI fix push failed (${msg})`);
+              }
               log(`CI auto-fix push failed for ${task.id}: ${msg}`);
               if (config.notifications.macos_popup) {
                 notifyMacOS(`K9 · CI Fix Push Failed (${task.id})`, msg, task.title);
@@ -5022,7 +5048,7 @@ async function runAutoBabysitIfEligible(
   if (
     allowAutoCI &&
     !remoteConflictAlreadyResolvedLocally &&
-    (latest.ci_fix_attempt || 0) < 5 &&
+    (latest.ci_fix_attempt || 0) < (latest.ci_fix_max_attempts || 5) &&
     (latest.blocker_tier === "merge-conflicts" || latest.blocker_tier === "failing-checks")
   ) {
     log(`Auto-babysit ${taskId}: tier=${latest.blocker_tier} -> dispatching fix_ci (level=${level})`);
@@ -6064,7 +6090,6 @@ export async function fixPRCIAction(
       : `Automated CI fix round 1 of ${maxAttempts}. Run the FULL failing CI check locally before committing; K9 will automatically push your commit and monitor GitHub CI until all checks pass.`;
   const mergedGuidance = [roundNote, (options.guidance || "").trim()].filter(Boolean).join("\n\n");
 
-  db.setTaskAutoMerge(taskId, null, null);
   db.setTaskCIFixLoop(taskId, {
     active: true,
     attempt,
@@ -6715,6 +6740,11 @@ function holdPushForGateLoosening(
     held.length > 4 ? ` (+${held.length - 4} more)` : ""
   }`;
   db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+  if (task.auto_merge_method) {
+    autoMergeBranchUpdateAttempts.delete(task.id);
+    clearWorkflowApprovalState(task.id);
+    db.setTaskAutoMerge(task.id, null, null);
+  }
   recordTaskDecision(task.id, {
     phase: "quality-gate",
     decision: "push-held:gate-loosening",
@@ -6763,6 +6793,9 @@ async function publishThreadActions(
         gateHold = holdPushForGateLoosening(config, db, current, pushRes.held, log);
       }
       pushedSha = pushRes.pushed ? pushRes.pushedSha : null;
+      if (pushedSha && current.auto_merge_method) {
+        db.setTaskAutoMerge(task.id, current.auto_merge_method, pushedSha);
+      }
     } catch (err) {
       log(
         `Holding review thread replies for ${task.id}: push failed (${err instanceof Error ? err.message : String(err)})`
@@ -6799,6 +6832,27 @@ async function publishThreadActions(
   }
 
   return { replied, held: actions.length - replied, pushedSha, gateHold };
+}
+
+async function hasUnpushedPRCommits(task: TaskRecord, remoteHeadSha: string | null): Promise<boolean> {
+  if (!task.worktree_path || !existsSync(task.worktree_path) || !remoteHeadSha) {
+    return false;
+  }
+  const localRev = await runCommand(["git", "-C", task.worktree_path, "rev-parse", "HEAD"], {
+    timeoutMs: 10000,
+  });
+  if (localRev.exitCode !== 0) {
+    return false;
+  }
+  const localHead = localRev.stdout.trim();
+  if (!localHead || localHead === remoteHeadSha) {
+    return false;
+  }
+  const aheadRes = await runCommand(
+    ["git", "-C", task.worktree_path, "rev-list", "--count", `${remoteHeadSha}..HEAD`],
+    { timeoutMs: 10000 }
+  );
+  return aheadRes.exitCode === 0 && Number(aheadRes.stdout.trim() || "0") > 0;
 }
 
 export async function checkActiveCIFixLoops(
@@ -7019,8 +7073,20 @@ export async function checkActiveCIFixLoops(
         changed = true;
         continue;
       }
+      if (
+        latestAfterSync.auto_merge_method &&
+        pr.headRefOid &&
+        latestAfterSync.auto_merge_sha !== pr.headRefOid
+      ) {
+        db.setTaskAutoMerge(task.id, latestAfterSync.auto_merge_method, pr.headRefOid);
+      }
       db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+      const shouldPromoteToReady =
+        !stillConflicting &&
+        latestAfterSync.status === "took_over_and_fixed" &&
+        !(await hasUnpushedPRCommits(latestAfterSync, pr.headRefOid || task.ci_fix_watched_sha));
       db.updateTask(task.id, {
+        ...(shouldPromoteToReady ? { status: "ready_to_merge" } : {}),
         progress_step: `GitHub CI passed after ${task.ci_fix_attempt} fix round(s)`,
       });
       log(`CI auto-fix loop succeeded for ${task.id} after ${task.ci_fix_attempt} round(s)`);
@@ -7924,6 +7990,35 @@ export function cancelAutoMergeAction(
   return updated;
 }
 
+const AUTO_FIX_BLOCKED_STATUSES = new Set<TaskStatus>([
+  "archived",
+  "needs_decision",
+  "close_recommended",
+  "security_blocked",
+  "tracking",
+  "on_hold",
+  "failed",
+  "stalled",
+]);
+
+function isPRAutoFixActiveOrEligible(config: K9Config, task: TaskRecord): boolean {
+  if (task.ci_fix_loop_active === 1) {
+    return true;
+  }
+  if (AUTO_FIX_BLOCKED_STATUSES.has(task.status)) {
+    return false;
+  }
+  const level = effectiveAutonomyLevel(config, task);
+  const allowAutoCI =
+    level === "autopilot" ||
+    (level === "babysit" && config.autonomy.auto_fix_ci_and_conflicts);
+  if (!allowAutoCI) {
+    return false;
+  }
+  const maxAttempts = task.ci_fix_max_attempts || 5;
+  return (task.ci_fix_attempt || 0) < maxAttempts;
+}
+
 export async function checkArmedAutoMerges(
   cfg: K9Config,
   db: K9Database,
@@ -8004,22 +8099,38 @@ export async function checkArmedAutoMerges(
     }
 
     if (task.auto_merge_sha && pr.headRefOid && pr.headRefOid !== task.auto_merge_sha) {
-      if (task.ci_status !== ci.ciStatus || task.ci_checks_json !== ciChecksJson) {
-        db.updateTaskCI(task.id, ci.ciStatus, ciChecksJson);
-      }
-      autoMergeBranchUpdateAttempts.delete(task.id);
-      clearWorkflowApprovalState(task.id);
-      db.setTaskAutoMerge(task.id, null, null);
-      log(`Disarmed auto-merge for ${task.id}: PR head changed to ${pr.headRefOid.slice(0, 7)}`);
-      if (config.notifications.macos_popup) {
-        notifyMacOS(
-          "K9 · Auto-Merge Cancelled",
-          `PR #${task.number} updated with new commits; auto-merge cancelled`,
-          task.title
+      if (task.ci_fix_watched_sha && pr.headRefOid === task.ci_fix_watched_sha) {
+        db.setTaskAutoMerge(task.id, task.auto_merge_method, pr.headRefOid);
+        task.auto_merge_sha = pr.headRefOid;
+        log(
+          `Advanced armed auto-merge for ${task.id} to K9 CI fix commit ${pr.headRefOid.slice(0, 7)}`
         );
+        changed = true;
+      } else if (
+        task.ci_fix_loop_active === 1 &&
+        task.ci_fix_watched_sha === task.auto_merge_sha &&
+        task.ci_fix_pushed_at &&
+        Math.max(0, Date.now() - Date.parse(task.ci_fix_pushed_at)) < 90_000
+      ) {
+        continue;
+      } else {
+        if (task.ci_status !== ci.ciStatus || task.ci_checks_json !== ciChecksJson) {
+          db.updateTaskCI(task.id, ci.ciStatus, ciChecksJson);
+        }
+        autoMergeBranchUpdateAttempts.delete(task.id);
+        clearWorkflowApprovalState(task.id);
+        db.setTaskAutoMerge(task.id, null, null);
+        log(`Disarmed auto-merge for ${task.id}: PR head changed to ${pr.headRefOid.slice(0, 7)}`);
+        if (config.notifications.macos_popup) {
+          notifyMacOS(
+            "K9 · Auto-Merge Cancelled",
+            `PR #${task.number} updated with new commits; auto-merge cancelled`,
+            task.title
+          );
+        }
+        changed = true;
+        continue;
       }
-      changed = true;
-      continue;
     }
 
     if (ci.ciStatus === "action_required") {
@@ -8080,15 +8191,52 @@ export async function checkArmedAutoMerges(
       continue;
     }
 
-    if (ci.ciStatus === "failing") {
+    const hasMergeConflict = mergeable === "CONFLICTING" || mergeStateStatus === "DIRTY";
+    if (ci.ciStatus === "failing" || hasMergeConflict) {
+      if (isPRAutoFixActiveOrEligible(config, task)) {
+        const waitingStep =
+          ci.ciStatus === "failing"
+            ? "CI failed; keeping auto-merge armed while CI auto-fix handles it"
+            : "Merge conflicts detected; keeping auto-merge armed while conflict auto-fix handles it";
+        if (
+          task.ci_fix_loop_active !== 1 &&
+          task.status !== "queued" &&
+          task.status !== "running" &&
+          task.status !== "awaiting_input" &&
+          task.progress_step !== waitingStep
+        ) {
+          db.updateTask(task.id, { progress_step: waitingStep });
+          changed = true;
+        }
+        continue;
+      }
       autoMergeBranchUpdateAttempts.delete(task.id);
       clearWorkflowApprovalState(task.id);
       db.setTaskAutoMerge(task.id, null, null);
-      log(`Disarmed auto-merge for ${task.id}: GitHub CI failed`);
+      const reason = ci.ciStatus === "failing" ? "GitHub CI failed" : "PR has merge conflicts";
+      const maxAttempts = task.ci_fix_max_attempts || 5;
+      const exhausted = (task.ci_fix_attempt || 0) >= maxAttempts;
+      const why = exhausted
+        ? `${reason} after ${maxAttempts} auto-fix attempt(s)`
+        : `${reason} and CI/conflict auto-fix is unavailable`;
+      db.updateTask(task.id, {
+        progress_step: `Auto-merge cancelled: ${why}`,
+      });
+      recordTaskDecision(task.id, {
+        phase: "merge",
+        decision: "auto-merge-disarmed",
+        why,
+        evidence: `head=${(pr.headRefOid || "").slice(0, 7)} ci=${ci.ciStatus} mergeable=${mergeable} mergeState=${mergeStateStatus || "UNKNOWN"} attempts=${task.ci_fix_attempt || 0}/${maxAttempts}`,
+        result: ci.ciStatus === "failing" ? "ci_failed" : "conflicting",
+      });
+      refreshTaskDecisionBrief(config, db, task.id);
+      log(`Disarmed auto-merge for ${task.id}: ${why}`);
       if (config.notifications.macos_popup) {
         notifyMacOS(
           "K9 · Auto-Merge Cancelled",
-          `PR #${task.number} CI failed; auto-merge cancelled`,
+          ci.ciStatus === "failing"
+            ? `PR #${task.number} CI failed; auto-merge cancelled`
+            : `PR #${task.number} has merge conflicts; auto-merge cancelled`,
           task.title
         );
       }
@@ -8096,7 +8244,16 @@ export async function checkArmedAutoMerges(
       continue;
     }
 
-    if (ci.ciStatus === "passing" && mergeable !== "CONFLICTING" && mergeStateStatus !== "DIRTY") {
+    if (ci.ciStatus === "passing" && !hasMergeConflict) {
+      if (
+        task.ci_fix_loop_active === 1 ||
+        task.status === "queued" ||
+        task.status === "running" ||
+        task.status === "awaiting_input" ||
+        Boolean(db.nextPendingRun(task.id))
+      ) {
+        continue;
+      }
       const blocked = await checkVerifierGate(config, db, task, pr.headRefOid || "HEAD");
       if (blocked) {
         autoMergeBranchUpdateAttempts.delete(task.id);
