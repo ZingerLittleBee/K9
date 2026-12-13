@@ -2453,14 +2453,21 @@ export async function rerunTaskAction(
 
 let dispatchChain: Promise<void> = Promise.resolve();
 
+function serializeDispatch<T>(fn: () => Promise<T>): Promise<T> {
+  const next = dispatchChain.then(fn);
+  dispatchChain = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
 export function dispatchQueuedTasks(
   config: K9Config,
   db: K9Database,
   log: LogFn = () => {}
 ): Promise<void> {
-  const next = dispatchChain.then(() => dispatchQueuedTasksOnce(config, db, log));
-  dispatchChain = next.catch(() => {});
-  return next;
+  return serializeDispatch(() => dispatchQueuedTasksOnce(config, db, log));
 }
 
 function claimNextRun(db: K9Database, taskId: string): RunRecord {
@@ -10491,156 +10498,158 @@ export async function dispatchAdhocTaskAction(
         ].join("\n")
       : requestedInstructions;
 
-  const task = upsertRepoTask(config, db, {
-    id: taskId,
-    kind: "local",
-    number: num,
-    title,
-    url: `file://${wt.worktreePath}`,
-    author: config.pr_policy.self_authors[0] || "local",
-    head_sha: wt.headSha,
-    status: "queued",
-    engine: chosenEngine,
-    summary: title,
-  }, baseBranch);
-  db.updateTask(taskId, {
-    worktree_path: wt.worktreePath,
-    branch_name: branchName,
-    head_ref_name: branchName,
-    base_branch: baseBranch,
-  });
-  db.setIssueBody(taskId, instructions);
-  writeAdhocSpec(taskId, {
-    title,
-    instructions,
-    baseBranch,
-    needSimulator,
-  });
-
-  let simUdid: string | null = null;
-  if (needSimulator) {
-    await syncSimulatorPool(config, db);
-    const family = requiredSimulatorFamily(db.getTask(taskId) || task);
-    const lease = db.acquireSimulator(taskId, family);
-    if (!lease) {
-      db.updateTask(taskId, {
-        status: "failed",
-        last_error: `No free ${family} simulator available`,
-        summary: `Launch failed: no free ${family} simulator available`,
-      });
-      throw new Error(`No free ${family} simulator available for ${taskId}`);
-    }
-    simUdid = lease.udid;
-  }
-
-  db.closeOpenRuns(taskId);
-  const run = db.createRun({
-    task_id: taskId,
-    kind: "default",
-    requested_by: requestedBy,
-    engine: chosenEngine,
-    request: {
-      adhoc: true,
-      instructions,
-      need_simulator: needSimulator,
-    },
-  });
-
-  try {
-    preservePriorResult(taskId, run);
-    const resultPath = getResultPath(taskId);
-    const iosPaths = iosPromptPaths(config, simUdid);
-    const promptPath = renderAdhocPromptFile(config, {
-      taskId,
+  return serializeDispatch(async () => {
+    const task = upsertRepoTask(config, db, {
+      id: taskId,
+      kind: "local",
+      number: num,
       title,
-      branchName,
-      baseRef,
-      worktreePath: wt.worktreePath,
-      instructions,
+      url: `file://${wt.worktreePath}`,
+      author: config.pr_policy.self_authors[0] || "local",
+      head_sha: wt.headSha,
+      status: "queued",
       engine: chosenEngine,
-      reportLanguage: config.report_language,
-      ...(iosPaths ? { simulatorUdid: simUdid, ...iosPaths } : {}),
-    });
-
-    const tabLabel = formatRexTabLabel("local", num, false, branchName, rexLabelSuffix(config));
-    const rex = await launchRexAgent({
-      config: launchConfig,
-      label: tabLabel,
-      cwd: wt.worktreePath,
-      promptPath,
-      resultPath,
-      preferredEngine,
-    });
-
-    const nowIso = new Date().toISOString();
-    const stepLabel = `Ad-hoc task in Rex (${rex.engine})`;
-    const agentSession: AgentSessionRecord = {
-      engine: rex.engine,
-      kind: rex.session.kind,
-      id: rex.session.id,
-      cwd: wt.worktreePath,
-      resumed: rex.session.resumed,
-    };
-    db.updateRun(run.id, {
-      status: "running",
-      engine: rex.engine,
-      started_at: nowIso,
-      request_json: JSON.stringify({
-        ...parseJsonSafe<RunRequestPayload>(run.request_json, {}),
-        agent_session: agentSession,
-      }),
-    });
-    const updated = db.updateTask(taskId, {
-      status: "running",
-      engine: rex.engine,
+      summary: title,
+    }, baseBranch);
+    db.updateTask(taskId, {
       worktree_path: wt.worktreePath,
       branch_name: branchName,
       head_ref_name: branchName,
       base_branch: baseBranch,
-      rex_session_id: rex.sessionId,
-      rex_window_id: rex.windowId,
-      rex_session_label: rex.label,
-      simulator_udid: simUdid,
-      started_at: nowIso,
-      last_activity_at: nowIso,
-      progress_percent: 5,
-      progress_step: stepLabel,
-      live_activity: "Initializing agent session...",
-      screenshot_count: 0,
-      summary: stepLabel,
-    })!;
-
-    recordTaskDecision(taskId, {
-      phase: "start",
-      decision: "dispatch:adhoc-task.md",
-      why: stepLabel,
-      evidence: `run=${run.id}:default by=${requestedBy} engine=${rex.engine} tab=${rex.label} base=${baseRef}`,
-      result: "running",
     });
-    refreshTaskDecisionBrief(config, db, taskId);
-    log(`Launched ad-hoc task ${taskId} in Rex tab "${rex.label}" (${rex.windowId || rex.sessionId}) using ${rex.engine}`);
+    db.setIssueBody(taskId, instructions);
+    writeAdhocSpec(taskId, {
+      title,
+      instructions,
+      baseBranch,
+      needSimulator,
+    });
 
-    return {
-      task: db.getTask(taskId) || updated,
-      branch: branchName,
-      worktreePath: wt.worktreePath,
-    };
-  } catch (err) {
-    if (simUdid) {
-      db.releaseSimulator(taskId);
+    let simUdid: string | null = null;
+    if (needSimulator) {
+      await syncSimulatorPool(config, db);
+      const family = requiredSimulatorFamily(db.getTask(taskId) || task);
+      const lease = db.acquireSimulator(taskId, family);
+      if (!lease) {
+        db.updateTask(taskId, {
+          status: "failed",
+          last_error: `No free ${family} simulator available`,
+          summary: `Launch failed: no free ${family} simulator available`,
+        });
+        throw new Error(`No free ${family} simulator available for ${taskId}`);
+      }
+      simUdid = lease.udid;
     }
-    db.updateRun(run.id, { status: "failed", finished_at: new Date().toISOString() });
+
     db.closeOpenRuns(taskId);
-    const message = err instanceof Error ? err.message : String(err);
-    db.updateTask(taskId, {
-      status: "failed",
-      simulator_udid: null,
-      last_error: message.slice(0, 240),
-      summary: `Launch failed: ${message.slice(0, 180)}`,
+    const run = db.createRun({
+      task_id: taskId,
+      kind: "default",
+      requested_by: requestedBy,
+      engine: chosenEngine,
+      request: {
+        adhoc: true,
+        instructions,
+        need_simulator: needSimulator,
+      },
     });
-    log(`Failed to launch ad-hoc task ${taskId}: ${message}`);
-    throw err;
-  }
+
+    try {
+      preservePriorResult(taskId, run);
+      const resultPath = getResultPath(taskId);
+      const iosPaths = iosPromptPaths(config, simUdid);
+      const promptPath = renderAdhocPromptFile(config, {
+        taskId,
+        title,
+        branchName,
+        baseRef,
+        worktreePath: wt.worktreePath,
+        instructions,
+        engine: chosenEngine,
+        reportLanguage: config.report_language,
+        ...(iosPaths ? { simulatorUdid: simUdid, ...iosPaths } : {}),
+      });
+
+      const tabLabel = formatRexTabLabel("local", num, false, branchName, rexLabelSuffix(config));
+      const rex = await launchRexAgent({
+        config: launchConfig,
+        label: tabLabel,
+        cwd: wt.worktreePath,
+        promptPath,
+        resultPath,
+        preferredEngine,
+      });
+
+      const nowIso = new Date().toISOString();
+      const stepLabel = `Ad-hoc task in Rex (${rex.engine})`;
+      const agentSession: AgentSessionRecord = {
+        engine: rex.engine,
+        kind: rex.session.kind,
+        id: rex.session.id,
+        cwd: wt.worktreePath,
+        resumed: rex.session.resumed,
+      };
+      db.updateRun(run.id, {
+        status: "running",
+        engine: rex.engine,
+        started_at: nowIso,
+        request_json: JSON.stringify({
+          ...parseJsonSafe<RunRequestPayload>(run.request_json, {}),
+          agent_session: agentSession,
+        }),
+      });
+      const updated = db.updateTask(taskId, {
+        status: "running",
+        engine: rex.engine,
+        worktree_path: wt.worktreePath,
+        branch_name: branchName,
+        head_ref_name: branchName,
+        base_branch: baseBranch,
+        rex_session_id: rex.sessionId,
+        rex_window_id: rex.windowId,
+        rex_session_label: rex.label,
+        simulator_udid: simUdid,
+        started_at: nowIso,
+        last_activity_at: nowIso,
+        progress_percent: 5,
+        progress_step: stepLabel,
+        live_activity: "Initializing agent session...",
+        screenshot_count: 0,
+        summary: stepLabel,
+      })!;
+
+      recordTaskDecision(taskId, {
+        phase: "start",
+        decision: "dispatch:adhoc-task.md",
+        why: stepLabel,
+        evidence: `run=${run.id}:default by=${requestedBy} engine=${rex.engine} tab=${rex.label} base=${baseRef}`,
+        result: "running",
+      });
+      refreshTaskDecisionBrief(config, db, taskId);
+      log(`Launched ad-hoc task ${taskId} in Rex tab "${rex.label}" (${rex.windowId || rex.sessionId}) using ${rex.engine}`);
+
+      return {
+        task: db.getTask(taskId) || updated,
+        branch: branchName,
+        worktreePath: wt.worktreePath,
+      };
+    } catch (err) {
+      if (simUdid) {
+        db.releaseSimulator(taskId);
+      }
+      db.updateRun(run.id, { status: "failed", finished_at: new Date().toISOString() });
+      db.closeOpenRuns(taskId);
+      const message = err instanceof Error ? err.message : String(err);
+      db.updateTask(taskId, {
+        status: "failed",
+        simulator_udid: null,
+        last_error: message.slice(0, 240),
+        summary: `Launch failed: ${message.slice(0, 180)}`,
+      });
+      log(`Failed to launch ad-hoc task ${taskId}: ${message}`);
+      throw err;
+    }
+  });
 }
 
 async function nextFeatureEvalSequence(cfg: K9Config, db: K9Database, slug: string): Promise<number> {
