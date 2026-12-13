@@ -566,10 +566,18 @@ export type WorkbenchNoticeCode = "stopped" | "failed" | "step_limit" | "truncat
 
 export type WorkbenchEventCode = "finished" | "failed" | "stalled" | "needs_input" | "closed";
 
+export interface WorkbenchImage {
+  path: string;
+  name: string;
+  width?: number;
+  height?: number;
+}
+
 export interface WorkbenchMessage {
   id: string;
   role: WorkbenchRole;
   text: string;
+  images?: WorkbenchImage[];
   tool_name?: string;
   tool_ok?: boolean;
   task_id?: string;

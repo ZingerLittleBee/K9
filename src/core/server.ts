@@ -1330,9 +1330,20 @@ export async function runServerDaemon(): Promise<void> {
               const message = String(req.payload?.message || "").trim();
               const requestedId =
                 typeof req.payload?.session_id === "string" && req.payload.session_id ? req.payload.session_id : null;
-              if (!message) {
-                throw new Error("Message cannot be empty");
-              }
+              const rawImages = req.payload?.images;
+              const images = Array.isArray(rawImages)
+                ? rawImages
+                    .filter(
+                      (image: unknown): image is { path: string; name?: unknown } =>
+                        typeof image === "object" &&
+                        image !== null &&
+                        typeof (image as { path?: unknown }).path === "string"
+                    )
+                    .map((image) => ({
+                      path: image.path,
+                      ...(typeof image.name === "string" ? { name: image.name } : {}),
+                    }))
+                : [];
               const rawTaskIds = req.payload?.task_ids;
               const taskIds = Array.isArray(rawTaskIds)
                 ? rawTaskIds.filter((id: unknown): id is string => typeof id === "string")
@@ -1340,10 +1351,11 @@ export async function runServerDaemon(): Promise<void> {
               const rawProjectId = req.payload?.project_id;
               const projectId =
                 typeof rawProjectId === "string" && rawProjectId.trim() ? rawProjectId.trim() : null;
-              const sessionId = sendWorkbenchMessage(workbenchHost, requestedId, {
+              const sessionId = await sendWorkbenchMessage(workbenchHost, requestedId, {
                 text: message,
                 taskIds,
                 projectId,
+                images,
               });
               sendResp(true, { session_id: sessionId }, undefined, buildSnapshot());
               break;

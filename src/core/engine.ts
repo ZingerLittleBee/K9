@@ -10306,6 +10306,7 @@ export interface DispatchAdhocTaskOptions {
   agentCli?: AgentCli;
   baseBranch?: string;
   needSimulator?: boolean;
+  imagePaths?: string[];
   requestedBy?: RunRequester;
 }
 
@@ -10327,8 +10328,8 @@ export async function dispatchAdhocTaskAction(
   if (!title) {
     throw new Error("Ad-hoc task title is required");
   }
-  const instructions = (opts.instructions || "").trim();
-  if (!instructions) {
+  const requestedInstructions = (opts.instructions || "").trim();
+  if (!requestedInstructions) {
     throw new Error("Ad-hoc task instructions are required");
   }
   if (opts.needSimulator === true && config.platform !== "ios") {
@@ -10347,11 +10348,23 @@ export async function dispatchAdhocTaskAction(
   const worktreeDirName = `adhoc-${slug}-${num}`;
   const needSimulator = opts.needSimulator === true;
   const requestedBy = opts.requestedBy || "operator";
+  const runDir = getRunDir(taskId);
+  const validatedImages = (opts.imagePaths || []).map((path) => validateUserFollowupAttachment(runDir, path));
 
   const { launchConfig, preferredEngine } = resolveLaunchConfigForAgent(config, opts.agentCli);
   const chosenEngine = preferredEngine || config.executor.active_engine;
 
   const wt = await prepareAdhocWorktree(config, branchName, worktreeDirName, baseBranch);
+  const imageFiles = validatedImages.map((validated) => materializeUserFollowupAttachment(runDir, validated).path);
+  const instructions =
+    imageFiles.length > 0
+      ? [
+          requestedInstructions,
+          "",
+          "Reference images from the maintainer (open and inspect every one before you start):",
+          ...imageFiles.map((path) => `- ${path}`),
+        ].join("\n")
+      : requestedInstructions;
 
   const task = upsertRepoTask(config, db, {
     id: taskId,

@@ -33,6 +33,7 @@ export const LOG_PATH = join(RUNTIME_DIR, "server.log");
 export const RUNS_DIR = join(K9_HOME, "runs");
 export const PROJECTS_DIR = join(K9_HOME, "projects");
 export const WORKTREES_DIR = join(K9_HOME, "worktrees");
+export const WORKBENCH_IMAGES_DIR = join(K9_HOME, "workbench", "images");
 export const LESSONS_PATH = join(K9_HOME, "lessons.json");
 export const PROJECT_ROOT = resolve(dirname(import.meta.dir), "..");
 export const PROMPTS_DIR = join(PROJECT_ROOT, "prompts");

@@ -71,6 +71,15 @@ import type {
   WorkbenchSessionRecord,
   WorkbenchState,
 } from "./types";
+import {
+  describeWorkbenchImages,
+  modelImageBlocks,
+  pruneWorkbenchImages,
+  resolveWorkbenchImagePaths,
+  storeWorkbenchImages,
+  type WorkbenchImageInput,
+  type WorkbenchModelImage,
+} from "./workbench-images";
 
 interface WorkbenchEventMessage {
   role: "k9_event";
@@ -83,9 +92,17 @@ interface WorkbenchEventMessage {
   timestamp: number;
 }
 
+interface WorkbenchImageMessage {
+  role: "k9_user";
+  content: string;
+  images: WorkbenchModelImage[];
+  timestamp: number;
+}
+
 declare module "@earendil-works/pi-agent-core" {
   interface CustomAgentMessages {
     k9_event: WorkbenchEventMessage;
+    k9_user: WorkbenchImageMessage;
   }
 }
 
@@ -109,6 +126,7 @@ export interface WorkbenchTurnInput {
   text: string;
   taskIds: string[];
   projectId: string | null;
+  images: WorkbenchImageInput[];
 }
 
 export interface WorkbenchSessionView {
@@ -271,6 +289,7 @@ const EMPTY_USAGE: Usage = {
 let messageCounter = 0;
 const activities = new Map<string, WorkbenchActivity>();
 const liveRuns = new Map<string, LiveRun>();
+const sendingSessions = new Map<string, WorkbenchEventMessage[]>();
 
 function parseArray<T>(raw: string | null | undefined): T[] {
   try {
@@ -287,7 +306,7 @@ function trimHistory(history: AgentMessage[]): AgentMessage[] {
   }
   for (let start = history.length - HISTORY_LIMIT; start < history.length; start += 1) {
     const role = history[start].role;
-    if (role === "user" || role === "k9_event") {
+    if (role === "user" || role === "k9_user" || role === "k9_event") {
       return history.slice(start);
     }
   }
@@ -386,9 +405,29 @@ function conversationPreview(messages: WorkbenchMessage[]): string | null {
   return last ? firstLine(last.text, PREVIEW_LIMIT) || null : null;
 }
 
+function referencedImages(conversation: WorkbenchConversation): Set<string> {
+  const paths = new Set<string>();
+  for (const message of conversation.messages) {
+    for (const image of message.images ?? []) {
+      paths.add(image.path);
+    }
+  }
+  for (const message of conversation.history) {
+    if (message.role !== "k9_user") continue;
+    for (const image of message.images) {
+      paths.add(image.path);
+      paths.add(image.source);
+    }
+  }
+  return paths;
+}
+
 function saveConversation(db: K9Database, conversation: WorkbenchConversation): void {
   conversation.messages = conversation.messages.slice(-MESSAGE_LIMIT);
   conversation.history = trimHistory(conversation.history.filter((message) => message.role !== "system"));
+  if (!liveRuns.has(conversation.id) && !sendingSessions.has(conversation.id)) {
+    pruneWorkbenchImages(conversation.id, referencedImages(conversation));
+  }
   db.saveWorkbenchSession(conversation.id, {
     messages_json: JSON.stringify(conversation.messages),
     history_json: JSON.stringify(conversation.history),
@@ -1236,6 +1275,12 @@ export function toolRepo(ctx: RepoToolContext, input: Record<string, unknown>): 
   return resolveRepoSelector(ctx.config, undefined);
 }
 
+const IMAGE_PATHS_PROPERTY = {
+  type: "array",
+  items: { type: "string" },
+  description: "Absolute paths from [Attached images] in this conversation, for images the agent should see",
+};
+
 const NUMBER_SCHEMA = {
   type: "object",
   properties: {
@@ -1656,6 +1701,7 @@ const TOOLS: ToolHandler[] = [
           type: "boolean",
           description: "Whether to lease an iOS simulator (default false; only for repositories whose platform is ios)",
         },
+        image_paths: IMAGE_PATHS_PROPERTY,
         repo: REPO_PROPERTY,
       },
       required: ["title", "instructions"],
@@ -1673,6 +1719,7 @@ const TOOLS: ToolHandler[] = [
       if (!instructions) {
         throw new Error("instructions is required");
       }
+      const imagePaths = resolveWorkbenchImagePaths(ctx.sessionId, optionalStringArray(input, "image_paths") ?? []);
       const dispatched = await dispatchAdhocTaskAction(
         toolRepo(ctx, input),
         host.db,
@@ -1682,6 +1729,7 @@ const TOOLS: ToolHandler[] = [
           agentCli: optionalAgentCli(input),
           baseBranch: optionalString(input, "base_branch"),
           needSimulator: input.need_simulator === true,
+          imagePaths,
           requestedBy: "k9_agent",
         },
         host.log
@@ -1829,13 +1877,17 @@ const TOOLS: ToolHandler[] = [
     name: "send_followup",
     description:
       "Send a follow-up request to the agent of a task that is not running. The agent edits and commits in the task's worktree without pushing; K9 pushes PR fixes only when the maintainer merges.",
-    parameters: taskSchema({ message: { type: "string", description: "What the agent should do" } }, ["message"]),
+    parameters: taskSchema(
+      { message: { type: "string", description: "What the agent should do" }, image_paths: IMAGE_PATHS_PROPERTY },
+      ["message"]
+    ),
     mutates: true,
     dispatches: true,
-    run: async (input, { host, config }) =>
+    run: async (input, { host, config, sessionId }) =>
       compactTask(
         await followupTaskAction(config, host.db, requireTask(host.db, input).id, {
           message: optionalString(input, "message") ?? "",
+          attachments: resolveWorkbenchImagePaths(sessionId, optionalStringArray(input, "image_paths") ?? []),
           requestedBy: "k9_agent",
           log: host.log,
         })
@@ -2148,7 +2200,7 @@ function buildSystemPrompt(config: K9Config, project: ProjectConfig | null): str
     `- Write in ${describeReportLanguage(config.report_language)}. Keep ids, branch names, commands and code as they are.`,
     `- Timestamps are UTC. Show times in the maintainer's time zone, ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`,
     "",
-    "Each maintainer message ends with a [Context] line giving the time it was sent and the polling state. Tasks the maintainer attached to a message follow it under [Attached tasks] as JSON, one per line.",
+    "Each maintainer message ends with a [Context] line giving the time it was sent and the polling state. Tasks the maintainer attached to a message follow it under [Attached tasks] as JSON, one per line. Images the maintainer attached are shown with the message and listed under [Attached images] with their file paths; when you dispatch or follow up on work that depends on them, pass those paths in image_paths so the coding agent can open them.",
     "",
     "Project context:",
     projectScopeBlock(config, project),
@@ -2156,7 +2208,19 @@ function buildSystemPrompt(config: K9Config, project: ProjectConfig | null): str
 }
 
 export function convertToLlm(messages: AgentMessage[]): Message[] {
+  const imageBlocks = modelImageBlocks(
+    messages.filter((message): message is WorkbenchImageMessage => message.role === "k9_user").reverse()
+  );
   return messages.flatMap((message): Message[] => {
+    if (message.role === "k9_user") {
+      return [
+        {
+          role: "user",
+          content: [...(imageBlocks.get(message) ?? []), { type: "text", text: message.content }],
+          timestamp: message.timestamp,
+        },
+      ];
+    }
     if (message.role === "k9_event") {
       return [{ role: "user", content: message.content, timestamp: message.timestamp }];
     }
@@ -2452,40 +2516,90 @@ export function stopWorkbenchSession(sessionId: string): boolean {
   return true;
 }
 
-export function sendWorkbenchMessage(host: WorkbenchHost, sessionId: string | null, input: WorkbenchTurnInput): string {
-  const { text } = input;
-  if (sessionId && liveRuns.has(sessionId)) {
-    throw new Error("The agent is still working on the previous message in this conversation");
+function assertNotArchived(host: WorkbenchHost, sessionId: string): WorkbenchSessionRecord {
+  const session = requireSession(host.db, sessionId);
+  if (session.status === "archived") {
+    throw new Error("This conversation is archived. Restore it before continuing");
   }
-  let session: WorkbenchSessionRecord;
+  return session;
+}
+
+export async function sendWorkbenchMessage(
+  host: WorkbenchHost,
+  sessionId: string | null,
+  input: WorkbenchTurnInput
+): Promise<string> {
+  const { text } = input;
+  if (!text && input.images.length === 0) {
+    throw new Error("Message cannot be empty");
+  }
   if (sessionId) {
-    session = requireSession(host.db, sessionId);
-    if (session.status === "archived") {
-      throw new Error("This conversation is archived. Restore it before continuing");
+    if (liveRuns.has(sessionId) || sendingSessions.has(sessionId)) {
+      throw new Error("The agent is still working on the previous message in this conversation");
     }
-  } else {
-    const projectId = input.projectId;
-    if (projectId !== null && !findProject(loadConfig(), projectId)) {
-      throw new Error(`Unknown project: ${projectId}`);
+    assertNotArchived(host, sessionId);
+  } else if (input.projectId !== null && !findProject(loadConfig(), input.projectId)) {
+    throw new Error(`Unknown project: ${input.projectId}`);
+  }
+  const id = sessionId ?? `wb-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  sendingSessions.set(id, []);
+  try {
+    return await deliverMessage(host, id, sessionId === null, input);
+  } finally {
+    const deferred = sendingSessions.get(id) ?? [];
+    sendingSessions.delete(id);
+    for (const event of deferred) {
+      deliverEvent(host, id, event);
     }
-    const id = `wb-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    session = host.db.createWorkbenchSession(id, firstLine(text, TITLE_LIMIT) || "Conversation", projectId);
+  }
+}
+
+async function deliverMessage(
+  host: WorkbenchHost,
+  id: string,
+  isNew: boolean,
+  input: WorkbenchTurnInput
+): Promise<string> {
+  const { text } = input;
+  const images = await storeWorkbenchImages(id, input.images);
+  let session: WorkbenchSessionRecord;
+  try {
+    session = isNew
+      ? host.db.createWorkbenchSession(id, firstLine(text, TITLE_LIMIT) || "Conversation", input.projectId)
+      : assertNotArchived(host, id);
+  } catch (err) {
+    const existing = host.db.getWorkbenchSession(id);
+    pruneWorkbenchImages(id, existing ? referencedImages(loadConversation(existing)) : new Set<string>());
+    throw err;
   }
   const attached = [...new Set(input.taskIds)]
-    .map((id) => host.db.getTask(id))
+    .map((taskId) => host.db.getTask(taskId))
     .filter((task): task is TaskRecord => Boolean(task))
     .slice(0, ATTACH_LIMIT);
   const conversation = loadConversation(session);
+  const displayImages = images.map((image) => image.display);
   conversation.messages.push(
-    makeMessage("user", text, attached.length > 0 ? { task_ids: attached.map((task) => task.id) } : {})
+    makeMessage("user", text, {
+      ...(attached.length > 0 ? { task_ids: attached.map((task) => task.id) } : {}),
+      ...(displayImages.length > 0 ? { images: displayImages } : {}),
+    })
   );
   const context = attached.map((task) => JSON.stringify(compactTask(task)));
-  const parts = [
+  const content = [
     text,
+    describeWorkbenchImages(displayImages),
     context.length > 0 ? `[Attached tasks]\n${context.join("\n")}` : "",
     `[Context] Sent at ${new Date().toISOString()}. Polling is ${host.isPaused() ? "paused" : "running"}.`,
-  ];
-  launch(host, conversation, { role: "user", content: parts.filter(Boolean).join("\n\n"), timestamp: Date.now() });
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  launch(
+    host,
+    conversation,
+    images.length > 0
+      ? { role: "k9_user", content, images: images.map((image) => image.model), timestamp: Date.now() }
+      : { role: "user", content, timestamp: Date.now() }
+  );
   return conversation.id;
 }
 
@@ -2561,6 +2675,11 @@ function buildEvent(
 }
 
 function deliverEvent(host: WorkbenchHost, sessionId: string, event: WorkbenchEventMessage): void {
+  const pending = sendingSessions.get(sessionId);
+  if (pending) {
+    pending.push(event);
+    return;
+  }
   const run = liveRuns.get(sessionId);
   if (run?.agent) {
     run.agent.followUp(event);
