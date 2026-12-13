@@ -22285,6 +22285,23 @@
         }
       }
     },
+    "This evaluation continues in PR #%@. If this PR closes without merging, this evaluation returns here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This evaluation continues in PR #%@. If this PR closes without merging, this evaluation returns here."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后续工作都在 PR #%@ 里进行。如果这个 PR 未合并就关闭，这条需求评估会自动回到这里。"
+          }
+        }
+      }
+    },
     "PR #%@ also addresses this issue": {
       "extractionState": "manual",
       "localizations": {
@@ -22302,6 +22319,23 @@
         }
       }
     },
+    "PR #%@ also addresses this evaluation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR #%@ also addresses this evaluation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR #%@ 也在处理这条需求评估"
+          }
+        }
+      }
+    },
     "Autonomy is paused here. Keep one of them: archive this issue or close the PR.": {
       "extractionState": "manual",
       "localizations": {
@@ -22315,6 +22349,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "这个 Issue 的自动推进已暂停。请二选一：归档这个 Issue，或关闭那个 PR。"
+          }
+        }
+      }
+    },
+    "Autonomy is paused here. Keep one of them: archive this evaluation or close the PR.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autonomy is paused here. Keep one of them: archive this evaluation or close the PR."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这条需求评估的自动推进已暂停。请二选一：归档这条需求评估，或关闭那个 PR。"
+          }
+        }
+      }
+    },
+    "Autonomy is paused on that evaluation. Keep one of them: archive the evaluation or close this PR.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autonomy is paused on that evaluation. Keep one of them: archive the evaluation or close this PR."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "那条需求评估的自动推进已暂停。请二选一：归档那条需求评估，或关闭当前 PR。"
           }
         }
       }

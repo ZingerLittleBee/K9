@@ -3729,6 +3729,16 @@ public final class K9Store {
         if let data = try? Data(contentsOf: resultURL) {
             parsedResult = try? JSONDecoder().decode(RunResult.self, from: data)
         }
+        if parsedResult == nil, let task, task.isFeatureEval {
+            parsedResult = latestPriorRunResult(in: runDir)
+            if parsedResult == nil,
+               task.status == .running
+                || task.status == .queued
+                || task.evalStageEnum == .testing
+                || task.evalStageEnum == .implementing {
+                parsedResult = artifactsByTaskId[taskId]?.runResult
+            }
+        }
 
         let reproResult: RunResult? = (try? Data(contentsOf: reproResultURL)).flatMap {
             try? JSONDecoder().decode(RunResult.self, from: $0)
@@ -4071,7 +4081,9 @@ public final class K9Store {
             )
         }
 
-        guard let task, task.isFinishedForDecisionCard, task.status != .tracking else {
+        guard let task,
+              task.isFinishedForDecisionCard || (task.isFeatureEval && runResult != nil),
+              task.status != .tracking else {
             return nil
         }
         if task.status == .archived && runResult == nil {
@@ -4118,6 +4130,7 @@ public final class K9Store {
             || task.status == .tookOverAndFixed
             || task.status == .needsDecision
             || task.status == .needsReview
+            || (task.isFeatureEval && runResult?.status == "needs_review")
             || (diffSummary?.fileCount ?? 0) >= 10
             || totalLinesChanged >= 500 {
             riskLevel = .medium
@@ -4275,12 +4288,63 @@ public final class K9Store {
         return Array(files.prefix(20))
     }
 
+    private func latestPriorRunResult(in runDir: URL) -> RunResult? {
+        let fm = FileManager.default
+        var candidates: [(url: URL, mtime: TimeInterval, sortKey: String)] = []
+
+        func appendCandidate(_ url: URL, sortKey: String) {
+            guard fm.fileExists(atPath: url.path) else { return }
+            let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0
+            candidates.append((url: url, mtime: mtime, sortKey: sortKey))
+        }
+
+        let priorResultURL = runDir.appendingPathComponent("result-prior.json")
+        appendCandidate(priorResultURL, sortKey: "")
+
+        let historyDir = runDir.appendingPathComponent("history", isDirectory: true)
+        if let entries = try? fm.contentsOfDirectory(
+            at: historyDir,
+            includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for entry in entries {
+                let isDir = (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+                if isDir {
+                    appendCandidate(
+                        entry.appendingPathComponent("result.json"),
+                        sortKey: entry.lastPathComponent
+                    )
+                } else {
+                    let lower = entry.lastPathComponent.lowercased()
+                    if lower.contains("result") && lower.hasSuffix(".json") {
+                        appendCandidate(entry, sortKey: entry.lastPathComponent)
+                    }
+                }
+            }
+        }
+
+        candidates.sort { lhs, rhs in
+            if lhs.mtime != rhs.mtime {
+                return lhs.mtime > rhs.mtime
+            }
+            return lhs.sortKey.localizedStandardCompare(rhs.sortKey) == .orderedDescending
+        }
+
+        for candidate in candidates {
+            if let data = try? Data(contentsOf: candidate.url),
+               let decoded = try? JSONDecoder().decode(RunResult.self, from: data) {
+                return decoded
+            }
+        }
+        return nil
+    }
+
     private func artifactSignature(for task: TaskRecord) -> String {
         let resultURL = client.runsDirectoryURL
             .appendingPathComponent(task.id, isDirectory: true)
             .appendingPathComponent("result.json")
         let resultMtime = (try? resultURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0
-        return "\(task.updatedAt)|\(task.screenshotCount)|\(task.status.rawValue)|\(resultMtime)"
+        return "\(task.updatedAt)|\(task.screenshotCount)|\(task.status.rawValue)|\(task.evalStage ?? "")|\(resultMtime)"
     }
 
     private func rebuildTaskIndexes(for newTasks: [TaskRecord]) {

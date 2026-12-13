@@ -204,7 +204,16 @@ struct InspectorView: View {
         let taskDrafts = mergedDrafts(taskId: task.id, focusedDraft: focusedDraft)
         let effectiveSummary = nonEmpty(task.summary) ?? nonEmpty(runResult?.summary)
         let needsDevice = task.needsDevice || (runResult?.needsPhysicalDevice == true)
-        let isUnprocessed = runResult == nil && (task.isIssue || task.isFeatureEval || task.status == .needsDecision)
+        let hasEvalResultHistory = task.isFeatureEval && (
+            task.evalRecommendation != nil
+                || task.evalTestedAt != nil
+                || task.evalStageEnum == .reviewed
+                || task.evalStageEnum == .testing
+                || task.evalStageEnum == .implementing
+        )
+        let isUnprocessed = runResult == nil
+            && !hasEvalResultHistory
+            && (task.isIssue || task.isFeatureEval || task.status == .needsDecision)
         let issueBrief = task.issueBrief
         let showDecisionCard = (task.isFinishedForDecisionCard || task.isFeatureEval) && artifacts.decisionCard != nil && !isUnprocessed
 
@@ -267,6 +276,10 @@ struct InspectorView: View {
                         )
                     }
 
+                    if task.isFeatureEval && task.status != .archived && !isReadyForPR(task: task, artifacts: artifacts) {
+                        featureEvaluationCard(task: task, artifacts: artifacts)
+                    }
+
                     if task.status == .needsDecision {
                         decisionCallout(
                             task: task,
@@ -316,10 +329,6 @@ struct InspectorView: View {
 
                     if task.isPR && task.isStacked && task.status != .archived {
                         StackedPRCardView(store: store, task: task)
-                    }
-
-                    if task.isFeatureEval && task.status != .archived && !isReadyForPR(task: task, artifacts: artifacts) {
-                        featureEvaluationCard(task: task, artifacts: artifacts)
                     }
 
                     if task.isIssue && (task.status == .reproduced || task.status == .needsReview) {
@@ -2442,15 +2451,22 @@ struct InspectorView: View {
 
     private func linkedPRBanner(task: TaskRecord, prNumber: Int) -> some View {
         let number = String(prNumber)
+        let isStandaloneEvaluation = task.isFeatureEval && !task.hasGitHubItem
         return taskLinkBanner(
             hue: task.hasCompetingPR ? .amber : .blue,
             symbolName: "arrow.triangle.pull",
             title: task.hasCompetingPR
-                ? String(localized: "PR #\(number) also addresses this issue")
+                ? (isStandaloneEvaluation
+                    ? String(localized: "PR #\(number) also addresses this evaluation")
+                    : String(localized: "PR #\(number) also addresses this issue"))
                 : String(localized: "Handed off to PR #\(number)"),
             detail: task.hasCompetingPR
-                ? String(localized: "Autonomy is paused here. Keep one of them: archive this issue or close the PR.")
-                : String(localized: "This issue continues in PR #\(number). It returns here if the PR closes without merging."),
+                ? (isStandaloneEvaluation
+                    ? String(localized: "Autonomy is paused here. Keep one of them: archive this evaluation or close the PR.")
+                    : String(localized: "Autonomy is paused here. Keep one of them: archive this issue or close the PR."))
+                : (isStandaloneEvaluation
+                    ? String(localized: "This evaluation continues in PR #\(number). If this PR closes without merging, this evaluation returns here.")
+                    : String(localized: "This issue continues in PR #\(number). It returns here if the PR closes without merging.")),
             buttonTitle: String(localized: "Open PR #\(number)"),
             buttonSymbol: "arrow.triangle.pull"
         ) {
@@ -2472,7 +2488,9 @@ struct InspectorView: View {
                     ? String(localized: "Resolves Issue #\(number)")
                     : String(localized: "Implemented from Feature Evaluation")),
             detail: issue.hasCompetingPR
-                ? String(localized: "Autonomy is paused on that issue. Keep one of them: archive the issue or close this PR.")
+                ? (hasIssueNumber
+                    ? String(localized: "Autonomy is paused on that issue. Keep one of them: archive the issue or close this PR.")
+                    : String(localized: "Autonomy is paused on that evaluation. Keep one of them: archive the evaluation or close this PR."))
                 : issue.title,
             buttonTitle: hasIssueNumber
                 ? String(localized: "Open Issue #\(number)")
