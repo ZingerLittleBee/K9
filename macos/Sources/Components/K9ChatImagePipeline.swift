@@ -671,19 +671,22 @@ public struct K9ImageLightboxItem: Identifiable, Hashable, Sendable {
     public let urls: [URL]
     public let initialIndex: Int
     public let title: String?
+    public let titles: [String]?
 
     public init(id: UUID = UUID(), url: URL, title: String? = nil) {
         self.id = id
         self.urls = [url]
         self.initialIndex = 0
         self.title = title
+        self.titles = nil
     }
 
-    public init(id: UUID = UUID(), urls: [URL], initialIndex: Int = 0, title: String? = nil) {
+    public init(id: UUID = UUID(), urls: [URL], initialIndex: Int = 0, title: String? = nil, titles: [String]? = nil) {
         self.id = id
         self.urls = urls
         self.initialIndex = max(0, min(initialIndex, max(0, urls.count - 1)))
         self.title = title
+        self.titles = titles
     }
 }
 
@@ -1073,6 +1076,7 @@ public struct K9LocalImageThumbnail: View {
 public struct K9ImageLightboxSheet: View {
     public let urls: [URL]
     public let title: String?
+    public let titles: [String]?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -1093,12 +1097,14 @@ public struct K9ImageLightboxSheet: View {
     public init(url: URL, title: String? = nil) {
         self.urls = [url]
         self.title = title
+        self.titles = nil
         _currentIndex = State(initialValue: 0)
     }
 
-    public init(urls: [URL], initialIndex: Int = 0, title: String? = nil) {
+    public init(urls: [URL], initialIndex: Int = 0, title: String? = nil, titles: [String]? = nil) {
         self.urls = urls
         self.title = title
+        self.titles = titles
         let clamped = max(0, min(initialIndex, max(0, urls.count - 1)))
         _currentIndex = State(initialValue: clamped)
     }
@@ -1113,6 +1119,9 @@ public struct K9ImageLightboxSheet: View {
     }
 
     private var headerTitle: String {
+        if let titles, titles.indices.contains(currentIndex), !titles[currentIndex].isEmpty {
+            return titles[currentIndex]
+        }
         if urls.count == 1, let title, !title.isEmpty {
             return title
         }

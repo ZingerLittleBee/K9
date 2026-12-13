@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum WorkbenchComposerTriggerKind: Equatable {
     case mention
@@ -48,6 +49,7 @@ final class WorkbenchEditorController {
 
 final class WorkbenchTextView: NSTextView {
     var onPasteText: ((String) -> Bool)?
+    var onPasteFiles: ((NSPasteboard) -> Bool)?
     var onFocusChange: ((Bool) -> Void)?
 
     override func becomeFirstResponder() -> Bool {
@@ -68,8 +70,23 @@ final class WorkbenchTextView: NSTextView {
         return accepted
     }
 
+    override func updateDragTypeRegistration() {
+        unregisterDraggedTypes()
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), isEditable, K9ComposerPasteboardExtractor.hasPasteableImage() {
+            return true
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
     override func paste(_ sender: Any?) {
-        if let text = NSPasteboard.general.string(forType: .string), onPasteText?(text) == true {
+        let pasteboard = NSPasteboard.general
+        if isEditable, onPasteFiles?(pasteboard) == true {
+            return
+        }
+        if let text = pasteboard.string(forType: .string), onPasteText?(text) == true {
             return
         }
         pasteAsPlainText(sender)
@@ -86,6 +103,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
     let onKey: (WorkbenchEditorKey) -> Bool
     let onSubmit: () -> Void
     let onPasteText: (String) -> Bool
+    let onPasteFiles: (NSPasteboard) -> Bool
     let onFocusChange: (Bool) -> Void
 
     static let font = NSFont.systemFont(ofSize: 13)
@@ -136,6 +154,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         guard let textView = scrollView.documentView as? WorkbenchTextView else { return }
         let coordinator = context.coordinator
         textView.onPasteText = { coordinator.parent.onPasteText($0) }
+        textView.onPasteFiles = { coordinator.parent.onPasteFiles($0) }
         textView.onFocusChange = { coordinator.parent.onFocusChange($0) }
         let enabled = context.environment.isEnabled
         textView.isEditable = isEditable && enabled
@@ -269,6 +288,41 @@ struct WorkbenchCommand: Identifiable {
     let action: Action
 }
 
+private enum WorkbenchDropItem: Transferable, Sendable {
+    case image(Data, suggestedName: String?)
+    case file(URL)
+    case text(String)
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { received in
+            let url = received.file
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer {
+                if accessed {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+            let data = try Data(contentsOf: url)
+            return .image(data, suggestedName: url.lastPathComponent)
+        }
+        DataRepresentation(importedContentType: .image) { data in
+            .image(data, suggestedName: nil)
+        }
+        ProxyRepresentation(importing: { (url: URL) in
+            url.isFileURL ? WorkbenchDropItem.file(url) : WorkbenchDropItem.text(url.absoluteString)
+        })
+        ProxyRepresentation(importing: { (text: String) in
+            WorkbenchDropItem.text(text)
+        })
+    }
+}
+
+private enum WorkbenchFileRead {
+    case text(String)
+    case tooLarge
+    case unsupported
+}
+
 private enum WorkbenchComposerSuggestion: Identifiable {
     case task(TaskRecord)
     case command(WorkbenchCommand)
@@ -298,9 +352,12 @@ struct WorkbenchComposer: View {
     @State private var historyIndex: Int?
     @State private var previewAttachmentId: UUID?
     @State private var controller = WorkbenchEditorController()
+    @State private var isDropTargeted = false
+    @State private var imageTasks: [UUID: Task<Void, Never>] = [:]
 
     private static let attachmentThreshold = 1200
     private static let attachmentLineThreshold = 15
+    private static let maxTextFileBytes = 256 * 1024
 
     private var draftKey: String {
         store.workbenchDraftKey(sessionId)
@@ -331,7 +388,7 @@ struct WorkbenchComposer: View {
     }
 
     private var canSubmit: Bool {
-        !draft.isEmpty
+        draft.canSend
             && store.connectionState.isConnected
             && !store.isSendingWorkbenchMessage
             && !(isBusy && queued != nil)
@@ -386,10 +443,16 @@ struct WorkbenchComposer: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if !draft.images.isEmpty {
+                K9ComposerImageStrip(attachments: draft.images, onRemove: removeImage)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 10)
+                    .transition(.opacity)
+            }
             if queued != nil || !attachedTasks.isEmpty || !draft.attachments.isEmpty {
                 contextBar
                     .padding(.horizontal, 10)
-                    .padding(.top, 10)
+                    .padding(.top, draft.images.isEmpty ? 10 : 6)
                     .transition(.opacity)
             }
             editor
@@ -401,19 +464,35 @@ struct WorkbenchComposer: View {
                 .padding(.bottom, 8)
         }
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(K9Surface.inputFill(colorScheme))
-                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.07), radius: 12, y: 4)
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(K9Surface.inputFill(colorScheme))
+                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.07), radius: 12, y: 4)
+                if isDropTargeted {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.08))
+                }
+            }
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(borderColor, lineWidth: isFocused ? 1 : 0.5)
+                .strokeBorder(borderColor, lineWidth: isDropTargeted ? 2 : (isFocused ? 1 : 0.5))
         )
+        .dropDestination(for: WorkbenchDropItem.self) { items, _ in
+            handleDrop(items)
+        } isTargeted: { targeted in
+            isDropTargeted = targeted && store.connectionState.isConnected
+        }
         .animation(K9Motion.hoverEase, value: isFocused)
+        .animation(K9Motion.hoverEase, value: isDropTargeted)
+        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: draft.images.map(\.id))
     }
 
     private var borderColor: Color {
-        isFocused ? Color.accentColor.opacity(0.55) : K9Surface.hairlineBorder(colorScheme)
+        if isDropTargeted {
+            return Color.accentColor
+        }
+        return isFocused ? Color.accentColor.opacity(0.55) : K9Surface.hairlineBorder(colorScheme)
     }
 
     private var editor: some View {
@@ -440,6 +519,7 @@ struct WorkbenchComposer: View {
                 onKey: handleKey,
                 onSubmit: submit,
                 onPasteText: handlePaste,
+                onPasteFiles: handlePasteFiles,
                 onFocusChange: { focused in
                     if isFocused != focused {
                         isFocused = focused
@@ -464,7 +544,7 @@ struct WorkbenchComposer: View {
                     symbolName: "clock.arrow.circlepath",
                     hue: .purple,
                     title: String(localized: "Queued"),
-                    detail: firstLine(queued.text),
+                    detail: queuedDetail(queued),
                     removeHelp: String(localized: "Cancel the queued message")
                 ) {
                     cancelQueued(sessionId)
@@ -485,9 +565,9 @@ struct WorkbenchComposer: View {
             }
             ForEach(draft.attachments) { attachment in
                 contextChip(
-                    symbolName: "doc.plaintext",
+                    symbolName: attachment.filename == nil ? "doc.plaintext" : "doc.text",
                     hue: nil,
-                    title: String(localized: "Pasted text"),
+                    title: attachment.filename ?? String(localized: "Pasted text"),
                     detail: String(localized: "\(attachment.lineCount) lines"),
                     removeHelp: String(localized: "Remove this attachment")
                 ) {
@@ -568,6 +648,12 @@ struct WorkbenchComposer: View {
 
     private var toolbar: some View {
         HStack(alignment: .center, spacing: 6) {
+            toolbarButton(
+                symbolName: "paperclip",
+                help: String(localized: "Attach images or text files. You can also paste or drop them here.")
+            ) {
+                presentAttachPanel()
+            }
             toolbarButton(symbolName: "at", help: String(localized: "Mention a task (@)")) {
                 startTrigger("@")
             }
@@ -921,7 +1007,8 @@ struct WorkbenchComposer: View {
     private func run(_ command: WorkbenchCommand) {
         switch command.action {
         case .send(let text):
-            send(WorkbenchOutgoing(text: text, taskIds: draft.taskIds), clearing: true)
+            send(WorkbenchOutgoing(text: text, taskIds: draft.taskIds), clearing: false)
+            updateDraft { $0.taskIds = [] }
         case .fill(let text):
             updateDraft { $0.text = text }
             controller.focus()
@@ -938,7 +1025,19 @@ struct WorkbenchComposer: View {
 
     private func submit() {
         guard canSubmit else { return }
-        send(WorkbenchOutgoing(text: draft.composedText, taskIds: draft.taskIds), clearing: true)
+        let missing = Set(draft.images.filter { $0.isReady && !FileManager.default.fileExists(atPath: $0.url.path) }.map(\.id))
+        if !missing.isEmpty {
+            updateDraft { draft in
+                for index in draft.images.indices where missing.contains(draft.images[index].id) {
+                    draft.images[index].state = .failed(String(localized: "Unable to read image file"))
+                }
+            }
+            return
+        }
+        send(
+            WorkbenchOutgoing(text: draft.composedText, taskIds: draft.taskIds, images: draft.readyImages),
+            clearing: true
+        )
     }
 
     private func send(_ outgoing: WorkbenchOutgoing, clearing: Bool) {
@@ -968,18 +1067,216 @@ struct WorkbenchComposer: View {
 
     private func cancelQueued(_ sessionId: String) {
         guard let outgoing = store.cancelQueuedWorkbenchMessage(for: sessionId) else { return }
-        if draft.isEmpty {
-            updateDraft { draft in
-                draft.text = outgoing.text
-                draft.taskIds = outgoing.taskIds
+        guard draft.isEmpty else { return }
+        updateDraft { draft in
+            draft.text = outgoing.text
+            draft.taskIds = outgoing.taskIds
+        }
+        guard !outgoing.images.isEmpty else { return }
+        let key = draftKey
+        Task {
+            var restored: [K9ComposerAttachment] = []
+            for image in outgoing.images {
+                restored.append(await K9ComposerAttachment.fromExistingFile(url: image.url, filename: image.name))
+            }
+            updateDraft(key) { $0.images.append(contentsOf: restored) }
+        }
+    }
+
+    private func queuedDetail(_ outgoing: WorkbenchOutgoing) -> String {
+        let text = firstLine(outgoing.text)
+        guard !outgoing.images.isEmpty else { return text }
+        let images = outgoing.images.count == 1
+            ? String(localized: "1 image")
+            : String(localized: "\(outgoing.images.count) images")
+        return text.isEmpty ? images : "\(images) · \(text)"
+    }
+
+    private func handlePasteFiles(_ pasteboard: NSPasteboard) -> Bool {
+        guard store.connectionState.isConnected else { return false }
+        let urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        if !urls.isEmpty {
+            return receiveFiles(urls, fallsBackToText: true)
+        }
+        let images = K9ComposerPasteboardExtractor.extractImages(from: pasteboard)
+        guard !images.isEmpty else { return false }
+        receiveImages(images)
+        return true
+    }
+
+    private func handleDrop(_ items: [WorkbenchDropItem]) -> Bool {
+        guard store.connectionState.isConnected else { return false }
+        var images: [K9ChatImagePreparer.ImageInput] = []
+        var files: [URL] = []
+        var texts: [String] = []
+        for item in items {
+            switch item {
+            case .image(let data, let suggestedName):
+                images.append(.data(data, suggestedName: suggestedName))
+            case .file(let url):
+                files.append(url)
+            case .text(let text):
+                texts.append(text)
+            }
+        }
+        var handled = false
+        if !images.isEmpty {
+            receiveImages(images)
+            handled = true
+        }
+        if !files.isEmpty, receiveFiles(files, fallsBackToText: false) {
+            handled = true
+        }
+        let text = texts.joined(separator: "\n")
+        if !text.isEmpty {
+            if !handlePaste(text) {
+                controller.insertAtCaret(text)
+            }
+            handled = true
+        }
+        return handled
+    }
+
+    private func presentAttachPanel() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image, .text, .sourceCode, .data]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.prompt = String(localized: "Attach")
+        let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, !panel.urls.isEmpty else { return }
+            _ = receiveFiles(panel.urls, fallsBackToText: false)
+        }
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window, completionHandler: handleResponse)
+        } else {
+            panel.begin(completionHandler: handleResponse)
+        }
+    }
+
+    private func receiveFiles(_ urls: [URL], fallsBackToText: Bool) -> Bool {
+        var images: [K9ChatImagePreparer.ImageInput] = []
+        var texts: [WorkbenchAttachment] = []
+        var tooLarge: [String] = []
+        var unsupported: [String] = []
+        for url in urls {
+            if K9ChatImagePreparer.isSupportedImageURL(url) {
+                images.append(.fileURL(url))
+                continue
+            }
+            switch Self.readTextFile(url) {
+            case .text(let text):
+                texts.append(WorkbenchAttachment(text: text, filename: url.lastPathComponent))
+            case .tooLarge:
+                tooLarge.append(url.lastPathComponent)
+            case .unsupported:
+                unsupported.append(url.lastPathComponent)
+            }
+        }
+        if images.isEmpty && texts.isEmpty && tooLarge.isEmpty && fallsBackToText {
+            return false
+        }
+        if !texts.isEmpty {
+            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                updateDraft { $0.attachments.append(contentsOf: texts) }
+            }
+        }
+        if !images.isEmpty {
+            receiveImages(images)
+        }
+        if let name = tooLarge.first {
+            store.noticeMessage = String(localized: "\(name) is larger than 256 KB, so it was not attached")
+        } else if let name = unsupported.first {
+            store.noticeMessage = String(localized: "\(name) is not an image or a text file, so it was not attached")
+        }
+        return true
+    }
+
+    private static func readTextFile(_ url: URL) -> WorkbenchFileRead {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true else {
+            return .unsupported
+        }
+        if (values.fileSize ?? 0) > maxTextFileBytes {
+            return .tooLarge
+        }
+        guard let data = try? Data(contentsOf: url), !data.contains(0),
+              let text = String(data: data, encoding: .utf8) else {
+            return .unsupported
+        }
+        return .text(text)
+    }
+
+    private func receiveImages(_ inputs: [K9ChatImagePreparer.ImageInput]) {
+        let key = draftKey
+        let room = WorkbenchDraft.maxImages - (store.workbenchDrafts[key]?.images.count ?? 0)
+        if inputs.count > room {
+            store.noticeMessage = String(localized: "A message can carry up to \(WorkbenchDraft.maxImages) images")
+        }
+        for input in inputs.prefix(max(0, room)) {
+            let id = UUID()
+            let placeholder: K9ComposerAttachment
+            switch input {
+            case .fileURL(let url):
+                placeholder = K9ComposerAttachment(id: id, url: url, filename: url.lastPathComponent, state: .preparing)
+            case .data(_, let suggestedName):
+                placeholder = K9ComposerAttachment(
+                    id: id,
+                    url: K9ChatImagePreparer.defaultDirectory.appendingPathComponent("\(id.uuidString).tmp"),
+                    filename: suggestedName ?? "image.png",
+                    state: .preparing
+                )
+            }
+            updateDraft(key) { $0.images.append(placeholder) }
+            imageTasks[id] = Task {
+                let next: K9ComposerAttachment.State
+                var prepared: K9ChatImagePreparer.PreparedResult?
+                var thumbnail: NSImage?
+                do {
+                    let result = try await K9ChatImagePreparer.shared.prepare(input: input)
+                    thumbnail = await Task.detached(priority: .userInitiated) {
+                        K9ChatImagePreparer.decodeThumbnail(from: result.url, maxPixelSize: 96)
+                    }.value
+                    prepared = result
+                    next = .ready
+                } catch is CancellationError {
+                    imageTasks.removeValue(forKey: id)
+                    return
+                } catch {
+                    next = .failed(error.localizedDescription)
+                }
+                guard !Task.isCancelled else { return }
+                imageTasks.removeValue(forKey: id)
+                updateDraft(key) { draft in
+                    guard let index = draft.images.firstIndex(where: { $0.id == id }) else { return }
+                    if let prepared {
+                        draft.images[index].url = prepared.url
+                        draft.images[index].filename = prepared.filename
+                        draft.images[index].pixelWidth = prepared.pixelWidth
+                        draft.images[index].pixelHeight = prepared.pixelHeight
+                        draft.images[index].byteSize = prepared.byteSize
+                        draft.images[index].thumbnail = thumbnail
+                    }
+                    draft.images[index].state = next
+                }
             }
         }
     }
 
+    private func removeImage(_ id: UUID) {
+        imageTasks.removeValue(forKey: id)?.cancel()
+        updateDraft { $0.images.removeAll { $0.id == id } }
+    }
+
     private func updateDraft(_ change: (inout WorkbenchDraft) -> Void) {
-        var next = store.workbenchDrafts[draftKey] ?? WorkbenchDraft()
+        updateDraft(draftKey, change)
+    }
+
+    private func updateDraft(_ key: String, _ change: (inout WorkbenchDraft) -> Void) {
+        var next = store.workbenchDrafts[key] ?? WorkbenchDraft()
         change(&next)
-        store.workbenchDrafts[draftKey] = next
+        store.workbenchDrafts[key] = next
     }
 
     private func firstLine(_ text: String) -> String {

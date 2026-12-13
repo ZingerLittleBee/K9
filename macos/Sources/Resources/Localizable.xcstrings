@@ -154,6 +154,40 @@
         }
       }
     },
+    "%@ is larger than 256 KB, so it was not attached": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is larger than 256 KB, so it was not attached"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 超过 256 KB，没有添加"
+          }
+        }
+      }
+    },
+    "%@ is not an image or a text file, so it was not attached": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is not an image or a text file, so it was not attached"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 不是图片或文本文件，没有添加"
+          }
+        }
+      }
+    },
     "%@ isn't a Git repository.": {
       "extractionState": "manual",
       "localizations": {
@@ -795,6 +829,23 @@
         }
       }
     },
+    "%lld images": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld images"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 张图片"
+          }
+        }
+      }
+    },
     "%lld lines": {
       "extractionState": "manual",
       "localizations": {
@@ -1035,6 +1086,23 @@
         }
       }
     },
+    "1 image": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 image"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 张图片"
+          }
+        }
+      }
+    },
     "1 item": {
       "extractionState": "manual",
       "localizations": {
@@ -1218,6 +1286,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "有 GitHub Actions 工作流正在等待维护者审批。继续操作将自动批准并运行 CI。"
+          }
+        }
+      }
+    },
+    "A message can carry up to %lld images": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A message can carry up to %lld images"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一条消息最多带 %lld 张图片"
           }
         }
       }
@@ -2729,6 +2814,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "附带两张到对话"
+          }
+        }
+      }
+    },
+    "Attach images or text files. You can also paste or drop them here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attach images or text files. You can also paste or drop them here."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加图片或文本文件，也可以直接粘贴或拖进来"
           }
         }
       }
@@ -4961,6 +5063,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "读取 Git"
+          }
+        }
+      }
+    },
+    "Image unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "图片不可用"
           }
         }
       }

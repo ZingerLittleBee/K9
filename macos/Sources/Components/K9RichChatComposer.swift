@@ -28,7 +28,7 @@ public final class K9RichComposerController {
     }
 }
 
-private enum K9ComposerPasteboardExtractor {
+enum K9ComposerPasteboardExtractor {
     private static let encodedImageTypes: [(NSPasteboard.PasteboardType, String)] = [
         (.png, "pasted-image.png"),
         (NSPasteboard.PasteboardType("public.jpeg"), "pasted-image.jpg"),
@@ -42,16 +42,10 @@ private enum K9ComposerPasteboardExtractor {
         if !imageFileURLs(in: pasteboard).isEmpty {
             return true
         }
-        let plainText = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !plainText.isEmpty {
+        guard textAllowsImage(in: pasteboard) else {
             return false
         }
-        for (type, _) in encodedImageTypes {
-            if let data = pasteboard.data(forType: type), !data.isEmpty {
-                return true
-            }
-        }
-        if let tiff = pasteboard.data(forType: .tiff), !tiff.isEmpty {
+        if hasEncodedImage(in: pasteboard) || pasteboard.availableType(from: [.rtfd]) != nil {
             return true
         }
         return pasteboard.canReadObject(forClasses: [NSImage.self], options: nil)
@@ -63,8 +57,7 @@ private enum K9ComposerPasteboardExtractor {
             return fileURLs.map { .fileURL($0) }
         }
 
-        let plainText = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard plainText.isEmpty else {
+        guard textAllowsImage(in: pasteboard) else {
             return []
         }
 
@@ -78,6 +71,11 @@ private enum K9ComposerPasteboardExtractor {
             return [.data(tiff, suggestedName: "pasted-image.tiff")]
         }
 
+        let attachments = rtfdImages(in: pasteboard)
+        if !attachments.isEmpty {
+            return attachments
+        }
+
         if let image = NSImage(pasteboard: pasteboard),
            let data = K9ChatImagePreparer.extractImageData(from: image),
            !data.isEmpty {
@@ -85,6 +83,50 @@ private enum K9ComposerPasteboardExtractor {
         }
 
         return []
+    }
+
+    private static func hasEncodedImage(in pasteboard: NSPasteboard) -> Bool {
+        pasteboard.availableType(from: encodedImageTypes.map(\.0) + [.tiff]) != nil
+    }
+
+    private static func textAllowsImage(in pasteboard: NSPasteboard) -> Bool {
+        let ignored = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FFFC}"))
+        let text = pasteboard.string(forType: .string)?.trimmingCharacters(in: ignored) ?? ""
+        if text.isEmpty {
+            return true
+        }
+        guard hasEncodedImage(in: pasteboard) else {
+            return false
+        }
+        if let link = pasteboard.string(forType: .URL)?.trimmingCharacters(in: .whitespacesAndNewlines), link == text {
+            return true
+        }
+        guard !text.contains(where: \.isWhitespace), let url = URL(string: text), let scheme = url.scheme?.lowercased() else {
+            return false
+        }
+        return scheme == "http" || scheme == "https"
+    }
+
+    private static func rtfdImages(in pasteboard: NSPasteboard) -> [K9ChatImagePreparer.ImageInput] {
+        guard let data = pasteboard.data(forType: .rtfd),
+              let text = NSAttributedString(rtfd: data, documentAttributes: nil) else {
+            return []
+        }
+        var images: [K9ChatImagePreparer.ImageInput] = []
+        text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            guard let wrapper = (value as? NSTextAttachment)?.fileWrapper,
+                  wrapper.isRegularFile,
+                  let contents = wrapper.regularFileContents,
+                  !contents.isEmpty else {
+                return
+            }
+            let name = wrapper.preferredFilename ?? wrapper.filename ?? "pasted-image.png"
+            guard K9ChatImagePreparer.isSupportedImageURL(URL(fileURLWithPath: name)) else {
+                return
+            }
+            images.append(.data(contents, suggestedName: name))
+        }
+        return images
     }
 
     private static func imageFileURLs(in pasteboard: NSPasteboard) -> [URL] {

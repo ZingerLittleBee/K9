@@ -2820,10 +2820,29 @@ public struct OpenRun: Codable, Hashable, Sendable {
     }
 }
 
+public struct WorkbenchMessageImage: Codable, Hashable, Sendable {
+    public let path: String
+    public let name: String
+    public let width: Int?
+    public let height: Int?
+
+    public init(path: String, name: String, width: Int? = nil, height: Int? = nil) {
+        self.path = path
+        self.name = name
+        self.width = width
+        self.height = height
+    }
+
+    public var url: URL {
+        URL(fileURLWithPath: path)
+    }
+}
+
 public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public let role: String
     public let text: String
+    public let images: [WorkbenchMessageImage]?
     public let toolName: String?
     public let toolOk: Bool?
     public let taskId: String?
@@ -2838,6 +2857,7 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
         case id
         case role
         case text
+        case images
         case toolName = "tool_name"
         case toolOk = "tool_ok"
         case taskId = "task_id"
@@ -2853,30 +2873,66 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
 public struct WorkbenchAttachment: Identifiable, Hashable, Sendable {
     public let id: UUID
     public let text: String
+    public let filename: String?
 
-    public init(text: String) {
+    public init(text: String, filename: String? = nil) {
         self.id = UUID()
         self.text = text
+        self.filename = filename
     }
 
     public var lineCount: Int {
         text.split(separator: "\n", omittingEmptySubsequences: false).count
     }
+
+    public var fenced: String {
+        var longestRun = 0
+        var run = 0
+        for character in text {
+            run = character == "`" ? run + 1 : 0
+            longestRun = max(longestRun, run)
+        }
+        let fence = String(repeating: "`", count: max(3, longestRun + 1))
+        if let filename {
+            let language = URL(fileURLWithPath: filename).pathExtension.lowercased()
+            return "\(filename)\n\(fence)\(language)\n\(text)\n\(fence)"
+        }
+        return "\(fence)text\n\(text)\n\(fence)"
+    }
 }
 
-public struct WorkbenchDraft: Hashable, Sendable {
+public struct WorkbenchDraft: Hashable {
+    public static let maxImages = 10
+
     public var text: String = ""
     public var taskIds: [String] = []
     public var attachments: [WorkbenchAttachment] = []
+    public var images: [K9ComposerAttachment] = []
 
-    public init(text: String = "", taskIds: [String] = [], attachments: [WorkbenchAttachment] = []) {
+    public init(
+        text: String = "",
+        taskIds: [String] = [],
+        attachments: [WorkbenchAttachment] = [],
+        images: [K9ComposerAttachment] = []
+    ) {
         self.text = text
         self.taskIds = taskIds
         self.attachments = attachments
+        self.images = images
     }
 
     public var isEmpty: Bool {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty && images.isEmpty
+    }
+
+    public var readyImages: [WorkbenchMessageImage] {
+        images.filter(\.isReady).map { image in
+            WorkbenchMessageImage(path: image.url.path, name: image.filename, width: image.pixelWidth, height: image.pixelHeight)
+        }
+    }
+
+    public var canSend: Bool {
+        !images.contains(where: \.isPreparing) && !(composedText.isEmpty && readyImages.isEmpty)
     }
 
     public var composedText: String {
@@ -2886,7 +2942,7 @@ public struct WorkbenchDraft: Hashable, Sendable {
             parts.append(typed)
         }
         for attachment in attachments {
-            parts.append("```text\n\(attachment.text)\n```")
+            parts.append(attachment.fenced)
         }
         return parts.joined(separator: "\n\n")
     }
@@ -2895,10 +2951,16 @@ public struct WorkbenchDraft: Hashable, Sendable {
 public struct WorkbenchOutgoing: Hashable, Sendable {
     public let text: String
     public let taskIds: [String]
+    public let images: [WorkbenchMessageImage]
 
-    public init(text: String, taskIds: [String]) {
+    public init(text: String, taskIds: [String], images: [WorkbenchMessageImage] = []) {
         self.text = text
         self.taskIds = taskIds
+        self.images = images
+    }
+
+    public var isEmpty: Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty
     }
 }
 

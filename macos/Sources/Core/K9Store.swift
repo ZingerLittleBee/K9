@@ -131,6 +131,7 @@ public final class K9Store {
     public var workbenchDrafts: [String: WorkbenchDraft] = [:]
     public private(set) var queuedWorkbenchMessages: [String: WorkbenchOutgoing] = [:]
     public private(set) var pendingWorkbenchMessage: String?
+    public private(set) var pendingWorkbenchImages: [WorkbenchMessageImage] = []
     private var workbenchLoadedRevisions: [String: String] = [:]
     private var workbenchLoadingIds: Set<String> = []
     public private(set) var fixingCITaskId: String?
@@ -2112,11 +2113,16 @@ public final class K9Store {
     }
 
     public func sendWorkbenchMessage(_ outgoing: WorkbenchOutgoing, to sessionId: String?) async -> Bool {
+        guard !outgoing.isEmpty, connectionState.isConnected else { return false }
         let trimmed = outgoing.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, connectionState.isConnected else { return false }
         var payload: [String: JSONValue] = [
             "message": .string(trimmed)
         ]
+        if !outgoing.images.isEmpty {
+            payload["images"] = .array(outgoing.images.map { image in
+                .object(["path": .string(image.path), "name": .string(image.name)])
+            })
+        }
         if !outgoing.taskIds.isEmpty {
             payload["task_ids"] = .array(outgoing.taskIds.map { .string($0) })
         }
@@ -2130,21 +2136,28 @@ public final class K9Store {
         if isForeground {
             isSendingWorkbenchMessage = true
             pendingWorkbenchMessage = trimmed
+            pendingWorkbenchImages = outgoing.images
         }
         defer {
             if isForeground {
                 isSendingWorkbenchMessage = false
                 pendingWorkbenchMessage = nil
+                pendingWorkbenchImages = []
             }
         }
         do {
-            let response = try await client.send(action: .workbenchSend, payload: payload, timeoutSeconds: 15.0)
+            let response = try await client.send(
+                action: .workbenchSend,
+                payload: payload,
+                timeoutSeconds: outgoing.images.isEmpty ? 15.0 : 60.0
+            )
             if response.ok == true {
                 if let targetId = response.data?["session_id"]?.decoded(as: String.self) {
                     let optimistic = WorkbenchMessage(
                         id: "pending-\(UUID().uuidString)",
                         role: "user",
                         text: trimmed,
+                        images: outgoing.images.isEmpty ? nil : outgoing.images,
                         toolName: nil,
                         toolOk: nil,
                         taskId: nil,

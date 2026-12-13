@@ -386,6 +386,7 @@ struct WorkbenchAgentView: View {
     @State private var hoveredItemId: String?
     @State private var copiedItemId: String?
     @State private var expandedUserMessages: Set<String> = []
+    @State private var imageLightbox: K9ImageLightboxItem?
     @FocusState private var isRenameFocused: Bool
 
     private static let bottomAnchor = "workbench-bottom"
@@ -422,7 +423,7 @@ struct WorkbenchAgentView: View {
     }
 
     private var userHistory: [String] {
-        messages.filter { $0.role == "user" }.map(\.text).reversed()
+        messages.filter { $0.role == "user" && !$0.text.isEmpty }.map(\.text).reversed()
     }
 
     private var watchedTasks: [TaskRecord] {
@@ -501,6 +502,9 @@ struct WorkbenchAgentView: View {
         }
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: subTask?.id)
         .background(K9Surface.canvasBackground(colorScheme))
+        .sheet(item: $imageLightbox) { item in
+            K9ImageLightboxSheet(urls: item.urls, initialIndex: item.initialIndex, title: item.title, titles: item.titles)
+        }
         .onChange(of: store.selectedWorkbenchTaskId) { _, newValue in
             if newValue == nil && store.renamingWorkbenchSessionId == nil {
                 focusRequest += 1
@@ -723,7 +727,7 @@ struct WorkbenchAgentView: View {
                     }
                     if let pendingMessage {
                         VStack(alignment: .leading, spacing: 8) {
-                            userBubble(text: pendingMessage, createdAt: nil, id: "pending")
+                            userBubble(text: pendingMessage, createdAt: nil, id: "pending", images: store.pendingWorkbenchImages)
                             agentShell(isLive: true) {
                                 liveActivityRow(nil)
                             }
@@ -904,7 +908,8 @@ struct WorkbenchAgentView: View {
                     text: user.text,
                     createdAt: user.createdAt,
                     id: user.id,
-                    taskIds: user.taskIds ?? []
+                    taskIds: user.taskIds ?? [],
+                    images: user.images ?? []
                 )
             } else if let event = turn.event {
                 eventRow(event)
@@ -919,7 +924,8 @@ struct WorkbenchAgentView: View {
         text: String,
         createdAt: String?,
         id: String,
-        taskIds: [String] = []
+        taskIds: [String] = [],
+        images: [WorkbenchMessageImage] = []
     ) -> some View {
         let isHovered = hoveredItemId == id
         let hasCopyableText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -942,39 +948,51 @@ struct WorkbenchAgentView: View {
             Spacer(minLength: 96)
             K9MaxWidthContainer(maxWidth: 560, alignment: .trailing) {
                 VStack(alignment: .trailing, spacing: 4) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(text)
-                            .font(.system(size: 13))
-                            .lineSpacing(3)
-                            .foregroundStyle(.primary)
-                            .lineLimit(isLong && !isExpanded ? 12 : nil)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if isLong {
-                            Button {
-                                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                                    toggle(&expandedUserMessages, id)
-                                }
-                            } label: {
-                                HStack(alignment: .center, spacing: 4) {
-                                    Text(isExpanded ? String(localized: "Show less") : String(localized: "Show more"))
-                                    Image(systemName: "chevron.down")
-                                        .font(.system(size: 9, weight: .semibold))
-                                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                                }
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(K9TextColor.secondary)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
+                    if !images.isEmpty {
+                        WorkbenchImageTiles(images: images) { index in
+                            imageLightbox = K9ImageLightboxItem(
+                                urls: images.map(\.url),
+                                initialIndex: index,
+                                titles: images.map(\.name)
+                            )
                         }
+                        .padding(.bottom, text.isEmpty ? 0 : 2)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(K9Surface.userMessageBubbleFill(colorScheme))
-                    )
+                    if !text.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(text)
+                                .font(.system(size: 13))
+                                .lineSpacing(3)
+                                .foregroundStyle(.primary)
+                                .lineLimit(isLong && !isExpanded ? 12 : nil)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if isLong {
+                                Button {
+                                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                                        toggle(&expandedUserMessages, id)
+                                    }
+                                } label: {
+                                    HStack(alignment: .center, spacing: 4) {
+                                        Text(isExpanded ? String(localized: "Show less") : String(localized: "Show more"))
+                                        Image(systemName: "chevron.down")
+                                            .font(.system(size: 9, weight: .semibold))
+                                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                                    }
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(K9TextColor.secondary)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(K9Surface.userMessageBubbleFill(colorScheme))
+                        )
+                    }
 
                     if !tasks.isEmpty {
                         HStack(spacing: 6) {
@@ -1726,7 +1744,7 @@ struct WorkbenchAgentView: View {
         if item.sendsImmediately {
             submit(WorkbenchOutgoing(text: item.title, taskIds: []))
         } else {
-            store.workbenchDrafts[store.workbenchDraftKey(session?.id)] = WorkbenchDraft(text: item.title)
+            store.workbenchDrafts[store.workbenchDraftKey(session?.id), default: WorkbenchDraft()].text = item.title
             focusRequest += 1
         }
     }
@@ -1741,7 +1759,8 @@ struct WorkbenchAgentView: View {
         guard let message else { return nil }
         return WorkbenchOutgoing(
             text: text ?? message.text,
-            taskIds: message.taskIds ?? []
+            taskIds: message.taskIds ?? [],
+            images: text == nil ? message.images ?? [] : []
         )
     }
 
@@ -1770,7 +1789,8 @@ struct WorkbenchAgentView: View {
         for message in messages {
             switch message.role {
             case "user":
-                lines.append("**\(String(localized: "You"))**: \(message.text)")
+                let imageNames = (message.images ?? []).map { "[\($0.name)]" }
+                lines.append("**\(String(localized: "You"))**: \(([message.text] + imageNames).filter { !$0.isEmpty }.joined(separator: " "))")
             case "assistant":
                 lines.append("**\(String(localized: "K9 Agent"))**:\n\(message.text)")
             case "tool":
