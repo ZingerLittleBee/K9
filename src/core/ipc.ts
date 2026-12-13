@@ -140,6 +140,15 @@ export async function startServerDetached(): Promise<{ pid: number; alreadyRunni
   throw new Error(`K9 server failed to start within 6s. Check logs at ${LOG_PATH}`);
 }
 
+function isK9ServerProcess(pid: number): boolean {
+  const ps = Bun.spawnSync(["ps", "-p", String(pid), "-o", "command="], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  return ps.exitCode === 0 && ps.stdout.toString().includes("server __run");
+}
+
 export async function stopServer(): Promise<boolean> {
   if (await isServerAlive()) {
     try {
@@ -156,7 +165,7 @@ export async function stopServer(): Promise<boolean> {
 
   if (existsSync(PID_PATH)) {
     const pid = Number(readFileSync(PID_PATH, "utf8").trim());
-    if (pid > 0) {
+    if (pid > 0 && isK9ServerProcess(pid)) {
       try {
         process.kill(pid, "SIGTERM");
         const deadline = Date.now() + 2500;
