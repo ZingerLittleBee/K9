@@ -197,6 +197,7 @@ public final class K9Store {
 
     public init(client: K9SocketClient = K9SocketClient()) {
         self.client = client
+        guard !K9DemoMode.isEnabled else { return }
         if let savedTexts = UserDefaults.standard.dictionary(forKey: Self.followupDraftTextsDefaultsKey) as? [String: String] {
             self.followupDraftTexts = savedTexts.filter { !$0.value.isEmpty }
         }
@@ -206,6 +207,7 @@ public final class K9Store {
     }
 
     private func scheduleFollowupDraftPersistence() {
+        guard !K9DemoMode.isEnabled else { return }
         followupDraftPersistTask?.cancel()
         let textsToSave = followupDraftTexts.filter { !$0.value.isEmpty }
         let enginesToSave = followupDraftEngine.filter { !$0.value.isEmpty }
@@ -4338,7 +4340,8 @@ public final class K9Store {
     }
 
     private func scheduleWorktreeDiffLoadIfNeeded(for task: TaskRecord) {
-        guard let worktreePath = task.worktreePath,
+        guard !K9DemoMode.isEnabled,
+              let worktreePath = task.worktreePath,
               !worktreePath.isEmpty,
               FileManager.default.fileExists(atPath: worktreePath) else {
             return

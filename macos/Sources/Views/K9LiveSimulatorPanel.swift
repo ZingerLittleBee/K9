@@ -384,9 +384,13 @@ struct K9LiveSimulatorPanel: View {
     @State private var controller = K9SimulatorPanelController()
     @State private var hoveredButton: String?
     @State private var showDevicePicker = false
+    @State private var demoScreen: K9DemoSimulatorScreen?
 
     private var streamState: K9SimulatorStreamState {
-        controller.streamState
+        if let demoScreen {
+            return .streaming(width: demoScreen.pixelWidth, height: demoScreen.pixelHeight)
+        }
+        return controller.streamState
     }
 
     private var activeLease: SimulatorLease? {
@@ -448,14 +452,35 @@ struct K9LiveSimulatorPanel: View {
         }
         .background(K9Surface.sidebarBackground(colorScheme))
         .onAppear {
-            controller.attach(udid: udid)
+            connect(udid: udid)
         }
         .onChange(of: udid) { _, newUdid in
-            controller.attach(udid: newUdid)
+            connect(udid: newUdid)
         }
         .onDisappear {
             controller.teardown()
         }
+    }
+
+    private func connect(udid: String) {
+        let screen = K9DemoMode.simulatorScreen(udid: udid)
+        demoScreen = screen
+        if !K9DemoMode.isEnabled {
+            controller.attach(udid: udid)
+            return
+        }
+        controller.teardown()
+        if screen == nil {
+            controller.streamState = .unavailable(K9DemoMode.unavailableMessage("The Simulator stream"))
+        }
+    }
+
+    private func simulatorControl(_ action: () -> Void) {
+        guard !K9DemoMode.isEnabled else {
+            store.errorMessage = K9DemoMode.unavailableMessage("Simulator control")
+            return
+        }
+        action()
     }
 
     private var panelHeader: some View {
@@ -634,8 +659,15 @@ struct K9LiveSimulatorPanel: View {
                 )
 
             ZStack {
-                K9SimulatorDisplayRepresentable(controller: controller)
-                    .opacity(isStreaming ? 1 : 0)
+                if let demoScreen {
+                    Image(nsImage: demoScreen.image)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                } else {
+                    K9SimulatorDisplayRepresentable(controller: controller)
+                        .opacity(isStreaming ? 1 : 0)
+                }
 
                 if !isStreaming {
                     overlayStateView
@@ -671,7 +703,7 @@ struct K9LiveSimulatorPanel: View {
                 .offset(x: -(halfW + 1.2), y: -h * 0.085)
 
             Button {
-                controller.session?.pressLock()
+                simulatorControl { controller.session?.pressLock() }
             } label: {
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                     .fill(fill)
@@ -741,7 +773,7 @@ struct K9LiveSimulatorPanel: View {
                     .foregroundStyle(K9TextColor.secondary)
                     .multilineTextAlignment(.center)
                 Button("Open in Simulator.app") {
-                    K9SimulatorBridge.shared.openInSimulatorApp(udid: udid)
+                    simulatorControl { K9SimulatorBridge.shared.openInSimulatorApp(udid: udid) }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -764,7 +796,7 @@ struct K9LiveSimulatorPanel: View {
                     title: String(localized: "Home"),
                     disabled: !isStreaming
                 ) {
-                    controller.session?.pressHome(useClassicButton: isClassicHomeButton)
+                    simulatorControl { controller.session?.pressHome(useClassicButton: isClassicHomeButton) }
                 }
 
                 footerActionButton(
@@ -773,7 +805,7 @@ struct K9LiveSimulatorPanel: View {
                     title: String(localized: "Lock"),
                     disabled: !isStreaming
                 ) {
-                    controller.session?.pressLock()
+                    simulatorControl { controller.session?.pressLock() }
                 }
 
                 footerActionButton(
@@ -782,7 +814,11 @@ struct K9LiveSimulatorPanel: View {
                     title: String(localized: "Screenshot"),
                     disabled: !isStreaming
                 ) {
-                    if controller.session?.copyScreenshotToClipboard() == true {
+                    if let demoScreen {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.writeObjects([demoScreen.image])
+                        store.noticeMessage = String(localized: "Simulator screenshot copied to clipboard")
+                    } else if controller.session?.copyScreenshotToClipboard() == true {
                         store.noticeMessage = String(localized: "Simulator screenshot copied to clipboard")
                     }
                 }
@@ -793,7 +829,7 @@ struct K9LiveSimulatorPanel: View {
                     title: String(localized: "Simulator.app"),
                     disabled: false
                 ) {
-                    K9SimulatorBridge.shared.openInSimulatorApp(udid: udid)
+                    simulatorControl { K9SimulatorBridge.shared.openInSimulatorApp(udid: udid) }
                 }
             }
 

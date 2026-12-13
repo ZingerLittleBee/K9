@@ -27,12 +27,14 @@ public final class ProjectDraftCenter {
         if let value = notesByProject[projectId] {
             return value
         }
+        guard !K9DemoMode.isEnabled else { return "" }
         return UserDefaults.standard.string(forKey: Self.notesKey(projectId)) ?? ""
     }
 
     public func setNotes(_ value: String, for projectId: String) {
         guard notes(for: projectId) != value else { return }
         notesByProject[projectId] = value
+        guard !K9DemoMode.isEnabled else { return }
         if value.isEmpty {
             UserDefaults.standard.removeObject(forKey: Self.notesKey(projectId))
         } else {
@@ -42,6 +44,7 @@ public final class ProjectDraftCenter {
 
     public func clearNotes(for projectId: String) {
         notesByProject[projectId] = ""
+        guard !K9DemoMode.isEnabled else { return }
         UserDefaults.standard.removeObject(forKey: Self.notesKey(projectId))
     }
 

@@ -275,6 +275,13 @@ private final class K9RexTerminalView: TerminalView {
 
 @MainActor
 public final class K9TerminalSession: ObservableObject, Identifiable {
+    private struct DemoReplay {
+        let terminal: InMemoryTerminalSession
+        let bytes: Data
+    }
+
+    private static let demoReplayPrelude = "\u{1B}c"
+
     public let id: String
     public let kind: K9TerminalTabKind
     public let viewState: TerminalViewState
@@ -285,6 +292,8 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     @Published public private(set) var isSizeControlledElsewhere: Bool = false
 
     private let stream: RexTerminalStream?
+    private let demoReplay: DemoReplay?
+    private var demoGrid: RexGrid?
     private var streamStarted = false
     private var gridTask: Task<Void, Never>?
     private var surfaceSizeObservation: AnyCancellable?
@@ -321,6 +330,22 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         self.viewState = state
 
         switch kind {
+        case .rex(_, _, let windowId, _) where K9DemoMode.isEnabled:
+            let relay = RexStreamRelay()
+            let terminal = InMemoryTerminalSession(
+                write: { _ in },
+                resize: { _ in
+                    relay.surfaceDidReportResize()
+                },
+                suppressesPixelOnlyResizes: true
+            )
+            var replay = Data(Self.demoReplayPrelude.utf8)
+            replay.append(K9DemoMode.rexReplay(windowId: windowId) ?? Data())
+            self.stream = nil
+            self.demoReplay = DemoReplay(terminal: terminal, bytes: replay)
+            self.isConnected = true
+            attachRexSurface(terminal: terminal, relay: relay)
+
         case .rex(let sessionId, _, let windowId, let blockId):
             let relay = RexStreamRelay()
             let stream = RexTerminalStream(
@@ -344,27 +369,12 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
             stream.attach(terminal: terminal)
             stream.setThemeRequest(appearance.requestedColors(dark: prefersDarkColors))
             self.stream = stream
-            state.configuration = TerminalSurfaceOptions(
-                backend: .inMemory(terminal),
-                context: .window,
-                resizeThrottleMilliseconds: 60
-            )
-            relay.bind(self)
-            state.makePlatformView = { [weak self] in
-                let view = K9RexTerminalView(frame: .zero)
-                view.onAttachToWindow = { [weak self] in
-                    self?.checkSurfaceIdentity()
-                }
-                return view
-            }
-            surfaceSizeObservation = state.$surfaceSize.sink { [weak self] size in
-                MainActor.assumeIsolated {
-                    self?.surfaceSizeDidChange(size)
-                }
-            }
+            self.demoReplay = nil
+            attachRexSurface(terminal: terminal, relay: relay)
 
         case .localShell(_, let workingDirectory):
             self.stream = nil
+            self.demoReplay = nil
             self.isConnected = true
             state.configuration = TerminalSurfaceOptions(
                 backend: .exec,
@@ -377,6 +387,27 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
                     self?.hasExited = true
                     onLocalExit?()
                 }
+            }
+        }
+    }
+
+    private func attachRexSurface(terminal: InMemoryTerminalSession, relay: RexStreamRelay) {
+        viewState.configuration = TerminalSurfaceOptions(
+            backend: .inMemory(terminal),
+            context: .window,
+            resizeThrottleMilliseconds: 60
+        )
+        relay.bind(self)
+        viewState.makePlatformView = { [weak self] in
+            let view = K9RexTerminalView(frame: .zero)
+            view.onAttachToWindow = { [weak self] in
+                self?.checkSurfaceIdentity()
+            }
+            return view
+        }
+        surfaceSizeObservation = viewState.$surfaceSize.sink { [weak self] size in
+            MainActor.assumeIsolated {
+                self?.surfaceSizeDidChange(size)
             }
         }
     }
@@ -431,6 +462,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     public func resync() {
         recordSurface()
         stream?.resync()
+        feedDemoReplay()
     }
 
     public func cleanup() {
@@ -482,6 +514,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         hasKnownSurface = true
         if replaced {
             stream?.reseedSurface()
+            feedDemoReplay()
         }
     }
 
@@ -491,7 +524,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     }
 
     private func surfaceSizeDidChange(_ size: TerminalGridMetrics?) {
-        guard stream != nil, let size, size.columns > 0, size.rows > 0 else { return }
+        guard stream != nil || demoReplay != nil, let size, size.columns > 0, size.rows > 0 else { return }
         checkSurfaceIdentity()
         let grid = RexGrid(
             columns: Int(size.columns),
@@ -508,6 +541,10 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     }
 
     private func applyGrid(_ grid: RexGrid) {
+        if demoReplay != nil {
+            applyDemoGrid(grid)
+            return
+        }
         guard let stream else { return }
         if streamStarted {
             stream.updateLocalGrid(grid)
@@ -516,6 +553,22 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         streamStarted = true
         recordSurface()
         stream.start(grid: grid)
+    }
+
+    private func applyDemoGrid(_ grid: RexGrid) {
+        if !streamStarted {
+            streamStarted = true
+            recordSurface()
+        }
+        guard grid.columns != demoGrid?.columns || grid.rows != demoGrid?.rows else { return }
+        demoGrid = grid
+        feedDemoReplay()
+    }
+
+    private func feedDemoReplay() {
+        guard streamStarted, let demoReplay else { return }
+        demoReplay.terminal.discardPendingOutput()
+        demoReplay.terminal.receiveReplay(demoReplay.bytes)
     }
 
     private static func message(for problem: RexStreamProblem) -> String {
@@ -578,10 +631,10 @@ public final class K9TerminalManager {
 
     public func setLiveRexTabVisible(_ visible: Bool) {
         isLiveRexTabVisible = visible
-        if visible {
-            rexControl.allowAutostart()
-        } else {
+        if !visible {
             tearDownRexSessions()
+        } else if !K9DemoMode.isEnabled {
+            rexControl.allowAutostart()
         }
         updateSurfaceVisibility()
         if visible {
@@ -756,6 +809,10 @@ public final class K9TerminalManager {
         store: K9Store,
         matchedTaskId: String? = nil
     ) async {
+        guard !K9DemoMode.isEnabled else {
+            store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+            return
+        }
         guard !isCreatingTab else { return }
         isCreatingTab = true
         defer { isCreatingTab = false }
@@ -784,6 +841,10 @@ public final class K9TerminalManager {
         case .localShell:
             closeLocalTab(id: descriptor.id)
         case .rex(let sessionId, _, let windowId, _):
+            guard !K9DemoMode.isEnabled else {
+                store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+                return
+            }
             if let session = sessionsById.removeValue(forKey: descriptor.id) {
                 session.cleanup()
             }
