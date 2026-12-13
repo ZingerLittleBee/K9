@@ -10521,50 +10521,46 @@ export async function dispatchAdhocTaskAction(
       engine: chosenEngine,
       summary: title,
     }, baseBranch);
-    db.updateTask(taskId, {
-      worktree_path: wt.worktreePath,
-      branch_name: branchName,
-      head_ref_name: branchName,
-      base_branch: baseBranch,
-    });
-    db.setIssueBody(taskId, instructions);
-    writeAdhocSpec(taskId, {
-      title,
-      instructions,
-      baseBranch,
-      needSimulator,
-    });
-
-    let simUdid: string | null = null;
-    if (needSimulator) {
-      await syncSimulatorPool(config, db);
-      const family = requiredSimulatorFamily(db.getTask(taskId) || task);
-      const lease = db.acquireSimulator(taskId, family);
-      if (!lease) {
-        db.updateTask(taskId, {
-          status: "failed",
-          last_error: `No free ${family} simulator available`,
-          summary: `Launch failed: no free ${family} simulator available`,
-        });
-        throw new Error(`No free ${family} simulator available for ${taskId}`);
-      }
-      simUdid = lease.udid;
-    }
-
-    db.closeOpenRuns(taskId);
-    const run = db.createRun({
-      task_id: taskId,
-      kind: "default",
-      requested_by: requestedBy,
-      engine: chosenEngine,
-      request: {
-        adhoc: true,
-        instructions,
-        need_simulator: needSimulator,
-      },
-    });
-
+    let run: RunRecord | null = null;
     try {
+      db.updateTask(taskId, {
+        worktree_path: wt.worktreePath,
+        branch_name: branchName,
+        head_ref_name: branchName,
+        base_branch: baseBranch,
+      });
+      db.setIssueBody(taskId, instructions);
+      writeAdhocSpec(taskId, {
+        title,
+        instructions,
+        baseBranch,
+        needSimulator,
+      });
+
+      let simUdid: string | null = null;
+      if (needSimulator) {
+        await syncSimulatorPool(config, db);
+        const family = requiredSimulatorFamily(db.getTask(taskId) || task);
+        const lease = db.acquireSimulator(taskId, family);
+        if (!lease) {
+          throw new Error(`No free ${family} simulator available`);
+        }
+        simUdid = lease.udid;
+      }
+
+      db.closeOpenRuns(taskId);
+      run = db.createRun({
+        task_id: taskId,
+        kind: "default",
+        requested_by: requestedBy,
+        engine: chosenEngine,
+        request: {
+          adhoc: true,
+          instructions,
+          need_simulator: needSimulator,
+        },
+      });
+
       preservePriorResult(taskId, run);
       const resultPath = getResultPath(taskId);
       const iosPaths = iosPromptPaths(config, simUdid);
@@ -10644,10 +10640,12 @@ export async function dispatchAdhocTaskAction(
         worktreePath: wt.worktreePath,
       };
     } catch (err) {
-      if (simUdid) {
+      if (needSimulator) {
         db.releaseSimulator(taskId);
       }
-      db.updateRun(run.id, { status: "failed", finished_at: new Date().toISOString() });
+      if (run) {
+        db.updateRun(run.id, { status: "failed", finished_at: new Date().toISOString() });
+      }
       db.closeOpenRuns(taskId);
       const message = err instanceof Error ? err.message : String(err);
       db.updateTask(taskId, {
@@ -10657,7 +10655,7 @@ export async function dispatchAdhocTaskAction(
         summary: `Launch failed: ${message.slice(0, 180)}`,
       });
       log(`Failed to launch ad-hoc task ${taskId}: ${message}`);
-      throw err;
+      throw new Error(`${message} (${taskId})`);
     }
   });
 }
