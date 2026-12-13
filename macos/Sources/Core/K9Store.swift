@@ -4757,7 +4757,7 @@ public final class K9Store {
         var localCounts: [K9FilterMode: Int] = [:]
 
         for task in newTasks {
-            if (task.isIssue || task.isFeatureEval), let prNumber = task.linkedPrNumber {
+            if !task.isPR, let prNumber = task.linkedPrNumber {
                 linked["\(task.repoKey ?? "")#\(prNumber)", default: []].append(task)
             }
             switch task.kind {

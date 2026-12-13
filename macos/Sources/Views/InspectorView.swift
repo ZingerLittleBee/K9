@@ -2587,7 +2587,9 @@ struct InspectorView: View {
                 ? (isStandaloneEvaluation
                     ? String(localized: "Autonomy is paused here. Keep one of them: archive this evaluation or close the PR.")
                     : String(localized: "Autonomy is paused here. Keep one of them: archive this issue or close the PR."))
-                : (isStandaloneEvaluation
+                : (task.isLocal
+                    ? String(localized: "Created PR #\(number) and handed off to PR queue")
+                    : isStandaloneEvaluation
                     ? String(localized: "This evaluation continues in PR #\(number). If this PR closes without merging, this evaluation returns here.")
                     : String(localized: "This issue continues in PR #\(number). It returns here if the PR closes without merging.")),
             buttonTitle: String(localized: "Open PR #\(number)"),
@@ -2599,17 +2601,21 @@ struct InspectorView: View {
 
     private func linkedIssueBanner(issue: TaskRecord) -> some View {
         let number = String(issue.number)
-        let hasIssueNumber = issue.number > 0
+        let hasIssueNumber = issue.hasGitHubItem
+        let symbolName = issue.isIssue ? "exclamationmark.circle" : issue.kind.symbolName
+        let title: String = issue.hasCompetingPR
+            ? (hasIssueNumber
+                ? String(localized: "K9 is also working on Issue #\(number)")
+                : String(localized: "K9 is also working on \(issue.displayBadgeTag)"))
+            : (hasIssueNumber
+                ? String(localized: "Resolves Issue #\(number)")
+                : issue.isLocal
+                ? issue.displayBadgeTag
+                : String(localized: "Implemented from Feature Evaluation"))
         return taskLinkBanner(
             hue: issue.hasCompetingPR ? .amber : .blue,
-            symbolName: issue.isFeatureEval ? "lightbulb.max" : "exclamationmark.circle",
-            title: issue.hasCompetingPR
-                ? (hasIssueNumber
-                    ? String(localized: "K9 is also working on Issue #\(number)")
-                    : String(localized: "K9 is also working on \(issue.displayBadgeTag)"))
-                : (hasIssueNumber
-                    ? String(localized: "Resolves Issue #\(number)")
-                    : String(localized: "Implemented from Feature Evaluation")),
+            symbolName: symbolName,
+            title: title,
             detail: issue.hasCompetingPR
                 ? (hasIssueNumber
                     ? String(localized: "Autonomy is paused on that issue. Keep one of them: archive the issue or close this PR.")
@@ -2617,8 +2623,10 @@ struct InspectorView: View {
                 : issue.title,
             buttonTitle: hasIssueNumber
                 ? String(localized: "Open Issue #\(number)")
+                : issue.isLocal
+                ? String(localized: "View Task")
                 : String(localized: "Open Evaluation"),
-            buttonSymbol: issue.isFeatureEval ? "lightbulb.max" : "exclamationmark.circle"
+            buttonSymbol: symbolName
         ) {
             store.jumpToTaskDetail(issue)
         }

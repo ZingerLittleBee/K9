@@ -666,19 +666,21 @@ private struct TaskRowView: View, Equatable {
                         }
 
                         if task.isPR, let firstIssue = linkedIssues.first {
-                            let firstTag = firstIssue.number > 0 ? "#\(String(firstIssue.number))" : "EVAL"
+                            let firstTag = firstIssue.hasGitHubItem ? "#\(String(firstIssue.number))" : firstIssue.kind.shortLabel
                             let label = linkedIssues.count > 1
                                 ? "\(firstTag)+\(String(linkedIssues.count - 1))"
                                 : firstTag
-                            let tooltip = linkedIssues.count > 1
-                                ? String(localized: "Linked issues: \(linkedIssues.map { $0.number > 0 ? "#\(String($0.number))" : $0.displayBadgeTag }.joined(separator: ", "))")
-                                : (firstIssue.number > 0
+                            let tooltip: String = linkedIssues.count > 1
+                                ? String(localized: "Linked issues: \(linkedIssues.map { $0.hasGitHubItem ? "#\(String($0.number))" : $0.displayBadgeTag }.joined(separator: ", "))")
+                                : (firstIssue.hasGitHubItem
                                     ? String(localized: "Linked issue #\(String(firstIssue.number))")
+                                    : firstIssue.isLocal
+                                    ? "\(firstIssue.displayBadgeTag) · \(firstIssue.title)"
                                     : String(localized: "Linked evaluation: \(firstIssue.title)"))
                             let hasCompeting = linkedIssues.contains(where: \.hasCompetingPR)
                             rowQuietCounter(
                                 text: label,
-                                symbol: firstIssue.isFeatureEval ? "lightbulb.max" : "exclamationmark.circle",
+                                symbol: firstIssue.isIssue ? "exclamationmark.circle" : firstIssue.kind.symbolName,
                                 hue: hasCompeting ? .amber : nil,
                                 inverted: isEmphasized
                             )

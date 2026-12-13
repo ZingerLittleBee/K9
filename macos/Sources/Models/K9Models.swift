@@ -2301,7 +2301,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     }
 
     public var isHandedToPR: Bool {
-        (isIssue || isFeatureEval) && status == .archived && archiveReason == "handed_to_pr" && linkedPrNumber != nil
+        !isPR && status == .archived && archiveReason == "handed_to_pr" && linkedPrNumber != nil
     }
 
     public var hasCompetingPR: Bool {
