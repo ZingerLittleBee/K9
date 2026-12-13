@@ -2813,11 +2813,7 @@ async function dispatchQueuedTasksOnce(
         if (!target.headSha) {
           throw new Error(`No commit to interrogate for ${task.id}`);
         }
-        agentWorktreePath = await prepareScratchWorktree(
-          config,
-          `${parseTaskId(task.id).base}-interrogate-${run.id}`,
-          target.headSha
-        );
+        agentWorktreePath = await prepareScratchWorktree(config, scratchWorktreeName(run.id), target.headSha);
         request.scratch_worktree = agentWorktreePath;
         db.updateRun(run.id, { request_json: JSON.stringify(request) });
       }
@@ -3858,6 +3854,10 @@ async function releaseScratchWorktree(cfg: K9Config, scratchPath: string | null)
   } catch {}
 }
 
+function scratchWorktreeName(runId: number): string {
+  return `interrogate-${runId}`;
+}
+
 async function sweepScratchWorktrees(cfg: K9Config, db: K9Database, log: LogFn): Promise<void> {
   for (const config of repoScopes(cfg)) {
     try {
@@ -3865,16 +3865,15 @@ async function sweepScratchWorktrees(cfg: K9Config, db: K9Database, log: LogFn):
         continue;
       }
       for (const name of readdirSync(config.worktree_root)) {
-        const match = /-interrogate-(\d+)$/.exec(name);
-        if (!match) {
+        const match = /^interrogate-(\d+)$/.exec(name);
+        const run = match ? db.getRun(Number(match[1])) : null;
+        if (!run || run.kind !== "interrogate" || run.status === "running" || run.status === "pending") {
           continue;
         }
         const scratchPath = join(config.worktree_root, name);
-        const run = db.getRun(Number(match[1]));
         if (
           scratchWorktreesInUse.has(scratchPath) ||
-          run?.status === "running" ||
-          run?.status === "pending"
+          db.listTasks(true).some((task) => !!task.worktree_path && sameRealPath(task.worktree_path, scratchPath))
         ) {
           continue;
         }
