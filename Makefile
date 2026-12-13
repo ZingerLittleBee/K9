@@ -1,4 +1,4 @@
-.PHONY: app run-app clean-app
+.PHONY: app run-app clean-app dist publish
 
 APP_DIR := macos
 APP_PROJECT := $(APP_DIR)/K9.xcodeproj
@@ -19,3 +19,9 @@ run-app:
 
 clean-app:
 	rm -rf $(APP_BUILD_DIR) $(APP_PROJECT)
+
+dist:
+	$(if $(VERSION),VERSION='$(VERSION)' )$(if $(NOTARIZE),NOTARIZE='$(NOTARIZE)' )scripts/dist.sh
+
+publish:
+	$(if $(VERSION),VERSION='$(VERSION)' )$(if $(DRY_RUN),DRY_RUN='$(DRY_RUN)' )$(if $(YES),YES='$(YES)' )scripts/publish.sh
