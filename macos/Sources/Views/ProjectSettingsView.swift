@@ -166,10 +166,18 @@ struct ProjectSettingsView: View {
 
     private func documentRow(_ project: ProjectSummary) -> some View {
         let warning = project.instructionsError ?? ""
+        let draft = store.projectDraft(for: project.id)
         return SettingsRow(
             title: String(localized: "Shared Document"),
-            detail: warning.isEmpty ? documentDetail(project) : nil
+            detail: warning.isEmpty ? documentDetail(project) : nil,
+            chips: documentChips(draft)
         ) {
+            if draft == nil, (project.instructionsChars ?? 0) == 0 {
+                SettingsActionButton(title: String(localized: "Draft with Agent"), symbolName: "sparkles", isEnabled: canWrite) {
+                    store.projectDraftCenter.openPanelRequest = project.id
+                    store.editingDocumentProject = project
+                }
+            }
             SettingsActionButton(title: String(localized: "Edit Document"), isEnabled: canWrite) {
                 store.editingDocumentProject = project
             }
@@ -194,6 +202,20 @@ struct ProjectSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func documentChips(_ draft: ProjectDocumentDraft?) -> [SettingsChip] {
+        guard let draft else { return [] }
+        if draft.isRunning {
+            return [SettingsChip(text: String(localized: "Drafting document…"), tone: .purple)]
+        }
+        if draft.isReady {
+            return [SettingsChip(text: String(localized: "Document draft ready"), tone: .purple)]
+        }
+        if draft.isFailed {
+            return [SettingsChip(text: String(localized: "Document draft failed"), tone: .amber)]
+        }
+        return []
     }
 
     private func documentDetail(_ project: ProjectSummary) -> String {

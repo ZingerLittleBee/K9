@@ -161,6 +161,11 @@ enum WorkbenchFormat {
         case "archive_task": return String(localized: "Archive task")
         case "set_polling": return String(localized: "Set polling")
         case "sync_now": return String(localized: "Sync now")
+        case "list_repo_files": return String(localized: "List files")
+        case "read_repo_file": return String(localized: "Read file")
+        case "search_repo": return String(localized: "Search repository")
+        case "run_git_read": return String(localized: "Git history")
+        case "get_project_context": return String(localized: "Project context")
         default: return name
         }
     }
@@ -187,6 +192,11 @@ enum WorkbenchFormat {
         case "archive_task": return "archivebox"
         case "set_polling": return "antenna.radiowaves.left.and.right"
         case "sync_now": return "arrow.triangle.2.circlepath"
+        case "list_repo_files": return "folder"
+        case "read_repo_file": return "doc.text"
+        case "search_repo": return "magnifyingglass"
+        case "run_git_read": return "clock.arrow.circlepath"
+        case "get_project_context": return "square.stack.3d.up"
         default: return "wrench.and.screwdriver"
         }
     }
@@ -1463,48 +1473,7 @@ struct WorkbenchAgentView: View {
     }
 
     private func liveActivityRow(_ activity: WorkbenchActivity?) -> some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            HStack(alignment: .center, spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                    .scaleEffect(0.8)
-                    .frame(width: 16, height: 16)
-                if let activity, activity.phase == "tool", let name = activity.toolName {
-                    Image(systemName: WorkbenchFormat.toolSymbol(name))
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(K9Hue.purple.symbolColor)
-                }
-                Text(WorkbenchFormat.activityLabel(activity))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(K9Hue.purple.textColor)
-                if let detail = activity?.detail {
-                    Text(detail)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 6)
-                if let activity {
-                    Text(String(localized: "Step \(activity.step)"))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(K9TextColor.tertiary)
-                    Text(WorkbenchFormat.elapsed(since: activity.turnStartedAt, now: context.date))
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(K9TextColor.tertiary)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                    .fill(K9Hue.purple.softFillColor.opacity(0.6))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                    .strokeBorder(K9Hue.purple.borderColor.opacity(0.6), lineWidth: 0.5)
-            )
-        }
+        WorkbenchActivityRow(activity: activity)
     }
 
     private func referencedTasks(in turn: WorkbenchTurn) -> [TaskRecord] {

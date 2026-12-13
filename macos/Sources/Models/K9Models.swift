@@ -3103,6 +3103,116 @@ public struct ProjectDocumentPayload: Decodable, Hashable, Sendable {
     }
 }
 
+public struct ProjectDocumentDraftUsage: Decodable, Hashable, Sendable {
+    public let inputTokens: Int
+    public let cachedInputTokens: Int
+    public let outputTokens: Int
+
+    enum CodingKeys: String, CodingKey {
+        case inputTokens = "input_tokens"
+        case cachedInputTokens = "cached_input_tokens"
+        case outputTokens = "output_tokens"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        inputTokens = (try? container.decodeIfPresent(Int.self, forKey: .inputTokens)) ?? 0
+        cachedInputTokens = (try? container.decodeIfPresent(Int.self, forKey: .cachedInputTokens)) ?? 0
+        outputTokens = (try? container.decodeIfPresent(Int.self, forKey: .outputTokens)) ?? 0
+    }
+}
+
+public struct ProjectDocumentDraft: Decodable, Hashable, Sendable, Identifiable {
+    public let projectId: String
+    public let jobId: String
+    public let status: String
+    public let mode: String
+    public let provider: String
+    public let startedAt: String
+    public let finishedAt: String?
+    public let baseRevision: String
+    public let activity: WorkbenchActivity?
+    public let steps: Int
+    public let maxSteps: Int
+    public let toolCalls: Int
+    public let maxToolCalls: Int
+    public let chars: Int?
+    public let reviewNotesCount: Int
+    public let warnings: [String]
+    public let usage: ProjectDocumentDraftUsage?
+    public let error: String?
+    public let errorCode: String?
+
+    enum CodingKeys: String, CodingKey {
+        case projectId = "project_id"
+        case jobId = "job_id"
+        case status
+        case mode
+        case provider
+        case startedAt = "started_at"
+        case finishedAt = "finished_at"
+        case baseRevision = "base_revision"
+        case activity
+        case steps
+        case maxSteps = "max_steps"
+        case toolCalls = "tool_calls"
+        case maxToolCalls = "max_tool_calls"
+        case chars
+        case reviewNotesCount = "review_notes_count"
+        case warnings
+        case usage
+        case error
+        case errorCode = "error_code"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        func text(_ key: CodingKeys) -> String {
+            (try? container.decodeIfPresent(String.self, forKey: key)) ?? ""
+        }
+        func count(_ key: CodingKeys) -> Int {
+            (try? container.decodeIfPresent(Int.self, forKey: key)) ?? 0
+        }
+        projectId = try container.decode(String.self, forKey: .projectId)
+        jobId = try container.decode(String.self, forKey: .jobId)
+        status = try container.decode(String.self, forKey: .status)
+        mode = text(.mode)
+        provider = text(.provider)
+        startedAt = text(.startedAt)
+        finishedAt = try? container.decodeIfPresent(String.self, forKey: .finishedAt)
+        baseRevision = text(.baseRevision)
+        activity = try? container.decodeIfPresent(WorkbenchActivity.self, forKey: .activity)
+        steps = count(.steps)
+        maxSteps = count(.maxSteps)
+        toolCalls = count(.toolCalls)
+        maxToolCalls = count(.maxToolCalls)
+        chars = try? container.decodeIfPresent(Int.self, forKey: .chars)
+        reviewNotesCount = count(.reviewNotesCount)
+        warnings = (try? container.decodeIfPresent([String].self, forKey: .warnings)) ?? []
+        usage = try? container.decodeIfPresent(ProjectDocumentDraftUsage.self, forKey: .usage)
+        error = try? container.decodeIfPresent(String.self, forKey: .error)
+        errorCode = try? container.decodeIfPresent(String.self, forKey: .errorCode)
+    }
+
+    public var id: String { jobId }
+    public var isRunning: Bool { status == "running" }
+    public var isReady: Bool { status == "ready" }
+    public var isFailed: Bool { status == "failed" }
+    public var isStopped: Bool { status == "stopped" }
+}
+
+public struct ProjectDocumentDraftResult: Decodable, Hashable, Sendable {
+    public let draft: ProjectDocumentDraft
+    public let text: String?
+    public let reviewNotes: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case draft
+        case text
+        case reviewNotes = "review_notes"
+    }
+}
+
 public struct ServerSnapshot: Decodable, Hashable, Sendable {
     public let pid: Int
     public let startedAt: String
@@ -3121,6 +3231,8 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
     public let availableEngines: [String]
     public let repo: String
     public let projects: [ProjectSummary]?
+    public let projectDrafts: [ProjectDocumentDraft]
+    public let projectDraftProvider: String?
     public let configProblems: [String]
     public let autonomy: AutonomyConfig
     public let tasks: [TaskRecord]
@@ -3151,6 +3263,8 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
         case availableEngines = "available_engines"
         case repo
         case projects
+        case projectDrafts = "project_drafts"
+        case projectDraftProvider = "project_draft_provider"
         case configProblems = "config_problems"
         case autonomy
         case tasks
@@ -3183,6 +3297,8 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
         availableEngines = try container.decode([String].self, forKey: .availableEngines)
         repo = (try? container.decodeIfPresent(String.self, forKey: .repo)) ?? ""
         projects = (try? container.decodeIfPresent(K9LossyArray<ProjectSummary>.self, forKey: .projects))?.elements
+        projectDrafts = (try? container.decodeIfPresent(K9LossyArray<ProjectDocumentDraft>.self, forKey: .projectDrafts))?.elements ?? []
+        projectDraftProvider = try? container.decodeIfPresent(String.self, forKey: .projectDraftProvider)
         configProblems = (try? container.decodeIfPresent([String].self, forKey: .configProblems)) ?? []
         autonomy = (try? container.decodeIfPresent(AutonomyConfig.self, forKey: .autonomy)) ?? .default
         let decodedTasks = try container.decode([TaskRecord].self, forKey: .tasks)
@@ -3539,6 +3655,10 @@ public enum IpcAction: String, Codable, Sendable {
     case settingsRemoveRepo = "settings_remove_repo"
     case getProjectDocument = "get_project_document"
     case setProjectDocument = "set_project_document"
+    case draftProjectDocument = "draft_project_document"
+    case getProjectDocumentDraft = "get_project_document_draft"
+    case stopProjectDocumentDraft = "stop_project_document_draft"
+    case dismissProjectDocumentDraft = "dismiss_project_document_draft"
     case shutdown = "shutdown"
 }
 

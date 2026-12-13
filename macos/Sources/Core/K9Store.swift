@@ -172,6 +172,7 @@ public final class K9Store {
     public var isLoadingSettings: Bool = false
     public var settingsLoadError: String?
     public var editingDocumentProject: ProjectSummary?
+    public let projectDraftCenter = ProjectDraftCenter()
     public var liveLogs: [String] = []
     public var artifactsByTaskId: [String: TaskArtifacts] = [:]
 
@@ -3584,6 +3585,7 @@ public final class K9Store {
             settledInProgressTaskId = current.id
         }
         let finishedWorkbenchTurns = trackFinishedWorkbenchTurns(incoming)
+        projectDraftCenter.observe(incoming, store: self)
         snapshot = incoming
         if allTasks != incoming.tasks {
             allTasks = incoming.tasks

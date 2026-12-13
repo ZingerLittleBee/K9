@@ -579,6 +579,23 @@
         }
       }
     },
+    "%@ steps · %@ reads · %@ input tokens (%@ cached) · %@ output tokens": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ steps · %@ reads · %@ input tokens (%@ cached) · %@ output tokens"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 步 · 读取 %2$@ 次 · 输入 %3$@ token（缓存 %4$@）· 输出 %5$@ token"
+          }
+        }
+      }
+    },
     "%@ tabs": {
       "extractionState": "manual",
       "localizations": {
@@ -592,6 +609,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 个标签页"
+          }
+        }
+      }
+    },
+    "%@ unchanged lines": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ unchanged lines"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 行未改动"
           }
         }
       }
@@ -1150,6 +1184,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "后"
+          }
+        }
+      }
+    },
+    "A draft usually takes 2 to 5 minutes (at most 10) and reads a few dozen files, which uses a few hundred thousand tokens.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A draft usually takes 2 to 5 minutes (at most 10) and reads a few dozen files, which uses a few hundred thousand tokens."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通常需要 2 到 5 分钟（最长 10 分钟），会读取几十个文件，消耗几十万 token。"
           }
         }
       }
@@ -2959,6 +3010,23 @@
         }
       }
     },
+    "Back to Draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to Draft"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改回草稿"
+          }
+        }
+      }
+    },
     "Base Branch": {
       "extractionState": "manual",
       "localizations": {
@@ -3204,6 +3272,23 @@
         }
       }
     },
+    "Changes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改动"
+          }
+        }
+      }
+    },
     "Changes apply immediately": {
       "extractionState": "manual",
       "localizations": {
@@ -3217,6 +3302,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "改动即时生效"
+          }
+        }
+      }
+    },
+    "Check these": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check these"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要你核对"
           }
         }
       }
@@ -4621,6 +4723,431 @@
           "stringUnit": {
             "state": "translated",
             "value": "复制回复"
+          }
+        }
+      }
+    },
+    "Discard Draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard Draft"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "丢弃草稿"
+          }
+        }
+      }
+    },
+    "Document draft failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Document draft failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文档起草失败"
+          }
+        }
+      }
+    },
+    "Document draft ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Document draft ready"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文档草稿已就绪"
+          }
+        }
+      }
+    },
+    "Draft from K9 Agent. Saved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft from K9 Agent. Saved."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这是 K9 Agent 起草的内容，已保存。"
+          }
+        }
+      }
+    },
+    "Draft from K9 Agent. Review it, then save.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft from K9 Agent. Review it, then save."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这是 K9 Agent 起草的内容，检查后再保存。"
+          }
+        }
+      }
+    },
+    "Draft ready for review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft ready for review"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿已就绪，可以检查了"
+          }
+        }
+      }
+    },
+    "Draft stopped.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft stopped."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "起草已停止。"
+          }
+        }
+      }
+    },
+    "Draft the document with K9 Agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft the document with K9 Agent"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让 K9 Agent 起草文档"
+          }
+        }
+      }
+    },
+    "Draft with Agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft with Agent"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用 Agent 起草"
+          }
+        }
+      }
+    },
+    "Drafting document…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drafting document…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在起草文档…"
+          }
+        }
+      }
+    },
+    "Drafting the document for “%@” failed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drafting the document for “%@” failed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」的文档起草失败。"
+          }
+        }
+      }
+    },
+    "Failed to load the draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to load the draft"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加载草稿失败"
+          }
+        }
+      }
+    },
+    "Failed to start the draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to start the draft"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法开始起草"
+          }
+        }
+      }
+    },
+    "Git history": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Git history"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取 Git"
+          }
+        }
+      }
+    },
+    "K9 replaced text that looked like a secret with [REDACTED]. Check those places before saving.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 replaced text that looked like a secret with [REDACTED]. Check those places before saving."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 把疑似密钥的内容替换成了 [REDACTED]，保存前请检查这些位置。"
+          }
+        }
+      }
+    },
+    "List files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "List files"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "列出文件"
+          }
+        }
+      }
+    },
+    "No changes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No changes."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有改动。"
+          }
+        }
+      }
+    },
+    "No local clone, described from your notes only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No local clone, described from your notes only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有本地克隆，只按你的说明描述"
+          }
+        }
+      }
+    },
+    "None of this project's repositories has a local clone. Fix the local paths in Settings › Projects.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None of this project's repositories has a local clone. Fix the local paths in Settings › Projects."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个项目的仓库都找不到本地克隆。请在 设置 › 项目 中修改仓库的本地路径。"
+          }
+        }
+      }
+    },
+    "Notes can be at most 8,000 characters.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notes can be at most 8,000 characters."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "说明最多 8,000 个字符。"
+          }
+        }
+      }
+    },
+    "Notes for the agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notes for the agent"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "给 Agent 的说明"
+          }
+        }
+      }
+    },
+    "Notes for the agent (optional)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notes for the agent (optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "给 Agent 的说明（可选）"
+          }
+        }
+      }
+    },
+    "Project context": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Project context"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目上下文"
+          }
+        }
+      }
+    },
+    "Read file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取文件"
+          }
+        }
+      }
+    },
+    "Search repository": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search repository"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索仓库"
           }
         }
       }
@@ -14708,6 +15235,23 @@
         }
       }
     },
+    "Show Original": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Original"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示原文"
+          }
+        }
+      }
+    },
     "Show Sidebar": {
       "localizations": {
         "zh-Hans": {
@@ -15162,6 +15706,40 @@
         }
       }
     },
+    "Start Draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Draft"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始起草"
+          }
+        }
+      }
+    },
+    "Start drafting (⌘↩)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start drafting (⌘↩)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始起草（⌘↩）"
+          }
+        }
+      }
+    },
     "Start K9 Server": {
       "extractionState": "manual",
       "localizations": {
@@ -15311,6 +15889,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "启动失败"
+          }
+        }
+      }
+    },
+    "Step %@ of %@ · %@ reads": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Step %@ of %@ · %@ reads"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %1$@ 步（最多 %2$@ 步）· 已读取 %3$@ 次"
           }
         }
       }
@@ -15977,6 +16572,40 @@
         }
       }
     },
+    "The agent did not finish the document within its reading budget.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent did not finish the document within its reading budget."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 在读取额度内没有写完文档。"
+          }
+        }
+      }
+    },
+    "The agent did not return a document.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent did not return a document."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 没有返回文档。"
+          }
+        }
+      }
+    },
     "The agent is replying. Write the next message and it will be queued...": {
       "extractionState": "manual",
       "localizations": {
@@ -15994,6 +16623,40 @@
         }
       }
     },
+    "The agent ran out of reading budget. Some repositories may be covered thinly.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent ran out of reading budget. Some repositories may be covered thinly."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 的读取额度已用完，部分仓库可能写得较简略。"
+          }
+        }
+      }
+    },
+    "The agent returned an empty draft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent returned an empty draft."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 返回了空的草稿。"
+          }
+        }
+      }
+    },
     "The agent returned no reply": {
       "extractionState": "manual",
       "localizations": {
@@ -16007,6 +16670,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Agent 没有返回内容"
+          }
+        }
+      }
+    },
+    "The agent revises the current draft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent revises the current draft."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 会在当前草稿基础上修订。"
+          }
+        }
+      }
+    },
+    "The agent revises the current text, including unsaved edits.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent revises the current text, including unsaved edits."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 会在当前内容（含未保存的修改）基础上修订。"
           }
         }
       }
@@ -16062,6 +16759,23 @@
         }
       }
     },
+    "the configured model channel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the configured model channel"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已配置的模型通道"
+          }
+        }
+      }
+    },
     "The default engine, fallback order and verifier engine are updated to the new name.": {
       "extractionState": "manual",
       "localizations": {
@@ -16096,6 +16810,23 @@
         }
       }
     },
+    "The document changed on disk after the draft started. The draft does not include those changes, and saving replaces them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The document changed on disk after the draft started. The draft does not include those changes, and saving replaces them."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "起草开始后文档在磁盘上被改过，草稿不包含这些修改，保存会覆盖它们。"
+          }
+        }
+      }
+    },
     "The document changed on disk.": {
       "extractionState": "manual",
       "localizations": {
@@ -16109,6 +16840,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "文档在磁盘上已被修改。"
+          }
+        }
+      }
+    },
+    "The document draft for “%@” is ready. Open it in Settings › Projects.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The document draft for “%@” is ready. Open it in Settings › Projects."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」的文档草稿已就绪，在 设置 › 项目 中打开。"
+          }
+        }
+      }
+    },
+    "The document is empty. The agent writes it from scratch.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The document is empty. The agent writes it from scratch."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文档还是空的，Agent 会从头写一份。"
+          }
+        }
+      }
+    },
+    "The draft is too long to save.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The draft is too long to save."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿太长，无法保存。"
+          }
+        }
+      }
+    },
+    "The draft took longer than 10 minutes and was stopped.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The draft took longer than 10 minutes and was stopped."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "起草超过 10 分钟，已停止。"
           }
         }
       }
@@ -16164,6 +16963,23 @@
         }
       }
     },
+    "The K9 server restarted before the draft finished. Start again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The K9 server restarted before the draft finished. Start again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 服务在起草完成前重启了，请重新开始。"
+          }
+        }
+      }
+    },
     "The maximum number of tasks running at once. Tasks waiting for input also take a slot.": {
       "extractionState": "manual",
       "localizations": {
@@ -16194,6 +17010,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "模型拒绝了这个请求。换个说法再试，或者开一个新对话。"
+          }
+        }
+      }
+    },
+    "The model declined to draft this document.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The model declined to draft this document."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型拒绝起草这份文档。"
+          }
+        }
+      }
+    },
+    "The model hit its output limit. The end of the draft may be missing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The model hit its output limit. The end of the draft may be missing."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型达到输出上限，草稿结尾可能不完整。"
           }
         }
       }
@@ -16942,6 +17792,23 @@
         }
       }
     },
+    "What should the agent know? What the product does, who uses it, how the repositories work together, anything the code does not show…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What should the agent know? What the product does, who uses it, how the repositories work together, anything the code does not show…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 需要知道什么？比如产品做什么、给谁用、各仓库如何协作，以及代码里看不出来的信息…"
+          }
+        }
+      }
+    },
     "Will automatically wake when a new GitHub comment, commit, or Ready-for-Review update arrives.": {
       "extractionState": "manual",
       "localizations": {
@@ -16972,6 +17839,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "将不等 CI 完成直接合并。"
+          }
+        }
+      }
+    },
+    "Will read": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Will read"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会读取"
           }
         }
       }
@@ -17071,6 +17955,23 @@
         }
       }
     },
+    "Writing the document": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Writing the document"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在撰写文档"
+          }
+        }
+      }
+    },
     "Yesterday": {
       "extractionState": "manual",
       "localizations": {
@@ -17101,6 +18002,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "你"
+          }
+        }
+      }
+    },
+    "You can close this window. The draft keeps running, and K9 tells you when it is ready.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can close this window. The draft keeps running, and K9 tells you when it is ready."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以先关闭这个窗口，起草会在后台继续，完成后会提示你。"
+          }
+        }
+      }
+    },
+    "Your notes, the current text, and the source and config files the agent reads from these repositories are sent to %@. Secret files such as .env and private keys are not read. Nothing is written until you save.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your notes, the current text, and the source and config files the agent reads from these repositories are sent to %@. Secret files such as .env and private keys are not read. Nothing is written until you save."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会把你的说明、当前文本，以及 Agent 从这些仓库读到的源码和配置文件发送给 %@（.env、私钥等密钥文件不会读取）。保存前不会写入文件。"
           }
         }
       }
