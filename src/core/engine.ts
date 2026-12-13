@@ -2500,7 +2500,11 @@ async function dispatchQueuedTasksOnce(
   };
   queued.sort((a, b) => priority(a) - priority(b) || a.created_at.localeCompare(b.created_at));
 
-  for (const task of queued) {
+  for (const candidate of queued) {
+    const task = db.getTask(candidate.id);
+    if (!task || task.status !== "queued") {
+      continue;
+    }
     const config = scopeTaskOrSkip(cfg, task, log);
     if (!config) {
       continue;
