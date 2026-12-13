@@ -9936,6 +9936,11 @@ export async function enqueueLocalBranchAction(
   const renamedFrom = await renamedLocalBranch(config, getRepoTask(config, db, taskId), cleanBranch);
   assertLocalBranchOwnsTaskId(config, db, taskId, cleanBranch, renamedFrom);
   const inspected = await inspectLocalBranch(config, cleanBranch);
+  let slopJson: string | null = null;
+  try {
+    const slop = await scanDiffForCommentSlop(inspected.worktreePath, `origin/${config.base_branch}`);
+    slopJson = JSON.stringify(slop);
+  } catch {}
   assertLocalBranchOwnsTaskId(config, db, taskId, cleanBranch, renamedFrom);
 
   db.closeOpenRuns(taskId);
@@ -9960,13 +9965,6 @@ export async function enqueueLocalBranchAction(
       (options.guidance && options.guidance.trim()) ||
       `Local branch ${inspected.branchName} (${inspected.aheadCount} commit(s) ahead of origin/${config.base_branch})`,
   });
-
-  let slopJson: string | null = null;
-  try {
-    const slop = await scanDiffForCommentSlop(inspected.worktreePath, `origin/${config.base_branch}`);
-    slopJson = JSON.stringify(slop);
-  } catch {}
-
   db.updateTask(taskId, {
     worktree_path: inspected.worktreePath,
     branch_name: inspected.branchName,
