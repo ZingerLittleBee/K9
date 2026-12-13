@@ -16,7 +16,16 @@ public final class K9RichComposerController {
 
     public func insertAtCaret(_ string: String) {
         guard let textView else { return }
-        let range = textView.selectedRange()
+        insert(string, in: textView.selectedRange())
+    }
+
+    public func insertAfterSelection(_ string: String) {
+        guard let textView else { return }
+        insert(string, in: NSRange(location: NSMaxRange(textView.selectedRange()), length: 0))
+    }
+
+    private func insert(_ string: String, in range: NSRange) {
+        guard let textView else { return }
         let length = (textView.string as NSString).length
         guard NSMaxRange(range) <= length else { return }
         if textView.shouldChangeText(in: range, replacementString: string) {
@@ -144,6 +153,7 @@ private final class K9ComposerTextView: NSTextView {
     var onPasteImages: (([K9ChatImagePreparer.ImageInput]) -> Void)?
     var onFocusChange: ((Bool) -> Void)?
     var onWidthChange: (() -> Void)?
+    var onDropTargetChange: ((Bool) -> Void)?
     private var lastMeasuredWidth: CGFloat = 0
 
     override func becomeFirstResponder() -> Bool {
@@ -170,6 +180,46 @@ private final class K9ComposerTextView: NSTextView {
             lastMeasuredWidth = newSize.width
             onWidthChange?()
         }
+    }
+
+    private func takesImages(from sender: NSDraggingInfo) -> Bool {
+        isEditable && onPasteImages != nil
+            && K9ComposerPasteboardExtractor.hasPasteableImage(in: sender.draggingPasteboard)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard takesImages(from: sender) else {
+            return super.draggingEntered(sender)
+        }
+        onDropTargetChange?(true)
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard takesImages(from: sender) else {
+            return super.draggingUpdated(sender)
+        }
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onDropTargetChange?(false)
+        super.draggingExited(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        takesImages(from: sender) || super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDropTargetChange?(false)
+        guard takesImages(from: sender), let onPasteImages else {
+            return super.performDragOperation(sender)
+        }
+        let images = K9ComposerPasteboardExtractor.extractImages(from: sender.draggingPasteboard)
+        guard !images.isEmpty else { return false }
+        onPasteImages(images)
+        return true
     }
 
     override func keyDown(with event: NSEvent) {
@@ -212,6 +262,7 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
     let onSubmit: () -> Void
     let onPasteImages: ([K9ChatImagePreparer.ImageInput]) -> Void
     let onFocusChange: (Bool) -> Void
+    let onDropTargetChange: (Bool) -> Void
 
     static let font = NSFont.systemFont(ofSize: 13)
     static let verticalInset: CGFloat = 5
@@ -256,7 +307,6 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
         textView.isAutomaticTextReplacementEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isAutomaticDataDetectionEnabled = false
-        textView.unregisterDraggedTypes()
         textView.delegate = context.coordinator
         textView.string = text
         textView.setAccessibilityLabel(accessibilityLabel)
@@ -274,6 +324,7 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
         let coordinator = context.coordinator
         textView.onPasteImages = { coordinator.parent.onPasteImages($0) }
         textView.onFocusChange = { coordinator.parent.onFocusChange($0) }
+        textView.onDropTargetChange = { coordinator.parent.onDropTargetChange($0) }
         textView.onWidthChange = { coordinator.recalculateHeight() }
         textView.isEditable = isEditable
         textView.setAccessibilityLabel(accessibilityLabel)
@@ -351,7 +402,7 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
 private enum K9ComposerDropTransfer: Transferable, Sendable {
     case imageData(Data, suggestedName: String?)
     case imageFileURL(URL)
-    case unsupported
+    case text(String)
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(importedContentType: .image) { received in
@@ -372,7 +423,10 @@ private enum K9ComposerDropTransfer: Transferable, Sendable {
             if K9ChatImagePreparer.isSupportedImageURL(url) {
                 return .imageFileURL(url)
             }
-            return .unsupported
+            return .text(url.isFileURL ? url.path : url.absoluteString)
+        })
+        ProxyRepresentation(importing: { (text: String) in
+            K9ComposerDropTransfer.text(text)
         })
     }
 }
@@ -530,19 +584,26 @@ public struct K9RichChatComposer: View {
         )
         .dropDestination(for: K9ComposerDropTransfer.self) { items, _ in
             guard !isDisabled else { return false }
-            let inputs: [K9ChatImagePreparer.ImageInput] = items.compactMap { item in
+            var inputs: [K9ChatImagePreparer.ImageInput] = []
+            var texts: [String] = []
+            for item in items {
                 switch item {
                 case .imageData(let data, let suggestedName):
-                    return .data(data, suggestedName: suggestedName)
+                    inputs.append(.data(data, suggestedName: suggestedName))
                 case .imageFileURL(let url):
-                    return .fileURL(url)
-                case .unsupported:
-                    return nil
+                    inputs.append(.fileURL(url))
+                case .text(let text):
+                    texts.append(text)
                 }
             }
-            guard !inputs.isEmpty else { return false }
-            receiveImages(inputs)
-            return true
+            if !inputs.isEmpty {
+                receiveImages(inputs)
+            }
+            let text = texts.joined(separator: "\n")
+            if !text.isEmpty {
+                activeController.insertAfterSelection(text)
+            }
+            return !inputs.isEmpty || !text.isEmpty
         } isTargeted: { targeted in
             isDropTargeted = !isDisabled && targeted
         }
@@ -577,6 +638,9 @@ public struct K9RichChatComposer: View {
                     if isFocused != focused {
                         isFocused = focused
                     }
+                },
+                onDropTargetChange: { targeted in
+                    isDropTargeted = !isDisabled && targeted
                 }
             )
             .frame(height: editorHeight)

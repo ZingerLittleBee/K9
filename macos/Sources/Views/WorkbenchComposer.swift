@@ -45,12 +45,19 @@ final class WorkbenchEditorController {
         guard let textView else { return }
         replace(textView.selectedRange(), with: string)
     }
+
+    func insertAfterSelection(_ string: String) {
+        guard let textView else { return }
+        replace(NSRange(location: NSMaxRange(textView.selectedRange()), length: 0), with: string)
+    }
 }
 
 final class WorkbenchTextView: NSTextView {
     var onPasteText: ((String) -> Bool)?
     var onPasteFiles: ((NSPasteboard) -> Bool)?
+    var onDropFiles: ((NSPasteboard) -> Bool)?
     var onFocusChange: ((Bool) -> Void)?
+    var onDropTargetChange: ((Bool) -> Void)?
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -70,8 +77,43 @@ final class WorkbenchTextView: NSTextView {
         return accepted
     }
 
-    override func updateDragTypeRegistration() {
-        unregisterDraggedTypes()
+    private func takesFiles(from sender: NSDraggingInfo) -> Bool {
+        guard isEditable, onDropFiles != nil else { return false }
+        let pasteboard = sender.draggingPasteboard
+        return pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+            || K9ComposerPasteboardExtractor.hasPasteableImage(in: pasteboard)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard takesFiles(from: sender) else {
+            return super.draggingEntered(sender)
+        }
+        onDropTargetChange?(true)
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard takesFiles(from: sender) else {
+            return super.draggingUpdated(sender)
+        }
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onDropTargetChange?(false)
+        super.draggingExited(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        takesFiles(from: sender) || super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDropTargetChange?(false)
+        guard takesFiles(from: sender) else {
+            return super.performDragOperation(sender)
+        }
+        return onDropFiles?(sender.draggingPasteboard) ?? false
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
@@ -104,7 +146,9 @@ struct WorkbenchTextEditor: NSViewRepresentable {
     let onSubmit: () -> Void
     let onPasteText: (String) -> Bool
     let onPasteFiles: (NSPasteboard) -> Bool
+    let onDropFiles: (NSPasteboard) -> Bool
     let onFocusChange: (Bool) -> Void
+    let onDropTargetChange: (Bool) -> Void
 
     static let font = NSFont.systemFont(ofSize: 13)
     static let minHeight: CGFloat = 22
@@ -155,7 +199,9 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         let coordinator = context.coordinator
         textView.onPasteText = { coordinator.parent.onPasteText($0) }
         textView.onPasteFiles = { coordinator.parent.onPasteFiles($0) }
+        textView.onDropFiles = { coordinator.parent.onDropFiles($0) }
         textView.onFocusChange = { coordinator.parent.onFocusChange($0) }
+        textView.onDropTargetChange = { coordinator.parent.onDropTargetChange($0) }
         let enabled = context.environment.isEnabled
         textView.isEditable = isEditable && enabled
         textView.isSelectable = enabled
@@ -519,11 +565,15 @@ struct WorkbenchComposer: View {
                 onKey: handleKey,
                 onSubmit: submit,
                 onPasteText: handlePaste,
-                onPasteFiles: handlePasteFiles,
+                onPasteFiles: { receivePasteboard($0, fallsBackToText: true) },
+                onDropFiles: { receivePasteboard($0, fallsBackToText: false) },
                 onFocusChange: { focused in
                     if isFocused != focused {
                         isFocused = focused
                     }
+                },
+                onDropTargetChange: { targeted in
+                    isDropTargeted = targeted && store.connectionState.isConnected
                 }
             )
             .frame(height: editorHeight)
@@ -1092,11 +1142,11 @@ struct WorkbenchComposer: View {
         return text.isEmpty ? images : "\(images) · \(text)"
     }
 
-    private func handlePasteFiles(_ pasteboard: NSPasteboard) -> Bool {
+    private func receivePasteboard(_ pasteboard: NSPasteboard, fallsBackToText: Bool) -> Bool {
         guard store.connectionState.isConnected else { return false }
         let urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
         if !urls.isEmpty {
-            return receiveFiles(urls, fallsBackToText: true)
+            return receiveFiles(urls, fallsBackToText: fallsBackToText)
         }
         let images = K9ComposerPasteboardExtractor.extractImages(from: pasteboard)
         guard !images.isEmpty else { return false }
@@ -1130,7 +1180,7 @@ struct WorkbenchComposer: View {
         let text = texts.joined(separator: "\n")
         if !text.isEmpty {
             if !handlePaste(text) {
-                controller.insertAtCaret(text)
+                controller.insertAfterSelection(text)
             }
             handled = true
         }
