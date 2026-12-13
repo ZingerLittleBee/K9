@@ -240,6 +240,14 @@ public enum VerifierVerdict: String, Codable, Hashable, Sendable {
     case passNotes = "PASS+NOTES"
     case fail = "FAIL"
 
+    public var shortLabel: String {
+        switch self {
+        case .pass: return String(localized: "PASS")
+        case .passNotes: return String(localized: "PASS*")
+        case .fail: return String(localized: "FAIL")
+        }
+    }
+
     public var displayLabel: String {
         switch self {
         case .pass: return String(localized: "PASS")
@@ -1607,7 +1615,14 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     }
 
     public var isWaitingOnCIFixLoopChecks: Bool {
-        isCIFixLoopActive && ciFixWatchedSha != nil && !isRunningInRex && status != .queued
+        isPR
+            && isCIFixLoopActive
+            && !(ciFixWatchedSha ?? "").isEmpty
+            && !status.isRunningLike
+            && status != .archived
+            && status != .onHold
+            && status != .failed
+            && status != .stalled
     }
 
     public var reviewThreads: [ReviewThreadItem] {
@@ -1779,29 +1794,93 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     }
 
     public var effectiveStatusShortLabel: String {
+        effectiveStatusShortLabel(hasAheadCommits: false)
+    }
+
+    public func effectiveStatusShortLabel(hasAheadCommits: Bool) -> String {
+        if status.isRunningLike {
+            return status.shortLabel
+        }
         if isWaitingForAutoMerge {
-            return String(localized: "Merge on CI")
+            return String(localized: "Auto-Merge")
+        }
+        if isWaitingOnCIFixLoopChecks {
+            return String(localized: "Watching CI")
+        }
+        if isPR && status == .tookOverAndFixed {
+            if hasAheadCommits || mergeConflictState() == .resolvedLocally {
+                return String(localized: "Push Ready")
+            }
+            return TaskStatus.readyToMerge.shortLabel
         }
         return status.shortLabel
     }
 
     public var effectiveStatusDisplayLabel: String {
+        effectiveStatusDisplayLabel(hasAheadCommits: false)
+    }
+
+    public func effectiveStatusDisplayLabel(hasAheadCommits: Bool) -> String {
+        if status.isRunningLike {
+            return status.displayLabel
+        }
         if isWaitingForAutoMerge {
-            return String(localized: "Merge on CI")
+            return String(localized: "Auto-Merge")
+        }
+        if isWaitingOnCIFixLoopChecks {
+            return String(localized: "Watching CI")
+        }
+        if isPR && status == .tookOverAndFixed {
+            if hasAheadCommits || mergeConflictState() == .resolvedLocally {
+                return String(localized: "Fixed (Unpushed)")
+            }
+            return TaskStatus.readyToMerge.displayLabel
         }
         return status.displayLabel
     }
 
     public var effectiveStatusSymbolName: String {
+        effectiveStatusSymbolName(hasAheadCommits: false)
+    }
+
+    public func effectiveStatusSymbolName(hasAheadCommits: Bool) -> String {
+        if status.isRunningLike {
+            return status.symbolName
+        }
         if isWaitingForAutoMerge {
             return "clock.badge.checkmark"
+        }
+        if isWaitingOnCIFixLoopChecks {
+            return "arrow.triangle.2.circlepath.circle.fill"
+        }
+        if isPR && status == .tookOverAndFixed {
+            if hasAheadCommits || mergeConflictState() == .resolvedLocally {
+                return "arrow.up.circle.fill"
+            }
+            return TaskStatus.readyToMerge.symbolName
         }
         return status.symbolName
     }
 
     public var effectiveStatusTone: K9StatusTone {
+        effectiveStatusTone(hasAheadCommits: false)
+    }
+
+    public func effectiveStatusTone(hasAheadCommits: Bool) -> K9StatusTone {
+        if status.isRunningLike {
+            return status.tone
+        }
         if isWaitingForAutoMerge {
             return .cyan
+        }
+        if isWaitingOnCIFixLoopChecks {
+            return (ciStatus == .failing || ciFailedCount > 0) ? .amber : .blue
+        }
+        if isPR && status == .tookOverAndFixed {
+            if hasAheadCommits || mergeConflictState() == .resolvedLocally {
+                return .green
+            }
+            return TaskStatus.readyToMerge.tone
         }
         return status.tone
     }

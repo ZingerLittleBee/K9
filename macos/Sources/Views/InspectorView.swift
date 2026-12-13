@@ -205,6 +205,7 @@ struct InspectorView: View {
                     task: task,
                     simulator: simulator,
                     conflictState: conflictState,
+                    hasAheadCommits: artifacts.diffSummary?.hasAheadCommits == true,
                     headline: nonEmpty(issueBrief?.headline),
                     summary: (showDecisionCard || task.status == .tracking || task.status == .archived
                         || (isUnprocessed && (issueBrief != nil || task.status == .needsDecision)))
@@ -390,6 +391,7 @@ struct InspectorView: View {
         task: TaskRecord,
         simulator: SimulatorLease?,
         conflictState: MergeConflictState,
+        hasAheadCommits: Bool,
         headline: String?,
         summary: String?
     ) -> some View {
@@ -457,9 +459,9 @@ struct InspectorView: View {
 
             HStack(alignment: .center, spacing: 6) {
                 K9StatusBadge(
-                    text: task.effectiveStatusDisplayLabel,
-                    tone: task.effectiveStatusTone,
-                    symbolName: task.effectiveStatusSymbolName
+                    text: task.effectiveStatusDisplayLabel(hasAheadCommits: hasAheadCommits),
+                    tone: task.effectiveStatusTone(hasAheadCommits: hasAheadCommits),
+                    symbolName: task.effectiveStatusSymbolName(hasAheadCommits: hasAheadCommits)
                 )
                 if task.isPR && task.isAutoMergeArmed && !task.isWaitingForAutoMerge {
                     K9StatusBadge(
@@ -477,7 +479,12 @@ struct InspectorView: View {
                 }
                 if let tier = task.blockerTierEnum, tier.isBlocked {
                     let redundantConflict = tier == .mergeConflicts && (conflictState == .conflicting || conflictState == .resolvedLocally)
-                    if !redundantConflict {
+                    let redundantMergeGate = tier == .mergeGate
+                        && task.isPR
+                        && (task.isWaitingOnCIFixLoopChecks || task.isWaitingForAutoMerge)
+                        && task.reviewDecision?.uppercased() != "CHANGES_REQUESTED"
+                        && task.mergeStateStatus?.uppercased() != "DRAFT"
+                    if !redundantConflict && !redundantMergeGate {
                         K9StatusBadge(
                             text: tier.shortLabel,
                             tone: tier.tone,
@@ -3183,9 +3190,8 @@ struct InspectorView: View {
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
             } else if task.isPR && (task.status == .readyToMerge || task.status == .tookOverAndFixed || task.status == .needsDevice) {
-                let shouldPushFixes = task.status == .tookOverAndFixed
+                let shouldPushFixes = artifacts.diffSummary?.hasAheadCommits == true
                     || conflictState == .resolvedLocally
-                    || (task.status == .needsDevice && (artifacts.diffSummary?.hasAheadCommits == true || !task.fixes.isEmpty))
 
                 Button {
                     Task { await store.rerunTask(task.id) }
