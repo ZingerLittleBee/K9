@@ -1372,6 +1372,135 @@ public enum MergeConflictState: String, Hashable, Sendable {
     }
 }
 
+public struct RelatedPRRecord: Codable, Hashable, Identifiable, Sendable {
+    public let number: Int
+    public let title: String
+    public let url: String
+    public let state: String
+    public let isDraft: Bool
+    public let mergedAt: String?
+    public let author: String?
+
+    public var id: Int { number }
+
+    enum CodingKeys: String, CodingKey {
+        case number
+        case title
+        case url
+        case state
+        case isDraft = "is_draft"
+        case mergedAt = "merged_at"
+        case author
+    }
+
+    public init(
+        number: Int,
+        title: String,
+        url: String,
+        state: String,
+        isDraft: Bool = false,
+        mergedAt: String? = nil,
+        author: String? = nil
+    ) {
+        self.number = number
+        self.title = title
+        self.url = url
+        self.state = state.uppercased()
+        self.isDraft = isDraft
+        self.mergedAt = mergedAt
+        self.author = author
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        number = try container.decode(Int.self, forKey: .number)
+        title = (try? container.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        url = (try? container.decodeIfPresent(String.self, forKey: .url)) ?? ""
+        state = ((try? container.decodeIfPresent(String.self, forKey: .state)) ?? "OPEN").uppercased()
+        if let boolVal = try? container.decodeIfPresent(Bool.self, forKey: .isDraft) {
+            isDraft = boolVal
+        } else if let intVal = try? container.decodeIfPresent(Int.self, forKey: .isDraft) {
+            isDraft = intVal != 0
+        } else {
+            isDraft = false
+        }
+        mergedAt = try? container.decodeIfPresent(String.self, forKey: .mergedAt)
+        author = try? container.decodeIfPresent(String.self, forKey: .author)
+    }
+
+    public var isMerged: Bool {
+        state == "MERGED"
+    }
+
+    public var isOpen: Bool {
+        state == "OPEN"
+    }
+
+    public var isClosed: Bool {
+        state == "CLOSED"
+    }
+
+    public var isBlocking: Bool {
+        isOpen || isMerged
+    }
+
+    public var sortPriority: Int {
+        if isMerged { return 0 }
+        if isOpen && !isDraft { return 1 }
+        if isOpen && isDraft { return 2 }
+        return 3
+    }
+
+    public var stateBadgeLabel: String {
+        if isMerged {
+            return String(localized: "relatedPR.state.merged", defaultValue: "Merged")
+        }
+        if isOpen && isDraft {
+            return String(localized: "relatedPR.state.draft", defaultValue: "Draft")
+        }
+        if isOpen {
+            return String(localized: "relatedPR.state.open", defaultValue: "Open")
+        }
+        return String(localized: "relatedPR.state.closed", defaultValue: "Closed")
+    }
+
+    public var stateTone: K9StatusTone {
+        if isMerged { return .purple }
+        if isOpen && isDraft { return .gray }
+        if isOpen { return .green }
+        return .red
+    }
+
+    public var stateSymbolName: String {
+        if isMerged { return "arrow.triangle.merge" }
+        if isOpen && isDraft { return "doc.text" }
+        if isOpen { return "arrow.triangle.pull" }
+        return "xmark.circle"
+    }
+
+    public var compactRowPillLabel: String {
+        let num = String(number)
+        if isMerged {
+            return String(localized: "PR #\(num) · Merged")
+        }
+        if isOpen && isDraft {
+            return String(localized: "PR #\(num) · Draft")
+        }
+        if isOpen {
+            return String(localized: "PR #\(num) · Open")
+        }
+        return String(localized: "PR #\(num) · Closed")
+    }
+}
+
+private struct LossyDecodableItem<Element: Decodable>: Decodable {
+    let value: Element?
+
+    init(from decoder: Decoder) {
+        value = try? Element(from: decoder)
+    }
+}
+
 public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public let repoKey: String?
@@ -1416,6 +1545,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let holdCommentCount: Int?
     public let linkedPrNumber: Int?
     public let linkedPrUrl: String?
+    public let relatedPrsJson: String?
     public let archiveReason: String?
     public let archiveNote: String?
     public let evalStage: String?
@@ -1463,6 +1593,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let ciPendingCount: Int
     public let ciActionRequiredCount: Int
     public let conflictFiles: [String]
+    public let relatedPRs: [RelatedPRRecord]
     public let updatedAtDate: Date?
     public var repoLabelSuffix: String = ""
     public var repoPlatform: String = "ios"
@@ -1515,6 +1646,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         case holdCommentCount = "hold_comment_count"
         case linkedPrNumber = "linked_pr_number"
         case linkedPrUrl = "linked_pr_url"
+        case relatedPrsJson = "related_prs_json"
         case archiveReason = "archive_reason"
         case archiveNote = "archive_note"
         case evalStage = "eval_stage"
@@ -1620,6 +1752,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         holdCommentCount = try? container.decodeIfPresent(Int.self, forKey: .holdCommentCount)
         linkedPrNumber = try? container.decodeIfPresent(Int.self, forKey: .linkedPrNumber)
         linkedPrUrl = try container.decodeIfPresent(String.self, forKey: .linkedPrUrl)
+        relatedPrsJson = try? container.decodeIfPresent(String.self, forKey: .relatedPrsJson)
         archiveReason = try container.decodeIfPresent(String.self, forKey: .archiveReason)
         archiveNote = try? container.decodeIfPresent(String.self, forKey: .archiveNote)
         evalStage = try? container.decodeIfPresent(String.self, forKey: .evalStage)
@@ -1672,7 +1805,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         updatedAt = try container.decode(String.self, forKey: .updatedAt)
         startedAt = try container.decodeIfPresent(String.self, forKey: .startedAt)
         finishedAt = try container.decodeIfPresent(String.self, forKey: .finishedAt)
-        let needsJsonDecode = fixesJson != nil || ciChecksJson != nil || conflictFilesJson != nil
+        let needsJsonDecode = fixesJson != nil || ciChecksJson != nil || conflictFilesJson != nil || relatedPrsJson != nil
         let jsonDecoder = needsJsonDecode ? JSONDecoder() : nil
         if let jsonDecoder, let fixesJson, let data = fixesJson.data(using: .utf8),
            let list = try? jsonDecoder.decode([String].self, from: data) {
@@ -1705,6 +1838,12 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             conflictFiles = list
         } else {
             conflictFiles = []
+        }
+        if let jsonDecoder, let relatedPrsJson, let data = relatedPrsJson.data(using: .utf8),
+           let wrapped = try? jsonDecoder.decode([LossyDecodableItem<RelatedPRRecord>].self, from: data) {
+            relatedPRs = wrapped.compactMap(\.value)
+        } else {
+            relatedPRs = []
         }
         updatedAtDate = K9Formatter.parseISO(updatedAt)
     }
@@ -2167,6 +2306,27 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
 
     public var hasCompetingPR: Bool {
         (isIssue || isFeatureEval) && status != .archived && linkedPrNumber != nil
+    }
+
+    public var blockingRelatedPRs: [RelatedPRRecord] {
+        relatedPRs.filter { $0.state == "OPEN" || $0.state == "MERGED" }
+    }
+
+    public var hasBlockingRelatedPR: Bool {
+        !blockingRelatedPRs.isEmpty || linkedPrNumber != nil
+    }
+
+    public var sortedRelatedPRs: [RelatedPRRecord] {
+        relatedPRs.sorted { lhs, rhs in
+            if lhs.sortPriority != rhs.sortPriority {
+                return lhs.sortPriority < rhs.sortPriority
+            }
+            return lhs.number > rhs.number
+        }
+    }
+
+    public var primaryRelatedPR: RelatedPRRecord? {
+        sortedRelatedPRs.first
     }
 
     public var isFinishedForDecisionCard: Bool {

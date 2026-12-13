@@ -1753,12 +1753,16 @@ public final class K9Store {
         _ task: TaskRecord,
         guidance: String? = nil,
         engine: String? = nil,
-        isDraft: Bool = false
+        isDraft: Bool = false,
+        force: Bool = false
     ) async -> Bool {
         var payload: [String: JSONValue] = [
             "task_id": .string(task.id),
             "draft": .bool(isDraft)
         ]
+        if force {
+            payload["force"] = .bool(true)
+        }
         if let guidance, !guidance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             payload["guidance"] = .string(guidance.trimmingCharacters(in: .whitespacesAndNewlines))
         }
@@ -1899,6 +1903,20 @@ public final class K9Store {
         }
         if let url = task.linkedPrUrl, !url.isEmpty {
             openURL(url)
+        }
+    }
+
+    public func hasLocalPRTask(number: Int, repoKey: String?) -> Bool {
+        allTasks.contains { $0.kind == .pr && $0.repoKey == repoKey && $0.number == number }
+    }
+
+    public func openRelatedPR(_ pr: RelatedPRRecord, for task: TaskRecord) {
+        if let prTask = allTasks.first(where: { $0.kind == .pr && $0.repoKey == task.repoKey && $0.number == pr.number }) {
+            jumpToTaskDetail(prTask)
+            return
+        }
+        if !pr.url.isEmpty {
+            openURL(pr.url)
         }
     }
 

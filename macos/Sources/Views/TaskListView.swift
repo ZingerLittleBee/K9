@@ -3,6 +3,7 @@ import SwiftUI
 
 struct TaskListView: View {
     @Bindable var store: K9Store
+    var onRequestForceApproveEvaluation: (ForceApproveEvaluationContext) -> Void = { _ in }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var controlActiveState
@@ -256,6 +257,7 @@ struct TaskListView: View {
                                     repoTag: store.repoTag(for: task),
                                     colorScheme: scheme,
                                     store: store,
+                                    onRequestForceApproveEvaluation: onRequestForceApproveEvaluation,
                                     onSelect: {
                                         isSearchFocused = false
                                         store.selectTask(task.id)
@@ -472,6 +474,7 @@ private struct TaskRowView: View, Equatable {
     let repoTag: String?
     let colorScheme: ColorScheme
     let store: K9Store
+    let onRequestForceApproveEvaluation: (ForceApproveEvaluationContext) -> Void
     let onSelect: () -> Void
 
     @State private var isHovered = false
@@ -565,6 +568,8 @@ private struct TaskRowView: View, Equatable {
         let showsEvalAutoPr = task.isFeatureEval && task.evalAutoPr && task.status != .archived
         let showsEvalTested = task.isFeatureEval && task.evalTestedAt != nil && task.status != .archived
         let showsEvalNeedsTest = task.isFeatureEval && task.evalNeedsHandsOnTest && task.evalTestedAt == nil && task.status != .archived
+        let primaryRelatedPR = task.isFeatureEval ? task.primaryRelatedPR : nil
+        let showsRelatedPR = primaryRelatedPR != nil
         let showsRepoTag = repoTag != nil
         let showsNeedsDevice = task.needsDevice
         let showsDraft = pendingDraftCount > 0
@@ -581,6 +586,7 @@ private struct TaskRowView: View, Equatable {
             || showsEvalAutoPr
             || showsEvalTested
             || showsEvalNeedsTest
+            || showsRelatedPR
             || showsRepoTag
             || showsNeedsDevice
             || showsDraft
@@ -818,6 +824,21 @@ private struct TaskRowView: View, Equatable {
                             )
                         }
 
+                        if let relatedPR = primaryRelatedPR {
+                            let extraCount = max(0, task.relatedPRs.count - 1)
+                            let pillText = extraCount > 0
+                                ? "\(relatedPR.compactRowPillLabel) +\(String(extraCount))"
+                                : relatedPR.compactRowPillLabel
+                            let pillHue: K9Hue? = relatedPR.isMerged ? .purple : (relatedPR.isOpen ? .amber : nil)
+                            rowMiniPill(
+                                text: pillText,
+                                symbol: relatedPR.stateSymbolName,
+                                hue: pillHue,
+                                inverted: isEmphasized
+                            )
+                            .help(relatedPRTooltip(for: task))
+                        }
+
                         if showsEvalRecommendation, let rec = task.evalRecommendationEnum {
                             rowMiniPill(
                                 text: rec.shortLabel,
@@ -916,7 +937,11 @@ private struct TaskRowView: View, Equatable {
             }
         }
         .contextMenu {
-            TaskRowContextMenuContent(store: store, task: task)
+            TaskRowContextMenuContent(
+                store: store,
+                task: task,
+                onRequestForceApproveEvaluation: onRequestForceApproveEvaluation
+            )
         }
     }
 
@@ -991,11 +1016,19 @@ private struct TaskRowView: View, Equatable {
             return String(localized: "No CI Checks")
         }
     }
+
+    private func relatedPRTooltip(for task: TaskRecord) -> String {
+        task.sortedRelatedPRs.map { pr in
+            let titlePart = pr.title.isEmpty ? "" : ": \(pr.title)"
+            return "#\(String(pr.number)) (\(pr.stateBadgeLabel))\(titlePart)"
+        }.joined(separator: "\n")
+    }
 }
 
 private struct TaskRowContextMenuContent: View {
     let store: K9Store
     let task: TaskRecord
+    let onRequestForceApproveEvaluation: (ForceApproveEvaluationContext) -> Void
 
     var body: some View {
         if task.isPR
@@ -1041,7 +1074,13 @@ private struct TaskRowContextMenuContent: View {
             && !task.isRunningInRex
         {
             Button {
-                Task { await store.approveEvaluation(task) }
+                if task.hasBlockingRelatedPR {
+                    onRequestForceApproveEvaluation(
+                        ForceApproveEvaluationContext(task: task, guidance: nil)
+                    )
+                } else {
+                    Task { await store.approveEvaluation(task, force: false) }
+                }
             } label: {
                 Label(String(localized: "Approve & Create PR"), systemImage: "checkmark.circle.fill")
             }

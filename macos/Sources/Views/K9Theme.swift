@@ -1270,6 +1270,25 @@ struct CloseTaskContext: Identifiable, Equatable {
 struct RejectEvaluationContext: Identifiable, Equatable {
     let id = UUID()
     let task: TaskRecord
+    let defaultReason: String
+
+    init(task: TaskRecord, defaultReason: String = "") {
+        self.task = task
+        self.defaultReason = defaultReason
+    }
+}
+
+struct ForceApproveEvaluationContext: Identifiable {
+    let id = UUID()
+    let task: TaskRecord
+    let guidance: String?
+    let onApproved: (() -> Void)?
+
+    init(task: TaskRecord, guidance: String? = nil, onApproved: (() -> Void)? = nil) {
+        self.task = task
+        self.guidance = guidance
+        self.onApproved = onApproved
+    }
 }
 
 struct CreatePRContext: Identifiable, Equatable {

@@ -8,6 +8,7 @@ struct InspectorView: View {
     var onRequestCreatePR: (CreatePRContext) -> Void
     var onRequestCloseTask: (CloseTaskContext) -> Void
     var onRequestRejectEvaluation: (RejectEvaluationContext) -> Void
+    var onRequestForceApproveEvaluation: (ForceApproveEvaluationContext) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -274,6 +275,10 @@ struct InspectorView: View {
                             defaultExpanded: isUnprocessed,
                             reduceMotion: reduceMotion
                         )
+                    }
+
+                    if (task.isFeatureEval || task.isIssue) && !task.relatedPRs.isEmpty {
+                        relatedPRsCard(task: task)
                     }
 
                     if task.isFeatureEval && task.status != .archived && !isReadyForPR(task: task, artifacts: artifacts) {
@@ -1862,6 +1867,116 @@ struct InspectorView: View {
             RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
                 .strokeBorder(Color(nsColor: .systemPurple).opacity(0.26), lineWidth: 0.5)
         )
+    }
+
+    private func relatedPRsCard(task: TaskRecord) -> some View {
+        let blockingPRs = task.blockingRelatedPRs
+        let hasBlocking = !blockingPRs.isEmpty
+        let relatedPRs = task.sortedRelatedPRs
+        let canShowDuplicateArchive = task.isFeatureEval
+            && hasBlocking
+            && task.status != .archived
+            && task.evalStageEnum != .implementing
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: hasBlocking ? "exclamationmark.triangle.fill" : "arrow.triangle.pull")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(hasBlocking ? K9Hue.amber.symbolColor : K9TextColor.secondary)
+                    .frame(width: 16, height: 16, alignment: .center)
+
+                Text(
+                    hasBlocking
+                        ? String(localized: "Existing PR Found · Check Before Implementing")
+                        : String(localized: "Related Closed PRs")
+                )
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+                Spacer(minLength: 6)
+
+                if task.isFeatureEval && hasBlocking {
+                    Button {
+                        onRequestRejectEvaluation(
+                            RejectEvaluationContext(
+                                task: task,
+                                defaultReason: duplicateArchiveReason(for: task)
+                            )
+                        )
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Archive as Duplicate…"),
+                            symbolName: "archivebox",
+                            iconSize: 10.5,
+                            fontSize: 11,
+                            weight: .semibold
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(!canShowDuplicateArchive || store.isPerformingAction || !store.connectionState.isConnected)
+                    .opacity(canShowDuplicateArchive ? 1 : 0)
+                    .allowsHitTesting(canShowDuplicateArchive)
+                    .accessibilityHidden(!canShowDuplicateArchive)
+                }
+            }
+            .frame(minHeight: 24, alignment: .center)
+
+            Text(
+                hasBlocking
+                    ? String(localized: "An open or merged PR already references this issue. Review it before implementing to avoid duplicate work.")
+                    : String(localized: "Previously closed PRs referenced this issue.")
+            )
+            .font(.system(size: 11.5))
+            .foregroundStyle(K9TextColor.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(relatedPRs) { pr in
+                    RelatedPRRowView(
+                        pr: pr,
+                        isLocalPR: store.hasLocalPRTask(number: pr.number, repoKey: task.repoKey),
+                        colorScheme: colorScheme,
+                        onOpen: {
+                            store.openRelatedPR(pr, for: task)
+                        }
+                    )
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(
+                    hasBlocking
+                        ? Color(nsColor: .systemOrange).opacity(colorScheme == .dark ? 0.12 : 0.08)
+                        : K9Surface.cardFill(colorScheme)
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(
+                    hasBlocking
+                        ? Color(nsColor: .systemOrange).opacity(0.32)
+                        : K9Surface.hairlineBorder(colorScheme),
+                    lineWidth: hasBlocking ? 0.75 : 0.5
+                )
+        )
+        .animation(nil, value: task.status)
+        .animation(nil, value: task.evalStage)
+    }
+
+    private func duplicateArchiveReason(for task: TaskRecord) -> String {
+        let blocking = task.sortedRelatedPRs.filter(\.isBlocking)
+        if blocking.count == 1, let first = blocking.first {
+            return String(localized: "Already covered by PR #\(String(first.number))")
+        }
+        let refs = blocking.map { "#\(String($0.number))" }.joined(separator: ", ")
+        return String(localized: "Already covered by PRs \(refs)")
     }
 
     private func featureEvaluationCard(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
@@ -3999,12 +4114,95 @@ struct InspectorView: View {
             return
         }
         let guidance = nonEmpty(issueGuidanceByTaskId[task.id])
+        if task.hasBlockingRelatedPR {
+            onRequestForceApproveEvaluation(
+                ForceApproveEvaluationContext(
+                    task: task,
+                    guidance: guidance,
+                    onApproved: {
+                        issueGuidanceByTaskId[task.id] = ""
+                    }
+                )
+            )
+            return
+        }
         Task {
-            let ok = await store.approveEvaluation(task, guidance: guidance)
+            let ok = await store.approveEvaluation(task, guidance: guidance, force: false)
             if ok {
                 issueGuidanceByTaskId[task.id] = ""
             }
         }
+    }
+}
+
+private struct RelatedPRRowView: View {
+    let pr: RelatedPRRecord
+    let isLocalPR: Bool
+    let colorScheme: ColorScheme
+    let onOpen: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(alignment: .center, spacing: 8) {
+                Text("#\(String(pr.number))")
+                    .font(K9Type.code)
+                    .monospacedDigit()
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                K9StatusBadge(
+                    text: pr.stateBadgeLabel,
+                    tone: pr.stateTone,
+                    symbolName: pr.stateSymbolName
+                )
+                .fixedSize(horizontal: true, vertical: false)
+
+                Text(pr.title.isEmpty ? String(localized: "Pull Request #\(String(pr.number))") : pr.title)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 4)
+
+                if let author = pr.author, !author.isEmpty {
+                    Text("@\(author)")
+                        .font(K9Type.caption)
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+
+                Image(systemName: isLocalPR ? "arrow.right.circle" : "arrow.up.right.square")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(isHovered ? Color.primary : K9TextColor.tertiary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if isHovered != hovering {
+                isHovered = hovering
+            }
+        }
+        .help(
+            isLocalPR
+                ? String(localized: "Open PR #\(String(pr.number)) in K9")
+                : String(localized: "Open PR #\(String(pr.number)) on GitHub")
+        )
     }
 }
 

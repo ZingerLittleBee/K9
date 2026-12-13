@@ -1477,9 +1477,15 @@ struct RejectEvaluationSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
 
-    @State private var reasonText: String = ""
+    @State private var reasonText: String
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
+
+    init(store: K9Store, context: RejectEvaluationContext) {
+        self.store = store
+        self.context = context
+        _reasonText = State(initialValue: context.defaultReason)
+    }
 
     private var trimmedReason: String {
         reasonText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1612,6 +1618,234 @@ struct RejectEvaluationSheet: View {
                 dismiss()
             } else {
                 submitError = store.errorMessage ?? String(localized: "Failed to reject \(context.task.id).")
+            }
+        }
+    }
+}
+
+struct ForceApproveEvaluationSheet: View {
+    @Bindable var store: K9Store
+    let context: ForceApproveEvaluationContext
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var isSubmitting: Bool = false
+    @State private var submitError: String?
+
+    private var blockingPRs: [RelatedPRRecord] {
+        context.task.sortedRelatedPRs.filter(\.isBlocking)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            K9SheetHeader(
+                symbolName: "exclamationmark.triangle.fill",
+                color: K9Hue.amber.symbolColor,
+                title: String(localized: "Existing PR Found"),
+                onClose: { dismiss() }
+            ) {
+                Text(context.task.title)
+                    .font(K9Type.subhead)
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(2)
+                K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
+            }
+
+            HStack(alignment: .top, spacing: 8) {
+                K9LineAlignedIcon(
+                    symbolName: "exclamationmark.triangle.fill",
+                    color: K9Hue.amber.symbolColor,
+                    iconSize: 13,
+                    boxWidth: 16,
+                    lineHeight: 17
+                )
+                Text("An open or merged pull request already exists for this evaluation. Approving now will start implementation and may duplicate existing work.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(nsColor: .systemOrange).opacity(0.12))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color(nsColor: .systemOrange).opacity(0.32), lineWidth: 0.5)
+            )
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Existing Pull Requests")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(K9TextColor.secondary)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(blockingPRs) { pr in
+                            let isLocalPR = store.hasLocalPRTask(number: pr.number, repoKey: context.task.repoKey)
+                            Button {
+                                store.openRelatedPR(pr, for: context.task)
+                                dismiss()
+                            } label: {
+                                HStack(alignment: .center, spacing: 8) {
+                                    Text("#\(String(pr.number))")
+                                        .font(K9Type.code)
+                                        .monospacedDigit()
+                                        .foregroundStyle(K9TextColor.secondary)
+                                        .fixedSize(horizontal: true, vertical: false)
+
+                                    K9StatusBadge(
+                                        text: pr.stateBadgeLabel,
+                                        tone: pr.stateTone,
+                                        symbolName: pr.stateSymbolName
+                                    )
+                                    .fixedSize(horizontal: true, vertical: false)
+
+                                    Text(pr.title.isEmpty ? String(localized: "Pull Request #\(String(pr.number))") : pr.title)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+
+                                    Spacer(minLength: 4)
+
+                                    Image(systemName: isLocalPR ? "arrow.right.circle" : "arrow.up.right.square")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(K9TextColor.tertiary)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(K9Surface.subtleFill(colorScheme))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                                )
+                                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if blockingPRs.isEmpty, let prNumber = context.task.linkedPrNumber {
+                            let isLocalPR = store.hasLocalPRTask(number: prNumber, repoKey: context.task.repoKey)
+                            Button {
+                                store.openLinkedPR(for: context.task)
+                                dismiss()
+                            } label: {
+                                HStack(alignment: .center, spacing: 8) {
+                                    Text("#\(String(prNumber))")
+                                        .font(K9Type.code)
+                                        .monospacedDigit()
+                                        .foregroundStyle(K9TextColor.secondary)
+                                        .fixedSize(horizontal: true, vertical: false)
+
+                                    K9StatusBadge(
+                                        text: String(localized: "relatedPR.state.open", defaultValue: "Open"),
+                                        tone: .green,
+                                        symbolName: "arrow.triangle.pull"
+                                    )
+                                    .fixedSize(horizontal: true, vertical: false)
+
+                                    Text(String(localized: "Linked PR #\(String(prNumber))"))
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+
+                                    Spacer(minLength: 4)
+
+                                    Image(systemName: isLocalPR ? "arrow.right.circle" : "arrow.up.right.square")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(K9TextColor.tertiary)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(K9Surface.subtleFill(colorScheme))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                                )
+                                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxHeight: 160)
+            }
+
+            if let submitError {
+                HStack(alignment: .top, spacing: 7) {
+                    K9LineAlignedIcon(
+                        symbolName: "exclamationmark.triangle.fill",
+                        color: K9Hue.red.symbolColor,
+                        iconSize: 12,
+                        boxWidth: 15,
+                        lineHeight: 16
+                    )
+                    Text(submitError)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(K9Hue.red.textColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .disabled(isSubmitting)
+
+                Button {
+                    submit()
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Implement Anyway"),
+                        symbolName: "exclamationmark.triangle.fill",
+                        iconSize: 11,
+                        fontSize: 12,
+                        weight: .semibold,
+                        isLoading: isSubmitting
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(K9Hue.amber.solidFillColor)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(isSubmitting || !store.connectionState.isConnected)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+    }
+
+    private func submit() {
+        submitError = nil
+        isSubmitting = true
+        Task {
+            let ok = await store.approveEvaluation(
+                context.task,
+                guidance: context.guidance,
+                force: true
+            )
+            isSubmitting = false
+            if ok {
+                context.onApproved?()
+                dismiss()
+            } else {
+                submitError = store.errorMessage ?? String(localized: "Failed to approve \(context.task.id).")
             }
         }
     }

@@ -13,6 +13,7 @@ struct ContentView: View {
     @State private var createPRContext: CreatePRContext?
     @State private var closeTaskContext: CloseTaskContext?
     @State private var rejectEvalContext: RejectEvaluationContext?
+    @State private var forceApproveEvalContext: ForceApproveEvaluationContext?
     @State private var shortcutMonitor: Any?
     @State private var isSidebarToggleHovered = false
     @State private var hoveredTopAction: String?
@@ -180,6 +181,10 @@ struct ContentView: View {
             RejectEvaluationSheet(store: store, context: context)
                 .k9PreventInitialAutoFocus()
         }
+        .sheet(item: $forceApproveEvalContext) { context in
+            ForceApproveEvaluationSheet(store: store, context: context)
+                .k9PreventInitialAutoFocus()
+        }
         .sheet(item: $store.editingDocumentProject) { project in
             ProjectDocumentEditor(store: store, project: project)
         }
@@ -304,7 +309,12 @@ struct ContentView: View {
                                 if store.selectedTab == .workbench {
                                     WorkbenchSessionListView(store: store)
                                 } else {
-                                    TaskListView(store: store)
+                                    TaskListView(
+                                        store: store,
+                                        onRequestForceApproveEvaluation: { context in
+                                            forceApproveEvalContext = context
+                                        }
+                                    )
                                 }
                             }
                             .frame(width: resolvedListWidth)
@@ -358,6 +368,9 @@ struct ContentView: View {
                                     },
                                     onRequestRejectEvaluation: { context in
                                         rejectEvalContext = context
+                                    },
+                                    onRequestForceApproveEvaluation: { context in
+                                        forceApproveEvalContext = context
                                     }
                                 )
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
