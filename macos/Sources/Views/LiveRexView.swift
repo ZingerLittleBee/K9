@@ -568,14 +568,17 @@ struct LiveRexView: View {
         return ZStack {
             canvasBg
 
-            if mountedSessions.isEmpty || manager.activeSession == nil {
-                emptyCanvasState
-            } else {
-                ForEach(mountedSessions) { session in
-                    let isActive = session.id == manager.activeTabId
-                    LiveRexSurfaceContainer(session: session, isActive: isActive)
-                        .opacity(isActive ? 1 : 0)
-                        .allowsHitTesting(isActive)
+            ForEach(mountedSessions) { session in
+                let isActive = session.id == manager.activeTabId
+                LiveRexSurfaceContainer(session: session, isActive: isActive)
+                    .opacity(isActive ? 1 : 0)
+                    .allowsHitTesting(isActive)
+            }
+
+            if manager.activeSession == nil {
+                ZStack {
+                    canvasBg
+                    emptyCanvasState
                 }
             }
         }
@@ -653,8 +656,11 @@ private struct LiveRexHeaderMetaView: View {
         if linkedTask?.status == .awaitingInput {
             return K9Hue.amber.symbolColor
         }
-        if session.isSyncPaused {
-            return K9Hue.yellow.symbolColor
+        if session.hasExited {
+            return K9TextColor.tertiary
+        }
+        if session.isSizeControlledElsewhere {
+            return K9Hue.indigo.symbolColor
         }
         return session.isConnected ? K9Hue.green.symbolColor : K9TextColor.secondary
     }
@@ -664,6 +670,7 @@ private struct LiveRexHeaderMetaView: View {
             Circle()
                 .fill(dotColor)
                 .frame(width: 7.5, height: 7.5)
+                .help(session.isSizeControlledElsewhere ? String(localized: "Size controlled by another Rex client") : "")
 
             Text(descriptor.title)
                 .font(.system(size: 12.5, weight: .semibold))
@@ -676,6 +683,10 @@ private struct LiveRexHeaderMetaView: View {
                 symbolName: descriptor.kind.isLocalShell ? "bolt.fill" : "terminal",
                 monospaced: true
             )
+
+            if descriptor.kind.isRex, session.hasExited {
+                K9MetaTag(text: String(localized: "Process exited"), symbolName: "stop.circle")
+            }
 
             if let size = viewState.surfaceSize, size.columns > 0, size.rows > 0 {
                 Text("\(String(size.columns))×\(String(size.rows))")
@@ -694,44 +705,6 @@ private struct LiveRexSessionControls: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            if session.hasPendingUpdate || session.isSyncPaused {
-                Button {
-                    session.resumeAndScrollToBottom()
-                } label: {
-                    ZStack {
-                        K9ActionButtonLabel(
-                            title: String(localized: "New Output · Jump to Bottom"),
-                            symbolName: "arrow.down.to.line",
-                            iconSize: 10,
-                            fontSize: 11,
-                            weight: .semibold
-                        )
-                        .hidden()
-                        K9ActionButtonLabel(
-                            title: String(localized: "Resume Live Sync"),
-                            symbolName: "arrow.down.to.line",
-                            iconSize: 10,
-                            fontSize: 11,
-                            weight: .semibold
-                        )
-                        .hidden()
-                        K9ActionButtonLabel(
-                            title: session.hasPendingUpdate
-                                ? String(localized: "New Output · Jump to Bottom")
-                                : String(localized: "Resume Live Sync"),
-                            symbolName: "arrow.down.to.line",
-                            iconSize: 10,
-                            fontSize: 11,
-                            weight: .semibold
-                        )
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(K9Hue.amber.solidFillColor)
-                .controlSize(.small)
-                .fixedSize(horizontal: true, vertical: false)
-            }
-
             HStack(spacing: 1) {
                 Button {
                     manager.zoomOut()
@@ -771,31 +744,19 @@ private struct LiveRexSessionControls: View {
                     .fill(Color.primary.opacity(0.06))
             )
 
-            Button {
-                if session.isSyncPaused {
-                    session.resumeAndScrollToBottom()
-                } else {
-                    session.isSyncPaused = true
-                }
-            } label: {
-                Image(systemName: session.isSyncPaused ? "play.fill" : "pause.fill")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.borderless)
-            .help(session.isSyncPaused ? String(localized: "Resume Live Sync") : String(localized: "Pause Live Sync"))
-
-            Button {
-                session.forceRefresh()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 11, weight: .medium))
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.borderless)
-            .help(String(localized: "Force Refresh Terminal"))
-
             if case .rex(let sessionId, _, let windowId, _) = descriptor.kind {
+                Button {
+                    session.resync()
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.borderless)
+                .disabled(session.hasExited)
+                .accessibilityLabel(String(localized: "Resync Terminal"))
+                .help(String(localized: "Resync Terminal"))
+
                 Button {
                     Task {
                         await store.openRexWindowInExternalApp(

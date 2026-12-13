@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import GhosttyTerminal
 import Observation
@@ -54,95 +55,6 @@ public struct K9TerminalDescriptor: Identifiable, Hashable, Sendable {
     }
 }
 
-private final class ReplayWritebackGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var suppressUntil: TimeInterval = 0
-
-    func markReplay(windowSeconds: TimeInterval = 0.14) {
-        lock.lock()
-        suppressUntil = ProcessInfo.processInfo.systemUptime + windowSeconds
-        lock.unlock()
-    }
-
-    func shouldIgnoreAsTerminalQueryReply(_ data: Data) -> Bool {
-        lock.lock()
-        let active = ProcessInfo.processInfo.systemUptime < suppressUntil
-        lock.unlock()
-        guard active, data.count >= 3, data[data.startIndex] == 0x1B else {
-            return false
-        }
-        let second = data[data.index(after: data.startIndex)]
-        if second == 0x5B {
-            let third = data[data.index(data.startIndex, offsetBy: 2)]
-            if third == 0x3F || third == 0x3E {
-                return true
-            }
-            if let last = data.last, last == 0x52 || last == 0x63 || last == 0x6E {
-                return true
-            }
-        }
-        if second == 0x5D || second == 0x50 {
-            return true
-        }
-        return false
-    }
-}
-
-private actor RexInputSerialQueue {
-    private let rexPath: String
-    private let sessionId: String
-    private let windowId: String
-    private var blockId: String
-    private var pendingData = Data()
-    private var isFlushing = false
-
-    init(rexPath: String, sessionId: String, windowId: String, blockId: String) {
-        self.rexPath = rexPath
-        self.sessionId = sessionId
-        self.windowId = windowId
-        self.blockId = blockId
-    }
-
-    func setBlockId(_ nextBlockId: String) {
-        if !nextBlockId.isEmpty {
-            blockId = nextBlockId
-        }
-    }
-
-    func enqueue(_ data: Data, onSent: @escaping @Sendable () -> Void) {
-        pendingData.append(data)
-        guard !isFlushing else { return }
-        isFlushing = true
-        Task.detached(priority: .userInitiated) {
-            await self.drain(onSent: onSent)
-        }
-    }
-
-    private func drain(onSent: @escaping @Sendable () -> Void) async {
-        while !pendingData.isEmpty {
-            if blockId.isEmpty,
-               let resolved = await RexCLIRunner.inspectSessionFirstBlock(sessionId: sessionId, windowId: windowId)
-            {
-                blockId = resolved
-            }
-            guard !blockId.isEmpty else {
-                pendingData = Data()
-                break
-            }
-            let batch = pendingData
-            pendingData = Data()
-            _ = await RexCLIRunner.sendRawInput(
-                rexPath: rexPath,
-                sessionId: sessionId,
-                blockId: blockId,
-                data: batch
-            )
-            onSent()
-        }
-        isFlushing = false
-    }
-}
-
 public enum RexCLIRunner {
     public static let resolvedRexPath: String = {
         let candidates = [
@@ -166,7 +78,6 @@ public enum RexCLIRunner {
 
     public static func run(
         _ subargs: [String],
-        stdinData: Data? = nil,
         timeoutSeconds: TimeInterval = 8.0
     ) async -> (exitCode: Int32, stdout: Data, stderr: String) {
         await withCheckedContinuation { continuation in
@@ -186,13 +97,6 @@ public enum RexCLIRunner {
                 process.standardOutput = outPipe
                 process.standardError = errPipe
 
-                var inPipe: Pipe?
-                if stdinData != nil {
-                    let pipe = Pipe()
-                    process.standardInput = pipe
-                    inPipe = pipe
-                }
-
                 let group = DispatchGroup()
                 var outData = Data()
                 var errData = Data()
@@ -202,11 +106,6 @@ public enum RexCLIRunner {
                 } catch {
                     continuation.resume(returning: (-1, Data(), error.localizedDescription))
                     return
-                }
-
-                if let stdinData, let inPipe {
-                    inPipe.fileHandleForWriting.write(stdinData)
-                    try? inPipe.fileHandleForWriting.close()
                 }
 
                 group.enter()
@@ -235,89 +134,6 @@ public enum RexCLIRunner {
                 continuation.resume(returning: (process.terminationStatus, outData, stderrText))
             }
         }
-    }
-
-    public static func fetchTerminalVT(
-        sessionId: String,
-        blockId: String
-    ) async -> Result<String, Error> {
-        let payload: [String: Any] = [
-            "block_id": blockId,
-            "args": [
-                "format": "vt",
-                "trim": true,
-                "extra_cursor": true,
-                "extra_style": true,
-                "max_bytes": 786_432,
-            ],
-        ]
-        guard let jsonData = try? JSONSerialization.data(withJSONObject: payload),
-              let jsonText = String(data: jsonData, encoding: .utf8)
-        else {
-            return .failure(NSError(domain: "K9Rex", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid JSON payload"]))
-        }
-
-        let res = await run(["api", "call", "-s", sessionId, "com.superlogical.terminal.format", jsonText], timeoutSeconds: 6.0)
-        if res.exitCode == 0,
-           let obj = try? JSONSerialization.jsonObject(with: res.stdout) as? [String: Any],
-           let content = obj["content"] as? String
-        {
-            return .success(content)
-        }
-
-        let fallback = await run(["capture", "-s", sessionId, "-b", blockId, "--format=vt", "--trim"], timeoutSeconds: 6.0)
-        if fallback.exitCode == 0, let text = String(data: fallback.stdout, encoding: .utf8) {
-            return .success(text)
-        }
-
-        let errMsg = res.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-        return .failure(
-            NSError(
-                domain: "K9Rex",
-                code: Int(res.exitCode),
-                userInfo: [NSLocalizedDescriptionKey: errMsg.isEmpty ? "Failed to read Rex terminal output" : errMsg]
-            )
-        )
-    }
-
-    public static func sendRawInput(
-        rexPath: String,
-        sessionId: String,
-        blockId: String,
-        data: Data
-    ) async -> Bool {
-        _ = rexPath
-        let res = await run(["block", "send", "-s", sessionId, "-b", blockId], stdinData: data, timeoutSeconds: 4.0)
-        return res.exitCode == 0
-    }
-
-    public static func resizeTerminal(
-        sessionId: String,
-        blockId: String,
-        columns: UInt16,
-        rows: UInt16,
-        cellWidthPx: UInt32,
-        cellHeightPx: UInt32
-    ) async {
-        guard columns >= 20, rows >= 6 else { return }
-        var argsDict: [String: Any] = [
-            "columns": Int(columns),
-            "rows": Int(rows),
-        ]
-        if cellWidthPx > 0 && cellHeightPx > 0 {
-            argsDict["cell_width_px"] = Int(cellWidthPx)
-            argsDict["cell_height_px"] = Int(cellHeightPx)
-        }
-        let payload: [String: Any] = [
-            "block_id": blockId,
-            "args": argsDict,
-        ]
-        guard let jsonData = try? JSONSerialization.data(withJSONObject: payload),
-              let jsonText = String(data: jsonData, encoding: .utf8)
-        else {
-            return
-        }
-        _ = await run(["api", "call", "-s", sessionId, "com.superlogical.terminal.resize", jsonText], timeoutSeconds: 4.0)
     }
 
     public static func inspectSessionFirstBlock(
@@ -408,39 +224,77 @@ public enum RexCLIRunner {
     }
 }
 
+private final class RexStreamRelay: @unchecked Sendable {
+    private let lock = NSLock()
+    private weak var session: K9TerminalSession?
+
+    func bind(_ session: K9TerminalSession) {
+        lock.lock()
+        self.session = session
+        lock.unlock()
+    }
+
+    func deliver(_ status: RexStreamStatus) {
+        let session = currentSession()
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                session?.apply(status)
+            }
+        }
+    }
+
+    func surfaceDidReportResize() {
+        let session = currentSession()
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                session?.checkSurfaceIdentity()
+            }
+        }
+    }
+
+    private func currentSession() -> K9TerminalSession? {
+        lock.lock()
+        defer { lock.unlock() }
+        return session
+    }
+}
+
+private final class K9RexTerminalView: TerminalView {
+    var onAttachToWindow: (@MainActor () -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, let onAttachToWindow else { return }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                onAttachToWindow()
+            }
+        }
+    }
+}
+
 @MainActor
 public final class K9TerminalSession: ObservableObject, Identifiable {
     public let id: String
     public let kind: K9TerminalTabKind
     public let viewState: TerminalViewState
-    public let inMemorySession: InMemoryTerminalSession?
 
-    @Published public var isSyncPaused: Bool = false
-    @Published public var hasPendingUpdate: Bool = false
-    @Published public var lastError: String?
-    @Published public var lastSyncedAt: Date?
-    @Published public var isConnected: Bool = false
-    @Published public var hasExited: Bool = false
+    @Published public private(set) var lastError: String?
+    @Published public private(set) var isConnected: Bool = false
+    @Published public private(set) var hasExited: Bool = false
+    @Published public private(set) var isSizeControlledElsewhere: Bool = false
 
-    private let replayGate = ReplayWritebackGate()
-    private let inputQueue: RexInputSerialQueue?
-    private var lastRenderedVT: String = ""
-    private var pendingVT: String?
-    private var pollTask: Task<Void, Never>?
-    private var burstTask: Task<Void, Never>?
-    private var resizeTask: Task<Void, Never>?
-    private var isFetching: Bool = false
-    private var resolvedBlockId: String?
-    private var hasReceivedInitialSurfaceSize: Bool = false
+    private let stream: RexTerminalStream?
+    private var streamStarted = false
+    private var gridTask: Task<Void, Never>?
+    private var surfaceSizeObservation: AnyCancellable?
+    private weak var knownSurface: TerminalSurface?
+    private var hasKnownSurface = false
 
-    public var isScrolledUp: Bool {
-        guard let sb = viewState.scrollbar else { return false }
-        return sb.total > sb.len && (sb.offset + sb.len) < sb.total
-    }
-
-    public init(
+    init(
         kind: K9TerminalTabKind,
         fontSize: Float,
+        control: RexControlClient,
         onLocalExit: (@MainActor () -> Void)? = nil
     ) {
         self.id = kind.id
@@ -457,55 +311,51 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
 
         switch kind {
         case .rex(let sessionId, _, let windowId, let blockId):
-            self.resolvedBlockId = blockId.isEmpty ? nil : blockId
-            let queue = RexInputSerialQueue(
-                rexPath: RexCLIRunner.resolvedRexPath,
+            let relay = RexStreamRelay()
+            let stream = RexTerminalStream(
                 sessionId: sessionId,
                 windowId: windowId,
-                blockId: blockId
+                blockId: blockId,
+                control: control,
+                statusHandler: { status in
+                    relay.deliver(status)
+                }
             )
-            self.inputQueue = queue
-
-            let gate = self.replayGate
-            var weakHolder: (() -> K9TerminalSession?)?
-
-            let session = InMemoryTerminalSession(
-                write: { data in
-                    guard !data.isEmpty else { return }
-                    if gate.shouldIgnoreAsTerminalQueryReply(data) {
-                        return
-                    }
-                    Task {
-                        await queue.enqueue(data) {
-                            Task { @MainActor in
-                                weakHolder?()?.scheduleInputBurstRefresh()
-                            }
-                        }
-                    }
+            let terminal = InMemoryTerminalSession(
+                write: { [weak stream] data in
+                    stream?.enqueueInput(data)
                 },
-                resize: { viewport in
-                    Task { @MainActor in
-                        weakHolder?()?.handleResize(viewport)
-                    }
+                resize: { _ in
+                    relay.surfaceDidReportResize()
                 },
                 suppressesPixelOnlyResizes: true
             )
-            self.inMemorySession = session
+            stream.attach(terminal: terminal)
+            self.stream = stream
             state.configuration = TerminalSurfaceOptions(
-                backend: .inMemory(session),
-                fontSize: fontSize,
+                backend: .inMemory(terminal),
                 context: .window,
                 resizeThrottleMilliseconds: 60
             )
-            weakHolder = { [weak self] in self }
+            relay.bind(self)
+            state.makePlatformView = { [weak self] in
+                let view = K9RexTerminalView(frame: .zero)
+                view.onAttachToWindow = { [weak self] in
+                    self?.checkSurfaceIdentity()
+                }
+                return view
+            }
+            surfaceSizeObservation = state.$surfaceSize.sink { [weak self] size in
+                MainActor.assumeIsolated {
+                    self?.surfaceSizeDidChange(size)
+                }
+            }
 
         case .localShell(_, let workingDirectory):
-            self.inputQueue = nil
-            self.inMemorySession = nil
+            self.stream = nil
             self.isConnected = true
             state.configuration = TerminalSurfaceOptions(
                 backend: .exec,
-                fontSize: fontSize,
                 workingDirectory: workingDirectory,
                 envVars: ["TERM_PROGRAM": "K9"],
                 context: .window
@@ -592,188 +442,107 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
 
     public func setVisible(_ visible: Bool) {
         viewState.isSurfaceVisible = visible
-        if visible {
-            startStreamingIfNeeded()
-        } else {
-            stopStreaming()
-        }
-    }
-
-    public func startStreamingIfNeeded() {
-        guard case .rex = kind else { return }
-        guard pollTask == nil else { return }
-        pollTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-                await self.refreshOnce(force: false)
-                try? await Task.sleep(for: .milliseconds(420))
-            }
-        }
-    }
-
-    public func stopStreaming() {
-        pollTask?.cancel()
-        pollTask = nil
-        burstTask?.cancel()
-        burstTask = nil
-    }
-
-    public func forceRefresh() {
-        isSyncPaused = false
-        hasPendingUpdate = false
-        if let pendingVT {
-            self.pendingVT = nil
-            applyVTFrame(pendingVT, force: true)
-        }
-        Task { [weak self] in
-            await self?.refreshOnce(force: true)
-        }
-    }
-
-    public func resumeAndScrollToBottom() {
-        isSyncPaused = false
-        hasPendingUpdate = false
-        if let sb = viewState.scrollbar, sb.total > 0 {
-            viewState.scrollToRow(UInt(sb.total))
-        }
-        if let pendingVT {
-            self.pendingVT = nil
-            applyVTFrame(pendingVT, force: true)
-        }
-        Task { [weak self] in
-            await self?.refreshOnce(force: true)
-        }
-    }
-
-    public func sendInterrupt() {
-        viewState.sendKey(.c, modifiers: .ctrl)
+        stream?.setActive(visible)
     }
 
     public func focusTerminal() {
         viewState.requestFocus()
     }
 
-    private func scheduleInputBurstRefresh() {
-        guard case .rex = kind else { return }
-        if isSyncPaused {
-            isSyncPaused = false
-        }
-        burstTask?.cancel()
-        burstTask = Task { [weak self] in
-            for delayMs in [55, 160, 380] {
-                try? await Task.sleep(for: .milliseconds(delayMs))
-                guard !Task.isCancelled, let self else { return }
-                await self.refreshOnce(force: false)
-            }
-        }
-    }
-
-    private func handleResize(_ viewport: InMemoryTerminalViewport) {
-        guard case .rex(let sessionId, _, let windowId, let initialBlockId) = kind else { return }
-        if !hasReceivedInitialSurfaceSize && viewport.columns > 0 && viewport.rows > 0 {
-            hasReceivedInitialSurfaceSize = true
-            if !lastRenderedVT.isEmpty {
-                applyVTFrame(lastRenderedVT, force: true)
-            }
-        }
-        resizeTask?.cancel()
-        resizeTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(160))
-            guard !Task.isCancelled, let self else { return }
-            let blockId: String
-            if let existing = self.resolvedBlockId, !existing.isEmpty {
-                blockId = existing
-            } else if !initialBlockId.isEmpty {
-                blockId = initialBlockId
-            } else if let found = await RexCLIRunner.inspectSessionFirstBlock(sessionId: sessionId, windowId: windowId) {
-                self.resolvedBlockId = found
-                blockId = found
-            } else {
-                return
-            }
-            await RexCLIRunner.resizeTerminal(
-                sessionId: sessionId,
-                blockId: blockId,
-                columns: viewport.columns,
-                rows: viewport.rows,
-                cellWidthPx: viewport.cellWidthPixels,
-                cellHeightPx: viewport.cellHeightPixels
-            )
-            try? await Task.sleep(for: .milliseconds(90))
-            guard !Task.isCancelled else { return }
-            await self.refreshOnce(force: true)
-        }
-    }
-
-    private func refreshOnce(force: Bool) async {
-        guard case .rex(let sessionId, _, let windowId, let initialBlockId) = kind else { return }
-        guard !isFetching else { return }
-        isFetching = true
-        defer { isFetching = false }
-
-        let blockId: String
-        if let existing = resolvedBlockId, !existing.isEmpty {
-            blockId = existing
-        } else if !initialBlockId.isEmpty {
-            resolvedBlockId = initialBlockId
-            blockId = initialBlockId
-        } else if let found = await RexCLIRunner.inspectSessionFirstBlock(sessionId: sessionId, windowId: windowId) {
-            resolvedBlockId = found
-            blockId = found
-            if let inputQueue {
-                await inputQueue.setBlockId(found)
-            }
-        } else {
-            lastError = String(localized: "Waiting for Rex terminal block...")
-            return
-        }
-
-        let result = await RexCLIRunner.fetchTerminalVT(sessionId: sessionId, blockId: blockId)
-        switch result {
-        case .success(let content):
-            isConnected = true
-            lastError = nil
-            lastSyncedAt = Date()
-
-            if !force && content == lastRenderedVT {
-                return
-            }
-
-            if !force && (isSyncPaused || isScrolledUp) {
-                pendingVT = content
-                hasPendingUpdate = true
-                return
-            }
-
-            applyVTFrame(content, force: force)
-
-        case .failure(let error):
-            lastError = error.localizedDescription
-        }
-    }
-
-    private func applyVTFrame(_ content: String, force: Bool) {
-        guard let inMemorySession else { return }
-        guard force || content != lastRenderedVT else { return }
-        lastRenderedVT = content
-        pendingVT = nil
-        hasPendingUpdate = false
-
-        var frame = "\u{1B}[?2026h\u{1B}[?1049l\u{1B}[0m\u{1B}[3J\u{1B}[2J\u{1B}[H"
-        frame.append(content)
-        frame.append("\u{1B}[?2026l")
-
-        replayGate.markReplay()
-        inMemorySession.receive(Data(frame.utf8))
+    public func resync() {
+        recordSurface()
+        stream?.resync()
     }
 
     public func cleanup() {
-        stopStreaming()
-        resizeTask?.cancel()
-        resizeTask = nil
+        gridTask?.cancel()
+        gridTask = nil
+        surfaceSizeObservation = nil
+        stream?.shutdown()
         viewState.isSurfaceVisible = false
         viewState.attachedPlatformView?.delegate = nil
         viewState.attachedPlatformView?.controller = nil
+    }
+
+    func closeForTermination(group: DispatchGroup) {
+        stream?.closeForTermination(group: group)
+    }
+
+    fileprivate func apply(_ status: RexStreamStatus) {
+        if isConnected != status.isLive {
+            isConnected = status.isLive
+        }
+        let message = status.problem.map(Self.message(for:))
+        if lastError != message {
+            lastError = message
+        }
+        if hasExited != status.hasExited {
+            hasExited = status.hasExited
+        }
+        if isSizeControlledElsewhere != status.sizeControlledElsewhere {
+            isSizeControlledElsewhere = status.sizeControlledElsewhere
+        }
+    }
+
+    fileprivate func checkSurfaceIdentity() {
+        guard streamStarted, let current = viewState.surface else { return }
+        if hasKnownSurface, knownSurface === current {
+            return
+        }
+        let replaced = hasKnownSurface
+        knownSurface = current
+        hasKnownSurface = true
+        if replaced {
+            stream?.reseedSurface()
+        }
+    }
+
+    private func recordSurface() {
+        knownSurface = viewState.surface
+        hasKnownSurface = knownSurface != nil
+    }
+
+    private func surfaceSizeDidChange(_ size: TerminalGridMetrics?) {
+        guard stream != nil, let size, size.columns > 0, size.rows > 0 else { return }
+        checkSurfaceIdentity()
+        let grid = RexGrid(
+            columns: Int(size.columns),
+            rows: Int(size.rows),
+            cellWidth: Int(size.cellWidthPixels),
+            cellHeight: Int(size.cellHeightPixels)
+        )
+        gridTask?.cancel()
+        gridTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled, let self else { return }
+            self.applyGrid(grid)
+        }
+    }
+
+    private func applyGrid(_ grid: RexGrid) {
+        guard let stream else { return }
+        if streamStarted {
+            stream.updateLocalGrid(grid)
+            return
+        }
+        streamStarted = true
+        recordSurface()
+        stream.start(grid: grid)
+    }
+
+    private static func message(for problem: RexStreamProblem) -> String {
+        switch problem {
+        case .serverUnreachable:
+            return String(localized: "Can't reach the Rex server. Retrying…")
+        case .streamUnavailable:
+            return String(localized: "This Rex block has no terminal stream.")
+        case .incompatibleServer:
+            return String(localized: "This Rex server uses an incompatible API version. Update Rex or K9.")
+        case .connectionFailed:
+            return String(localized: "Lost the Rex terminal stream. Use Resync Terminal to try again.")
+        case .screenLoadFailed:
+            return String(localized: "Couldn't load the Rex terminal screen. Retrying…")
+        }
     }
 }
 
@@ -801,6 +570,7 @@ public final class K9TerminalManager {
     public private(set) var sessionsById: [String: K9TerminalSession] = [:]
     public var isCreatingTab: Bool = false
 
+    @ObservationIgnored private let rexControl = RexControlClient()
     private var isLiveRexTabVisible: Bool = false
     private var localCounter: Int = 0
 
@@ -820,6 +590,11 @@ public final class K9TerminalManager {
 
     public func setLiveRexTabVisible(_ visible: Bool) {
         isLiveRexTabVisible = visible
+        if visible {
+            rexControl.allowAutostart()
+        } else {
+            tearDownRexSessions()
+        }
         updateSurfaceVisibility()
         if visible {
             activeSession?.focusTerminal()
@@ -910,6 +685,7 @@ public final class K9TerminalManager {
         let session = K9TerminalSession(
             kind: descriptor.kind,
             fontSize: fontSize,
+            control: rexControl,
             onLocalExit: localExitHandler
         )
         sessionsById[descriptor.id] = session
@@ -1045,6 +821,22 @@ public final class K9TerminalManager {
         sessionsById.removeAll()
         localTabs.removeAll()
         activeTabId = nil
+    }
+
+    public func shutdownForTermination(timeout: TimeInterval) {
+        let group = DispatchGroup()
+        for session in sessionsById.values {
+            session.closeForTermination(group: group)
+        }
+        rexControl.closeForTermination(group: group)
+        _ = group.wait(timeout: .now() + timeout)
+    }
+
+    private func tearDownRexSessions() {
+        for (id, session) in sessionsById where session.kind.isRex {
+            session.cleanup()
+            sessionsById.removeValue(forKey: id)
+        }
     }
 
     private func updateSurfaceVisibility() {

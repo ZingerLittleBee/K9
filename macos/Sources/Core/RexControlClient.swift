@@ -1,0 +1,1050 @@
+import Foundation
+import os
+
+struct RexCallError: Error {
+    enum Kind: Equatable {
+        case server(code: String, status: Int)
+        case connectionLost
+        case notConnected
+        case timedOut
+        case tooLarge
+        case invalidResponse
+        case incompatible
+    }
+
+    let kind: Kind
+    let message: String
+
+    var code: String? {
+        if case .server(let code, _) = kind { return code }
+        return nil
+    }
+
+    var isConflict: Bool {
+        code == "conflict"
+    }
+
+    var isGone: Bool {
+        code == "not_found" || code == "session_not_found"
+    }
+}
+
+struct RexResponse {
+    let payload: Any?
+    let seq: Int
+
+    var object: [String: Any] {
+        payload as? [String: Any] ?? [:]
+    }
+}
+
+enum RexBlockOwner: Equatable {
+    case none
+    case me
+    case other
+}
+
+enum RexControlEvent {
+    case linkUp(clientEpoch: Int)
+    case linkDown
+    case incompatible
+    case ownerChanged(blockId: String, owner: RexBlockOwner)
+    case blockClosed(blockId: String)
+    case windowClosed(windowId: String)
+    case sessionDestroyed
+    case childExited(blockId: String)
+}
+
+protocol RexControlListener: AnyObject {
+    func rexControl(_ event: RexControlEvent)
+}
+
+final class RexOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var action: (() -> Void)?
+
+    init(_ action: @escaping () -> Void) {
+        self.action = action
+    }
+
+    func fire() {
+        lock.lock()
+        let pending = action
+        action = nil
+        lock.unlock()
+        pending?()
+    }
+}
+
+final class RexControlClient: @unchecked Sendable {
+    private static let apiRevision = 31
+    private static let detachGraceSeconds: TimeInterval = 2
+    private static let idleCloseSeconds: TimeInterval = 3
+    private static let callTimeoutSeconds: TimeInterval = 15
+    private static let pingIntervalSeconds: TimeInterval = 30
+    private static let pongTimeoutSeconds: TimeInterval = 20
+    private static let welcomeTimeoutSeconds: TimeInterval = 5
+
+    private enum LinkState {
+        case idle
+        case connecting
+        case open
+        case waitingToReconnect
+        case incompatible
+        case shutDown
+    }
+
+    private enum AttachPhase {
+        case detached
+        case attaching
+        case attached
+        case detaching
+    }
+
+    private struct Attachment {
+        var phase: AttachPhase = .detached
+        var refCount = 0
+        var view: [String: Any] = [:]
+        var waiters: [(Result<[String: Any], RexCallError>) -> Void] = []
+        var detachWork: DispatchWorkItem?
+    }
+
+    private struct PendingCall {
+        let completion: (Result<RexResponse, RexCallError>) -> Void
+        let timeout: DispatchWorkItem
+    }
+
+    private struct QueuedCall {
+        let id: String
+        let body: Data
+        let completion: (Result<RexResponse, RexCallError>) -> Void
+        let timeout: DispatchWorkItem
+    }
+
+    private struct OwnerRecord {
+        var owner: String?
+        var seq: Int
+    }
+
+    private struct ListenerEntry {
+        weak var listener: RexControlListener?
+        let sessionId: String
+    }
+
+    let queue = DispatchQueue(label: "com.k9.app.rex.control", qos: .userInitiated)
+    private let logger = Logger(subsystem: "com.k9.app", category: "rex.control")
+    private let limitLock = NSLock()
+    private var messageLimit = 65536
+
+    private var link: LinkState = .idle
+    private var socket: RexWebSocket?
+    private var socketGeneration = 0
+    private var welcomed = false
+    private var closingIntentionally = false
+    private var clientId: String?
+    private var clientEpoch = 0
+    private var reconnectToken: String?
+    private var reconnectAttempt = 0
+    private var autostartAllowed = false
+    private var autostartRunning = false
+    private var reconnectWork: DispatchWorkItem?
+    private var welcomeTimer: DispatchWorkItem?
+    private var pingWork: DispatchWorkItem?
+    private var idleCloseWork: DispatchWorkItem?
+    private var nextCallId = 0
+    private var pending: [String: PendingCall] = [:]
+    private var queued: [QueuedCall] = []
+    private var attachments: [String: Attachment] = [:]
+    private var owners: [String: [String: OwnerRecord]] = [:]
+    private var wantedOwned: [String: Set<String>] = [:]
+    private var downAnnounced = false
+    private var listeners: [ObjectIdentifier: ListenerEntry] = [:]
+    private var closingStreams: [String: Int] = [:]
+    private var closingStreamWaiters: [String: [() -> Void]] = [:]
+
+    var maxMessageBytes: Int {
+        limitLock.lock()
+        defer { limitLock.unlock() }
+        return messageLimit
+    }
+
+    func allowAutostart() {
+        queue.async {
+            self.autostartAllowed = true
+            self.resetIncompatible()
+        }
+    }
+
+    func retryAfterIncompatible() {
+        queue.async {
+            self.resetIncompatible()
+        }
+    }
+
+    func addListener(_ listener: RexControlListener, sessionId: String) {
+        queue.async {
+            self.listeners[ObjectIdentifier(listener)] = ListenerEntry(listener: listener, sessionId: sessionId)
+            if self.link == .open, self.welcomed {
+                listener.rexControl(.linkUp(clientEpoch: self.clientEpoch))
+            } else if self.link == .incompatible {
+                listener.rexControl(.incompatible)
+            } else if self.downAnnounced {
+                listener.rexControl(.linkDown)
+            }
+        }
+    }
+
+    func removeListener(_ listener: RexControlListener) {
+        let key = ObjectIdentifier(listener)
+        queue.async {
+            self.listeners.removeValue(forKey: key)
+        }
+    }
+
+    func retainSession(_ sessionId: String) {
+        queue.async {
+            var attachment = self.attachments[sessionId] ?? Attachment()
+            attachment.refCount += 1
+            attachment.detachWork?.cancel()
+            attachment.detachWork = nil
+            self.attachments[sessionId] = attachment
+            self.idleCloseWork?.cancel()
+            self.idleCloseWork = nil
+            self.connectIfNeeded()
+        }
+    }
+
+    func releaseSession(_ sessionId: String) {
+        queue.async {
+            guard var attachment = self.attachments[sessionId] else { return }
+            attachment.refCount = max(0, attachment.refCount - 1)
+            self.attachments[sessionId] = attachment
+            if attachment.refCount == 0 {
+                self.scheduleDetach(sessionId)
+            }
+            self.scheduleIdleCloseIfUnused()
+        }
+    }
+
+    func ensureAttached(_ sessionId: String, completion: @escaping (Result<[String: Any], RexCallError>) -> Void) {
+        queue.async {
+            self.ensureAttachedOnQueue(sessionId, completion: completion)
+        }
+    }
+
+    func call(
+        _ method: String,
+        _ payload: [String: Any]?,
+        completion: @escaping (Result<RexResponse, RexCallError>) -> Void
+    ) {
+        queue.async {
+            self.enqueueCall(method, payload, completion: completion)
+        }
+    }
+
+    func callAttached(
+        _ sessionId: String,
+        _ method: String,
+        _ payload: [String: Any],
+        completion: @escaping (Result<RexResponse, RexCallError>) -> Void
+    ) {
+        queue.async {
+            self.callAttachedOnQueue(sessionId, method, payload, retryOnConflict: true, completion: completion)
+        }
+    }
+
+    func ownBlock(_ sessionId: String, blockId: String, completion: @escaping (Result<RexBlockOwner, RexCallError>) -> Void) {
+        let payload: [String: Any] = ["session_id": sessionId, "block_ids": [blockId], "mode": "take"]
+        queue.async {
+            self.wantedOwned[sessionId, default: []].insert(blockId)
+            self.callAttachedOnQueue(sessionId, "session.own_block", payload, retryOnConflict: true) { result in
+                completion(self.applyOwnershipResult(result, sessionId: sessionId, blockId: blockId))
+            }
+        }
+    }
+
+    func disownBlock(_ sessionId: String, blockId: String) {
+        let payload: [String: Any] = ["session_id": sessionId, "block_ids": [blockId]]
+        queue.async {
+            self.wantedOwned[sessionId]?.remove(blockId)
+            self.callAttachedOnQueue(sessionId, "session.disown_block", payload, retryOnConflict: true) { result in
+                _ = self.applyOwnershipResult(result, sessionId: sessionId, blockId: blockId)
+            }
+        }
+    }
+
+    func reportOwner(_ sessionId: String, blockId: String) {
+        queue.async {
+            guard let record = self.owners[sessionId]?[blockId] else { return }
+            self.dispatch(.ownerChanged(blockId: blockId, owner: self.ownerState(record.owner)), sessionId: sessionId)
+        }
+    }
+
+    func beginStreamClose(_ key: String) {
+        queue.async {
+            self.closingStreams[key, default: 0] += 1
+        }
+    }
+
+    func endStreamClose(_ key: String) {
+        queue.async {
+            let remaining = max(0, (self.closingStreams[key] ?? 0) - 1)
+            if remaining == 0 {
+                self.closingStreams.removeValue(forKey: key)
+                let waiters = self.closingStreamWaiters.removeValue(forKey: key) ?? []
+                for waiter in waiters {
+                    waiter()
+                }
+            } else {
+                self.closingStreams[key] = remaining
+            }
+        }
+    }
+
+    func waitForStreamClose(_ key: String, timeout: TimeInterval, completion: @escaping () -> Void) {
+        queue.async {
+            guard self.closingStreams[key] != nil else {
+                completion()
+                return
+            }
+            let once = RexOnce(completion)
+            self.closingStreamWaiters[key, default: []].append { once.fire() }
+            self.queue.asyncAfter(deadline: .now() + timeout) {
+                once.fire()
+            }
+        }
+    }
+
+    func closeForTermination(group: DispatchGroup) {
+        group.enter()
+        queue.async {
+            self.link = .shutDown
+            self.cancelTimers()
+            self.failAllCalls(RexCallError(kind: .connectionLost, message: "shutting down"))
+            guard let socket = self.socket else {
+                group.leave()
+                return
+            }
+            self.socket = nil
+            self.socketGeneration += 1
+            socket.close(code: 1000, timeout: 0.4) {
+                group.leave()
+            }
+        }
+    }
+
+    private func connectIfNeeded() {
+        if link == .idle {
+            connectNow()
+        }
+    }
+
+    private func resetIncompatible() {
+        guard link == .incompatible else { return }
+        link = .idle
+        downAnnounced = false
+        reconnectToken = nil
+    }
+
+    private func announceDown() {
+        guard !downAnnounced else { return }
+        downAnnounced = true
+        broadcast(.linkDown)
+    }
+
+    private func connectNow() {
+        guard link == .idle || link == .waitingToReconnect else { return }
+        reconnectWork?.cancel()
+        reconnectWork = nil
+        link = .connecting
+        welcomed = false
+        closingIntentionally = false
+        socketGeneration += 1
+        let generation = socketGeneration
+        let webSocket = RexWebSocket(
+            socketPath: RexServerEndpoint.socketPath(),
+            path: "/api/control",
+            subprotocol: "rex.control.v1",
+            queue: queue,
+            maximumMessageSize: 16 << 20
+        )
+        socket = webSocket
+        webSocket.open(timeout: 5, onEvent: { [weak self] event in
+            self?.handleSocketEvent(event, generation: generation)
+        }, completion: { [weak self] result in
+            self?.handleOpen(result, socket: webSocket, generation: generation)
+        })
+    }
+
+    private func handleOpen(_ result: Result<Void, RexTransportError>, socket webSocket: RexWebSocket, generation: Int) {
+        guard generation == socketGeneration else {
+            webSocket.abort()
+            return
+        }
+        switch result {
+        case .success:
+            sendHello(on: webSocket)
+            webSocket.receiveNext()
+            let timer = DispatchWorkItem { [weak self] in
+                guard let self, generation == self.socketGeneration, !self.welcomed else { return }
+                self.socket?.abort()
+                self.handleLinkEnded(code: nil, reason: "no welcome", generation: generation)
+            }
+            welcomeTimer = timer
+            queue.asyncAfter(deadline: .now() + Self.welcomeTimeoutSeconds, execute: timer)
+        case .failure(let error):
+            socket = nil
+            link = .waitingToReconnect
+            announceDown()
+            if error == .socketUnavailable, autostartAllowed, !autostartRunning {
+                autostartAllowed = false
+                autostartRunning = true
+                Task.detached(priority: .userInitiated) { [weak self] in
+                    _ = await RexCLIRunner.run(["server", "status"], timeoutSeconds: 10)
+                    self?.queue.async {
+                        guard let self else { return }
+                        self.autostartRunning = false
+                        if self.link == .waitingToReconnect, self.hasDemand {
+                            self.connectNow()
+                        } else if self.link == .waitingToReconnect {
+                            self.becomeIdle()
+                        }
+                    }
+                }
+                return
+            }
+            scheduleReconnectOrIdle()
+        }
+    }
+
+    private func sendHello(on webSocket: RexWebSocket) {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        var hello: [String: Any] = [
+            "type": "hello",
+            "api_revision": Self.apiRevision,
+            "api_min_revision": Self.apiRevision,
+            "client": [
+                "kind": "other",
+                "platform": "macos",
+                "name": "K9",
+                "version": String(version.prefix(32)),
+            ],
+        ]
+        if let reconnectToken {
+            hello["reconnect_token"] = reconnectToken
+        }
+        guard let body = RexJSON.encode(hello) else { return }
+        webSocket.send(body, binary: false)
+    }
+
+    private func handleSocketEvent(_ event: RexWebSocket.Event, generation: Int) {
+        guard generation == socketGeneration else { return }
+        switch event {
+        case .text(let data):
+            handleMessage(data, generation: generation)
+            if generation == socketGeneration {
+                socket?.receiveNext()
+            }
+        case .binary:
+            socket?.receiveNext()
+        case .ended(let code, let reason):
+            handleLinkEnded(code: code, reason: reason, generation: generation)
+        }
+    }
+
+    private func handleMessage(_ data: Data, generation: Int) {
+        guard let object = RexJSON.decodeObject(data), let type = object["type"] as? String else { return }
+        switch type {
+        case "welcome":
+            handleWelcome(object, generation: generation)
+        case "response":
+            handleResponse(object)
+        case "event":
+            if let payload = object["payload"] as? [String: Any] {
+                handleEvent(payload, seq: RexJSON.int(object["seq"]) ?? 0)
+            }
+        default:
+            break
+        }
+    }
+
+    private func handleWelcome(_ object: [String: Any], generation: Int) {
+        guard !welcomed else { return }
+        welcomeTimer?.cancel()
+        welcomeTimer = nil
+        let revision = RexJSON.int(object["api_revision"]) ?? 0
+        guard object["protocol"] as? String == "rex.control.v1", revision == Self.apiRevision else {
+            logger.error("rex control welcome rejected: protocol or revision mismatch")
+            enterIncompatible()
+            return
+        }
+        let client = object["client"] as? [String: Any] ?? [:]
+        let newClientId = client["id"] as? String
+        let resumed = client["resumed"] as? Bool ?? false
+        if let token = client["reconnect_token"] as? String {
+            reconnectToken = token
+        }
+        if let limits = object["limits"] as? [String: Any], let limit = RexJSON.int(limits["max_message_bytes"]), limit > 0 {
+            limitLock.lock()
+            messageLimit = limit
+            limitLock.unlock()
+        }
+        if !resumed || newClientId != clientId || clientEpoch == 0 {
+            clientEpoch += 1
+        }
+        clientId = newClientId
+        welcomed = true
+        downAnnounced = false
+        link = .open
+        reconnectAttempt = 0
+        for key in owners.keys {
+            owners[key] = [:]
+        }
+        schedulePing(generation: generation)
+        broadcast(.linkUp(clientEpoch: clientEpoch))
+        flushQueuedCalls()
+        for (sessionId, attachment) in attachments {
+            if attachment.refCount > 0 || !attachment.waiters.isEmpty {
+                if attachment.phase == .detached {
+                    startAttach(sessionId)
+                }
+            } else if attachment.phase == .detached {
+                attachments.removeValue(forKey: sessionId)
+            }
+        }
+        scheduleIdleCloseIfUnused()
+    }
+
+    private func enterIncompatible() {
+        link = .incompatible
+        cancelTimers()
+        socketGeneration += 1
+        socket?.close(code: 1000, timeout: 0.5)
+        socket = nil
+        failAllCalls(RexCallError(kind: .incompatible, message: "incompatible Rex server"))
+        broadcast(.incompatible)
+    }
+
+    private func handleLinkEnded(code: UInt16?, reason: String, generation: Int) {
+        guard generation == socketGeneration else { return }
+        socketGeneration += 1
+        socket = nil
+        welcomed = false
+        welcomeTimer?.cancel()
+        welcomeTimer = nil
+        pingWork?.cancel()
+        pingWork = nil
+        for (sessionId, var attachment) in attachments {
+            if attachment.phase == .attached {
+                attachment.phase = .detached
+            }
+            attachments[sessionId] = attachment
+        }
+        announceDown()
+        failPendingCalls(RexCallError(kind: .connectionLost, message: "control connection lost"))
+        if code == 1008, reason.hasPrefix("no common API revision") {
+            logger.error("rex control closed: no common API revision")
+            enterIncompatible()
+            return
+        }
+        if closingIntentionally || link == .shutDown {
+            if link != .shutDown {
+                becomeIdle()
+            }
+            return
+        }
+        link = .waitingToReconnect
+        scheduleReconnectOrIdle()
+    }
+
+    private var hasDemand: Bool {
+        attachments.values.contains { $0.refCount > 0 } || !queued.isEmpty
+    }
+
+    private func scheduleReconnectOrIdle() {
+        guard hasDemand else {
+            becomeIdle()
+            return
+        }
+        let delay: TimeInterval = reconnectAttempt == 0 ? 0 : min(5, 0.25 * pow(2, Double(reconnectAttempt - 1)))
+        reconnectAttempt += 1
+        link = .waitingToReconnect
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.link == .waitingToReconnect else { return }
+            if self.hasDemand {
+                self.connectNow()
+            } else {
+                self.becomeIdle()
+            }
+        }
+        reconnectWork = work
+        queue.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func becomeIdle() {
+        link = .idle
+        downAnnounced = false
+        reconnectAttempt = 0
+        reconnectWork?.cancel()
+        reconnectWork = nil
+        let error = RexCallError(kind: .notConnected, message: "Rex control connection is idle")
+        let calls = queued
+        queued = []
+        for call in calls {
+            call.timeout.cancel()
+            call.completion(.failure(error))
+        }
+        for (sessionId, var attachment) in attachments {
+            attachment.phase = .detached
+            let waiters = attachment.waiters
+            attachment.waiters = []
+            attachments[sessionId] = attachment
+            for waiter in waiters {
+                waiter(.failure(error))
+            }
+        }
+    }
+
+    private func schedulePing(generation: Int) {
+        pingWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, generation == self.socketGeneration, let socket = self.socket else { return }
+            socket.ping(timeout: Self.pongTimeoutSeconds) { [weak self] in
+                guard let self, generation == self.socketGeneration else { return }
+                self.logger.error("rex control keepalive timed out")
+                self.socket?.abort()
+                self.handleLinkEnded(code: nil, reason: "keepalive timeout", generation: generation)
+            }
+            self.schedulePing(generation: generation)
+        }
+        pingWork = work
+        queue.asyncAfter(deadline: .now() + Self.pingIntervalSeconds, execute: work)
+    }
+
+    private func scheduleIdleCloseIfUnused() {
+        guard !hasDemand, link == .open || link == .connecting || link == .waitingToReconnect else { return }
+        idleCloseWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.hasDemand else { return }
+            guard self.pending.isEmpty else {
+                self.idleCloseWork = nil
+                self.scheduleIdleCloseIfUnused()
+                return
+            }
+            self.closeIdleLink()
+        }
+        idleCloseWork = work
+        queue.asyncAfter(deadline: .now() + Self.detachGraceSeconds + Self.idleCloseSeconds, execute: work)
+    }
+
+    private func closeIdleLink() {
+        idleCloseWork = nil
+        closingIntentionally = true
+        reconnectToken = nil
+        pingWork?.cancel()
+        pingWork = nil
+        socketGeneration += 1
+        if let socket {
+            self.socket = nil
+            socket.close(code: 1000, timeout: 1)
+        }
+        welcomed = false
+        attachments = attachments.filter { $0.value.refCount > 0 }
+        becomeIdle()
+    }
+
+    private func cancelTimers() {
+        reconnectWork?.cancel()
+        reconnectWork = nil
+        welcomeTimer?.cancel()
+        welcomeTimer = nil
+        pingWork?.cancel()
+        pingWork = nil
+        idleCloseWork?.cancel()
+        idleCloseWork = nil
+    }
+
+    private func enqueueCall(
+        _ method: String,
+        _ payload: [String: Any]?,
+        completion: @escaping (Result<RexResponse, RexCallError>) -> Void
+    ) {
+        guard link != .incompatible else {
+            completion(.failure(RexCallError(kind: .incompatible, message: "incompatible Rex server")))
+            return
+        }
+        guard link != .shutDown else {
+            completion(.failure(RexCallError(kind: .notConnected, message: "Rex control connection unavailable")))
+            return
+        }
+        nextCallId += 1
+        let id = "k9-\(nextCallId)"
+        var request: [String: Any] = ["type": "request", "id": id, "method": method]
+        if let payload {
+            request["payload"] = payload
+        }
+        guard let body = RexJSON.encode(request) else {
+            completion(.failure(RexCallError(kind: .invalidResponse, message: "request could not be encoded")))
+            return
+        }
+        guard body.count <= maxMessageBytes else {
+            completion(.failure(RexCallError(kind: .tooLarge, message: "request exceeds the message limit")))
+            return
+        }
+        let timeout = DispatchWorkItem { [weak self] in
+            self?.expireCall(id)
+        }
+        queue.asyncAfter(deadline: .now() + Self.callTimeoutSeconds, execute: timeout)
+        if link == .open, welcomed, let socket {
+            pending[id] = PendingCall(completion: completion, timeout: timeout)
+            socket.send(body, binary: false)
+        } else {
+            queued.append(QueuedCall(id: id, body: body, completion: completion, timeout: timeout))
+            connectIfNeeded()
+        }
+    }
+
+    private func flushQueuedCalls() {
+        guard let socket else { return }
+        let calls = queued
+        queued = []
+        for call in calls {
+            pending[call.id] = PendingCall(completion: call.completion, timeout: call.timeout)
+            socket.send(call.body, binary: false)
+        }
+    }
+
+    private func expireCall(_ id: String) {
+        let error = RexCallError(kind: .timedOut, message: "request timed out")
+        if let call = pending.removeValue(forKey: id) {
+            call.completion(.failure(error))
+            return
+        }
+        if let index = queued.firstIndex(where: { $0.id == id }) {
+            let call = queued.remove(at: index)
+            call.completion(.failure(error))
+        }
+    }
+
+    private func handleResponse(_ object: [String: Any]) {
+        guard let id = object["id"] as? String, let call = pending.removeValue(forKey: id) else { return }
+        call.timeout.cancel()
+        let seq = RexJSON.int(object["seq"]) ?? 0
+        if let error = object["error"] as? [String: Any] {
+            let code = error["code"] as? String ?? "internal"
+            let status = RexJSON.int(error["status"]) ?? 500
+            let message = error["message"] as? String ?? code
+            call.completion(.failure(RexCallError(kind: .server(code: code, status: status), message: message)))
+        } else {
+            call.completion(.success(RexResponse(payload: object["payload"], seq: seq)))
+        }
+    }
+
+    private func failPendingCalls(_ error: RexCallError) {
+        let calls = pending
+        pending = [:]
+        for call in calls.values {
+            call.timeout.cancel()
+            call.completion(.failure(error))
+        }
+    }
+
+    private func failAllCalls(_ error: RexCallError) {
+        failPendingCalls(error)
+        let calls = queued
+        queued = []
+        for call in calls {
+            call.timeout.cancel()
+            call.completion(.failure(error))
+        }
+    }
+
+    private func ensureAttachedOnQueue(_ sessionId: String, completion: @escaping (Result<[String: Any], RexCallError>) -> Void) {
+        var attachment = attachments[sessionId] ?? Attachment()
+        switch attachment.phase {
+        case .attached:
+            attachments[sessionId] = attachment
+            completion(.success(attachment.view))
+        case .attaching, .detaching:
+            attachment.waiters.append(completion)
+            attachments[sessionId] = attachment
+        case .detached:
+            attachment.waiters.append(completion)
+            attachments[sessionId] = attachment
+            startAttach(sessionId)
+        }
+    }
+
+    private func startAttach(_ sessionId: String) {
+        guard var attachment = attachments[sessionId] else { return }
+        attachment.phase = .attaching
+        attachments[sessionId] = attachment
+        enqueueCall("session.attach", ["session_id": sessionId]) { [weak self] result in
+            self?.finishAttach(sessionId, result: result)
+        }
+    }
+
+    private func finishAttach(_ sessionId: String, result: Result<RexResponse, RexCallError>) {
+        guard var attachment = attachments[sessionId], attachment.phase == .attaching else { return }
+        let waiters = attachment.waiters
+        attachment.waiters = []
+        switch result {
+        case .success(let response):
+            attachment.phase = .attached
+            let view = response.object["view"] as? [String: Any] ?? [:]
+            attachment.view = view
+            attachments[sessionId] = attachment
+            applyView(view, sessionId: sessionId, seq: response.seq)
+            disownUnwantedBlocks(in: view, sessionId: sessionId)
+            for waiter in waiters {
+                waiter(.success(view))
+            }
+            if attachment.refCount == 0 {
+                scheduleDetach(sessionId)
+            }
+        case .failure(let error):
+            attachment.phase = .detached
+            attachments[sessionId] = attachment
+            for waiter in waiters {
+                waiter(.failure(error))
+            }
+        }
+    }
+
+    private func scheduleDetach(_ sessionId: String) {
+        guard var attachment = attachments[sessionId] else { return }
+        attachment.detachWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.detachIfUnused(sessionId)
+        }
+        attachment.detachWork = work
+        attachments[sessionId] = attachment
+        queue.asyncAfter(deadline: .now() + Self.detachGraceSeconds, execute: work)
+    }
+
+    private func detachIfUnused(_ sessionId: String) {
+        guard var attachment = attachments[sessionId] else { return }
+        attachment.detachWork = nil
+        guard attachment.refCount == 0, attachment.waiters.isEmpty else {
+            attachments[sessionId] = attachment
+            return
+        }
+        guard attachment.phase == .attached else {
+            if attachment.phase == .detached {
+                attachments.removeValue(forKey: sessionId)
+                owners.removeValue(forKey: sessionId)
+                wantedOwned.removeValue(forKey: sessionId)
+            } else {
+                attachments[sessionId] = attachment
+            }
+            return
+        }
+        attachment.phase = .detaching
+        attachments[sessionId] = attachment
+        enqueueCall("session.detach", ["session_id": sessionId]) { [weak self] _ in
+            self?.finishDetach(sessionId)
+        }
+    }
+
+    private func finishDetach(_ sessionId: String) {
+        guard var attachment = attachments[sessionId], attachment.phase == .detaching else { return }
+        attachment.phase = .detached
+        if attachment.refCount > 0 || !attachment.waiters.isEmpty {
+            attachments[sessionId] = attachment
+            startAttach(sessionId)
+        } else {
+            attachments.removeValue(forKey: sessionId)
+            owners.removeValue(forKey: sessionId)
+            wantedOwned.removeValue(forKey: sessionId)
+        }
+    }
+
+    private func markDetached(_ sessionId: String) {
+        guard var attachment = attachments[sessionId], attachment.phase == .attached else { return }
+        attachment.phase = .detached
+        attachments[sessionId] = attachment
+    }
+
+    private func callAttachedOnQueue(
+        _ sessionId: String,
+        _ method: String,
+        _ payload: [String: Any],
+        retryOnConflict: Bool,
+        completion: @escaping (Result<RexResponse, RexCallError>) -> Void
+    ) {
+        ensureAttachedOnQueue(sessionId) { [weak self] attachResult in
+            guard let self else { return }
+            if case .failure(let error) = attachResult {
+                completion(.failure(error))
+                return
+            }
+            self.enqueueCall(method, payload) { [weak self] result in
+                guard let self else { return }
+                if case .failure(let error) = result, error.isConflict, retryOnConflict {
+                    self.markDetached(sessionId)
+                    self.callAttachedOnQueue(sessionId, method, payload, retryOnConflict: false, completion: completion)
+                    return
+                }
+                completion(result)
+            }
+        }
+    }
+
+    private func ownerState(_ owner: String?) -> RexBlockOwner {
+        guard let owner else { return .none }
+        return owner == clientId ? .me : .other
+    }
+
+    private func recordOwner(_ owner: String?, sessionId: String, blockId: String, seq: Int, force: Bool) {
+        var records = owners[sessionId] ?? [:]
+        if !force, let existing = records[blockId], existing.seq > seq {
+            return
+        }
+        let previous = records[blockId]
+        records[blockId] = OwnerRecord(owner: owner, seq: max(seq, previous?.seq ?? 0))
+        owners[sessionId] = records
+        dispatch(.ownerChanged(blockId: blockId, owner: ownerState(owner)), sessionId: sessionId)
+    }
+
+    private func applyView(_ view: [String: Any], sessionId: String, seq: Int) {
+        for block in Self.blocks(in: view) {
+            guard let blockId = block["block_id"] as? String else { continue }
+            recordOwner(block["owner"] as? String, sessionId: sessionId, blockId: blockId, seq: seq, force: false)
+        }
+    }
+
+    private func disownUnwantedBlocks(in view: [String: Any], sessionId: String) {
+        guard let clientId else { return }
+        let wanted = wantedOwned[sessionId] ?? []
+        let unwanted = Self.blocks(in: view).compactMap { block -> String? in
+            guard let blockId = block["block_id"] as? String, block["owner"] as? String == clientId, !wanted.contains(blockId) else {
+                return nil
+            }
+            return blockId
+        }
+        guard !unwanted.isEmpty else { return }
+        enqueueCall("session.disown_block", ["session_id": sessionId, "block_ids": unwanted]) { result in
+            for blockId in unwanted {
+                _ = self.applyOwnershipResult(result, sessionId: sessionId, blockId: blockId)
+            }
+        }
+    }
+
+    private func applyOwnershipResult(
+        _ result: Result<RexResponse, RexCallError>,
+        sessionId: String,
+        blockId: String
+    ) -> Result<RexBlockOwner, RexCallError> {
+        switch result {
+        case .failure(let error):
+            return .failure(error)
+        case .success(let response):
+            let blocks = response.object["blocks"] as? [[String: Any]] ?? []
+            guard let entry = blocks.first(where: { $0["block_id"] as? String == blockId }) else {
+                return .success(.none)
+            }
+            recordOwner(entry["owner"] as? String, sessionId: sessionId, blockId: blockId, seq: response.seq, force: false)
+            return .success(ownerState(owners[sessionId]?[blockId]?.owner))
+        }
+    }
+
+    private func handleEvent(_ event: [String: Any], seq: Int) {
+        guard let type = event["type"] as? String else { return }
+        let fields = event["payload"] as? [String: Any] ?? [:]
+        switch type {
+        case "session_event":
+            guard let sessionId = fields["session_id"] as? String,
+                  let inner = fields["event"] as? [String: Any],
+                  let innerType = inner["type"] as? String
+            else { return }
+            handleSessionEvent(innerType, fields: inner["payload"] as? [String: Any] ?? [:], sessionId: sessionId, seq: seq)
+        case "session_destroyed":
+            if let sessionId = fields["session_id"] as? String {
+                handleSessionEvent(type, fields: fields, sessionId: sessionId, seq: seq)
+            }
+        default:
+            break
+        }
+    }
+
+    private func handleSessionEvent(_ type: String, fields: [String: Any], sessionId: String, seq: Int) {
+        switch type {
+        case "block_owner_changed":
+            guard let blockId = fields["block_id"] as? String else { return }
+            recordOwner(fields["owner"] as? String, sessionId: sessionId, blockId: blockId, seq: seq, force: true)
+        case "block_closed":
+            guard let blockId = fields["block_id"] as? String else { return }
+            owners[sessionId]?.removeValue(forKey: blockId)
+            dispatch(.blockClosed(blockId: blockId), sessionId: sessionId)
+        case "window_closed":
+            guard let windowId = fields["window_id"] as? String else { return }
+            dispatch(.windowClosed(windowId: windowId), sessionId: sessionId)
+        case "session_destroyed":
+            owners.removeValue(forKey: sessionId)
+            wantedOwned.removeValue(forKey: sessionId)
+            if var attachment = attachments[sessionId], attachment.phase == .attached {
+                attachment.phase = .detached
+                attachments[sessionId] = attachment
+            }
+            dispatch(.sessionDestroyed, sessionId: sessionId)
+        case "block_event":
+            guard let blockId = fields["block_id"] as? String, fields["name"] as? String == "child_exited" else { return }
+            dispatch(.childExited(blockId: blockId), sessionId: sessionId)
+        default:
+            break
+        }
+    }
+
+    private func dispatch(_ event: RexControlEvent, sessionId: String) {
+        for (key, entry) in listeners {
+            guard let listener = entry.listener else {
+                listeners.removeValue(forKey: key)
+                continue
+            }
+            if entry.sessionId == sessionId {
+                listener.rexControl(event)
+            }
+        }
+    }
+
+    private func broadcast(_ event: RexControlEvent) {
+        for (key, entry) in listeners {
+            guard let listener = entry.listener else {
+                listeners.removeValue(forKey: key)
+                continue
+            }
+            listener.rexControl(event)
+        }
+    }
+
+    static func blocks(in view: [String: Any]) -> [[String: Any]] {
+        var result: [[String: Any]] = []
+        for window in view["windows"] as? [[String: Any]] ?? [] {
+            for layer in window["layers"] as? [[String: Any]] ?? [] {
+                result.append(contentsOf: layer["blocks"] as? [[String: Any]] ?? [])
+            }
+        }
+        return result
+    }
+
+    static func focusedBlock(in view: [String: Any], windowId: String) -> String? {
+        let windows = view["windows"] as? [[String: Any]] ?? []
+        guard let window = windows.first(where: { $0["window_id"] as? String == windowId }) else { return nil }
+        if let focused = window["focused_block_id"] as? String, !focused.isEmpty {
+            return focused
+        }
+        for layer in window["layers"] as? [[String: Any]] ?? [] {
+            for block in layer["blocks"] as? [[String: Any]] ?? [] {
+                if let blockId = block["block_id"] as? String {
+                    return blockId
+                }
+            }
+        }
+        return nil
+    }
+
+    static func windowExists(in view: [String: Any], windowId: String) -> Bool {
+        let windows = view["windows"] as? [[String: Any]] ?? []
+        return windows.contains { $0["window_id"] as? String == windowId }
+    }
+}

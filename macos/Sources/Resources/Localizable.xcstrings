@@ -3374,6 +3374,23 @@
         }
       }
     },
+    "Can't reach the Rex server. Retrying…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't reach the Rex server. Retrying…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接 Rex 服务器，正在重试…"
+          }
+        }
+      }
+    },
     "Changes": {
       "extractionState": "manual",
       "localizations": {
@@ -4829,6 +4846,23 @@
         }
       }
     },
+    "Couldn't load the Rex terminal screen. Retrying…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't load the Rex terminal screen. Retrying…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法加载 Rex 终端画面，正在重试…"
+          }
+        }
+      }
+    },
     "Discard Draft": {
       "extractionState": "manual",
       "localizations": {
@@ -5118,6 +5152,23 @@
         }
       }
     },
+    "Lost the Rex terminal stream. Use Resync Terminal to try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lost the Rex terminal stream. Use Resync Terminal to try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rex 终端数据流已断开，请点“重新同步终端”重试。"
+          }
+        }
+      }
+    },
     "No changes.": {
       "extractionState": "manual",
       "localizations": {
@@ -5220,6 +5271,23 @@
         }
       }
     },
+    "Process exited": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Process exited"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "进程已退出"
+          }
+        }
+      }
+    },
     "Project context": {
       "extractionState": "manual",
       "localizations": {
@@ -5250,6 +5318,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "读取文件"
+          }
+        }
+      }
+    },
+    "Resync Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resync Terminal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新同步终端"
           }
         }
       }
@@ -7895,23 +7980,6 @@
         }
       }
     },
-    "Force Refresh Terminal": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Force Refresh Terminal"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "强制刷新终端画面"
-          }
-        }
-      }
-    },
     "Fork PR workflow requires maintainer approval on GitHub before CI can run.": {
       "extractionState": "manual",
       "localizations": {
@@ -10550,23 +10618,6 @@
         }
       }
     },
-    "New Output · Jump to Bottom": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New Output · Jump to Bottom"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "有新输出 · 回到底部"
-          }
-        }
-      }
-    },
     "New PRs aren't added to the queue. PRs already in K9 keep syncing and being looked after.": {
       "extractionState": "manual",
       "localizations": {
@@ -12199,23 +12250,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "暂停 GitHub 轮询"
-          }
-        }
-      }
-    },
-    "Pause Live Sync": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pause Live Sync"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂停实时同步"
           }
         }
       }
@@ -14106,23 +14140,6 @@
         }
       }
     },
-    "Resume Live Sync": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Resume Live Sync"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "恢复实时同步"
-          }
-        }
-      }
-    },
     "Resume Polling": {
       "extractionState": "manual",
       "localizations": {
@@ -15719,6 +15736,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "单图"
+          }
+        }
+      }
+    },
+    "Size controlled by another Rex client": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Size controlled by another Rex client"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尺寸由另一个 Rex 客户端控制"
           }
         }
       }
@@ -17371,6 +17405,40 @@
         }
       }
     },
+    "This Rex block has no terminal stream.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Rex block has no terminal stream."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 Rex 块没有终端数据流。"
+          }
+        }
+      }
+    },
+    "This Rex server uses an incompatible API version. Update Rex or K9.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Rex server uses an incompatible API version. Update Rex or K9."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rex 服务器的 API 版本不兼容，请更新 Rex 或 K9。"
+          }
+        }
+      }
+    },
     "This task has no repository assigned. Archive it.": {
       "extractionState": "manual",
       "localizations": {
@@ -17839,23 +17907,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在等待 Rex 终端输出..."
-          }
-        }
-      }
-    },
-    "Waiting for Rex terminal block...": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting for Rex terminal block..."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在等待 Rex 终端就绪..."
           }
         }
       }

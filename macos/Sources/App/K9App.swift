@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 
 final class K9AppDelegate: NSObject, NSApplicationDelegate {
+    weak var store: K9Store?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
@@ -9,6 +11,10 @@ final class K9AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        store?.terminalManager.shutdownForTermination(timeout: 0.5)
     }
 }
 
@@ -26,6 +32,7 @@ struct K9App: App {
         WindowGroup("K9") {
             ContentView(store: store, isEnqueueSheetPresented: $isEnqueueSheetPresented)
                 .onAppear {
+                    appDelegate.store = store
                     store.start()
                 }
         }

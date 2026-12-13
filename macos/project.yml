@@ -21,7 +21,7 @@ settings:
 packages:
   GhosttyKit:
     url: https://github.com/Lakr233/libghostty-spm.git
-    revision: a2565ccf047c03c74a59dd7c16a8fac7c477852f
+    revision: 54ceb7386c124b215b90793d21d7157bfac7e797
 targets:
   K9:
     type: application
