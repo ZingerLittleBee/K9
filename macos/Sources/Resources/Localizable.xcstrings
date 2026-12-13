@@ -2745,7 +2745,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "自动合并"
+            "value": "已开启自动合并"
           }
         }
       }
@@ -17190,7 +17190,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "自动合并"
+            "value": "已开启自动合并"
           }
         }
       }
@@ -24240,19 +24240,19 @@
         }
       }
     },
-    "Watching CI": {
+    "CI Auto-Fix": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Watching CI"
+            "value": "CI Auto-Fix"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "等待 CI"
+            "value": "自动修 CI"
           }
         }
       }

@@ -15,6 +15,7 @@ public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
     case issueBug = "issue_bug"
     case issueFeature = "issue_feature"
     case issueQuestion = "issue_question"
+    case featureEval = "feature_eval"
     case local = "local"
 
     public var isPR: Bool {
@@ -23,6 +24,10 @@ public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
 
     public var isLocal: Bool {
         self == .local
+    }
+
+    public var isFeatureEval: Bool {
+        self == .featureEval
     }
 
     public var isIssue: Bool {
@@ -35,6 +40,7 @@ public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
         case .issueBug: return "BUG"
         case .issueFeature: return "FEAT"
         case .issueQuestion: return "Q&A"
+        case .featureEval: return "EVAL"
         case .local: return "LOCAL"
         }
     }
@@ -45,6 +51,7 @@ public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
         case .issueBug: return String(localized: "Bug Issue")
         case .issueFeature: return String(localized: "Feature Issue")
         case .issueQuestion: return String(localized: "Question Issue")
+        case .featureEval: return String(localized: "Feature Evaluation")
         case .local: return String(localized: "Local Branch")
         }
     }
@@ -55,7 +62,87 @@ public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
         case .issueBug: return "ladybug"
         case .issueFeature: return "sparkles"
         case .issueQuestion: return "questionmark.circle"
+        case .featureEval: return "lightbulb.max"
         case .local: return "arrow.triangle.branch"
+        }
+    }
+}
+
+public enum FeatureEvalStage: String, Codable, CaseIterable, Hashable, Sendable {
+    case evaluating = "evaluating"
+    case reviewed = "reviewed"
+    case testing = "testing"
+    case implementing = "implementing"
+
+    public var shortLabel: String {
+        switch self {
+        case .evaluating: return String(localized: "evaluating")
+        case .reviewed: return String(localized: "evaluated")
+        case .testing: return String(localized: "testing")
+        case .implementing: return String(localized: "implementing")
+        }
+    }
+
+    public var displayLabel: String {
+        switch self {
+        case .evaluating: return String(localized: "Evaluating")
+        case .reviewed: return String(localized: "Evaluated")
+        case .testing: return String(localized: "Hands-on Testing")
+        case .implementing: return String(localized: "Implementing")
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .evaluating: return "sparkle.magnifyingglass"
+        case .reviewed: return "lightbulb.max.fill"
+        case .testing: return "wrench.and.screwdriver.fill"
+        case .implementing: return "hammer.fill"
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .evaluating, .testing, .implementing: return .blue
+        case .reviewed: return .purple
+        }
+    }
+}
+
+public enum FeatureEvalRecommendation: String, Codable, CaseIterable, Hashable, Sendable {
+    case accept = "accept"
+    case `defer` = "defer"
+    case reject = "reject"
+
+    public var shortLabel: String {
+        switch self {
+        case .accept: return String(localized: "Accept")
+        case .defer: return String(localized: "Defer")
+        case .reject: return String(localized: "Reject")
+        }
+    }
+
+    public var displayLabel: String {
+        switch self {
+        case .accept: return String(localized: "Recommended: Accept")
+        case .defer: return String(localized: "Recommended: Defer")
+        case .reject: return String(localized: "Recommended: Reject")
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .accept: return "checkmark.seal.fill"
+        case .defer: return "clock.fill"
+        case .reject: return "xmark.octagon.fill"
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .accept: return .green
+        case .defer: return .amber
+        case .reject: return .red
         }
     }
 }
@@ -1330,6 +1417,13 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let linkedPrNumber: Int?
     public let linkedPrUrl: String?
     public let archiveReason: String?
+    public let archiveNote: String?
+    public let evalStage: String?
+    public let evalRecommendation: String?
+    public let evalNeedsHandsOnTestRaw: Int
+    public let evalHandsOnTestPlan: String?
+    public let evalTestedAt: String?
+    public let evalAutoPrRaw: Int
     public let baseBranch: String?
     public let headRefName: String?
     public let parentTaskId: String?
@@ -1422,6 +1516,13 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         case linkedPrNumber = "linked_pr_number"
         case linkedPrUrl = "linked_pr_url"
         case archiveReason = "archive_reason"
+        case archiveNote = "archive_note"
+        case evalStage = "eval_stage"
+        case evalRecommendation = "eval_recommendation"
+        case evalNeedsHandsOnTestRaw = "eval_needs_hands_on_test"
+        case evalHandsOnTestPlan = "eval_hands_on_test_plan"
+        case evalTestedAt = "eval_tested_at"
+        case evalAutoPrRaw = "eval_auto_pr"
         case baseBranch = "base_branch"
         case headRefName = "head_ref_name"
         case parentTaskId = "parent_task_id"
@@ -1520,6 +1621,25 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         linkedPrNumber = try? container.decodeIfPresent(Int.self, forKey: .linkedPrNumber)
         linkedPrUrl = try container.decodeIfPresent(String.self, forKey: .linkedPrUrl)
         archiveReason = try container.decodeIfPresent(String.self, forKey: .archiveReason)
+        archiveNote = try? container.decodeIfPresent(String.self, forKey: .archiveNote)
+        evalStage = try? container.decodeIfPresent(String.self, forKey: .evalStage)
+        evalRecommendation = try? container.decodeIfPresent(String.self, forKey: .evalRecommendation)
+        if let intVal = try? container.decodeIfPresent(Int.self, forKey: .evalNeedsHandsOnTestRaw) {
+            evalNeedsHandsOnTestRaw = intVal
+        } else if let boolVal = try? container.decodeIfPresent(Bool.self, forKey: .evalNeedsHandsOnTestRaw) {
+            evalNeedsHandsOnTestRaw = boolVal ? 1 : 0
+        } else {
+            evalNeedsHandsOnTestRaw = 0
+        }
+        evalHandsOnTestPlan = try? container.decodeIfPresent(String.self, forKey: .evalHandsOnTestPlan)
+        evalTestedAt = try? container.decodeIfPresent(String.self, forKey: .evalTestedAt)
+        if let intVal = try? container.decodeIfPresent(Int.self, forKey: .evalAutoPrRaw) {
+            evalAutoPrRaw = intVal
+        } else if let boolVal = try? container.decodeIfPresent(Bool.self, forKey: .evalAutoPrRaw) {
+            evalAutoPrRaw = boolVal ? 1 : 0
+        } else {
+            evalAutoPrRaw = 0
+        }
         baseBranch = try container.decodeIfPresent(String.self, forKey: .baseBranch)
         headRefName = try container.decodeIfPresent(String.self, forKey: .headRefName)
         parentTaskId = try container.decodeIfPresent(String.self, forKey: .parentTaskId)
@@ -1601,8 +1721,66 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         kind == .local
     }
 
+    public var isFeatureEval: Bool {
+        kind == .featureEval
+    }
+
     public var isIssue: Bool {
         kind.isIssue
+    }
+
+    public var hasGitHubItem: Bool {
+        !isLocal && number > 0 && !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public var evalStageEnum: FeatureEvalStage? {
+        evalStage.flatMap(FeatureEvalStage.init(rawValue:))
+    }
+
+    public var evalRecommendationEnum: FeatureEvalRecommendation? {
+        evalRecommendation.flatMap(FeatureEvalRecommendation.init(rawValue:))
+    }
+
+    public var evalNeedsHandsOnTest: Bool {
+        evalNeedsHandsOnTestRaw != 0
+    }
+
+    public var evalAutoPr: Bool {
+        evalAutoPrRaw != 0
+    }
+
+    public var isRejected: Bool {
+        status == .archived && archiveReason == "rejected"
+    }
+
+    public var resolvedArchiveReasonText: String? {
+        if let note = archiveNote?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+            return note
+        }
+        if let reason = archiveReason?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !reason.isEmpty,
+           !Self.internalArchiveReasons.contains(reason)
+        {
+            return reason
+        }
+        if let summaryText = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summaryText.isEmpty {
+            return summaryText
+        }
+        return nil
+    }
+
+    private static let internalArchiveReasons: Set<String> = [
+        "manual",
+        "rejected",
+        "handed_to_pr",
+        "pr_merged",
+        "pr_closed",
+        "issue_closed",
+        "linked_pr_merged"
+    ]
+
+    public var baseTaskId: String {
+        id.split(separator: "@", maxSplits: 1).first.map(String.init) ?? id
     }
 
     public var isCIFixLoopActive: Bool {
@@ -1753,6 +1931,9 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             }
             return id
         }
+        if isFeatureEval && number <= 0 {
+            return baseTaskId
+        }
         return "#\(String(number))"
     }
 
@@ -1762,6 +1943,12 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
                 return "LOCAL · \(branch)"
             }
             return "LOCAL · \(id)"
+        }
+        if isFeatureEval {
+            if number > 0 {
+                return "EVAL #\(String(number))" + repoLabelSuffix
+            }
+            return "EVAL · \(baseTaskId)" + repoLabelSuffix
         }
         return (isPR ? "PR #\(String(number))" : "Issue #\(String(number))") + repoLabelSuffix
     }
@@ -1798,6 +1985,17 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     }
 
     public func effectiveStatusShortLabel(hasAheadCommits: Bool) -> String {
+        if isRejected {
+            return String(localized: "rejected")
+        }
+        if isFeatureEval, let stage = evalStageEnum {
+            if status == .running || status == .queued {
+                return stage.shortLabel
+            }
+            if status == .needsReview && stage == .reviewed {
+                return stage.shortLabel
+            }
+        }
         if status.isRunningLike {
             return status.shortLabel
         }
@@ -1805,7 +2003,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             return String(localized: "Auto-Merge")
         }
         if isWaitingOnCIFixLoopChecks {
-            return String(localized: "Watching CI")
+            return String(localized: "CI Auto-Fix")
         }
         if isPR && status == .tookOverAndFixed {
             if hasAheadCommits || mergeConflictState() == .resolvedLocally {
@@ -1821,6 +2019,17 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     }
 
     public func effectiveStatusDisplayLabel(hasAheadCommits: Bool) -> String {
+        if isRejected {
+            return String(localized: "Rejected")
+        }
+        if isFeatureEval, let stage = evalStageEnum {
+            if status == .running || status == .queued {
+                return stage.displayLabel
+            }
+            if status == .needsReview && stage == .reviewed {
+                return stage.displayLabel
+            }
+        }
         if status.isRunningLike {
             return status.displayLabel
         }
@@ -1828,7 +2037,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             return String(localized: "Auto-Merge")
         }
         if isWaitingOnCIFixLoopChecks {
-            return String(localized: "Watching CI")
+            return String(localized: "CI Auto-Fix")
         }
         if isPR && status == .tookOverAndFixed {
             if hasAheadCommits || mergeConflictState() == .resolvedLocally {
@@ -1844,6 +2053,17 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     }
 
     public func effectiveStatusSymbolName(hasAheadCommits: Bool) -> String {
+        if isRejected {
+            return "xmark.circle.fill"
+        }
+        if isFeatureEval, let stage = evalStageEnum {
+            if status == .running || status == .queued {
+                return stage.symbolName
+            }
+            if status == .needsReview && stage == .reviewed {
+                return stage.symbolName
+            }
+        }
         if status.isRunningLike {
             return status.symbolName
         }
@@ -1867,6 +2087,17 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     }
 
     public func effectiveStatusTone(hasAheadCommits: Bool) -> K9StatusTone {
+        if isRejected {
+            return .red
+        }
+        if isFeatureEval, let stage = evalStageEnum {
+            if status == .running || status == .queued {
+                return stage.tone
+            }
+            if status == .needsReview && stage == .reviewed {
+                return stage.tone
+            }
+        }
         if status.isRunningLike {
             return status.tone
         }
@@ -1931,11 +2162,11 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     }
 
     public var isHandedToPR: Bool {
-        isIssue && status == .archived && archiveReason == "handed_to_pr" && linkedPrNumber != nil
+        (isIssue || isFeatureEval) && status == .archived && archiveReason == "handed_to_pr" && linkedPrNumber != nil
     }
 
     public var hasCompetingPR: Bool {
-        isIssue && status != .archived && linkedPrNumber != nil
+        (isIssue || isFeatureEval) && status != .archived && linkedPrNumber != nil
     }
 
     public var isFinishedForDecisionCard: Bool {
@@ -3101,6 +3332,10 @@ public enum IpcAction: String, Codable, Sendable {
     case refreshDecisionSummary = "refresh_decision_summary"
     case implementIssue = "implement_issue"
     case createPrFromIssue = "create_pr_from_issue"
+    case createFeatureEval = "create_feature_eval"
+    case approveEvaluation = "approve_evaluation"
+    case rejectEvaluation = "reject_evaluation"
+    case testEvaluation = "test_evaluation"
     case followupTask = "followup_task"
     case getTaskConversation = "get_task_conversation"
     case getFollowupTranscript = "get_followup_transcript"
@@ -3275,6 +3510,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     case inProgress
     case prs
     case issues
+    case evaluations
     case local
     case inbox
     case liveRex
@@ -3293,6 +3529,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .inProgress: return String(localized: "In Progress")
         case .prs: return String(localized: "Pull Requests")
         case .issues: return String(localized: "Issues")
+        case .evaluations: return String(localized: "Feature Evaluation")
         case .local: return String(localized: "Local Branches")
         case .inbox: return String(localized: "Decisions & Inbox")
         case .liveRex: return String(localized: "Live Rex")
@@ -3307,6 +3544,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .inProgress: return String(localized: "In Progress")
         case .prs: return String(localized: "PRs")
         case .issues: return String(localized: "Issues")
+        case .evaluations: return String(localized: "Evaluation")
         case .local: return String(localized: "Local")
         case .inbox: return String(localized: "Inbox")
         case .liveRex: return String(localized: "Live Rex")
@@ -3321,6 +3559,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .inProgress: return "play.circle"
         case .prs: return "arrow.triangle.pull"
         case .issues: return "exclamationmark.circle"
+        case .evaluations: return "lightbulb.max"
         case .local: return "arrow.triangle.branch"
         case .inbox: return "tray.full"
         case .liveRex: return "terminal.fill"
