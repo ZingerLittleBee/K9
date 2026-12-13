@@ -1150,10 +1150,7 @@ function backupLegacyConfig(config: K9Config): void {
   if (config.config_layout !== "legacy") {
     return;
   }
-  const backup = `${CONFIG_PATH}.pre-projects`;
-  if (!existsSync(backup)) {
-    copyFileSync(CONFIG_PATH, backup);
-  }
+  copyFileSync(CONFIG_PATH, `${CONFIG_PATH}.pre-projects`);
 }
 
 function upsertProject(payload: Payload, log: LogFn, db: K9Database): SettingsEffects {
