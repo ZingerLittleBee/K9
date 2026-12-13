@@ -31,6 +31,7 @@ import {
 } from "./core/projects";
 import { runServerDaemon } from "./core/server";
 import type { K9Config, ProjectConfig, RepoScopedConfig } from "./core/types";
+import { runDemo, stopDemo } from "./demo/command";
 import { App } from "./tui/App";
 
 function printHelp(): void {
@@ -56,6 +57,8 @@ Usage:
   k9 audit-disk                   Audit worktree, Simulator, and DerivedData disk usage
   k9 reflect                      Distill recurring lessons from task history
   k9 config                       Show config and secret file paths
+  k9 demo [--home PATH] [--app] [--lang CODE]  Reseed a demo home (default ~/.k9-demo) and start its server; --app opens K9.app on it
+  k9 demo stop [--home PATH]      Stop the server of a demo home
 `);
 }
 
@@ -65,6 +68,44 @@ function parseFlag(args: string[], flag: string): string | null {
     return args[idx + 1];
   }
   return null;
+}
+
+function flagValueOrExit(args: string[], flag: string): string | null {
+  if (!args.includes(flag)) {
+    return null;
+  }
+  const value = parseFlag(args, flag);
+  if (!value || value.startsWith("--")) {
+    console.error(`${flag} needs a value`);
+    process.exit(1);
+  }
+  return value;
+}
+
+const DEMO_USAGE = `Usage: k9 demo [--home PATH] [--app] [--lang CODE]
+       k9 demo stop [--home PATH]`;
+
+function runDemoCommand(args: string[]): void {
+  if (args.includes("-h") || args.includes("--help")) {
+    console.log(DEMO_USAGE);
+    return;
+  }
+  const stop = args[1] === "stop";
+  for (let i = stop ? 2 : 1; i < args.length; i++) {
+    const token = args[i];
+    if (token === "--home" || (!stop && token === "--lang")) {
+      i++;
+    } else if (stop || token !== "--app") {
+      console.error(DEMO_USAGE);
+      process.exit(1);
+    }
+  }
+  const home = flagValueOrExit(args, "--home");
+  if (stop) {
+    stopDemo(home);
+    return;
+  }
+  runDemo({ home, app: args.includes("--app"), lang: flagValueOrExit(args, "--lang") });
 }
 
 function resolveCliRepo(args: string[]): RepoScopedConfig {
@@ -167,9 +208,15 @@ async function runBoard(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  ensureK9Home();
   const args = process.argv.slice(2);
   const cmd = args[0];
+
+  if (cmd === "demo") {
+    runDemoCommand(args);
+    return;
+  }
+
+  ensureK9Home();
 
   if (!cmd) {
     await runBoard();

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sprout · Garden on iPad</title>
+<link rel="stylesheet" href="sprout.css">
+</head>
+<body>
+<div class="device ipad">
+  <div class="status-bar"></div>
+  <main class="content">
+    <aside class="sidebar">
+      <div class="sidebar-top"><span class="glass btn-circle"><i data-icon="sidebar"></i></span></div>
+      <h1>Sprout</h1>
+      <div class="side-item on"><i data-icon="leaf"></i><span>Garden</span><small>7</small></div>
+      <div class="side-item"><i data-icon="calendar"></i><span>Today</span><small>5</small></div>
+      <div class="side-item"><i data-icon="book"></i><span>Journal</span></div>
+      <div class="side-item"><i data-icon="gear"></i><span>Settings</span></div>
+      <h2 class="side-section">Rooms</h2>
+      <div class="side-item"><span class="room-dot" style="background:#FF8D28"></span><span>Living room</span><small>2</small></div>
+      <div class="side-item"><span class="room-dot" style="background:#0088FF"></span><span>Office</span><small>2</small></div>
+      <div class="side-item"><span class="room-dot" style="background:#6155F5"></span><span>Bedroom</span><small>1</small></div>
+      <div class="side-item"><span class="room-dot" style="background:#FFC800"></span><span>Kitchen</span><small>1</small></div>
+      <div class="side-item"><span class="room-dot" style="background:#00B5E0"></span><span>Bathroom</span><small>1</small></div>
+      <div class="side-item add"><i data-icon="plus"></i><span>Add Room</span></div>
+      <div class="side-card">
+        <h3>This Week</h3>
+        <p>12 of 14 care tasks done</p>
+        <div class="progress"><i style="width:86%"></i></div>
+      </div>
+    </aside>
+    <section class="ipad-main">
+      <div class="nav-row">
+        <span></span>
+        <div class="glass btn-group"><span><i data-icon="search"></i></span><span><i data-icon="plus"></i></span></div>
+      </div>
+      <h1 class="large-title">Garden</h1>
+      <p class="nav-subtitle">Monday, December 14 · 7 plants in 5 rooms</p>
+      <section class="card greeting">
+        <div>
+          <h2>Good morning, Jules</h2>
+          <p><i class="blue" data-icon="drop"></i>3 plants need water today</p>
+        </div>
+        <div class="due-row">
+          <div class="due-avatars">
+            <div class="avatar" data-plant="monstera"></div>
+            <div class="avatar" data-plant="pothos"></div>
+            <div class="avatar" data-plant="pearls"></div>
+          </div>
+          <span class="btn-prominent"><i data-icon="drop"></i>Water All</span>
+        </div>
+      </section>
+      <div class="section-title"><h3>Your Plants</h3><span>See All</span></div>
+      <div class="plant-grid">
+        <article class="plant-card">
+          <div data-plant="monstera"><span class="badge due"><i data-icon="drop"></i>Today</span></div>
+          <h4>Monstera Deliciosa</h4>
+          <p>Living room</p>
+        </article>
+        <article class="plant-card">
+          <div data-plant="pothos"><span class="badge due"><i data-icon="drop"></i>Today</span></div>
+          <h4>Golden Pothos</h4>
+          <p>Kitchen</p>
+        </article>
+        <article class="plant-card">
+          <div data-plant="pearls"><span class="badge due"><i data-icon="drop"></i>Today</span></div>
+          <h4>String of Pearls</h4>
+          <p>Living room</p>
+        </article>
+        <article class="plant-card">
+          <div data-plant="fig"><span class="badge"><i class="secondary" data-icon="drop"></i>In 2 days</span></div>
+          <h4>Fiddle Leaf Fig</h4>
+          <p>Office</p>
+        </article>
+        <article class="plant-card">
+          <div data-plant="calathea"><span class="badge"><i class="secondary" data-icon="drop"></i>In 3 days</span></div>
+          <h4>Calathea Orbifolia</h4>
+          <p>Bathroom</p>
+        </article>
+        <article class="plant-card">
+          <div data-plant="bird"><span class="badge"><i class="secondary" data-icon="drop"></i>In 4 days</span></div>
+          <h4>Bird of Paradise</h4>
+          <p>Office</p>
+        </article>
+        <article class="plant-card">
+          <div data-plant="snake"><span class="badge"><i class="secondary" data-icon="drop"></i>In 12 days</span></div>
+          <h4>Snake Plant</h4>
+          <p>Bedroom</p>
+        </article>
+        <div class="add-card"><i data-icon="plus"></i>Add Plant</div>
+      </div>
+    </section>
+  </main>
+  <div class="home-indicator"></div>
+</div>
+<script src="kit.js"></script>
+</body>
+</html>

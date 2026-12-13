@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sprout · Garden by room</title>
+<link rel="stylesheet" href="sprout.css">
+</head>
+<body>
+<div class="device phone">
+  <div class="status-bar"></div>
+  <main class="content">
+    <div class="nav-row">
+      <span></span>
+      <div class="glass btn-group"><span><i data-icon="search"></i></span><span><i data-icon="plus"></i></span></div>
+    </div>
+    <h1 class="large-title">Garden</h1>
+    <p class="nav-subtitle">2 plants in Office</p>
+    <div class="chips">
+      <span class="chip">All <small>7</small></span>
+      <span class="chip">Living room <small>2</small></span>
+      <span class="chip on"><i data-icon="check"></i>Office <small>2</small></span>
+      <span class="chip">Bedroom <small>1</small></span>
+      <span class="chip">Kitchen <small>1</small></span>
+      <span class="chip">Bathroom <small>1</small></span>
+    </div>
+    <section class="card room-card">
+      <span class="tile lg t-yellow"><i data-icon="sun"></i></span>
+      <div>
+        <h2>Office</h2>
+        <p>East window · 45% humidity · 21°C</p>
+      </div>
+    </section>
+    <div class="section-title"><h3>Plants</h3><span>Edit</span></div>
+    <div class="plant-grid">
+      <article class="plant-card">
+        <div data-plant="fig"><span class="badge"><i class="secondary" data-icon="drop"></i>In 2 days</span></div>
+        <h4>Fiddle Leaf Fig</h4>
+        <p>Office</p>
+      </article>
+      <article class="plant-card">
+        <div data-plant="bird"><span class="badge"><i class="secondary" data-icon="drop"></i>In 4 days</span></div>
+        <h4>Bird of Paradise</h4>
+        <p>Office</p>
+      </article>
+    </div>
+    <h2 class="section-header">This Week in Office</h2>
+    <div class="list">
+      <div class="row task">
+        <div class="thumb" data-plant="fig"></div>
+        <div class="row-body">
+          <div class="row-text"><span class="row-title">Water Fiddle Leaf Fig</span><span class="row-sub"><i class="blue" data-icon="drop"></i><b>Wednesday</b> · 400 ml</span></div>
+          <i class="chev" data-icon="chevronRight"></i>
+        </div>
+      </div>
+      <div class="row task">
+        <div class="thumb" data-plant="fig"></div>
+        <div class="row-body">
+          <div class="row-text"><span class="row-title">Rotate Fiddle Leaf Fig</span><span class="row-sub"><i class="orange" data-icon="repeat"></i><b>Thursday</b> · Quarter turn</span></div>
+          <i class="chev" data-icon="chevronRight"></i>
+        </div>
+      </div>
+      <div class="row task">
+        <div class="thumb" data-plant="bird"></div>
+        <div class="row-body">
+          <div class="row-text"><span class="row-title">Water Bird of Paradise</span><span class="row-sub"><i class="blue" data-icon="drop"></i><b>Friday</b> · 600 ml</span></div>
+          <i class="chev" data-icon="chevronRight"></i>
+        </div>
+      </div>
+    </div>
+  </main>
+  <div class="edge-bottom"></div>
+  <nav class="tab-bar" data-active="garden"></nav>
+  <div class="home-indicator"></div>
+</div>
+<script src="kit.js"></script>
+</body>
+</html>
