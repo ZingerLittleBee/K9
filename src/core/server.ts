@@ -5,6 +5,7 @@ import { getTaskConversation } from "./conversation";
 import { K9Database } from "./db";
 import {
   approveDraftAction,
+  approveEvaluationAction,
   approvePRWorkflowsAction,
   approveTaskForExecution,
   archiveTaskAction,
@@ -16,6 +17,7 @@ import {
   checkArmedAutoMerges,
   cleanDiskAction,
   closeTaskAction,
+  createFeatureEvalAction,
   createIssueAction,
   createPRFromIssueAction,
   dismissDraftAction,
@@ -38,6 +40,7 @@ import {
   refreshDecisionSummaryAction,
   refreshIssueBriefs,
   regenerateDraftAction,
+  rejectEvaluationAction,
   replyReviewThreadAction,
   reportTaskProgress,
   rerunTaskAction,
@@ -52,6 +55,7 @@ import {
   shipStackAction,
   skipTaskAction,
   syncSimulatorPool,
+  testEvaluationAction,
   triageReviewThreadsAction,
   unarchiveTaskAction,
   unholdTaskAction,
@@ -823,6 +827,81 @@ export async function runServerDaemon(): Promise<void> {
                 undefined,
                 buildSnapshot()
               );
+              break;
+            }
+            case "create_feature_eval": {
+              const cfg = resolveRepoSelector(loadConfig(), req.payload?.repo);
+              const title = typeof req.payload?.title === "string" ? req.payload.title : undefined;
+              const description =
+                typeof req.payload?.description === "string" ? req.payload.description : undefined;
+              const issueNumber =
+                req.payload?.issue_number !== undefined && req.payload?.issue_number !== null
+                  ? requireItemNumber(req.payload.issue_number, "issue")
+                  : undefined;
+              const preferredEngine =
+                typeof req.payload?.engine === "string" ? req.payload.engine : null;
+              const task = await createFeatureEvalAction(
+                cfg,
+                db,
+                { title, description, issueNumber, preferredEngine, requestedBy: "operator" },
+                log
+              );
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "approve_evaluation": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const guidance =
+                typeof req.payload?.guidance === "string" ? req.payload.guidance : undefined;
+              const preferredEngine =
+                typeof req.payload?.engine === "string" ? req.payload.engine : null;
+              const draft = req.payload?.draft === true;
+              const task = await approveEvaluationAction(cfg, db, taskId, {
+                guidance,
+                preferredEngine,
+                draft,
+                requestedBy: "operator",
+                log,
+              });
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "reject_evaluation": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const reason = typeof req.payload?.reason === "string" ? req.payload.reason : "";
+              const task = await rejectEvaluationAction(cfg, db, taskId, reason, log);
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "test_evaluation": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const guidance =
+                typeof req.payload?.guidance === "string" ? req.payload.guidance : undefined;
+              const preferredEngine =
+                typeof req.payload?.engine === "string" ? req.payload.engine : null;
+              const needSimulator =
+                typeof req.payload?.need_simulator === "boolean"
+                  ? req.payload.need_simulator
+                  : undefined;
+              const task = await testEvaluationAction(cfg, db, taskId, {
+                guidance,
+                preferredEngine,
+                needSimulator,
+                requestedBy: "operator",
+                log,
+              });
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(true, { task }, undefined, buildSnapshot());
               break;
             }
             case "followup_task": {

@@ -16,7 +16,7 @@ import type {
 
 export interface IssueTriageDecision {
   kind: "bug" | "feature" | "question" | "duplicate";
-  action: "dispatch_repro" | "needs_info" | "needs_decision" | "on_hold";
+  action: "dispatch_repro" | "evaluate_feature" | "needs_info" | "needs_decision" | "on_hold";
   has_enough_info: boolean;
   missing_info: string[];
   decision_reason: string;
@@ -304,7 +304,7 @@ You ONLY read issue metadata (title, body, labels). You do NOT access local sour
 Return a single JSON object with exact keys:
 {
   "kind": "bug" | "feature" | "question" | "duplicate",
-  "action": "dispatch_repro" | "needs_info" | "needs_decision" | "on_hold",
+  "action": "dispatch_repro" | "evaluate_feature" | "needs_info" | "needs_decision" | "on_hold",
   "has_enough_info": boolean,
   "missing_info": string[],
   "decision_reason": string,
@@ -315,17 +315,18 @@ Return a single JSON object with exact keys:
 
 Strict Gatekeeping Rules:
 1. "dispatch_repro": ONLY for concrete, actionable bugs that have enough reproduction steps/context AND can plausibly be reproduced in a local iOS Simulator / local environment.
-2. "needs_info": For bugs missing concrete reproduction steps, expected vs actual behavior, or required environment details (iOS/app version, backend type). Provide a concise English draft_followup asking for missing_info.
-3. "needs_decision": For ALL feature requests / enhancements, product/UX/architecture proposals, breaking-change suggestions, or bugs requiring maintainer product judgment or hardware/external environments that cannot be reproduced locally. Explain clearly in decision_reason what the maintainer needs to decide.
-4. "on_hold": For spam, off-topic issues, duplicate reports, empty posts, simple usage Q&A, or items waiting on upstream/external dependencies that do not need a local execution agent right now. Whenever selecting "on_hold", you MUST provide a concise, specific hold_reason explaining WHY it is placed on hold (leave hold_reason as "" otherwise; optionally put a concise English answer in draft_followup).
-5. Keep summary under 120 characters and decision_reason / hold_reason under 180 characters.`,
+2. "evaluate_feature": For new feature requests, enhancements, product/UX/architecture proposals, or new requirements that have enough context to run a lightweight read-only evaluation before deciding whether to implement. K9 places these in Feature Evaluation and runs a lightweight agent evaluation automatically.
+3. "needs_info": For bugs missing concrete reproduction steps, expected vs actual behavior, or required environment details (iOS/app version, backend type), or overly vague feature requests missing the core user problem. Provide a concise English draft_followup asking for missing_info.
+4. "needs_decision": For bugs requiring maintainer product judgment or hardware/external environments that cannot be reproduced locally, or reports belonging to a different repository. Explain clearly in decision_reason what the maintainer needs to decide.
+5. "on_hold": For spam, off-topic issues, duplicate reports, empty posts, simple usage Q&A, or items waiting on upstream/external dependencies that do not need a local execution agent right now. Whenever selecting "on_hold", you MUST provide a concise, specific hold_reason explaining WHY it is placed on hold (leave hold_reason as "" otherwise; optionally put a concise English answer in draft_followup).
+6. Keep summary under 120 characters and decision_reason / hold_reason under 180 characters.`,
   generic: `Your job is to filter incoming GitHub issues BEFORE spinning up local worktrees or execution agents on the maintainer's Mac.
 You ONLY read issue metadata (title, body, labels). You do NOT access local source code.
 
 Return a single JSON object with exact keys:
 {
   "kind": "bug" | "feature" | "question" | "duplicate",
-  "action": "dispatch_repro" | "needs_info" | "needs_decision" | "on_hold",
+  "action": "dispatch_repro" | "evaluate_feature" | "needs_info" | "needs_decision" | "on_hold",
   "has_enough_info": boolean,
   "missing_info": string[],
   "decision_reason": string,
@@ -336,14 +337,15 @@ Return a single JSON object with exact keys:
 
 Strict Gatekeeping Rules:
 1. "dispatch_repro": ONLY for concrete, actionable bugs that have enough reproduction steps/context AND can plausibly be reproduced from a local checkout on the maintainer's Mac (build, test suite, CLI, or a locally started service).
-2. "needs_info": For bugs missing concrete reproduction steps, expected vs actual behavior, or required environment details (version, operating system, runtime, browser, configuration). Provide a concise English draft_followup asking for missing_info.
-3. "needs_decision": For ALL feature requests / enhancements, product/UX/architecture proposals, breaking-change suggestions, or bugs requiring maintainer product judgment or production data, third-party accounts, or external environments that cannot be reproduced locally. Explain clearly in decision_reason what the maintainer needs to decide.
-4. "on_hold": For spam, off-topic issues, duplicate reports, empty posts, simple usage Q&A, or items waiting on upstream/external dependencies that do not need a local execution agent right now. Whenever selecting "on_hold", you MUST provide a concise, specific hold_reason explaining WHY it is placed on hold (leave hold_reason as "" otherwise; optionally put a concise English answer in draft_followup).
-5. Keep summary under 120 characters and decision_reason / hold_reason under 180 characters.`,
+2. "evaluate_feature": For new feature requests, enhancements, product/UX/architecture proposals, or new requirements that have enough context to run a lightweight read-only evaluation before deciding whether to implement. K9 places these in Feature Evaluation and runs a lightweight agent evaluation automatically.
+3. "needs_info": For bugs missing concrete reproduction steps, expected vs actual behavior, or required environment details (version, operating system, runtime, browser, configuration), or overly vague feature requests missing the core user problem. Provide a concise English draft_followup asking for missing_info.
+4. "needs_decision": For bugs requiring maintainer product judgment or production data, third-party accounts, or external environments that cannot be reproduced locally, or reports belonging to a different repository. Explain clearly in decision_reason what the maintainer needs to decide.
+5. "on_hold": For spam, off-topic issues, duplicate reports, empty posts, simple usage Q&A, or items waiting on upstream/external dependencies that do not need a local execution agent right now. Whenever selecting "on_hold", you MUST provide a concise, specific hold_reason explaining WHY it is placed on hold (leave hold_reason as "" otherwise; optionally put a concise English answer in draft_followup).
+6. Keep summary under 120 characters and decision_reason / hold_reason under 180 characters.`,
 };
 
 const TRIAGE_SIBLING_RULE =
-  '6. If the report clearly belongs to another repository listed in the background below, choose "needs_decision" and name that repository key in decision_reason.';
+  '7. If the report clearly belongs to another repository listed in the background below, choose "needs_decision" and name that repository key in decision_reason.';
 
 export async function triageIssueMetadata(
   config: RepoScopedConfig,
@@ -365,7 +367,7 @@ export async function triageIssueMetadata(
     ),
   ].join("\n");
   const userPrompt = [
-    `Issue #${issue.number} in ${scoped.repo}`,
+    issue.number > 0 ? `Issue #${issue.number} in ${scoped.repo}` : `Feature Evaluation in ${scoped.repo}`,
     `Title: ${issue.title}`,
     `Author: ${issue.author?.login || "unknown"}`,
     `Existing labels: ${(issue.labels || []).map((l) => l.name).join(", ") || "none"}`,
@@ -416,7 +418,7 @@ export async function summarizeIssueBrief(
     "- Keep code identifiers, issue and PR references, and product, repository and tool names natural and untouched.",
   ].join("\n");
   const userPrompt = [
-    `Issue #${issue.number} in ${scoped.repo}`,
+    issue.number > 0 ? `Issue #${issue.number} in ${scoped.repo}` : `Feature Evaluation in ${scoped.repo}`,
     `Title: ${issue.title}`,
     `Author: ${issue.author || "unknown"}`,
     "",

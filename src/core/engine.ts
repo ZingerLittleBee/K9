@@ -77,6 +77,7 @@ import { notifyMacOS } from "./notify";
 import { LESSONS_PATH, RUNS_DIR } from "./paths";
 import {
   adhocTaskId,
+  featureEvalTaskId,
   findRepo,
   guardInstanceConfig,
   idFormProblems,
@@ -145,6 +146,8 @@ import type {
   DecisionRiskLevel,
   DecisionVerdict,
   DraftRecord,
+  EvalRecommendation,
+  EvalStage,
   FollowupMessage,
   InterrogateFinding,
   IssueBrief,
@@ -1364,7 +1367,7 @@ export async function enqueueIssue(
   }
 
   let kind: TaskKind = "issue_bug";
-  let action: "dispatch_repro" | "needs_info" | "needs_decision" | "on_hold" = "needs_decision";
+  let action: "dispatch_repro" | "evaluate_feature" | "needs_info" | "needs_decision" | "on_hold" = "needs_decision";
   let summary = "Awaiting screening";
   let decisionReason = "";
   let holdReason = "";
@@ -1398,6 +1401,7 @@ export async function enqueueIssue(
       summary = `[${outcome.provider}] ${decision.summary || "Triaged"}`;
       action =
         decision.action === "dispatch_repro" ||
+        decision.action === "evaluate_feature" ||
         decision.action === "needs_info" ||
         decision.action === "needs_decision" ||
         decision.action === "on_hold"
@@ -1407,7 +1411,10 @@ export async function enqueueIssue(
       holdReason = typeof decision.hold_reason === "string" ? decision.hold_reason.trim() : "";
       draftFollowup = typeof decision.draft_followup === "string" ? decision.draft_followup : "";
 
-      if (decision.kind === "feature") {
+      if (action === "evaluate_feature") {
+        kind = "feature_eval";
+        await addIssueLabels(config.repo, issue.number, ["enhancement"]);
+      } else if (decision.kind === "feature") {
         kind = "issue_feature";
         await addIssueLabels(config.repo, issue.number, ["enhancement"]);
       } else if (decision.kind === "question") {
@@ -1537,8 +1544,26 @@ export async function enqueueIssue(
     engine: options.preferredEngine || existing?.engine || null,
     summary,
   });
+  const bodySlice = (issue.body || "").slice(0, ISSUE_BODY_LIMIT);
+  if (bodySlice) {
+    db.setIssueBody(taskId, bodySlice);
+  }
+  const extraPatch: Partial<TaskRecord> = {};
   if (existingFixRef) {
-    db.updateTask(taskId, { existing_fix_ref: existingFixRef });
+    extraPatch.existing_fix_ref = existingFixRef;
+  }
+  if (kind === "feature_eval") {
+    extraPatch.eval_stage = "evaluating";
+    extraPatch.eval_recommendation = null;
+    extraPatch.eval_needs_hands_on_test = 0;
+    extraPatch.eval_hands_on_test_plan = null;
+    extraPatch.eval_tested_at = null;
+    extraPatch.eval_auto_pr = 0;
+    extraPatch.archive_reason = null;
+    extraPatch.archive_note = null;
+  }
+  if (Object.keys(extraPatch).length > 0) {
+    db.updateTask(taskId, extraPatch);
   }
   recordTaskDecision(taskId, {
     phase: "triage",
@@ -2142,6 +2167,17 @@ export async function killTaskSession(
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
   transientErrorSeenAt.delete(taskId);
+  const evalCancelPatch: Partial<TaskRecord> =
+    task.kind === "feature_eval" &&
+    (task.eval_stage === "testing" || task.eval_stage === "implementing")
+      ? {
+          eval_stage:
+            db.listRuns(taskId, { kind: "default", status: "done" }).length > 0
+              ? "reviewed"
+              : "evaluating",
+          eval_auto_pr: 0,
+        }
+      : {};
   const updated = db.updateTask(taskId, {
     status: "stalled",
     rex_session_id: null,
@@ -2152,6 +2188,7 @@ export async function killTaskSession(
     ci_fix_loop_active: 0,
     ci_fix_watched_sha: null,
     ci_fix_pushed_at: null,
+    ...evalCancelPatch,
     ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
     progress_step: "Stopped by maintainer",
     summary: "Stopped by maintainer from K9 board",
@@ -2182,16 +2219,39 @@ export async function rerunTaskAction(
     options.preferredEngine || (isAdhocTask(taskId) && task.engine) || config.executor.active_engine;
   const interrupted = db.getRunningRun(taskId);
   db.closeOpenRuns(taskId);
-  const repeatsInterrupted =
-    interrupted && interrupted.kind !== "default" && interrupted.kind !== "followup";
+  let rerunKind: RunKind = "default";
+  let rerunRequest: RunRequestPayload | undefined;
+  let rerunEngine: string | null = nextEngine;
+  let evalStagePatch: Partial<TaskRecord> = {};
+  if (task.kind === "feature_eval") {
+    if (interrupted?.kind === "eval_test") {
+      rerunKind = "eval_test";
+      rerunRequest = parseJsonSafe<RunRequestPayload>(interrupted.request_json, {});
+      evalStagePatch = { eval_stage: "testing" };
+    } else if (interrupted?.kind === "implement" || task.eval_stage === "implementing") {
+      rerunKind = "implement";
+      const lastImplement = interrupted?.kind === "implement" ? interrupted : db.listRuns(taskId, { kind: "implement" })[0];
+      rerunRequest = lastImplement ? parseJsonSafe<RunRequestPayload>(lastImplement.request_json, {}) : {};
+      evalStagePatch = { eval_stage: "implementing" };
+    } else {
+      rerunKind = "default";
+      evalStagePatch = { eval_stage: "evaluating" };
+    }
+  } else {
+    const repeatsInterrupted =
+      interrupted && interrupted.kind !== "default" && interrupted.kind !== "followup";
+    if (repeatsInterrupted) {
+      rerunKind = interrupted.kind;
+      rerunEngine = isReviewRunKind(interrupted.kind) ? interrupted.engine : nextEngine;
+      rerunRequest = parseJsonSafe<RunRequestPayload>(interrupted.request_json, {});
+    }
+  }
   db.createRun({
     task_id: taskId,
-    kind: repeatsInterrupted ? interrupted.kind : "default",
+    kind: rerunKind,
     requested_by: options.requestedBy || "operator",
-    engine: repeatsInterrupted && isReviewRunKind(interrupted.kind) ? interrupted.engine : nextEngine,
-    request: repeatsInterrupted
-      ? parseJsonSafe<RunRequestPayload>(interrupted.request_json, {})
-      : undefined,
+    engine: rerunEngine,
+    request: rerunRequest,
   });
   const failedFollowupJson = failPendingFollowupMessages(taskId, `Superseded by rerun with ${nextEngine}`);
   db.updateTask(taskId, {
@@ -2217,6 +2277,7 @@ export async function rerunTaskAction(
     retry_count: 0,
     last_retry_at: null,
     last_error: null,
+    ...evalStagePatch,
     ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
     summary: `Re-queued with engine ${nextEngine}`,
   });
@@ -2291,21 +2352,28 @@ async function dispatchQueuedTasksOnce(
     const isInterrogateMode = run.kind === "interrogate";
     const isFixCIMode = run.kind === "fix_ci";
     const isImplementMode = run.kind === "implement";
+    const isEvalTestMode = run.kind === "eval_test";
+    const isFeatureEvalDefault = run.kind === "default" && task.kind === "feature_eval";
+    const isEvalReadOnlyFollowup = isFollowupMode && isEvalReadOnlyPhase(db, task);
     const isLocalMode = run.kind === "default" && task.kind === "local";
     const adhocSpec = task.kind === "local" ? readAdhocSpec(task.id) : null;
     const isAdhocMode = isLocalMode && adhocSpec !== null;
     const needsSim =
       config.platform === "ios" &&
       !isInterrogateMode &&
-      (adhocSpec !== null
-        ? adhocSpec.needSimulator && (isAdhocMode || isFollowupMode || isVerifyMode)
-        : task.kind === "pr" ||
-          task.kind === "issue_bug" ||
-          isLocalMode ||
-          isImplementMode ||
-          isFollowupMode ||
-          isThreadsMode ||
-          isVerifyMode);
+      !isFeatureEvalDefault &&
+      !isEvalReadOnlyFollowup &&
+      (isEvalTestMode
+        ? request.need_simulator !== false
+        : adhocSpec !== null
+          ? adhocSpec.needSimulator && (isAdhocMode || isFollowupMode || isVerifyMode)
+          : task.kind === "pr" ||
+            task.kind === "issue_bug" ||
+            isLocalMode ||
+            isImplementMode ||
+            isFollowupMode ||
+            isThreadsMode ||
+            isVerifyMode);
     let simUdid = task.simulator_udid;
 
     if (needsSim) {
@@ -2368,17 +2436,45 @@ async function dispatchQueuedTasksOnce(
         }
       }
 
-      if (isFollowupMode) {
+      if (isEvalReadOnlyFollowup) {
+        worktreePath = config.repo_path;
+        branchName = null;
+        if (task.number > 0) {
+          const issue = await getIssue(config.repo, task.number).catch(() => null);
+          body = issue?.body || task.issue_body || "(no description)";
+        } else {
+          body = task.issue_body || task.summary || "(no description)";
+        }
+        if (Array.isArray(request.screenshots) && request.screenshots.length > 0) {
+          attachedScreenshots = request.screenshots
+            .map((shot, idx) => {
+              const absPath = isAbsolute(shot.path) ? shot.path : resolve(runDir, shot.path);
+              return `${idx + 1}. \`${absPath}\` (${shot.filename})${shot.caption ? `: ${shot.caption}` : ""}`;
+            })
+            .join("\n");
+        }
+      } else if (isFollowupMode) {
         if (task.worktree_path && existsSync(task.worktree_path)) {
           worktreePath = task.worktree_path;
           branchName =
-            task.branch_name || (task.kind === "pr" ? `k9/pr-${task.number}` : `k9/issue-${task.number}`);
+            task.branch_name ||
+            (task.kind === "pr" ? `k9/pr-${task.number}` : evalDefaultBranchName(task));
         } else if (task.kind === "local" && (task.branch_name || task.head_ref_name)) {
           const inspected = await inspectLocalBranch(config, task.branch_name || task.head_ref_name!);
           worktreePath = inspected.worktreePath;
           branchName = inspected.branchName;
         } else if (task.kind === "pr") {
           const wt = await preparePRWorktree(config, task.number);
+          worktreePath = wt.worktreePath;
+          branchName = wt.branchName;
+        } else if (task.kind === "feature_eval" && task.number <= 0) {
+          const baseSlug = parseTaskId(task.id).base;
+          const wt = await prepareAdhocWorktree(
+            config,
+            evalDefaultBranchName(task),
+            baseSlug,
+            task.base_branch || config.base_branch
+          );
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         } else {
@@ -2408,6 +2504,28 @@ async function dispatchQueuedTasksOnce(
               return `${idx + 1}. \`${absPath}\` (${shot.filename})${shot.caption ? `: ${shot.caption}` : ""}`;
             })
             .join("\n");
+        }
+      } else if (isEvalTestMode) {
+        if (task.number > 0) {
+          const issue = await getIssue(config.repo, task.number).catch(() => null);
+          body = issue?.body || task.issue_body || "(no description)";
+        } else {
+          body = task.issue_body || task.summary || "(no description)";
+        }
+        const testSlug = parseTaskId(task.id).base;
+        const testBranch =
+          task.number > 0 ? `k9/eval-test-issue-${task.number}` : `k9/eval-test-${testSlug}`;
+        const testDir = `eval-test-${testSlug}`;
+        const wt = await prepareAdhocWorktree(
+          config,
+          testBranch,
+          testDir,
+          task.base_branch || config.base_branch
+        );
+        worktreePath = wt.worktreePath;
+        branchName = wt.branchName;
+        if (maintainerGuidance === "(none)" && task.eval_hands_on_test_plan) {
+          maintainerGuidance = task.eval_hands_on_test_plan;
         }
       } else if (isThreadsMode) {
         if (task.worktree_path && existsSync(task.worktree_path)) {
@@ -2461,15 +2579,44 @@ async function dispatchQueuedTasksOnce(
           branchName = wt.branchName;
         }
       } else if (isImplementMode) {
-        const issue = await getIssue(config.repo, task.number);
-        body = issue.body || "(no description)";
-        if ((task.retry_count || 0) > 0 && task.worktree_path && existsSync(task.worktree_path)) {
-          worktreePath = task.worktree_path;
-          branchName = task.branch_name || `k9/issue-${task.number}`;
+        if (task.number > 0) {
+          const issue = await getIssue(config.repo, task.number).catch(() => null);
+          body = issue?.body || task.issue_body || "(no description)";
+          const canReuseWorktree =
+            (task.retry_count || 0) > 0 &&
+            task.worktree_path &&
+            existsSync(task.worktree_path) &&
+            !basename(task.worktree_path).startsWith("eval-test-");
+          if (canReuseWorktree && task.worktree_path) {
+            worktreePath = task.worktree_path;
+            branchName = task.branch_name || `k9/issue-${task.number}`;
+          } else {
+            const wt = await prepareIssueWorktree(config, task.number, { resetIfClean: true, baseRef });
+            worktreePath = wt.worktreePath;
+            branchName = wt.branchName;
+          }
         } else {
-          const wt = await prepareIssueWorktree(config, task.number, { resetIfClean: true, baseRef });
-          worktreePath = wt.worktreePath;
-          branchName = wt.branchName;
+          body = task.issue_body || task.summary || task.title;
+          const baseSlug = parseTaskId(task.id).base;
+          const implBranch = `k9/${baseSlug}`;
+          const canReuseWorktree =
+            (task.retry_count || 0) > 0 &&
+            task.worktree_path &&
+            existsSync(task.worktree_path) &&
+            !basename(task.worktree_path).startsWith("eval-test-");
+          if (canReuseWorktree && task.worktree_path) {
+            worktreePath = task.worktree_path;
+            branchName = task.branch_name || implBranch;
+          } else {
+            const wt = await prepareAdhocWorktree(
+              config,
+              implBranch,
+              baseSlug,
+              task.base_branch || config.base_branch
+            );
+            worktreePath = wt.worktreePath;
+            branchName = wt.branchName;
+          }
         }
       } else if (task.kind === "issue_bug") {
         const issue = await getIssue(config.repo, task.number);
@@ -2481,6 +2628,15 @@ async function dispatchQueuedTasksOnce(
           const wt = await prepareIssueWorktree(config, task.number, { baseRef });
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
+        }
+      } else if (isFeatureEvalDefault) {
+        worktreePath = config.repo_path;
+        branchName = null;
+        if (task.number > 0) {
+          const issue = await getIssue(config.repo, task.number).catch(() => null);
+          body = issue?.body || task.issue_body || "(no description)";
+        } else {
+          body = task.issue_body || task.summary || "(no description)";
         }
       } else {
         const issue = await getIssue(config.repo, task.number);
@@ -2511,25 +2667,29 @@ async function dispatchQueuedTasksOnce(
       const resultPath = getResultPath(task.id);
       preservePriorResult(task.id, run);
 
-      const templateName = isFollowupMode
-        ? "task-followup.md"
-        : isThreadsMode
-          ? "pr-babysit-threads.md"
-          : isVerifyMode
-            ? "pr-verify.md"
-            : isInterrogateMode
-              ? "pr-interrogate.md"
-              : isFixCIMode
-                ? "pr-fix-ci.md"
-                : isLocalMode
-                  ? "local-qa.md"
-                  : task.kind === "pr"
-                    ? "pr-qa.md"
-                    : isImplementMode
-                      ? "issue-fix.md"
-                      : task.kind === "issue_bug"
-                        ? "issue-repro.md"
-                        : "issue-feature.md";
+      const templateName = isEvalReadOnlyFollowup
+        ? "eval-followup.md"
+        : isFollowupMode
+          ? "task-followup.md"
+          : isEvalTestMode
+            ? "eval-test.md"
+            : isThreadsMode
+              ? "pr-babysit-threads.md"
+              : isVerifyMode
+                ? "pr-verify.md"
+                : isInterrogateMode
+                  ? "pr-interrogate.md"
+                  : isFixCIMode
+                    ? "pr-fix-ci.md"
+                    : isLocalMode
+                      ? "local-qa.md"
+                      : task.kind === "pr"
+                        ? "pr-qa.md"
+                        : isImplementMode
+                          ? "issue-fix.md"
+                          : task.kind === "issue_bug"
+                            ? "issue-repro.md"
+                            : "issue-feature.md";
 
       const chosenEngine = preferredRunEngine || config.executor.active_engine;
       const baseTabLabel = formatRexTabLabel(task.kind, task.number, false, branchName, rexLabelSuffix(config));
@@ -2537,13 +2697,19 @@ async function dispatchQueuedTasksOnce(
         ? `${baseTabLabel} · Verify`
         : isInterrogateMode
           ? `${baseTabLabel} · Interrogate`
-          : baseTabLabel;
+          : isEvalTestMode
+            ? `${baseTabLabel} · Test`
+            : baseTabLabel;
       const effectiveBranchName =
-        branchName || (task.kind === "pr" ? `k9/pr-${task.number}` : `k9/issue-${task.number}`);
+        branchName || (task.kind === "pr" ? `k9/pr-${task.number}` : evalDefaultBranchName(task));
       const iosPaths = iosPromptPaths(config, simUdid);
       const labelSuffix = rexLabelSuffix(config);
-      const targetLabel =
+      const rawTargetLabel =
         labelSuffix && baseTabLabel.endsWith(labelSuffix) ? baseTabLabel.slice(0, -labelSuffix.length) : baseTabLabel;
+      const targetLabel =
+        task.kind === "feature_eval" && task.number <= 0
+          ? `Feature Evaluation: ${task.title}`
+          : rawTargetLabel;
       const promptPath =
         isAdhocMode && adhocSpec
           ? renderAdhocPromptFile(config, {
@@ -2565,9 +2731,10 @@ async function dispatchQueuedTasksOnce(
               TARGET_LABEL: targetLabel,
               REPO: config.repo,
               NUMBER: String(task.number),
+              PR_BODY_CLOSES_PREFIX: task.number > 0 ? `Closes #${task.number}\\n\\n` : "",
               TITLE: task.title,
               AUTHOR: task.author,
-              URL: task.url,
+              URL: task.url || "(standalone)",
               BODY: body.slice(0, 8000),
               WORKTREE_PATH: agentWorktreePath,
               BRANCH_NAME: effectiveBranchName,
@@ -2611,19 +2778,35 @@ async function dispatchQueuedTasksOnce(
       });
 
       const nowIso = new Date().toISOString();
-      const stepLabel = isFollowupMode
-        ? `Follow-up in Rex (${rex.engine})`
-        : isThreadsMode
-          ? `Triaging review threads (${rex.engine})`
-          : isVerifyMode
-            ? `Independent verification (${rex.engine})`
-            : isInterrogateMode
-              ? `Adversarial interrogation (${rex.engine})`
-              : isAdhocMode
-                ? `Ad-hoc task in Rex (${rex.engine})`
-                : isLocalMode
-                  ? `Pre-PR local QA (${rex.engine})`
-                  : `Launched in Rex (${rex.engine})`;
+      const stepLabel = isEvalReadOnlyFollowup
+        ? `Evaluation follow-up in Rex (${rex.engine})`
+        : isFollowupMode
+          ? `Follow-up in Rex (${rex.engine})`
+          : isEvalTestMode
+            ? `Hands-on evaluation test (${rex.engine})`
+            : isFeatureEvalDefault
+              ? `Lightweight evaluation (${rex.engine})`
+              : isThreadsMode
+                ? `Triaging review threads (${rex.engine})`
+                : isVerifyMode
+                  ? `Independent verification (${rex.engine})`
+                  : isInterrogateMode
+                    ? `Adversarial interrogation (${rex.engine})`
+                    : isAdhocMode
+                      ? `Ad-hoc task in Rex (${rex.engine})`
+                      : isLocalMode
+                        ? `Pre-PR local QA (${rex.engine})`
+                        : `Launched in Rex (${rex.engine})`;
+      const evalStageOnLaunch: Partial<TaskRecord> =
+        task.kind === "feature_eval"
+          ? isFeatureEvalDefault
+            ? { eval_stage: "evaluating" }
+            : isEvalTestMode
+              ? { eval_stage: "testing" }
+              : isImplementMode
+                ? { eval_stage: "implementing" }
+                : {}
+          : {};
       const updatedFollowupEngineJson = isFollowupMode
         ? activateFollowupAssistantMessage(
             task.id,
@@ -2649,6 +2832,7 @@ async function dispatchQueuedTasksOnce(
         progress_step: stepLabel,
         live_activity: "Initializing agent session...",
         screenshot_count: countRunScreenshots(task.id),
+        ...evalStageOnLaunch,
         ...(updatedFollowupEngineJson !== undefined
           ? { followup_messages_json: updatedFollowupEngineJson }
           : {}),
@@ -2690,8 +2874,19 @@ async function dispatchQueuedTasksOnce(
       db.closeOpenRuns(task.id);
       const message = err instanceof Error ? err.message : String(err);
       const failedFollowupJson = failPendingFollowupMessages(task.id, `Launch failed: ${message.slice(0, 180)}`);
+      const evalFailPatch: Partial<TaskRecord> =
+        task.kind === "feature_eval" && (isEvalTestMode || isImplementMode)
+          ? {
+              eval_stage:
+                db.listRuns(task.id, { kind: "default", status: "done" }).length > 0
+                  ? "reviewed"
+                  : "evaluating",
+              eval_auto_pr: 0,
+            }
+          : {};
       db.updateTask(task.id, {
         status: "failed",
+        ...evalFailPatch,
         ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
         summary: `Launch failed: ${message.slice(0, 180)}`,
       });
@@ -2937,6 +3132,7 @@ interface RunRequestPayload {
   adhoc?: boolean;
   instructions?: string;
   need_simulator?: boolean;
+  auto_pr_draft?: boolean;
 }
 
 function mergeFollowupRequest(
@@ -3106,6 +3302,7 @@ const RUN_QUEUE_STEP: Record<RunKind, string> = {
   interrogate: "Queued for adversarial interrogation",
   fix_ci: "Queued for CI fix",
   implement: "Queued for fix & PR preparation",
+  eval_test: "Queued for hands-on evaluation test",
 };
 
 async function advanceRunQueue(
@@ -3524,7 +3721,7 @@ async function labelIssueForStatus(
   status: TaskStatus | undefined
 ): Promise<void> {
   const config = scopeConfigForTask(cfg, task);
-  if (!isIssueTask(task)) {
+  if (!hasGitHubIssue(task)) {
     return;
   }
   if (status === "reproduced") {
@@ -3716,8 +3913,40 @@ function isIssueTask(task: TaskRecord): boolean {
   return task.kind !== "pr" && task.kind !== "local";
 }
 
+function hasGitHubIssue(task: Pick<TaskRecord, "kind" | "number">): boolean {
+  return task.kind !== "pr" && task.kind !== "local" && task.number > 0;
+}
+
+function isEvalReadOnlyPhase(db: K9Database, task: TaskRecord): boolean {
+  return (
+    task.kind === "feature_eval" &&
+    task.eval_stage !== "implementing" &&
+    db.listRuns(task.id, { kind: "implement", status: "done" }).length === 0
+  );
+}
+
+function evalDefaultBranchName(
+  task: Pick<TaskRecord, "id" | "number" | "branch_name" | "head_ref_name">
+): string {
+  if (task.branch_name && task.branch_name.trim()) {
+    return task.branch_name.trim();
+  }
+  if (task.head_ref_name && task.head_ref_name.trim()) {
+    return task.head_ref_name.trim();
+  }
+  if (task.number > 0) {
+    return `k9/issue-${task.number}`;
+  }
+  return `k9/${parseTaskId(task.id).base}`;
+}
+
+function normalizeEvalRecommendation(value: unknown): EvalRecommendation | null {
+  return value === "accept" || value === "defer" || value === "reject" ? value : null;
+}
+
 function applyIssueRejection(task: TaskRecord, runKind: RunKind, result: RunResult): void {
   if (
+    task.kind !== "feature_eval" &&
     runKind === "default" &&
     isIssueTask(task) &&
     result.recommendation === "reject" &&
@@ -3736,8 +3965,9 @@ async function deferredIssueHold(
 ): Promise<Partial<TaskRecord>> {
   const config = scopeConfigForTask(cfg, task);
   if (
+    task.kind === "feature_eval" ||
     runKind !== "default" ||
-    !isIssueTask(task) ||
+    !hasGitHubIssue(task) ||
     result.recommendation !== "defer" ||
     (result.status !== "needs_review" && result.status !== "reproduced")
   ) {
@@ -3771,6 +4001,13 @@ function joinsGateChain(db: K9Database, task: TaskRecord): boolean {
   if (task.kind === "local" && isAdhocTask(task.id)) {
     return false;
   }
+  if (task.kind === "feature_eval") {
+    return (
+      task.eval_stage === "implementing" &&
+      (task.status === "fix_ready_for_pr" ||
+        db.listRuns(task.id, { kind: "implement", status: "done" }).length > 0)
+    );
+  }
   return (
     !isIssueTask(task) ||
     task.status === "fix_ready_for_pr" ||
@@ -3783,7 +4020,7 @@ function issuePRContent(db: K9Database, task: TaskRecord): { title: string; body
   let body = "";
   let detail = "";
   for (const run of db.listRuns(task.id, { status: "done" })) {
-    if (isReviewRunKind(run.kind)) {
+    if (isReviewRunKind(run.kind) || run.kind === "eval_test") {
       continue;
     }
     const result = parseJsonSafe<RunResult | null>(run.result_json, null);
@@ -3794,10 +4031,70 @@ function issuePRContent(db: K9Database, task: TaskRecord): { title: string; body
       break;
     }
   }
+  if (task.number <= 0 && body) {
+    body = body.replace(/^Closes\s+#0\s*\n*/i, "").trim();
+  }
+  const prefix = task.kind === "issue_feature" || task.kind === "feature_eval" ? "feat" : "fix";
+  const closesLine = task.number > 0 ? `Closes #${task.number}` : "";
+  const fallbackDetail =
+    detail || (task.number <= 0 ? (task.issue_body || "").trim().slice(0, 1200) : "");
   return {
-    title: title || `${task.kind === "issue_feature" ? "feat" : "fix"}: ${task.title}`,
-    body: body || [`Closes #${task.number}`, detail].filter(Boolean).join("\n\n"),
+    title: title || `${prefix}: ${task.title}`,
+    body: body || [closesLine, fallbackDetail].filter(Boolean).join("\n\n"),
   };
+}
+
+function approvedEvalAutoPRDraft(db: K9Database, taskId: string): boolean {
+  const latestImplement = db.listRuns(taskId, { kind: "implement" })[0];
+  if (!latestImplement) {
+    return false;
+  }
+  return Boolean(parseJsonSafe<RunRequestPayload>(latestImplement.request_json, {}).auto_pr_draft);
+}
+
+async function autoShipApprovedFeatureEval(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  change: ChangeIdentity,
+  evidenceVerdict: string,
+  log: LogFn
+): Promise<boolean> {
+  if (
+    task.kind !== "feature_eval" ||
+    task.eval_auto_pr !== 1 ||
+    db.nextPendingRun(task.id) ||
+    (task.status !== "fix_ready_for_pr" && task.status !== "needs_device")
+  ) {
+    return false;
+  }
+  const head = (change.headSha || "").slice(0, 7);
+  const { title, body } = issuePRContent(db, task);
+  const draft = approvedEvalAutoPRDraft(db, task.id);
+  recordTaskDecision(task.id, {
+    phase: "autonomy",
+    decision: "auto-ship:create-pr",
+    why: "Approved feature evaluation finished implementation, so K9 automatically opened its pull request",
+    evidence: `head=${head} verdict=${evidenceVerdict} draft=${draft} title=${title}`,
+    result: "queued",
+  });
+  try {
+    const created = await createPRFromIssueAction(config, db, task.id, { title, body, draft, log });
+    log(`Opened PR #${created.pr_number} for approved feature evaluation ${task.id}`);
+    return true;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    db.updateTask(task.id, { last_error: `Auto-PR failed: ${message.slice(0, 220)}` });
+    recordTaskDecision(task.id, {
+      phase: "autonomy",
+      decision: "auto-ship:create-pr-failed",
+      why: message,
+      evidence: `head=${head}`,
+      result: "held",
+    });
+    log(`Could not auto-open a PR for approved feature evaluation ${task.id}: ${message}`);
+    return false;
+  }
 }
 
 async function shipAfterGates(
@@ -3807,6 +4104,30 @@ async function shipAfterGates(
   change: ChangeIdentity,
   log: LogFn
 ): Promise<void> {
+  const approvedEvalAutoPR = task.kind === "feature_eval" && task.eval_auto_pr === 1;
+  if (approvedEvalAutoPR) {
+    if (
+      task.ci_fix_loop_active === 1 ||
+      db.nextPendingRun(task.id) ||
+      (task.status !== "fix_ready_for_pr" && task.status !== "needs_device")
+    ) {
+      return;
+    }
+    const verified = findCoveringRun(db, task.id, "verify", change);
+    const interrogate = findCoveringRun(db, task.id, "interrogate", change);
+    if (verified?.verdict === "FAIL" || interrogate?.verdict === "FAIL") {
+      return;
+    }
+    await autoShipApprovedFeatureEval(
+      config,
+      db,
+      task,
+      change,
+      verified?.verdict || "approved-eval",
+      log
+    );
+    return;
+  }
   if (
     !config.autonomy.auto_ship_after_gates ||
     effectiveAutonomyLevel(config, task) === "manual" ||
@@ -3915,7 +4236,15 @@ async function runPostRunAutonomy(
     return;
   }
   const level = effectiveAutonomyLevel(config, task);
-  if (level === "manual" || runKind === "interrogate") {
+  const approvedEvalAutoPR = task.kind === "feature_eval" && task.eval_auto_pr === 1;
+  if (runKind === "interrogate" || runKind === "eval_test") {
+    return;
+  }
+  if (level === "manual") {
+    if (approvedEvalAutoPR && (task.status === "fix_ready_for_pr" || task.status === "needs_device")) {
+      const change = await resolveTaskChange(task);
+      await autoShipApprovedFeatureEval(config, db, task, change, "manual-approved-eval", log);
+    }
     return;
   }
 
@@ -4246,6 +4575,54 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           }
         }
 
+        if (task.kind === "feature_eval") {
+          const rec = normalizeEvalRecommendation(result.recommendation);
+          if (runKind === "default") {
+            completionPatch.eval_stage = "reviewed";
+            completionPatch.eval_recommendation = rec ?? task.eval_recommendation;
+            completionPatch.eval_needs_hands_on_test = result.needs_hands_on_test === true ? 1 : 0;
+            completionPatch.eval_hands_on_test_plan =
+              typeof result.hands_on_test_plan === "string" && result.hands_on_test_plan.trim()
+                ? result.hands_on_test_plan.trim()
+                : null;
+            if (result.status !== "failed") {
+              completionPatch.status = "needs_review";
+              completionPatch.progress_step = "Finished (needs_review)";
+            }
+          } else if (runKind === "eval_test") {
+            completionPatch.eval_stage = "reviewed";
+            completionPatch.eval_tested_at = nowIso;
+            if (rec !== null) {
+              completionPatch.eval_recommendation = rec;
+            }
+            if (typeof result.needs_hands_on_test === "boolean") {
+              completionPatch.eval_needs_hands_on_test = result.needs_hands_on_test ? 1 : 0;
+            }
+            if (typeof result.hands_on_test_plan === "string") {
+              completionPatch.eval_hands_on_test_plan = result.hands_on_test_plan.trim() || null;
+            }
+            if (result.status !== "failed") {
+              completionPatch.status = "needs_review";
+              completionPatch.progress_step = "Finished (needs_review)";
+            }
+          } else if (runKind === "followup" && isEvalReadOnlyPhase(db, task)) {
+            completionPatch.eval_stage = "reviewed";
+            if (rec !== null) {
+              completionPatch.eval_recommendation = rec;
+            }
+            if (typeof result.needs_hands_on_test === "boolean") {
+              completionPatch.eval_needs_hands_on_test = result.needs_hands_on_test ? 1 : 0;
+            }
+            if (typeof result.hands_on_test_plan === "string") {
+              completionPatch.eval_hands_on_test_plan = result.hands_on_test_plan.trim() || null;
+            }
+            if (result.status !== "failed") {
+              completionPatch.status = "needs_review";
+              completionPatch.progress_step = "Finished (needs_review)";
+            }
+          }
+        }
+
         Object.assign(completionPatch, await deferredIssueHold(config, task, runKind, result, log));
         db.updateTask(task.id, completionPatch);
         if (run) {
@@ -4296,7 +4673,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           await labelIssueForStatus(config, task, completionPatch.status);
         }
 
-        if (task.kind !== "local" && result.draft_github_comment && result.draft_github_comment.trim()) {
+        if (task.kind !== "local" && task.number > 0 && result.draft_github_comment && result.draft_github_comment.trim()) {
           const targetType = task.kind === "pr" ? "pr" : "issue";
           const draftKind = result.status === "close_recommended" ? "close" : "comment";
           db.createDraft({
@@ -4727,7 +5104,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
   return changed;
 }
 
-type ArchiveOutcome = { reason: ArchiveReason; summary: string };
+type ArchiveOutcome = { reason: ArchiveReason; summary: string; note?: string | null };
 
 const REOPENABLE_ARCHIVE_REASONS: ReadonlySet<ArchiveReason> = new Set(["external_closed", "closed_k9"]);
 
@@ -4753,7 +5130,7 @@ function recordReopened(taskId: string, kind: "PR" | "Issue", number: number, lo
 
 function autoArchive(
   config: K9Config,
-  reason: Exclude<ArchiveReason, "manual" | "skipped">,
+  reason: Exclude<ArchiveReason, "manual" | "skipped" | "rejected">,
   detail?: string
 ): ArchiveOutcome {
   return { reason, summary: autoArchiveSummary(config, reason, detail) };
@@ -4761,7 +5138,7 @@ function autoArchive(
 
 function autoArchiveSummary(
   config: K9Config,
-  reason: Exclude<ArchiveReason, "manual" | "skipped">,
+  reason: Exclude<ArchiveReason, "manual" | "skipped" | "rejected">,
   detail?: string
 ): string {
   const isZh = (config.report_language || "zh-CN").toLowerCase().startsWith("zh");
@@ -4829,21 +5206,24 @@ async function settleIssuesLinkedToPR(
       continue;
     }
     if (handedOff) {
+      const restoredStatus: TaskStatus = issue.kind === "feature_eval" ? "needs_review" : "needs_decision";
       db.updateTask(issue.id, {
-        status: "needs_decision",
+        status: restoredStatus,
         archive_reason: null,
+        archive_note: null,
         linked_pr_number: null,
         linked_pr_url: null,
+        ...(issue.kind === "feature_eval" ? { eval_stage: "reviewed", eval_auto_pr: 0 } : {}),
         summary: isZh
-          ? `PR #${prNumber} 未合并就关闭了，Issue 重新等待处理`
-          : `PR #${prNumber} closed without merging; the issue needs a decision again`,
+          ? `PR #${prNumber} 未合并就关闭了，重新等待处理`
+          : `PR #${prNumber} closed without merging; waiting for review again`,
       });
       recordTaskDecision(issue.id, {
         phase: "triage",
         decision: "linked-pr-closed",
-        why: `PR #${prNumber} closed without merging, so the issue is back in the queue`,
+        why: `PR #${prNumber} closed without merging, so the item is back in the queue`,
         evidence: `pr=${prNumber}`,
-        result: "needs_decision",
+        result: restoredStatus,
       });
       log(`Restored ${issue.id}: PR #${prNumber} closed without merging`);
     } else if (issue.status !== "archived") {
@@ -5381,7 +5761,7 @@ export async function refreshIssueBriefs(
   const now = Date.now();
   const queue = db.listTasks().filter(
     (task) =>
-      task.kind.startsWith("issue_") &&
+      (task.kind.startsWith("issue_") || task.kind === "feature_eval") &&
       task.issue_body !== null &&
       (issueBriefRetryAt.get(task.id) || 0) <= now &&
       issueBriefSourceHash(task) !== issueSourceHash(task)
@@ -5472,8 +5852,15 @@ export async function archiveTaskAction(
   const defaultSummary = lang.startsWith("zh")
     ? "已手动归档（未关闭 GitHub 条目）"
     : "Manually archived (GitHub item left open)";
-  const finalSummary = reason?.trim() || defaultSummary;
-  const updated = await cleanupAndArchiveTask(config, db, task, { reason: "manual", summary: finalSummary }, log);
+  const trimmedReason = reason?.trim() || "";
+  const finalSummary = trimmedReason || defaultSummary;
+  const updated = await cleanupAndArchiveTask(
+    config,
+    db,
+    task,
+    { reason: "manual", summary: finalSummary, note: trimmedReason || null },
+    log
+  );
   log(`Archived ${taskId}`);
   return updated;
 }
@@ -5496,19 +5883,36 @@ export function unarchiveTaskAction(
     task.kind === "pr" &&
     isSelfAuthoredPR(config, task.author) &&
     config.pr_policy.self_pr_mode === "track_only";
-  const nextStatus: TaskStatus = restoreTracking ? "tracking" : "needs_decision";
+  const nextStatus: TaskStatus = restoreTracking
+    ? "tracking"
+    : task.kind === "feature_eval"
+      ? "needs_review"
+      : "needs_decision";
   const lang = (config.report_language || "zh-CN").toLowerCase();
   const nextSummary = restoreTracking
     ? selfPRTrackingSummary(config, false)
     : lang.startsWith("zh")
       ? "已取消归档，等待处理"
       : "Restored from archive";
+  const evalRestorePatch: Partial<TaskRecord> =
+    task.kind === "feature_eval"
+      ? {
+          eval_stage:
+            db.listRuns(taskId, { kind: "default", status: "done" }).length > 0
+              ? "reviewed"
+              : "evaluating",
+          eval_auto_pr: 0,
+        }
+      : {};
   const updated = db.updateTask(taskId, {
     status: nextStatus,
+    archive_reason: null,
+    archive_note: null,
     hold_by: null,
     hold_reason: null,
     hold_previous_status: null,
     hold_comment_count: null,
+    ...evalRestorePatch,
     summary: nextSummary,
   })!;
   log(`Unarchived ${taskId} -> ${nextStatus}`);
@@ -5656,10 +6060,12 @@ export async function refreshDecisionSummaryAction(
       if (files.length > 0) {
         filesChanged = files;
       }
-    } else {
+    } else if (task.number > 0) {
       const issue = await getIssue(config.repo, task.number);
       itemTitle = issue.title || task.title;
       itemBody = issue.body || "";
+    } else {
+      itemBody = task.issue_body || "";
     }
   } catch (err) {
     log(
@@ -5762,7 +6168,11 @@ export async function implementIssueAction(
     request: { guidance: (options.guidance || "").trim() },
     runEngine: nextEngine,
     queuedStep: RUN_QUEUE_STEP.implement,
-    taskPatch: { engine: nextEngine, screenshot_count: 0 },
+    taskPatch: {
+      engine: nextEngine,
+      screenshot_count: 0,
+      ...(task.kind === "feature_eval" ? { eval_stage: "implementing" } : {}),
+    },
     log,
   });
 }
@@ -5798,7 +6208,7 @@ export async function createPRFromIssueAction(
   if (!task.worktree_path || !existsSync(task.worktree_path)) {
     throw new Error(`Worktree not found for ${taskId}; implement the fix first`);
   }
-  const branchName = task.branch_name || task.head_ref_name || `k9/issue-${task.number}`;
+  const branchName = evalDefaultBranchName(task);
   const baseBranch = task.base_branch || config.base_branch;
   const baseRef = resolveBaseRef(task);
 
@@ -5884,6 +6294,8 @@ export async function createPRFromIssueAction(
   const updatedIssue = db.updateTask(taskId, {
     status: "archived",
     archive_reason: "handed_to_pr",
+    archive_note: null,
+    eval_auto_pr: 0,
     linked_pr_number: created.number,
     linked_pr_url: created.url,
     worktree_path: null,
@@ -6415,7 +6827,7 @@ async function cleanupAndArchiveTask(
   cfg: K9Config,
   db: K9Database,
   task: TaskRecord,
-  { reason, summary }: ArchiveOutcome,
+  { reason, summary, note }: ArchiveOutcome,
   log: LogFn
 ): Promise<TaskRecord> {
   await stopOwnedRexSession(task);
@@ -6426,6 +6838,7 @@ async function cleanupAndArchiveTask(
   lastTailHash.delete(task.id);
   clearWorkflowApprovalState(task.id);
 
+  let removedWorktree = false;
   const config = tryScopeConfigForTask(cfg, task);
   if (!config) {
     if (task.worktree_path) {
@@ -6439,6 +6852,7 @@ async function cleanupAndArchiveTask(
     isPathInsideWorktreeRoot(config.worktree_root, task.worktree_path)
   ) {
     await removeWorktree(config.repo_path, task.worktree_path, task.branch_name);
+    removedWorktree = true;
   }
 
   const nowIso = new Date().toISOString();
@@ -6446,6 +6860,9 @@ async function cleanupAndArchiveTask(
   const updated = db.updateTask(task.id, {
     status: "archived",
     archive_reason: reason,
+    archive_note: note ?? null,
+    eval_auto_pr: 0,
+    ...(removedWorktree || reason === "rejected" ? { worktree_path: null, branch_name: null } : {}),
     rex_session_id: null,
     rex_window_id: null,
     rex_session_label: null,
@@ -6498,10 +6915,10 @@ export async function holdTaskAction(
 
   let commentsCount: number | null = task.hold_comment_count ?? null;
   try {
-    if (task.kind === "pr") {
+    if (task.kind === "pr" && task.number > 0) {
       const pr = await getPR(config.repo, task.number);
       commentsCount = pr.commentsCount;
-    } else {
+    } else if (task.kind !== "local" && task.number > 0) {
       const issue = await getIssue(config.repo, task.number);
       commentsCount = issue.commentsCount;
     }
@@ -6519,6 +6936,17 @@ export async function holdTaskAction(
   const prevStatus = task.status === "on_hold" ? task.hold_previous_status : task.status;
   const trimmedReason = reason && reason.trim() ? reason.trim() : null;
 
+  const evalHoldPatch: Partial<TaskRecord> =
+    task.kind === "feature_eval" &&
+    (task.eval_stage === "testing" || task.eval_stage === "implementing")
+      ? {
+          eval_stage:
+            db.listRuns(taskId, { kind: "default", status: "done" }).length > 0
+              ? "reviewed"
+              : "evaluating",
+          eval_auto_pr: 0,
+        }
+      : {};
   const updated = db.updateTask(taskId, {
     status: "on_hold",
     hold_by: "manual",
@@ -6535,6 +6963,7 @@ export async function holdTaskAction(
     ci_fix_loop_active: 0,
     ci_fix_watched_sha: null,
     ci_fix_pushed_at: null,
+    ...evalHoldPatch,
     ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
   })!;
   log(`Put ${taskId} on hold${trimmedReason ? ` (${trimmedReason})` : ""}`);
@@ -8420,8 +8849,8 @@ export async function closeTaskAction(
     throw new Error(`Task ${taskId} not found`);
   }
   const config = scopeConfigForTask(cfg, task);
-  if (task.kind === "local") {
-    throw new Error(`Task ${taskId} is a local task with no GitHub item to close; archive it instead`);
+  if (task.kind === "local" || task.number <= 0) {
+    throw new Error(`Task ${taskId} has no GitHub item to close; archive or reject it instead`);
   }
   const targetType = task.kind === "pr" ? "pr" : "issue";
   log(`Closing ${targetType} #${task.number} on GitHub...`);
@@ -9736,4 +10165,310 @@ export async function dispatchAdhocTaskAction(
     log(`Failed to launch ad-hoc task ${taskId}: ${message}`);
     throw err;
   }
+}
+
+async function nextFeatureEvalSequence(cfg: K9Config, db: K9Database, slug: string): Promise<number> {
+  const config = requireRepoScope(cfg, "nextFeatureEvalSequence");
+  let nextNum = 1;
+  while (true) {
+    const candidateId = featureEvalTaskId(config, slug, nextNum);
+    const candidateBranch = `k9/eval-${slug}-${nextNum}`;
+    if (db.getTask(candidateId)) {
+      nextNum += 1;
+      continue;
+    }
+    const branchCheck = await runCommand(
+      ["git", "-C", config.repo_path, "rev-parse", "--verify", "--quiet", `refs/heads/${candidateBranch}`],
+      { timeoutMs: 10000 }
+    );
+    if (branchCheck.exitCode === 0) {
+      nextNum += 1;
+      continue;
+    }
+    return nextNum;
+  }
+}
+
+export interface CreateFeatureEvalOptions {
+  title?: string;
+  description?: string;
+  issueNumber?: number;
+  preferredEngine?: string | null;
+  requestedBy?: RunRequester;
+}
+
+export async function createFeatureEvalAction(
+  cfg: RepoScopedConfig,
+  db: K9Database,
+  opts: CreateFeatureEvalOptions,
+  log: LogFn = () => {}
+): Promise<TaskRecord> {
+  const config = requireRepoScope(cfg, "createFeatureEvalAction");
+  assertIdFormAllowsNewTasks(config, db);
+  const requestedBy = opts.requestedBy || "operator";
+  const preferredEngine =
+    typeof opts.preferredEngine === "string" && opts.preferredEngine.trim()
+      ? opts.preferredEngine.trim()
+      : null;
+  if (preferredEngine) {
+    resolveLaunchConfigForAgent(config, preferredEngine);
+  }
+
+  let taskId: string;
+  let number: number;
+  let title: string;
+  let url: string;
+  let author: string;
+  let description: string;
+  let existing: TaskRecord | null = null;
+
+  if (opts.issueNumber !== undefined && opts.issueNumber !== null) {
+    const num = Number(opts.issueNumber);
+    if (!Number.isInteger(num) || num <= 0) {
+      throw new Error("issue_number must be a positive GitHub issue number");
+    }
+    const issue = await getIssue(config.repo, num);
+    issue.url = await itemUrlInRepo(config, `Issue #${issue.number}`, issue.url);
+    taskId = issueTaskId(config, issue.number);
+    existing = getRepoTask(config, db, taskId);
+    assertExistingRowInRepo(config, existing);
+    if (existing && (existing.status === "running" || existing.status === "awaiting_input")) {
+      return existing;
+    }
+    number = issue.number;
+    title = (opts.title || "").trim() || issue.title;
+    url = issue.url;
+    author = issue.author?.login || "unknown";
+    description = ((opts.description || "").trim() || issue.body || "").slice(0, ISSUE_BODY_LIMIT);
+    await addIssueLabels(config.repo, issue.number, ["enhancement"]).catch(() => {});
+  } else {
+    title = (opts.title || "").trim();
+    if (!title) {
+      throw new Error("Feature evaluation title is required when issue_number is not provided");
+    }
+    description = (opts.description || "").trim().slice(0, ISSUE_BODY_LIMIT);
+    const slug = slugifyBranchName(title).slice(0, 32) || "idea";
+    const seq = await nextFeatureEvalSequence(config, db, slug);
+    taskId = featureEvalTaskId(config, slug, seq);
+    number = 0;
+    url = "";
+    author = config.pr_policy.self_authors[0] || "local";
+  }
+
+  const chosenEngine = preferredEngine || existing?.engine || null;
+  db.closeOpenRuns(taskId);
+  db.createRun({
+    task_id: taskId,
+    kind: "default",
+    requested_by: requestedBy,
+    engine: chosenEngine,
+  });
+
+  const task = upsertRepoTask(config, db, {
+    id: taskId,
+    kind: "feature_eval",
+    number,
+    title,
+    url,
+    author,
+    status: "queued",
+    engine: chosenEngine,
+    summary: "Queued for lightweight evaluation",
+  });
+  db.setIssueBody(taskId, description || title);
+  db.updateTask(taskId, {
+    eval_stage: "evaluating",
+    eval_recommendation: null,
+    eval_needs_hands_on_test: 0,
+    eval_hands_on_test_plan: null,
+    eval_tested_at: null,
+    eval_auto_pr: 0,
+    archive_reason: null,
+    archive_note: null,
+    hold_by: null,
+    hold_reason: null,
+    hold_previous_status: null,
+    hold_comment_count: null,
+    progress_percent: 0,
+    progress_step: "Queued for lightweight evaluation",
+    live_activity: null,
+    retry_count: 0,
+    last_retry_at: null,
+    last_error: null,
+    finished_at: null,
+  });
+
+  recordTaskDecision(taskId, {
+    phase: "triage",
+    decision: "evaluate_feature",
+    why: `Created feature evaluation (${number > 0 ? `Issue #${number}` : "standalone"})`,
+    evidence: `by=${requestedBy}`,
+    result: "queued",
+  });
+  refreshTaskDecisionBrief(config, db, taskId);
+  log(`Created feature evaluation ${taskId}: ${title}`);
+  await dispatchQueuedTasks(config, db, log);
+  return db.getTask(taskId) || task;
+}
+
+export async function approveEvaluationAction(
+  cfg: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: {
+    guidance?: string | null;
+    preferredEngine?: string | null;
+    draft?: boolean;
+    requestedBy?: RunRequester;
+    log?: LogFn;
+  } = {}
+): Promise<TaskRecord> {
+  const log = options.log || (() => {});
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (task.kind !== "feature_eval") {
+    throw new Error(`Task ${taskId} is not a feature evaluation`);
+  }
+  if (task.status === "archived") {
+    throw new Error(`Task ${taskId} is archived; restore it before approving`);
+  }
+  const config = scopeConfigForTask(cfg, task);
+  const explicitEngine =
+    typeof options.preferredEngine === "string" && options.preferredEngine.trim()
+      ? options.preferredEngine.trim()
+      : null;
+  if (explicitEngine) {
+    resolveLaunchConfigForAgent(config, explicitEngine);
+  }
+  const nextEngine = explicitEngine || task.engine || config.executor.active_engine;
+  const draft = options.draft === true;
+  const guidance = (options.guidance || "").trim();
+
+  recordTaskDecision(taskId, {
+    phase: "triage",
+    decision: "approve-evaluation",
+    why: "Maintainer approved feature evaluation for automatic implementation and PR creation",
+    evidence: `engine=${nextEngine} draft=${draft}`,
+    result: "queued",
+  });
+  log(`Approved feature evaluation ${taskId} -> implementing with auto-PR (${nextEngine})`);
+
+  const busy = task.status === "running" || task.status === "awaiting_input";
+  if (busy) {
+    db.updateTask(taskId, { eval_auto_pr: 1 });
+  }
+  return requestRun(config, db, db.getTask(taskId) || task, {
+    kind: "implement",
+    requestedBy: options.requestedBy || "operator",
+    request: { guidance, auto_pr_draft: draft },
+    runEngine: nextEngine,
+    queuedStep: RUN_QUEUE_STEP.implement,
+    taskPatch: {
+      engine: nextEngine,
+      eval_stage: "implementing",
+      eval_auto_pr: 1,
+      screenshot_count: 0,
+    },
+    log,
+  });
+}
+
+export async function rejectEvaluationAction(
+  cfg: K9Config,
+  db: K9Database,
+  taskId: string,
+  reason: string,
+  log: LogFn = () => {}
+): Promise<TaskRecord> {
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (task.kind !== "feature_eval") {
+    throw new Error(`Task ${taskId} is not a feature evaluation`);
+  }
+  const trimmedReason = (reason || "").trim();
+  if (!trimmedReason) {
+    throw new Error("Rejection reason is required");
+  }
+  recordTaskDecision(taskId, {
+    phase: "triage",
+    decision: "reject-evaluation",
+    why: trimmedReason,
+    evidence: `prev_status=${task.status}`,
+    result: "archived",
+  });
+  const updated = await cleanupAndArchiveTask(
+    cfg,
+    db,
+    task,
+    { reason: "rejected", summary: trimmedReason, note: trimmedReason },
+    log
+  );
+  log(`Rejected feature evaluation ${taskId}: ${trimmedReason}`);
+  return updated;
+}
+
+export async function testEvaluationAction(
+  cfg: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: {
+    guidance?: string | null;
+    preferredEngine?: string | null;
+    needSimulator?: boolean;
+    requestedBy?: RunRequester;
+    log?: LogFn;
+  } = {}
+): Promise<TaskRecord> {
+  const log = options.log || (() => {});
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (task.kind !== "feature_eval") {
+    throw new Error(`Task ${taskId} is not a feature evaluation`);
+  }
+  if (task.status === "archived") {
+    throw new Error(`Task ${taskId} is archived; restore it before running hands-on testing`);
+  }
+  const config = scopeConfigForTask(cfg, task);
+  if (options.needSimulator === true && config.platform !== "ios") {
+    throw new Error(
+      `Repository "${config.repo_key}" is ${config.platform}; a simulator can only be leased for iOS repositories`
+    );
+  }
+  const explicitEngine =
+    typeof options.preferredEngine === "string" && options.preferredEngine.trim()
+      ? options.preferredEngine.trim()
+      : null;
+  if (explicitEngine) {
+    resolveLaunchConfigForAgent(config, explicitEngine);
+  }
+  const nextEngine = explicitEngine || task.engine || config.executor.active_engine;
+  const needSimulator = config.platform === "ios" ? options.needSimulator !== false : false;
+  const guidance = (options.guidance || "").trim() || (task.eval_hands_on_test_plan || "").trim();
+
+  recordTaskDecision(taskId, {
+    phase: "triage",
+    decision: "test-evaluation",
+    why: guidance || "Maintainer triggered manual hands-on evaluation test",
+    evidence: `engine=${nextEngine} simulator=${needSimulator}`,
+    result: "queued",
+  });
+  log(`Queued manual hands-on evaluation test for ${taskId} (${nextEngine})`);
+  return requestRun(config, db, task, {
+    kind: "eval_test",
+    requestedBy: options.requestedBy || "operator",
+    request: { guidance, need_simulator: needSimulator },
+    runEngine: nextEngine,
+    queuedStep: RUN_QUEUE_STEP.eval_test,
+    taskPatch: {
+      engine: nextEngine,
+      eval_stage: "testing",
+    },
+    log,
+  });
 }

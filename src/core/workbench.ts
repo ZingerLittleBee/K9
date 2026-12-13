@@ -14,9 +14,11 @@ import type { K9Database } from "./db";
 import { readDecisionLog } from "./decision-log";
 import { describeReportLanguage } from "./dispatcher";
 import {
+  approveEvaluationAction,
   approvePRWorkflowsAction,
   approveTaskForExecution,
   archiveTaskAction,
+  createFeatureEvalAction,
   createIssueAction,
   dispatchAdhocTaskAction,
   enqueueIssue,
@@ -28,10 +30,12 @@ import {
   holdTaskAction,
   implementIssueAction,
   killTaskSession,
+  rejectEvaluationAction,
   rerunTaskAction,
   runIndependentVerifyAction,
   runInterrogateAction,
   scanCommentSlopAction,
+  testEvaluationAction,
   unholdTaskAction,
 } from "./engine";
 import { runCommand } from "./exec";
@@ -514,9 +518,10 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function kindGroup(task: TaskRecord): "pr" | "issue" | "local" {
+function kindGroup(task: TaskRecord): "pr" | "issue" | "feature_eval" | "local" {
   if (task.kind === "pr") return "pr";
   if (task.kind === "local") return "local";
+  if (task.kind === "feature_eval") return "feature_eval";
   return "issue";
 }
 
@@ -529,6 +534,7 @@ function taskLabel(task: TaskRecord): string {
   const group = kindGroup(task);
   if (group === "pr") return `PR #${task.number}${labelSuffix(task)}`;
   if (group === "issue") return `Issue #${task.number}${labelSuffix(task)}`;
+  if (group === "feature_eval" && task.number > 0) return `Eval #${task.number}${labelSuffix(task)}`;
   return task.id;
 }
 
@@ -547,6 +553,13 @@ function compactTask(task: TaskRecord): Record<string, unknown> {
     progress: active ? `${task.progress_percent}%` : undefined,
     step: active ? clip(task.progress_step, 160) : undefined,
     hold_reason: task.status === "on_hold" ? clip(task.hold_reason, 200) : undefined,
+    archive_reason: task.status === "archived" ? task.archive_reason ?? undefined : undefined,
+    archive_note: task.status === "archived" ? clip(task.archive_note, 200) : undefined,
+    eval_stage: task.kind === "feature_eval" ? task.eval_stage ?? undefined : undefined,
+    eval_recommendation: task.kind === "feature_eval" ? task.eval_recommendation ?? undefined : undefined,
+    eval_needs_hands_on_test:
+      task.kind === "feature_eval" && task.eval_needs_hands_on_test === 1 ? true : undefined,
+    eval_auto_pr: task.kind === "feature_eval" && task.eval_auto_pr === 1 ? true : undefined,
     verifier: task.verifier_verdict,
     ci: task.ci_status && task.ci_status !== "none" ? task.ci_status : undefined,
     comment_findings: slop?.mustKillCount || undefined,
@@ -742,6 +755,21 @@ function taskDetail({ host, config }: ToolContext, input: Record<string, unknown
     summary: clip(task.summary, 2000),
     retries: task.retry_count ? `${task.retry_count}/${task.max_retries}` : undefined,
     hold: task.status === "on_hold" ? prune({ by: task.hold_by, reason: task.hold_reason }) : undefined,
+    evaluation:
+      task.kind === "feature_eval"
+        ? prune({
+            stage: task.eval_stage,
+            recommendation: task.eval_recommendation,
+            needs_hands_on_test: task.eval_needs_hands_on_test === 1,
+            hands_on_test_plan: clip(task.eval_hands_on_test_plan, 500),
+            tested_at: task.eval_tested_at,
+            auto_pr: task.eval_auto_pr === 1,
+          })
+        : undefined,
+    archive:
+      task.status === "archived"
+        ? prune({ reason: task.archive_reason, note: clip(task.archive_note, 500) })
+        : undefined,
     linked_pr: task.linked_pr_number ? `PR #${task.linked_pr_number}${labelSuffix(task)}` : undefined,
     existing_fix: task.existing_fix_ref,
     review: prune({
@@ -1214,7 +1242,7 @@ const TOOLS: ToolHandler[] = [
     parameters: {
       type: "object",
       properties: {
-        kind: { type: "string", enum: ["pr", "issue", "local"] },
+        kind: { type: "string", enum: ["pr", "issue", "feature_eval", "local"] },
         status: { type: "array", items: { type: "string", enum: ALL_STATUSES }, description: "Only these statuses" },
         query: {
           type: "string",
@@ -1474,6 +1502,116 @@ const TOOLS: ToolHandler[] = [
         task: created.task ? compactTask(created.task) : undefined,
       });
     },
+  },
+  {
+    name: "create_feature_eval",
+    description:
+      "Create a new Feature Evaluation item in K9 (from a maintainer idea/requirement without requiring a GitHub issue, or linked to an existing GitHub issue_number) and automatically start a lightweight read-only evaluation run. Automatically monitored until completion.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Short requirement title (required when issue_number is omitted)" },
+        description: { type: "string", description: "Requirement details, motivation, constraints, or user story" },
+        issue_number: { type: "integer", minimum: 1, description: "Optional existing GitHub issue number to evaluate" },
+        agent_cli: { type: "string", enum: ["agy", "claude", "codex"], description: "Optional coding agent CLI override" },
+        repo: REPO_PROPERTY,
+      },
+      additionalProperties: false,
+    },
+    mutates: true,
+    dispatches: true,
+    run: async (input, ctx) => {
+      const { host } = ctx;
+      const issueNumber =
+        input.issue_number !== undefined && input.issue_number !== null
+          ? requireNumber({ number: input.issue_number })
+          : undefined;
+      const title = optionalString(input, "title");
+      const description = optionalString(input, "description");
+      if (!issueNumber && !title) {
+        throw new Error("title is required when issue_number is not provided");
+      }
+      const task = await createFeatureEvalAction(
+        toolRepo(ctx, input),
+        host.db,
+        {
+          title,
+          description,
+          issueNumber,
+          preferredEngine: optionalAgentCli(input),
+          requestedBy: "k9_agent",
+        },
+        host.log
+      );
+      return compactTask(task);
+    },
+  },
+  {
+    name: "approve_evaluation",
+    description:
+      "Approve a Feature Evaluation item on explicit maintainer request, dispatching implementation and automatically opening a GitHub PR once finished.",
+    parameters: taskSchema({
+      guidance: { type: "string", description: "Optional implementation guidance from the maintainer" },
+      agent_cli: { type: "string", enum: ["agy", "claude", "codex"], description: "Optional coding agent CLI override" },
+      draft: { type: "boolean", description: "Open the auto-created PR as a draft (default false)" },
+    }),
+    mutates: true,
+    dispatches: true,
+    run: async (input, { host, config }) =>
+      compactTask(
+        await approveEvaluationAction(config, host.db, requireTask(host.db, input).id, {
+          guidance: optionalString(input, "guidance"),
+          preferredEngine: optionalAgentCli(input),
+          draft: input.draft === true,
+          requestedBy: "k9_agent",
+          log: host.log,
+        })
+      ),
+  },
+  {
+    name: "reject_evaluation",
+    description:
+      "Reject a Feature Evaluation item and archive it with an explicit reason.",
+    parameters: taskSchema(
+      { reason: { type: "string", description: "Explicit reason why the requirement is rejected" } },
+      ["reason"]
+    ),
+    mutates: true,
+    run: async (input, { host, config }) =>
+      compactTask(
+        await rejectEvaluationAction(
+          config,
+          host.db,
+          requireTask(host.db, input).id,
+          optionalString(input, "reason") ?? "",
+          host.log
+        )
+      ),
+  },
+  {
+    name: "test_evaluation",
+    description:
+      "Manually trigger hands-on testing / deep verification in an isolated worktree for a Feature Evaluation item (only when the maintainer explicitly asks for hands-on testing).",
+    parameters: taskSchema({
+      guidance: { type: "string", description: "Optional focus or steps for hands-on testing" },
+      agent_cli: { type: "string", enum: ["agy", "claude", "codex"], description: "Optional coding agent CLI override" },
+      need_simulator: {
+        type: "boolean",
+        description: "Whether to lease an iOS simulator (iOS repos only; defaults to true on iOS)",
+      },
+    }),
+    mutates: true,
+    dispatches: true,
+    run: async (input, { host, config }) =>
+      compactTask(
+        await testEvaluationAction(config, host.db, requireTask(host.db, input).id, {
+          guidance: optionalString(input, "guidance"),
+          preferredEngine: optionalAgentCli(input),
+          needSimulator: typeof input.need_simulator === "boolean" ? input.need_simulator : undefined,
+          requestedBy: "k9_agent",
+          log: host.log,
+        })
+      ),
   },
   {
     name: "dispatch_adhoc",
@@ -1783,6 +1921,7 @@ function describeInput(name: string, input: Record<string, unknown>): string {
   if (typeof input.repo === "string") parts.push(`repo=${input.repo}`);
   if (typeof input.project === "string") parts.push(`project=${input.project}`);
   if (input.number !== undefined) parts.push(`#${String(input.number)}`);
+  if (input.issue_number !== undefined) parts.push(`#${String(input.issue_number)}`);
   if (input.run_id !== undefined) parts.push(`run #${String(input.run_id)}`);
   if (typeof input.subcommand === "string") {
     const extra = Array.isArray(input.args) ? input.args.map(String).join(" ") : "";
@@ -1810,6 +1949,15 @@ function describeInput(name: string, input: Record<string, unknown>): string {
 
 function referencedTaskId(ctx: ToolContext, name: string, input: Record<string, unknown>): string | undefined {
   if (typeof input.task_id === "string" && input.task_id.trim()) return input.task_id.trim();
+  if (name === "create_feature_eval") {
+    const number = Number(input.issue_number);
+    if (!Number.isInteger(number) || number <= 0) return undefined;
+    try {
+      return issueTaskId(toolRepo(ctx, input), number);
+    } catch {
+      return undefined;
+    }
+  }
   if (name !== "enqueue_pr" && name !== "enqueue_issue") return undefined;
   const number = Number(input.number);
   if (!Number.isInteger(number) || number <= 0) return undefined;
@@ -1827,7 +1975,7 @@ function extractResultTaskId(result: unknown): string | undefined {
   if (isRecord(result.task) && typeof result.task.id === "string" && result.task.id.trim()) {
     return result.task.id.trim();
   }
-  if (typeof result.id === "string" && /^(pr|issue|local)-/.test(result.id)) {
+  if (typeof result.id === "string" && /^(pr|issue|local|eval)-/.test(result.id)) {
     return result.id;
   }
   return undefined;
@@ -1933,9 +2081,10 @@ function buildSystemPrompt(config: K9Config, project: ProjectConfig | null): str
     "",
     "What you can do:",
     "- Investigate proactively with read-only tools: get_overview, get_project_context, list_tasks, get_task, read_logs, capture_rex_tail, list_ci_runs, get_ci_run_details, read_repo_file, search_repo and run_git_read.",
+    "- Feature Evaluation workflow: when the maintainer shares a new feature idea, requirement, or existing issue to evaluate before implementing, use create_feature_eval (no GitHub issue is required). It runs a lightweight read-only evaluation automatically. Use send_followup to discuss/refine an evaluation, test_evaluation ONLY when the maintainer explicitly asks for manual hands-on testing, reject_evaluation with an explicit reason to archive rejected ideas, and approve_evaluation ONLY when the maintainer explicitly approves implementing and auto-creating a PR.",
     "- Dispatch and steer coding agents: use dispatch_adhoc whenever the maintainer wants an agent (agy, claude or codex) spun up in a Rex window and worktree for investigations, refactors, fixes or experiments without requiring a GitHub issue; use enqueue_local_branch for an existing local branch; use enqueue_pr, enqueue_issue, start_task, implement_issue, fix_pr_ci, rerun_task, send_followup, run_verify, run_interrogate and scan_comments for tracked tasks.",
     "- Take scoped GitHub actions when asked: use create_issue to open a GitHub issue (and enqueue or implement it in the same flow when requested), and approve_pr_workflows as a manual fallback for approving awaiting GitHub Actions runs on a PR (K9 automatically approves awaiting workflows whenever a PR enters active handling, CI fix loops, or armed auto-merge).",
-    "- Monitor work automatically: K9 watches every task you dispatch work to (create_issue when enqueued, dispatch_adhoc, enqueue_local_branch, fix_pr_ci, enqueue_pr, enqueue_issue, start_task, implement_issue, rerun_task, send_followup, run_verify, run_interrogate) and any task passed to watch_task. When a watched task finishes, fails, stalls or waits for input, K9 posts a [K9 event] message here and gives you a turn to report back.",
+    "- Monitor work automatically: K9 watches every task you dispatch work to (create_feature_eval, approve_evaluation, test_evaluation, create_issue when enqueued, dispatch_adhoc, enqueue_local_branch, fix_pr_ci, enqueue_pr, enqueue_issue, start_task, implement_issue, rerun_task, send_followup, run_verify, run_interrogate) and any task passed to watch_task. When a watched task finishes, fails, stalls or waits for input, K9 posts a [K9 event] message here and gives you a turn to report back.",
     "",
     "Operating principles:",
     "- Be proactive and resourceful, never defensive or refusal-first. When the maintainer asks about CI speed, failures, workflows, code, git history or running agents, investigate immediately with list_ci_runs, get_ci_run_details, read_repo_file, search_repo, run_git_read and capture_rex_tail before answering. Never ask the maintainer to look up GitHub run links, timings, workflow files or logs you can inspect yourself.",

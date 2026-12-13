@@ -1,6 +1,9 @@
 # K9 Issue Fix & PR Preparation Task
 
-You are implementing a clean fix or feature for Issue #{{NUMBER}} in `{{REPO}}` inside an isolated worktree, verifying it end to end on iOS Simulator, and preparing a local branch ready for maintainer PR creation.
+You are implementing a clean fix or feature for {{TARGET_LABEL}} in `{{REPO}}` inside an isolated worktree, verifying it end to end on iOS Simulator, and preparing a local branch ready for PR creation.
+
+- **Target:** {{TARGET_LABEL}}
+- **Issue Number:** {{NUMBER}} (0 means standalone requirement without a GitHub issue)
 
 - **Title:** {{TITLE}}
 - **Author:** {{AUTHOR}}
@@ -41,7 +44,7 @@ Example milestones: `15` (reading codebase & prior findings), `45` (implementing
 3. Read `AGENTS.md` and the prior investigation findings above. For bug fixes without prior confirmed repro, confirm the bug reproduces twice independently before editing code. Implement the minimal, clean fix or feature:
    - Write ZERO code comments (`//`, `/* */`, doc comments, TODOs) and ZERO lint/type suppressions (`swiftlint:disable`, `nonisolated(unsafe)`, `@ts-ignore`).
    - Regenerate `Heeler.xcodeproj` via `make generate` if Swift source files or `project.yml` changed.
-   - Add a concise `CHANGELOG.md` `[Unreleased]` entry referencing `#{{NUMBER}}`.
+   - Add a concise `CHANGELOG.md` `[Unreleased]` entry (referencing `#<Issue Number>` when `Issue Number` is greater than `0`; omit any issue number when `0`).
 4. Run deterministic checks in `{{WORKTREE_PATH}}`:
    - `make check-invariants`
    - `make check-test-membership`
@@ -70,7 +73,7 @@ Example milestones: `15` (reading codebase & prior findings), `45` (implementing
 Write all human-facing explanation fields (`summary`, `decision_card.problem_solved`, `decision_card.solution_summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
 Write `pr_title` and `pr_body` in clean, concise English ready for GitHub:
 - `pr_title`: Conventional Commit style under 72 characters (e.g. `fix(chat): read OpenCode 2.4.3 assistant parts from session_part`).
-- `pr_body`: Start with `Closes #{{NUMBER}}`, followed by a concise summary of the change and verification performed (no AI attribution).
+- `pr_body`: Start with `Closes #<Issue Number>` ONLY when `Issue Number` is greater than `0` (NEVER write `Closes #0`), followed by a concise summary of the change and verification performed (no AI attribution).
 Decision Card rules:
 - `decision_card.problem_solved`: 1-2 crisp sentences in plain user-facing language explaining the bug or missing capability BEFORE this fix. NEVER lead with agent mechanics.
 - `decision_card.solution_summary`: 1-2 crisp sentences in plain language explaining what changed and the observable user-facing result AFTER.
@@ -85,7 +88,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "status": "fix_ready_for_pr",
   "simulator_udid": "{{SIMULATOR_UDID}}",
   "pr_title": "fix(scope): concise conventional commit title",
-  "pr_body": "Closes #{{NUMBER}}\n\n## Summary\n- ...\n\n## Verification\n- ...",
+  "pr_body": "{{PR_BODY_CLOSES_PREFIX}}## Summary\n- ...\n\n## Verification\n- ...",
   "fixes_applied_by_agent": ["Brief summary of changes committed on branch"],
   "checks": [
     { "name": "make check-invariants", "passed": true },

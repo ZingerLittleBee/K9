@@ -160,7 +160,10 @@ export interface ProjectDocumentPayload {
   revision: string;
 }
 
-export type TaskKind = "pr" | "issue_bug" | "issue_feature" | "issue_question" | "local";
+export type TaskKind = "pr" | "issue_bug" | "issue_feature" | "issue_question" | "feature_eval" | "local";
+
+export type EvalStage = "evaluating" | "reviewed" | "testing" | "implementing";
+export type EvalRecommendation = "accept" | "defer" | "reject";
 
 export type TaskStatus =
   | "queued"
@@ -223,6 +226,7 @@ export interface IssueBrief {
 export type ArchiveReason =
   | "manual"
   | "skipped"
+  | "rejected"
   | "closed_k9"
   | "external_closed"
   | "merged_k9"
@@ -278,6 +282,13 @@ export interface TaskRecord {
   hold_previous_status: string | null;
   hold_comment_count: number | null;
   archive_reason: ArchiveReason | null;
+  archive_note: string | null;
+  eval_stage: EvalStage | null;
+  eval_recommendation: EvalRecommendation | null;
+  eval_needs_hands_on_test: number;
+  eval_hands_on_test_plan: string | null;
+  eval_tested_at: string | null;
+  eval_auto_pr: number;
   linked_pr_number: number | null;
   linked_pr_url: string | null;
   base_branch: string | null;
@@ -394,6 +405,7 @@ export interface RunResult {
     | "pr_fix_ci"
     | "issue_repro"
     | "issue_feature"
+    | "eval_test"
     | "issue_fix"
     | "pr_verify"
     | "pr_interrogate"
@@ -430,6 +442,8 @@ export interface RunResult {
   details_markdown?: string;
   draft_github_comment?: string;
   recommendation?: "accept" | "defer" | "reject";
+  needs_hands_on_test?: boolean;
+  hands_on_test_plan?: string;
   hold_reason?: string;
   risk?: DecisionRiskLevel | string;
   decision_card?: DecisionCard;
@@ -446,7 +460,8 @@ export type RunKind =
   | "verify"
   | "interrogate"
   | "fix_ci"
-  | "implement";
+  | "implement"
+  | "eval_test";
 
 export type RunStatus = "pending" | "running" | "done" | "failed" | "cancelled";
 
@@ -610,6 +625,10 @@ export interface IpcRequest {
     | "refresh_decision_summary"
     | "implement_issue"
     | "create_pr_from_issue"
+    | "create_feature_eval"
+    | "approve_evaluation"
+    | "reject_evaluation"
+    | "test_evaluation"
     | "followup_task"
     | "get_task_conversation"
     | "get_followup_transcript"

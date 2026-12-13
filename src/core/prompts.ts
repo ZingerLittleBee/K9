@@ -9,6 +9,8 @@ export const PROMPT_TEMPLATE_NAMES = [
   "pr-fix-ci.md",
   "issue-repro.md",
   "issue-feature.md",
+  "eval-followup.md",
+  "eval-test.md",
   "issue-fix.md",
   "task-followup.md",
   "pr-babysit-threads.md",

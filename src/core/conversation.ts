@@ -41,7 +41,13 @@ export function getTaskConversation(db: K9Database, taskId: string): FollowupMes
     let workbenchDispatch: boolean | null = null;
     const dispatchedFromWorkbench = () => (workbenchDispatch ??= isWorkbenchDispatch(db, taskId));
     for (const run of runs) {
-      const [request, reply] = runMessages(run, spec, run.id === firstDefaultRunId, dispatchedFromWorkbench);
+      const [request, reply] = runMessages(
+        run,
+        spec,
+        task?.kind === "feature_eval" ? task.issue_body : null,
+        run.id === firstDefaultRunId,
+        dispatchedFromWorkbench
+      );
       const requestMs = parseMs(request.createdAt) ?? 0;
       entries.push({ message: request, sortMs: requestMs });
       entries.push({ message: reply, sortMs: Math.max(requestMs, parseMs(reply.createdAt) ?? requestMs) });
@@ -56,6 +62,7 @@ export function getTaskConversation(db: K9Database, taskId: string): FollowupMes
 function runMessages(
   run: RunRecord,
   spec: AdhocTaskSpec | null,
+  evalDescription: string | null,
   isFirstDefaultRun: boolean,
   dispatchedFromWorkbench: () => boolean
 ): [FollowupMessage, FollowupMessage] {
@@ -66,7 +73,11 @@ function runMessages(
     nonEmpty(request.instructions) ??
     nonEmpty(request.guidance) ??
     nonEmpty(request.message) ??
-    (spec !== null && (runKind === "adhoc" || run.kind === "default") ? spec.instructions : "");
+    (spec !== null && (runKind === "adhoc" || run.kind === "default")
+      ? spec.instructions
+      : isFirstDefaultRun && run.kind === "default" && evalDescription
+        ? nonEmpty(evalDescription) ?? ""
+        : "");
   const source: RunRequester =
     runKind === "adhoc" && run.requested_by === "operator" && dispatchedFromWorkbench() ? "k9_agent" : run.requested_by;
   const commitSha = nonEmpty(result.local_commit_sha) ?? nonEmpty(result.fix_commit);

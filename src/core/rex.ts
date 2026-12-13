@@ -75,7 +75,11 @@ export function formatRexTabLabel(
       ? `PR #${number}`
       : kind === "local"
         ? `Local ${branchName || number}`
-        : `Issue #${number}`) + suffix;
+        : kind === "feature_eval"
+          ? number > 0
+            ? `Eval #${number}`
+            : `Eval ${branchName || "idea"}`
+          : `Issue #${number}`) + suffix;
   return awaitingInput ? `⚠ ${base}` : base;
 }
 

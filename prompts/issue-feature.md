@@ -1,7 +1,8 @@
-# K9 Feature Request Evaluation Task
+# K9 Lightweight Feature Evaluation Task
 
-You are performing a read-only architectural evaluation of Feature Request #{{NUMBER}} for `{{REPO}}`.
+You are performing a fast, lightweight, strictly read-only architectural evaluation of {{TARGET_LABEL}} for `{{REPO}}`.
 
+- **Target:** {{TARGET_LABEL}}
 - **Title:** {{TITLE}}
 - **Author:** {{AUTHOR}}
 - **URL:** {{URL}}
@@ -10,7 +11,7 @@ You are performing a read-only architectural evaluation of Feature Request #{{NU
 - **Report Language:** `{{REPORT_LANGUAGE}}`
 
 {{PROJECT_CONTEXT}}
-## Issue Description
+## Requirement Description
 
 {{BODY}}
 
@@ -20,20 +21,25 @@ Report progress to the K9 board at each milestone via:
 `k9 progress {{TASK_ID}} <percent> "<short step description>"`
 Example milestones: `30` (reading codebase), `80` (writing evaluation).
 
-## Workflow (Read-Only, Do Not Edit Code or Build)
+## Workflow (Lightweight & Strictly Read-Only)
+
+- **DO NOT** modify any repository files, create commits, or open branches.
+- **DO NOT** run builds (`xcodebuild`, `swift build`, `make sim-id`), test suites, simulators, servers, or any heavy runtime verification upfront. Hands-on testing / deep verification is triggered manually by the maintainer later only if needed.
+- **DO NOT** post comments to GitHub.
 
 1. Read `AGENTS.md`, relevant files in `docs/`, and the affected Swift modules in `Sources/` or `Packages/`.
-2. Evaluate the proposal across 5 concrete dimensions:
+2. Evaluate the requirement across 6 concrete dimensions:
    - Real user value and problem clarity
    - Scope and implementation effort (`S` / `M` / `L`) and affected modules
    - Architectural fit, edge cases, and potential conflicts with existing design
    - Open product or technical questions for the maintainer
-   - Clear recommendation (`accept`, `defer`, or `reject`) plus a concise English `draft_github_comment`
+   - Whether hands-on testing / deep verification (e.g., prototyping, runtime probing, or Simulator testing) is worthwhile before approving full implementation (`needs_hands_on_test`: `true` or `false`, plus a concrete `hands_on_test_plan` in `{{REPORT_LANGUAGE}}` when `true`)
+   - Clear recommendation (`accept`, `defer`, or `reject`) plus an optional concise English `draft_github_comment` (always `""` when `URL` is `(standalone)` or no reply is needed)
 
 ## Output Contract
 
-Write all human-facing explanation fields (`summary`, `hold_reason`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
-For `draft_github_comment`: leave it as `""` unless a brief reply to the requester is genuinely needed. When non-empty, write natural English in 1-2 short sentences max (under 35 words), sounding like a real busy maintainer, with zero internal filenames or checklists.
+Write all human-facing explanation fields (`summary`, `hold_reason`, `hands_on_test_plan`, `decision_card.problem_solved`, `decision_card.solution_summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
+For `draft_github_comment`: leave it as `""` when `URL` is `(standalone)` or unless a brief reply to the requester is genuinely needed. When non-empty, write natural English in 1-2 short sentences max (under 35 words), sounding like a real busy maintainer, with zero internal filenames or checklists.
 
 When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}`:
 
@@ -44,6 +50,8 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "engine": "{{ENGINE}}",
   "status": "needs_review",
   "recommendation": "accept",
+  "needs_hands_on_test": false,
+  "hands_on_test_plan": "",
   "hold_reason": "",
   "summary": "Concise 1-2 sentence recommendation and scope in {{REPORT_LANGUAGE}}",
   "decision_card": {
@@ -59,16 +67,17 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
     "review_caveats": ["Tradeoffs or architectural caveats in {{REPORT_LANGUAGE}}"]
   },
   "details_markdown": "## Value\n...\n\n## Scope & Effort\n...\n\n## Risks\n...\n\n## Open Questions\n...",
-  "draft_github_comment": "Optional polite reply draft for maintainer approval"
+  "draft_github_comment": ""
 }
 ```
 
 Recommendation rules:
-- `accept`: the work can start now in this repository. K9 offers implementation to the maintainer.
-- `defer`: the work should wait for something outside this evaluation, such as an upstream fix, another pending change, or a product decision. Set `hold_reason` to one sentence naming what must happen first. K9 parks the issue and wakes it when the issue gets new activity.
-- `reject`: the request should be declined. K9 recommends closing the issue.
+- `accept`: the work is valuable and feasible to implement in this repository.
+- `defer`: the work should wait for something outside this evaluation, such as an upstream fix, another pending change, or a product decision. Set `hold_reason` to one sentence naming what must happen first.
+- `reject`: the request should be declined or does not fit the product.
 
 Leave `hold_reason` as `""` unless `recommendation` is `defer`.
+Leave `hands_on_test_plan` as `""` unless `needs_hands_on_test` is `true`.
 Valid `decision_card.verdict` values: `"merge"`, `"merge_after_device_check"`, `"needs_review"`, `"close"`.
 Valid `decision_card.risk_level` values: `"low"`, `"medium"`, `"high"`.
-Do NOT modify any repository files and do NOT post comments to GitHub.
+Do NOT modify any repository files, do NOT run builds/tests/simulators, and do NOT post comments to GitHub.

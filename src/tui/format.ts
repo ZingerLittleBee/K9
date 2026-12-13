@@ -164,8 +164,12 @@ export function kindShortLabel(kind: TaskRecord["kind"]): string {
       return "BUG";
     case "issue_feature":
       return "FEAT";
+    case "feature_eval":
+      return "EVAL";
     case "issue_question":
       return "Q&A";
+    case "local":
+      return "LOCAL";
   }
 }
 

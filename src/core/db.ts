@@ -202,6 +202,13 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN issue_body TEXT",
       "ALTER TABLE tasks ADD COLUMN issue_brief_json TEXT",
       "ALTER TABLE tasks ADD COLUMN archive_reason TEXT",
+      "ALTER TABLE tasks ADD COLUMN archive_note TEXT",
+      "ALTER TABLE tasks ADD COLUMN eval_stage TEXT",
+      "ALTER TABLE tasks ADD COLUMN eval_recommendation TEXT",
+      "ALTER TABLE tasks ADD COLUMN eval_needs_hands_on_test INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE tasks ADD COLUMN eval_hands_on_test_plan TEXT",
+      "ALTER TABLE tasks ADD COLUMN eval_tested_at TEXT",
+      "ALTER TABLE tasks ADD COLUMN eval_auto_pr INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE simulator_leases ADD COLUMN family TEXT",
       "ALTER TABLE tasks ADD COLUMN repo_key TEXT",
       "ALTER TABLE workbench_sessions ADD COLUMN project_id TEXT",
@@ -373,7 +380,7 @@ export class K9Database {
     return this.db
       .query(
         `SELECT * FROM tasks
-         WHERE repo_key = ? AND linked_pr_number = ? AND kind IN ('issue_bug', 'issue_feature', 'issue_question')
+         WHERE repo_key = ? AND linked_pr_number = ? AND kind IN ('issue_bug', 'issue_feature', 'issue_question', 'feature_eval')
          ORDER BY number ASC`
       )
       .all(repoKey, prNumber) as TaskRecord[];

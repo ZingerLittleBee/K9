@@ -266,6 +266,10 @@ export function adhocTaskId(target: RepoTarget, titleSlug: string, sequence: num
   return taskIdFor(target, `local-adhoc-${idSlug(titleSlug)}-${positiveNumber(sequence, "ad-hoc sequence")}`);
 }
 
+export function featureEvalTaskId(target: RepoTarget, titleSlug: string, sequence: number): string {
+  return taskIdFor(target, `eval-${idSlug(titleSlug)}-${positiveNumber(sequence, "feature evaluation sequence")}`);
+}
+
 export function parseTaskId(taskId: string): { base: string; repo_key: string | null } {
   const at = taskId.lastIndexOf(TASK_ID_SEPARATOR);
   const suffix = at > 0 ? taskId.slice(at + 1) : "";
