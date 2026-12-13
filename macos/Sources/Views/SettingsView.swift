@@ -339,12 +339,8 @@ struct SettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isSearchFocused: Bool
     @State private var query: String = ""
-    @State private var activeSection: SettingsSection? = .general
-    @State private var hoveredSection: SettingsSection?
-    @State private var sectionsPastTop: Set<SettingsSection> = []
-    @State private var isScrolledToBottom = false
-    @State private var spyLockedUntil: Date = .distantPast
-    @State private var scrollRequest: SettingsSection?
+    @State private var spy = SettingsScrollSpy()
+    @State private var scrollPosition = ScrollPosition(idType: SettingsContentItem.ID.self)
     @State private var pending: [String: JSONValue] = [:]
     @State private var rowErrors: [String: String] = [:]
     @State private var riskDraft: [String: Int] = [:]
@@ -359,8 +355,6 @@ struct SettingsView: View {
     @State private var rexTerminalDefaults: K9TerminalAppearance?
 
     private static let scrollSpace = "settingsScroll"
-    private static let topAnchor = "settingsTop"
-    private static let spyThreshold: CGFloat = 120
     private static let effortLevels = ["low", "medium", "high", "xhigh", "max"]
     private static let mediumRiskKey = "risk.medium_changed_lines"
     private static let highRiskKey = "risk.high_changed_lines"
@@ -410,6 +404,12 @@ struct SettingsView: View {
         .environment(\.settingsSearchQuery, trimmedQuery)
         .task {
             await refreshLoop()
+        }
+        .onAppear {
+            refreshTerminalFontState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshTerminalFontState()
         }
         .task(id: lastRemoval?.id) {
             guard lastRemoval != nil else { return }
@@ -495,13 +495,13 @@ struct SettingsView: View {
                 .padding(.top, 10)
                 .padding(.bottom, 8)
 
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(SettingsSection.allCases) { section in
-                    if section != .repository || store.settings?.projects == nil {
-                        categoryRow(section, isAvailable: filter.section(section))
-                    }
-                }
-            }
+            SettingsCategoryList(
+                spy: spy,
+                sections: SettingsSection.allCases.filter { $0 != .repository || store.settings?.projects == nil },
+                availableSections: Set(SettingsSection.allCases.filter { filter.section($0) }),
+                hasConfigProblems: store.settings?.configProblems?.isEmpty == false,
+                onSelect: jump(to:)
+            )
             .padding(.horizontal, 10)
             .padding(.top, 2)
 
@@ -569,53 +569,6 @@ struct SettingsView: View {
         )
     }
 
-    private func categoryRow(_ section: SettingsSection, isAvailable: Bool) -> some View {
-        let isSelected = isAvailable && activeSection == section
-        let isHovered = isAvailable && hoveredSection == section
-
-        return Button {
-            jump(to: section)
-        } label: {
-            HStack(alignment: .center, spacing: 9) {
-                Image(systemName: section.symbolName)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(isSelected ? Color.primary : K9TextColor.secondary)
-                    .frame(width: 18, alignment: .center)
-                Text(section.title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.84))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                if section == .projects, store.settings?.configProblems?.isEmpty == false {
-                    Circle()
-                        .fill(K9Hue.amber.symbolColor)
-                        .frame(width: 6, height: 6)
-                }
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 30)
-            .background(
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? K9Surface.sidebarSelectedFill(colorScheme)
-                            : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .disabled(!isAvailable)
-        .opacity(isAvailable ? 1 : 0.35)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                hoveredSection = hovering ? section : (hoveredSection == section ? nil : hoveredSection)
-            }
-        }
-    }
-
     private var configFooter: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Config File")
@@ -647,97 +600,207 @@ struct SettingsView: View {
     }
 
     private func jump(to section: SettingsSection) {
-        activeSection = section
-        spyLockedUntil = Date().addingTimeInterval(0.6)
-        scrollRequest = section
-    }
-
-    private func updateActiveSection(_ filter: SettingsFilter, pastTop: Set<SettingsSection>, atBottom: Bool) {
-        guard Date() >= spyLockedUntil else { return }
-        let visible = SettingsSection.allCases.filter { filter.section($0) }
-        guard let first = visible.first else {
-            activeSection = nil
-            return
-        }
-        var current = first
-        for section in visible where pastTop.contains(section) {
-            current = section
-        }
-        if atBottom, let last = visible.last {
-            current = last
-        }
-        if activeSection != current {
-            activeSection = current
-        }
+        spy.activeSection = section
+        spy.lockedUntil = Date().addingTimeInterval(0.6)
+        scrollPosition.scrollTo(id: SettingsContentItem.ID(section: section, card: nil), anchor: .top)
     }
 
     private func contentColumn(_ filter: SettingsFilter) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Color.clear
-                        .frame(height: 0)
-                        .id(Self.topAnchor)
+        let visibleSections = SettingsSection.allCases.filter { filter.section($0) }
+        let items = contentItems(visibleSections, filter)
+        let itemIDs = items.map(\.id)
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if showsStoppedBanner {
+                    stoppedBanner
+                        .padding(.bottom, 22)
+                }
 
-                    if showsStoppedBanner {
-                        stoppedBanner
-                            .padding(.bottom, 22)
-                    }
+                statusBlock
 
-                    statusBlock
-
-                    ForEach(SettingsSection.allCases) { section in
-                        if filter.section(section) {
-                            sectionView(section, filter)
-                                .id(section)
-                                .onGeometryChange(for: Bool.self) { geometry in
-                                    geometry.frame(in: .named(Self.scrollSpace)).minY < Self.spyThreshold
-                                } action: { isPastTop in
-                                    var next = sectionsPastTop
-                                    if isPastTop {
-                                        next.insert(section)
-                                    } else {
-                                        next.remove(section)
-                                    }
-                                    sectionsPastTop = next
-                                    updateActiveSection(filter, pastTop: next, atBottom: isScrolledToBottom)
-                                }
-                                .onDisappear {
-                                    sectionsPastTop.remove(section)
-                                }
+                ForEach(items) { item in
+                    contentItem(item, filter)
+                        .onGeometryChange(for: CGFloat.self) { geometry in
+                            geometry.frame(in: .named(Self.scrollSpace)).minY
+                        } action: { top in
+                            spy.track(item.id, top: top, items: itemIDs, visible: visibleSections)
                         }
-                    }
+                        .onDisappear {
+                            spy.track(item.id, top: nil, items: itemIDs, visible: visibleSections)
+                        }
+                }
 
-                    if filter.isEmpty, !trimmedQuery.isEmpty {
-                        emptySearchState
+                if filter.isEmpty, !trimmedQuery.isEmpty {
+                    emptySearchState
+                }
+            }
+            .scrollTargetLayout()
+            .padding(.top, 18)
+            .padding(.horizontal, 28)
+            .padding(.bottom, 64)
+            .frame(maxWidth: 780, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollPosition($scrollPosition, anchor: .top)
+        .coordinateSpace(.named(Self.scrollSpace))
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y > 1
+                && geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 4
+        } action: { _, atBottom in
+            spy.isScrolledToBottom = atBottom
+            spy.refresh(items: itemIDs, visible: visibleSections)
+        }
+        .onChange(of: trimmedQuery) { _, _ in
+            scrollPosition.scrollTo(edge: .top)
+            spy.lockedUntil = .distantPast
+            spy.activeSection = visibleSections.first
+        }
+    }
+
+    private func contentItems(_ sections: [SettingsSection], _ filter: SettingsFilter) -> [SettingsContentItem] {
+        sections.flatMap { section -> [SettingsContentItem] in
+            let cards = cardKinds(for: section, filter)
+            let header = SettingsContentItem(section: section, card: nil, endsSection: cards.isEmpty)
+            return [header] + cards.enumerated().map { index, kind in
+                SettingsContentItem(section: section, card: kind, endsSection: index == cards.count - 1)
+            }
+        }
+    }
+
+    private func cardKinds(for section: SettingsSection, _ filter: SettingsFilter) -> [SettingsCardKind] {
+        let settings = store.settings
+        let kinds: [SettingsCardKind]
+        switch section {
+        case .general:
+            kinds = settings == nil ? [.server, .language] : [.server, .sync, .scheduling, .language]
+        case .projects:
+            kinds = settings?.projects == nil ? [.projects] : [.projects, .myPRs]
+        case .repository:
+            kinds = settings == nil ? [] : [.location, .myPRs]
+        case .autonomy:
+            kinds = settings == nil ? [] : [.level, .advance, .gates, .verification, .afterMerge, .risk]
+        case .providers:
+            if let settings {
+                kinds = settings.apiUsage == nil ? [.providers, .providerFallback] : [.providers, .providerUsage, .providerFallback]
+            } else {
+                kinds = []
+            }
+        case .engines:
+            kinds = settings == nil ? [] : [.engines, .engineFallback]
+        case .simulators:
+            kinds = settings == nil ? [] : [.simulatorPool, .buildCache]
+        case .terminal:
+            kinds = [.terminalFont, .terminalCursor, .terminalColors, .terminalPadding]
+        case .app:
+            kinds = settings == nil ? [] : [.dataLocation]
+        }
+        return kinds.filter { filter.card($0) }
+    }
+
+    private func contentItem(_ item: SettingsContentItem, _ filter: SettingsFilter) -> some View {
+        Group {
+            if let kind = item.card {
+                card(kind, filter)
+                    .padding(.bottom, item.endsSection ? 30 : 12)
+            } else {
+                sectionHeader(item.section)
+                    .padding(.bottom, item.endsSection ? 32 : 14)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func sectionHeader(_ section: SettingsSection) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(section.title)
+                .font(K9Type.heroTitle)
+                .tracking(-0.1)
+            Text(section.summary)
+                .font(.system(size: 12))
+                .foregroundStyle(K9TextColor.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 2)
+    }
+
+    @ViewBuilder
+    private func card(_ kind: SettingsCardKind, _ filter: SettingsFilter) -> some View {
+        switch kind {
+        case .server:
+            SettingsCard(kind: .server) {
+                if filter.row("server") {
+                    serverRow
+                }
+            }
+        case .language:
+            languageCard(filter)
+        case .projects:
+            ProjectSettingsView(store: store)
+        case .terminalFont:
+            terminalFontCard(store.terminalManager.appearance, filter)
+        case .terminalCursor:
+            terminalCursorCard(store.terminalManager.appearance, filter)
+        case .terminalColors:
+            terminalColorsCard(store.terminalManager.appearance, filter)
+        case .terminalPadding:
+            terminalPaddingCard(store.terminalManager.appearance, filter)
+        default:
+            if let settings = store.settings {
+                settingsCard(kind, settings, filter)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func settingsCard(_ kind: SettingsCardKind, _ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
+        switch kind {
+        case .sync:
+            syncCard(settings, filter)
+        case .scheduling:
+            schedulingCard(settings, filter)
+        case .location:
+            locationCard(settings, filter)
+        case .myPRs:
+            myPRsCard(settings, filter)
+        case .level:
+            levelCard(settings, filter)
+        case .advance:
+            advanceCard(settings, filter)
+        case .gates:
+            gatesCard(settings, filter)
+        case .verification:
+            verificationCard(settings, filter)
+        case .afterMerge:
+            afterMergeCard(settings, filter)
+        case .risk:
+            riskCard(settings, filter)
+        case .providers:
+            providersCard(settings, filter)
+        case .providerUsage:
+            if let report = settings.apiUsage {
+                providerUsageCard(report)
+            }
+        case .providerFallback:
+            providerFallbackCard(settings, filter)
+        case .engines:
+            enginesCard(settings, filter)
+        case .engineFallback:
+            engineFallbackCard(settings, filter)
+        case .simulatorPool:
+            simulatorPoolCard(settings, filter)
+        case .buildCache:
+            buildCacheCard(settings, filter)
+        case .dataLocation:
+            SettingsCard(kind: .dataLocation) {
+                if filter.row("dataDirectory") {
+                    row("dataDirectory", filter) {
+                        SettingsPathText(text: SettingsPath.collapsed(settings.k9Home))
+                        revealButton(settings.k9Home)
                     }
                 }
-                .padding(.top, 18)
-                .padding(.horizontal, 28)
-                .padding(.bottom, 64)
-                .frame(maxWidth: 780, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .coordinateSpace(.named(Self.scrollSpace))
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y > 1
-                    && geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 4
-            } action: { _, atBottom in
-                isScrolledToBottom = atBottom
-                updateActiveSection(filter, pastTop: sectionsPastTop, atBottom: atBottom)
-            }
-            .onChange(of: scrollRequest) { _, target in
-                guard let target else { return }
-                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                    proxy.scrollTo(target, anchor: .top)
-                }
-                scrollRequest = nil
-            }
-            .onChange(of: trimmedQuery) { _, _ in
-                proxy.scrollTo(Self.topAnchor, anchor: .top)
-                spyLockedUntil = .distantPast
-                updateActiveSection(filter, pastTop: [], atBottom: false)
-            }
+        default:
+            EmptyView()
         }
     }
 
@@ -824,73 +887,6 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 40)
-    }
-
-    private func sectionView(_ section: SettingsSection, _ filter: SettingsFilter) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(section.title)
-                    .font(K9Type.heroTitle)
-                    .tracking(-0.1)
-                Text(section.summary)
-                    .font(.system(size: 12))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 2)
-            .padding(.bottom, 2)
-
-            sectionCards(section, filter)
-        }
-        .padding(.bottom, 30)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder
-    private func sectionCards(_ section: SettingsSection, _ filter: SettingsFilter) -> some View {
-        switch section {
-        case .general:
-            generalCards(filter)
-        case .projects:
-            projectCards(filter)
-        case .repository:
-            repositoryCards(filter)
-        case .autonomy:
-            autonomyCards(filter)
-        case .providers:
-            providerCards(filter)
-        case .engines:
-            engineCards(filter)
-        case .simulators:
-            simulatorCards(filter)
-        case .terminal:
-            terminalCards(filter)
-        case .app:
-            appCards(filter)
-        }
-    }
-
-
-    @ViewBuilder
-    private func generalCards(_ filter: SettingsFilter) -> some View {
-        if filter.card(.server) {
-            SettingsCard(kind: .server) {
-                if filter.row("server") {
-                    serverRow
-                }
-            }
-        }
-        if let settings = store.settings {
-            if filter.card(.sync) {
-                syncCard(settings, filter)
-            }
-            if filter.card(.scheduling) {
-                schedulingCard(settings, filter)
-            }
-        }
-        if filter.card(.language) {
-            languageCard(filter)
-        }
     }
 
     private var serverRow: some View {
@@ -1115,29 +1111,6 @@ struct SettingsView: View {
         return Locale(identifier: identifier).localizedString(forIdentifier: identifier) ?? identifier
     }
 
-
-    @ViewBuilder
-    private func projectCards(_ filter: SettingsFilter) -> some View {
-        if filter.card(.projects) {
-            ProjectSettingsView(store: store)
-        }
-        if let settings = store.settings, settings.projects != nil, filter.card(.myPRs) {
-            myPRsCard(settings, filter)
-        }
-    }
-
-    @ViewBuilder
-    private func repositoryCards(_ filter: SettingsFilter) -> some View {
-        if let settings = store.settings {
-            if filter.card(.location) {
-                locationCard(settings, filter)
-            }
-            if filter.card(.myPRs) {
-                myPRsCard(settings, filter)
-            }
-        }
-    }
-
     @ViewBuilder
     private func githubLoginRow(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
         if filter.row("githubLogin") {
@@ -1295,31 +1268,6 @@ struct SettingsView: View {
         guard !next.contains(removal.item) else { return }
         next.insert(removal.item, at: min(removal.index, next.count))
         apply([removal.key: jsonArray(next)], row: removal.row)
-    }
-
-
-    @ViewBuilder
-    private func autonomyCards(_ filter: SettingsFilter) -> some View {
-        if let settings = store.settings {
-            if filter.card(.level) {
-                levelCard(settings, filter)
-            }
-            if filter.card(.advance) {
-                advanceCard(settings, filter)
-            }
-            if filter.card(.gates) {
-                gatesCard(settings, filter)
-            }
-            if filter.card(.verification) {
-                verificationCard(settings, filter)
-            }
-            if filter.card(.afterMerge) {
-                afterMergeCard(settings, filter)
-            }
-            if filter.card(.risk) {
-                riskCard(settings, filter)
-            }
-        }
     }
 
     private func levelDescription(_ level: String) -> String {
@@ -1558,22 +1506,6 @@ struct SettingsView: View {
         apply(changes, row: key == Self.mediumRiskKey ? "riskMedium" : "riskHigh")
     }
 
-
-    @ViewBuilder
-    private func providerCards(_ filter: SettingsFilter) -> some View {
-        if let settings = store.settings {
-            if filter.card(.providers) {
-                providersCard(settings, filter)
-            }
-            if let report = settings.apiUsage, filter.card(.providerUsage) {
-                providerUsageCard(report)
-            }
-            if filter.card(.providerFallback) {
-                providerFallbackCard(settings, filter)
-            }
-        }
-    }
-
     private func providersCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
         let active = stringValue("dispatcher.active_provider", settings.values.activeProvider)
         return SettingsCard(kind: .providers) {
@@ -1735,19 +1667,6 @@ struct SettingsView: View {
         apply(changes, row: providerRowID(name))
     }
 
-
-    @ViewBuilder
-    private func engineCards(_ filter: SettingsFilter) -> some View {
-        if let settings = store.settings {
-            if filter.card(.engines) {
-                enginesCard(settings, filter)
-            }
-            if filter.card(.engineFallback) {
-                engineFallbackCard(settings, filter)
-            }
-        }
-    }
-
     private func enginesCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
         let active = stringValue("executor.active_engine", settings.values.activeEngine)
         let effort = stringValue("executor.effort", settings.values.engineEffort)
@@ -1831,19 +1750,6 @@ struct SettingsView: View {
             changes[fallbackKey] = jsonArray(swapped(fallback, replacing: name, with: current))
         }
         apply(changes, row: engineRowID(name))
-    }
-
-
-    @ViewBuilder
-    private func simulatorCards(_ filter: SettingsFilter) -> some View {
-        if let settings = store.settings {
-            if filter.card(.simulatorPool) {
-                simulatorPoolCard(settings, filter)
-            }
-            if filter.card(.buildCache) {
-                buildCacheCard(settings, filter)
-            }
-        }
     }
 
     private func simulatorPoolCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
@@ -2070,24 +1976,6 @@ struct SettingsView: View {
         }
     }
 
-
-    @ViewBuilder
-    private func terminalCards(_ filter: SettingsFilter) -> some View {
-        let appearance = store.terminalManager.appearance
-        if filter.card(.terminalFont) {
-            terminalFontCard(appearance, filter)
-        }
-        if filter.card(.terminalCursor) {
-            terminalCursorCard(appearance, filter)
-        }
-        if filter.card(.terminalColors) {
-            terminalColorsCard(appearance, filter)
-        }
-        if filter.card(.terminalPadding) {
-            terminalPaddingCard(appearance, filter)
-        }
-    }
-
     private func terminalFontCard(_ appearance: K9TerminalAppearance, _ filter: SettingsFilter) -> some View {
         SettingsCard(kind: .terminalFont) {
             SettingsActionButton(
@@ -2141,12 +2029,6 @@ struct SettingsView: View {
                     terminalToggle("terminalThicken", filter, \.fontThicken)
                 }
             }
-        }
-        .onAppear {
-            refreshTerminalFontState()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            refreshTerminalFontState()
         }
     }
 
@@ -2280,22 +2162,6 @@ struct SettingsView: View {
         terminalFontFamilies = K9TerminalAppearance.monospaceFontFamilies()
         rexTerminalDefaults = K9TerminalAppearance.rexDefaults()
     }
-
-
-    @ViewBuilder
-    private func appCards(_ filter: SettingsFilter) -> some View {
-        if let settings = store.settings, filter.card(.dataLocation) {
-            SettingsCard(kind: .dataLocation) {
-                if filter.row("dataDirectory") {
-                    row("dataDirectory", filter) {
-                        SettingsPathText(text: SettingsPath.collapsed(settings.k9Home))
-                        revealButton(settings.k9Home)
-                    }
-                }
-            }
-        }
-    }
-
 
     private func searchEntries(_ settings: SettingsPayload?) -> [SettingsSearchEntry] {
         let projectAware = settings?.projects != nil
@@ -2837,6 +2703,131 @@ struct SettingsView: View {
     }
 }
 
+struct SettingsContentItem: Identifiable {
+    struct ID: Hashable {
+        let section: SettingsSection
+        let card: SettingsCardKind?
+    }
+
+    let section: SettingsSection
+    let card: SettingsCardKind?
+    let endsSection: Bool
+
+    var id: ID {
+        ID(section: section, card: card)
+    }
+}
+
+@MainActor
+@Observable
+final class SettingsScrollSpy {
+    static let threshold: CGFloat = 120
+
+    var activeSection: SettingsSection? = .general
+    @ObservationIgnored var isScrolledToBottom = false
+    @ObservationIgnored var lockedUntil: Date = .distantPast
+    @ObservationIgnored private var itemTops: [SettingsContentItem.ID: CGFloat] = [:]
+
+    func track(_ id: SettingsContentItem.ID, top: CGFloat?, items: [SettingsContentItem.ID], visible: [SettingsSection]) {
+        let wasPastTop = itemTops[id].map { $0 < Self.threshold }
+        itemTops[id] = top
+        if wasPastTop != top.map({ $0 < Self.threshold }) {
+            refresh(items: items, visible: visible)
+        }
+    }
+
+    func refresh(items: [SettingsContentItem.ID], visible: [SettingsSection]) {
+        guard Date() >= lockedUntil else { return }
+        var current = visible.first
+        for id in items {
+            if let top = itemTops[id], top < Self.threshold {
+                current = id.section
+            }
+        }
+        if isScrolledToBottom, let last = visible.last {
+            current = last
+        }
+        if activeSection != current {
+            activeSection = current
+        }
+    }
+}
+
+struct SettingsCategoryList: View {
+    let spy: SettingsScrollSpy
+    let sections: [SettingsSection]
+    let availableSections: Set<SettingsSection>
+    let hasConfigProblems: Bool
+    let onSelect: (SettingsSection) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var selectionNamespace
+    @State private var hoveredSection: SettingsSection?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(sections) { section in
+                row(section)
+            }
+        }
+        .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: spy.activeSection)
+    }
+
+    private func row(_ section: SettingsSection) -> some View {
+        let isAvailable = availableSections.contains(section)
+        let isSelected = isAvailable && spy.activeSection == section
+        let isHovered = isAvailable && hoveredSection == section
+
+        return Button {
+            onSelect(section)
+        } label: {
+            HStack(alignment: .center, spacing: 9) {
+                Image(systemName: section.symbolName)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(isSelected ? Color.primary : K9TextColor.secondary)
+                    .frame(width: 18, alignment: .center)
+                Text(section.title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.84))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                if section == .projects, hasConfigProblems {
+                    Circle()
+                        .fill(K9Hue.amber.symbolColor)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background {
+                ZStack {
+                    if isHovered && !isSelected {
+                        RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                            .fill(K9Surface.sidebarHoverFill(colorScheme))
+                    }
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                            .fill(K9Surface.sidebarSelectedFill(colorScheme))
+                            .matchedGeometryEffect(id: "settingsSidebarSelection", in: selectionNamespace)
+                    }
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!isAvailable)
+        .opacity(isAvailable ? 1 : 0.35)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredSection = hovering ? section : (hoveredSection == section ? nil : hoveredSection)
+            }
+        }
+    }
+}
+
 struct SettingsCard<Trailing: View, Rows: View, Note: View>: View {
     let kind: SettingsCardKind
     let trailing: Trailing
@@ -3240,6 +3231,11 @@ struct SettingsStepperField: View {
                 commitText()
             }
         }
+        .onDisappear {
+            if text != String(value) {
+                commitText()
+            }
+        }
     }
 
     private var incrementAction: (() -> Void)? {
@@ -3560,6 +3556,7 @@ struct SettingsTagList: View {
                     isAdding = false
                 }
             }
+            .onDisappear(perform: cancelAdding)
     }
 
     private func submit() {
