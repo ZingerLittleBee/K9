@@ -386,8 +386,8 @@ function runSegmentStart(
       path: located.path,
       anchor: `${previousStart}>${afterMs}`,
       from: previousStart,
-      after: -1,
-      matches: (at) => at > afterMs,
+      after: previousStart,
+      matches: (at) => at >= floorToSecond(afterMs),
     });
   }
   const startMs = run.started_at ? Date.parse(run.started_at) : Number.NaN;
@@ -421,9 +421,13 @@ function runSegmentEnd(
     path: located.path,
     anchor: `${start}>${finishedMs}`,
     from: start,
-    after: -1,
-    matches: (at) => at > finishedMs,
+    after: start,
+    matches: (at) => at >= floorToSecond(finishedMs),
   });
+}
+
+function floorToSecond(ms: number): number {
+  return Math.floor(ms / 1000) * 1000;
 }
 
 function cachedInstructionLine(
