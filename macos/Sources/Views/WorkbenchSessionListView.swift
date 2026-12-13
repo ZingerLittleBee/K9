@@ -291,6 +291,9 @@ struct WorkbenchSessionListView: View {
                             .foregroundStyle(isUnread ? Color.accentColor : K9TextColor.tertiary)
                             .opacity(isHovered ? 0 : 1)
                     }
+                    .mask {
+                        K9TrailingFadeMask(isActive: isHovered)
+                    }
                     if session.busy {
                         HStack(spacing: 4) {
                             if let toolName = session.activity?.toolName, session.activity?.phase == "tool" {
@@ -392,22 +395,15 @@ struct WorkbenchSessionListView: View {
     }
 
     private func rowQuickAction(_ session: WorkbenchSessionSummary) -> some View {
-        Button {
+        K9RowHoverButton(
+            symbolName: session.isArchived ? "tray.and.arrow.up" : "archivebox",
+            help: session.isArchived ? String(localized: "Restore") : String(localized: "Archive"),
+            iconSize: 10,
+            iconWeight: .medium
+        ) {
             Task { await store.setWorkbenchSessionArchived(session.id, archived: !session.isArchived) }
-        } label: {
-            Image(systemName: session.isArchived ? "tray.and.arrow.up" : "archivebox")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(K9TextColor.secondary)
-                .frame(width: 22, height: 20)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(K9Surface.hoverFill(colorScheme))
-                )
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .disabled(session.busy || !store.connectionState.isConnected)
-        .help(session.isArchived ? String(localized: "Restore") : String(localized: "Archive"))
     }
 
     private func projectName(for session: WorkbenchSessionSummary) -> String? {

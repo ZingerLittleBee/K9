@@ -311,6 +311,8 @@ struct LiveRexView: View {
         let linkedTask = descriptor.matchedTaskId.flatMap { store.task(for: $0) }
         let isAwaitingInput = linkedTask?.status == .awaitingInput || descriptor.title.hasPrefix("⚠")
         let isRunning = linkedTask?.isRunningInRex == true
+        let isClosable = descriptor.kind.isLocalShell || descriptor.isK9Session
+        let showsClose = isClosable && isHovered
 
         let dotColor: Color = {
             if descriptor.kind.isLocalShell {
@@ -363,21 +365,9 @@ struct LiveRexView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-
-                if descriptor.kind.isLocalShell || descriptor.isK9Session {
-                    Button {
-                        Task { await manager.closeTab(descriptor, store: store) }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(isSelected ? Color.white.opacity(0.88) : K9TextColor.secondary)
-                            .frame(width: 18, height: 18)
-                    }
-                    .buttonStyle(.plain)
-                    .help(String(localized: "Close Terminal Tab"))
-                    .opacity(isHovered ? 1 : 0)
-                    .allowsHitTesting(isHovered)
-                }
+            }
+            .mask {
+                K9TrailingFadeMask(isActive: showsClose)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
@@ -393,8 +383,29 @@ struct LiveRexView: View {
             .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            if showsClose {
+                K9RowHoverButton(
+                    symbolName: "xmark",
+                    help: String(localized: "Close Terminal Tab"),
+                    isOnAccent: isSelected
+                ) {
+                    Task { await manager.closeTab(descriptor, store: store) }
+                }
+                .padding(.trailing, 6)
+                .transition(.opacity)
+            }
+        }
+        .animation(K9Motion.hoverEase, value: isHovered)
         .onHover { hovering in
             hoveredTabId = hovering ? descriptor.id : (hoveredTabId == descriptor.id ? nil : hoveredTabId)
+        }
+        .accessibilityActions {
+            if isClosable {
+                Button(String(localized: "Close Terminal Tab")) {
+                    Task { await manager.closeTab(descriptor, store: store) }
+                }
+            }
         }
         .contextMenu {
             if let linkedTask {
@@ -419,7 +430,7 @@ struct LiveRexView: View {
                 }
             }
 
-            if descriptor.kind.isLocalShell || descriptor.isK9Session {
+            if isClosable {
                 Divider()
                 Button(role: .destructive) {
                     Task { await manager.closeTab(descriptor, store: store) }

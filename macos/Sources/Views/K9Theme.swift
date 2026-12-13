@@ -406,6 +406,76 @@ struct K9SheetCloseButton: View {
     }
 }
 
+struct K9RowHoverButton: View {
+    let symbolName: String
+    let help: String
+    var iconSize: CGFloat = 9.5
+    var iconWeight: Font.Weight = .bold
+    var isOnAccent: Bool = false
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbolName)
+                .font(.system(size: iconSize, weight: iconWeight))
+                .foregroundStyle(iconColor)
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(fillColor))
+                .contentShape(Circle())
+                .opacity(isEnabled ? 1 : 0.45)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
+        .help(help)
+        .accessibilityLabel(Text(help))
+    }
+
+    private var isHighlighted: Bool {
+        isHovered && isEnabled
+    }
+
+    private var iconColor: Color {
+        if isOnAccent {
+            return .white
+        }
+        return isHighlighted ? .primary : K9TextColor.secondary
+    }
+
+    private var fillColor: Color {
+        if isOnAccent {
+            return Color.white.opacity(isHighlighted ? 0.3 : 0.18)
+        }
+        if colorScheme == .dark {
+            return Color.white.opacity(isHighlighted ? 0.14 : 0.07)
+        }
+        return Color.black.opacity(isHighlighted ? 0.10 : 0.05)
+    }
+}
+
+struct K9TrailingFadeMask: View {
+    let isActive: Bool
+    var fadeWidth: CGFloat = 22
+    var clearWidth: CGFloat = 16
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(width: isActive ? fadeWidth : 0)
+            Color.clear
+                .frame(width: isActive ? clearWidth : 0)
+        }
+    }
+}
+
 enum K9Motion {
     static func sidebarSpring(reduceMotion: Bool) -> Animation {
         reduceMotion ? .easeInOut(duration: 0.14) : .spring(response: 0.28, dampingFraction: 0.88)
