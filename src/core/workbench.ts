@@ -8,7 +8,13 @@ import {
   type AgentToolResult,
 } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Message, ToolCall, Usage } from "@earendil-works/pi-ai";
-import { agentModels, agentProviderLabel, resolveAgentModel, type AgentModelChoice } from "./agent-model";
+import {
+  agentBudgetBlocked,
+  agentProviderLabel,
+  meteredAgentStream,
+  resolveAgentModel,
+  type AgentModelChoice,
+} from "./agent-model";
 import { loadConfig } from "./config";
 import type { K9Database } from "./db";
 import { readDecisionLog } from "./decision-log";
@@ -466,9 +472,12 @@ export function workbenchSnapshot(config: K9Config, db: K9Database): WorkbenchSt
   for (const watch of loadWatches(db)) {
     watching.set(watch.session_id, [...(watching.get(watch.session_id) ?? []), watch.task_id]);
   }
+  const rows = db.listWorkbenchSessions();
+  const usage = db.apiUsageTotalsBySession(rows.map((row) => row.id));
   return {
     provider: agentProviderLabel(config),
-    sessions: db.listWorkbenchSessions().map((row) => {
+    provider_budget_blocked: agentBudgetBlocked(config),
+    sessions: rows.map((row) => {
       if (row.project_id === undefined) {
         throw new Error("listWorkbenchSessions must select project_id");
       }
@@ -478,6 +487,7 @@ export function workbenchSnapshot(config: K9Config, db: K9Database): WorkbenchSt
         busy: liveRuns.has(row.id),
         activity: liveRuns.has(row.id) ? (activities.get(row.id) ?? null) : null,
         watching: watching.get(row.id) ?? [],
+        usage: usage.get(row.id) ?? null,
       };
     }),
   };
@@ -2383,6 +2393,11 @@ function handleEvent(run: LiveRun, event: AgentEvent): void {
 }
 
 function createAgent(run: LiveRun, config: K9Config, choice: AgentModelChoice, systemPrompt: string): Agent {
+  const stream = meteredAgentStream(config, choice, {
+    purpose: "k9_agent",
+    projectId: run.conversation.projectId,
+    sessionId: run.conversation.id,
+  });
   const agent: Agent = new Agent({
     initialState: {
       systemPrompt,
@@ -2392,8 +2407,7 @@ function createAgent(run: LiveRun, config: K9Config, choice: AgentModelChoice, s
       messages: run.conversation.history,
     },
     convertToLlm,
-    streamFn: (model, context, options) =>
-      agentModels.streamSimple(model, context, { ...options, maxTokens: MAX_OUTPUT_TOKENS }),
+    streamFn: (model, context, options) => stream(model, context, { ...options, maxTokens: MAX_OUTPUT_TOKENS }),
     getApiKey: () => choice.apiKey,
     sessionId: run.conversation.id,
     followUpMode: "all",

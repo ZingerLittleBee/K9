@@ -2,6 +2,7 @@ import { resolveSecret } from "./config";
 import type { GitHubIssue, GitHubPR } from "./github";
 import { renderProjectBrief, requireRepoScope } from "./projects";
 import { formatRelatedPRs } from "./prompts";
+import { budgetBlockReason, recordApiUsage, type TokenUsage, type UsageContext } from "./usage";
 import type {
   DecisionCard,
   DraftRecord,
@@ -47,6 +48,83 @@ export interface DispatchOutcome<T> {
   result: T;
 }
 
+interface ProviderReply {
+  text: string;
+  usage: TokenUsage | null;
+}
+
+class BilledResponseError extends Error {
+  usage: TokenUsage | null;
+
+  constructor(message: string, usage: TokenUsage | null) {
+    super(message);
+    this.usage = usage;
+  }
+}
+
+interface AnthropicUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+  cache_creation?: { ephemeral_1h_input_tokens?: number } | null;
+}
+
+interface GeminiUsage {
+  promptTokenCount?: number;
+  candidatesTokenCount?: number;
+  thoughtsTokenCount?: number;
+  cachedContentTokenCount?: number;
+}
+
+interface OpenAIUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  cached_tokens?: number;
+  prompt_cache_hit_tokens?: number;
+  reasoning_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number | null; cache_write_tokens?: number | null } | null;
+  completion_tokens_details?: { reasoning_tokens?: number | null } | null;
+}
+
+function anthropicUsage(usage: AnthropicUsage | null | undefined): TokenUsage | null {
+  if (!usage) return null;
+  return {
+    input: usage.input_tokens || 0,
+    output: usage.output_tokens || 0,
+    cacheRead: usage.cache_read_input_tokens || 0,
+    cacheWrite: usage.cache_creation_input_tokens || 0,
+    cacheWrite1h: usage.cache_creation?.ephemeral_1h_input_tokens || 0,
+  };
+}
+
+function geminiUsage(usage: GeminiUsage | null | undefined): TokenUsage | null {
+  if (!usage) return null;
+  const cached = usage.cachedContentTokenCount || 0;
+  const thoughts = usage.thoughtsTokenCount || 0;
+  return {
+    input: Math.max(0, (usage.promptTokenCount || 0) - cached),
+    output: (usage.candidatesTokenCount || 0) + thoughts,
+    cacheRead: cached,
+    cacheWrite: 0,
+    reasoning: thoughts,
+  };
+}
+
+function openAIUsage(usage: OpenAIUsage | null | undefined): TokenUsage | null {
+  if (!usage) return null;
+  const cacheRead =
+    usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens ?? usage.cached_tokens ?? 0;
+  const cacheWrite = usage.prompt_tokens_details?.cache_write_tokens || 0;
+  return {
+    input: Math.max(0, (usage.prompt_tokens || 0) - cacheRead - cacheWrite),
+    output: usage.completion_tokens || 0,
+    cacheRead,
+    cacheWrite,
+    reasoning: usage.completion_tokens_details?.reasoning_tokens || usage.reasoning_tokens || 0,
+  };
+}
+
 function extractJsonObject(raw: string): string {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -67,7 +145,7 @@ async function callAnthropic(
   effort: EffortLevel,
   systemPrompt: string,
   userPrompt: string
-): Promise<string> {
+): Promise<ProviderReply> {
   const endpoint = provider.base_url || "https://api.anthropic.com/v1/messages";
   const res = await fetch(endpoint, {
     method: "POST",
@@ -94,15 +172,17 @@ async function callAnthropic(
   const data = (await res.json()) as {
     content?: Array<{ type: string; text?: string }>;
     stop_reason?: string;
+    usage?: AnthropicUsage | null;
   };
+  const usage = anthropicUsage(data.usage);
   if (data.stop_reason === "max_tokens") {
-    throw new Error("Anthropic output was cut off at max_tokens");
+    throw new BilledResponseError("Anthropic output was cut off at max_tokens", usage);
   }
   const textBlock = data.content?.find((c) => c.type === "text" && c.text);
   if (!textBlock?.text) {
-    throw new Error("Anthropic returned empty content");
+    throw new BilledResponseError("Anthropic returned empty content", usage);
   }
-  return textBlock.text;
+  return { text: textBlock.text, usage };
 }
 
 async function callGemini(
@@ -111,7 +191,7 @@ async function callGemini(
   effort: EffortLevel,
   systemPrompt: string,
   userPrompt: string
-): Promise<string> {
+): Promise<ProviderReply> {
   const base = provider.base_url || "https://generativelanguage.googleapis.com/v1beta";
   const endpoint = `${base}/models/${encodeURIComponent(provider.model)}:generateContent`;
   const thinkingLevel = effort === "xhigh" || effort === "max" ? "HIGH" : effort.toUpperCase();
@@ -140,12 +220,14 @@ async function callGemini(
   }
   const data = (await res.json()) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    usageMetadata?: GeminiUsage | null;
   };
+  const usage = geminiUsage(data.usageMetadata);
   const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!text) {
-    throw new Error("Gemini returned empty content");
+    throw new BilledResponseError("Gemini returned empty content", usage);
   }
-  return text;
+  return { text, usage };
 }
 
 async function callOpenAI(
@@ -154,7 +236,7 @@ async function callOpenAI(
   effort: EffortLevel,
   systemPrompt: string,
   userPrompt: string
-): Promise<string> {
+): Promise<ProviderReply> {
   const base = provider.base_url || "https://api.openai.com/v1";
   const endpoint = `${base.replace(/\/$/, "")}/chat/completions`;
   const res = await fetch(endpoint, {
@@ -178,12 +260,16 @@ async function callOpenAI(
     const errText = await res.text();
     throw new Error(`OpenAI-compatible HTTP ${res.status}: ${errText.slice(0, 300)}`);
   }
-  const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+    usage?: OpenAIUsage | null;
+  };
+  const usage = openAIUsage(data.usage);
   const text = data.choices?.[0]?.message?.content;
   if (!text) {
-    throw new Error("OpenAI-compatible provider returned empty content");
+    throw new BilledResponseError("OpenAI-compatible provider returned empty content", usage);
   }
-  return text;
+  return { text, usage };
 }
 
 export function getProviderOrder(config: K9Config): string[] {
@@ -201,6 +287,7 @@ export function getProviderOrder(config: K9Config): string[] {
 
 export async function dispatchStructured<T>(
   config: K9Config,
+  context: UsageContext,
   systemPrompt: string,
   userPrompt: string
 ): Promise<DispatchOutcome<T>> {
@@ -217,20 +304,32 @@ export async function dispatchStructured<T>(
       errors.push(`${name}: missing secret ${provider.api_key_env}`);
       continue;
     }
+    const blocked = budgetBlockReason(config, name);
+    if (blocked) {
+      errors.push(`${name}: ${blocked}`);
+      continue;
+    }
 
+    let reply: ProviderReply | null = null;
     try {
       const effort = config.dispatcher.effort;
-      let text: string;
       if (provider.type === "anthropic") {
-        text = await callAnthropic(provider, apiKey, effort, systemPrompt, userPrompt);
+        reply = await callAnthropic(provider, apiKey, effort, systemPrompt, userPrompt);
       } else if (provider.type === "gemini") {
-        text = await callGemini(provider, apiKey, effort, systemPrompt, userPrompt);
+        reply = await callGemini(provider, apiKey, effort, systemPrompt, userPrompt);
       } else {
-        text = await callOpenAI(provider, apiKey, effort, systemPrompt, userPrompt);
+        reply = await callOpenAI(provider, apiKey, effort, systemPrompt, userPrompt);
       }
-      const parsed = JSON.parse(extractJsonObject(text)) as T;
+      const parsed = JSON.parse(extractJsonObject(reply.text)) as T;
+      if (reply.usage) {
+        recordApiUsage(config, name, provider, reply.usage, context, true);
+      }
       return { provider: name, result: parsed };
     } catch (err) {
+      const usage = reply ? reply.usage : err instanceof BilledResponseError ? err.usage : null;
+      if (usage) {
+        recordApiUsage(config, name, provider, usage, context, false);
+      }
       errors.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
@@ -351,6 +450,7 @@ const TRIAGE_SIBLING_RULE =
 
 export async function triageIssueMetadata(
   config: RepoScopedConfig,
+  taskId: string,
   issue: GitHubIssue,
   relatedPRs: RelatedPRRecord[] = []
 ): Promise<DispatchOutcome<IssueTriageDecision>> {
@@ -386,7 +486,12 @@ export async function triageIssueMetadata(
     (issue.body || "(empty)").slice(0, 6000),
   ].join("\n");
 
-  return dispatchStructured<IssueTriageDecision>(scoped, systemPrompt, userPrompt);
+  return dispatchStructured<IssueTriageDecision>(
+    scoped,
+    { purpose: "issue_triage", projectId: scoped.project.id, taskId },
+    systemPrompt,
+    userPrompt
+  );
 }
 
 const ISSUE_BRIEF_RULES = `You ONLY read the issue title and body. You do NOT access local source code.
@@ -413,6 +518,7 @@ export const ISSUE_BRIEF_PROMPT_VERSION = 2;
 
 export async function summarizeIssueBrief(
   config: RepoScopedConfig,
+  taskId: string,
   issue: { number: number; title: string; author: string; body: string }
 ): Promise<DispatchOutcome<IssueBriefContent>> {
   const scoped = requireRepoScope(config, "summarizeIssueBrief");
@@ -435,7 +541,12 @@ export async function summarizeIssueBrief(
     issue.body.trim() || "(empty)",
   ].join("\n");
 
-  return dispatchStructured<IssueBriefContent>(scoped, systemPrompt, userPrompt);
+  return dispatchStructured<IssueBriefContent>(
+    scoped,
+    { purpose: "issue_brief", projectId: scoped.project.id, taskId },
+    systemPrompt,
+    userPrompt
+  );
 }
 
 const SENSITIVE_PATH_PATTERNS: Record<RepoPlatform, RegExp[]> = {
@@ -566,6 +677,7 @@ Keep summary under 140 characters and decision_reason / hold_reason under 180 ch
 
 export async function screenPRDiff(
   config: RepoScopedConfig,
+  taskId: string,
   pr: GitHubPR,
   files: string[],
   diff: string
@@ -599,7 +711,12 @@ export async function screenPRDiff(
     prioritized || "(empty diff)",
   ].join("\n");
 
-  return dispatchStructured<PRScreenDecision>(scoped, systemPrompt, userPrompt);
+  return dispatchStructured<PRScreenDecision>(
+    scoped,
+    { purpose: "pr_screen", projectId: scoped.project.id, taskId },
+    systemPrompt,
+    userPrompt
+  );
 }
 
 const REGENERATE_DRAFT_RULES = `Return a single JSON object with the exact key:
@@ -649,7 +766,12 @@ export async function regenerateDraftComment(
     .filter(Boolean)
     .join("\n");
 
-  return dispatchStructured<{ body: string }>(scoped, systemPrompt, userPrompt);
+  return dispatchStructured<{ body: string }>(
+    scoped,
+    { purpose: "draft_comment", projectId: scoped.project.id, taskId: task.id },
+    systemPrompt,
+    userPrompt
+  );
 }
 
 const DECISION_CARD_RULES: Record<RepoPlatform, string> = {
@@ -761,5 +883,10 @@ export async function summarizeDecisionCard(
     .filter(Boolean)
     .join("\n");
 
-  return dispatchStructured<DecisionCard>(scoped, systemPrompt, userPrompt);
+  return dispatchStructured<DecisionCard>(
+    scoped,
+    { purpose: "decision_summary", projectId: scoped.project.id, taskId: input.task.id },
+    systemPrompt,
+    userPrompt
+  );
 }

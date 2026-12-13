@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { resolveAgentModel } from "./agent-model";
+import { agentBudgetBlocked, resolveAgentModel } from "./agent-model";
 import {
   DEFAULT_RISK_CONFIG,
   loadConfig,
@@ -40,6 +40,7 @@ import {
   type SimDevice,
 } from "./sim-pool";
 import type {
+  ApiUsageReport,
   AutonomyConfig,
   ConfigLayout,
   EffortLevel,
@@ -50,6 +51,7 @@ import type {
   RepoSummary,
   SelfPRMode,
 } from "./types";
+import { buildApiUsageReport, renameApiUsageChannel } from "./usage";
 
 export type SettingsDeviceFamily = "iphone" | "ipad" | "other";
 
@@ -91,6 +93,11 @@ export interface SettingsProvider {
   api_key_env: string;
   base_url: string | null;
   key_configured: boolean;
+  monthly_budget_usd: number | null;
+  input_usd_per_mtok: number | null;
+  output_usd_per_mtok: number | null;
+  cache_read_usd_per_mtok: number | null;
+  cache_write_usd_per_mtok: number | null;
 }
 
 export interface SettingsEngine {
@@ -154,6 +161,7 @@ export interface SettingsPayload {
   providers: SettingsProvider[];
   engines: SettingsEngine[];
   agent_model: string | null;
+  agent_model_budget_blocked: boolean;
   github_login: string | null;
   server: SettingsServerInfo;
   simulators: SettingsSimulator[];
@@ -163,6 +171,7 @@ export interface SettingsPayload {
   config_layout: ConfigLayout;
   config_problems: string[];
   document_inline_limit: number;
+  api_usage: ApiUsageReport;
 }
 
 export interface SettingsEffects {
@@ -222,6 +231,14 @@ const GITHUB_LOGIN_FAILURE_TTL_MS = 60 * 1000;
 const SIMULATOR_CATALOG_TTL_MS = 30 * 1000;
 const EFFORT_LEVELS: EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
 const PROVIDER_TYPES: ProviderType[] = ["anthropic", "gemini", "openai"];
+const PROVIDER_BILLING_FIELDS = [
+  "monthly_budget_usd",
+  "input_usd_per_mtok",
+  "output_usd_per_mtok",
+  "cache_read_usd_per_mtok",
+  "cache_write_usd_per_mtok",
+] as const;
+type ProviderBillingField = (typeof PROVIDER_BILLING_FIELDS)[number];
 const PROMPT_MODES: PromptMode[] = ["flag_i", "positional"];
 const AUTONOMY_FLAGS = [
   "auto_fix_ci_and_conflicts",
@@ -559,6 +576,10 @@ function settingsValues(config: K9Config): SettingsValues {
   };
 }
 
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
 function providerSettings(config: K9Config): SettingsProvider[] {
   return Object.entries(config.dispatcher.providers).map(([name, provider]) => {
     const apiKeyEnv = typeof provider.api_key_env === "string" ? provider.api_key_env : "";
@@ -570,6 +591,11 @@ function providerSettings(config: K9Config): SettingsProvider[] {
       api_key_env: apiKeyEnv,
       base_url: baseUrl || null,
       key_configured: apiKeyEnv ? Boolean(resolveSecret(apiKeyEnv)) : false,
+      monthly_budget_usd: finiteNumber(provider.monthly_budget_usd),
+      input_usd_per_mtok: finiteNumber(provider.input_usd_per_mtok),
+      output_usd_per_mtok: finiteNumber(provider.output_usd_per_mtok),
+      cache_read_usd_per_mtok: finiteNumber(provider.cache_read_usd_per_mtok),
+      cache_write_usd_per_mtok: finiteNumber(provider.cache_write_usd_per_mtok),
     };
   });
 }
@@ -649,6 +675,7 @@ export async function buildSettingsPayload(
     providers: providerSettings(config),
     engines: engineSettings(config),
     agent_model: agentModelLabel(config),
+    agent_model_budget_blocked: agentBudgetBlocked(config),
     github_login: githubLogin,
     server,
     ...simulatorSettings(config, db, catalog),
@@ -659,6 +686,7 @@ export async function buildSettingsPayload(
       ...idFormProblems(config, db.idFormsByRepo(), db.unassignedOpenTaskUrls()).map((problem) => problem.message),
     ],
     document_inline_limit: PROJECT_DOCUMENT_INLINE_LIMIT,
+    api_usage: buildApiUsageReport(db, config),
   };
 }
 
@@ -1013,7 +1041,22 @@ function entryNames(
   return { name, original };
 }
 
-function upsertProvider(payload: Payload, log: LogFn): SettingsEffects {
+function providerBillingValue(payload: Payload, field: ProviderBillingField): number | null | undefined {
+  const raw = payload?.[field];
+  if (raw === undefined) return undefined;
+  if (raw === null || (typeof raw === "string" && !raw.trim())) return null;
+  const value = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw.trim()) : Number.NaN;
+  if (field === "monthly_budget_usd") {
+    if (!Number.isFinite(value) || value <= 0) {
+      throw new Error(`${field} must be a number greater than 0`);
+    }
+  } else if (!Number.isFinite(value) || value < 0) {
+    throw new Error(`${field} must be a number of at least 0`);
+  }
+  return value;
+}
+
+function upsertProvider(payload: Payload, log: LogFn, db: K9Database): SettingsEffects {
   const config = loadConfig();
   const { name, original } = entryNames(payload, config.dispatcher.providers, "provider");
   const type = payloadText(payload, "type");
@@ -1032,6 +1075,7 @@ function upsertProvider(payload: Payload, log: LogFn): SettingsEffects {
   if (baseUrl && !/^https?:\/\/\S+$/i.test(baseUrl)) {
     throw new Error("Base URL must start with http:// or https://");
   }
+  const renamedFrom = original !== null && original !== name ? original : null;
 
   const section = `dispatcher.providers.${name}`;
   const edits: ConfigEdit[] = [
@@ -1040,22 +1084,43 @@ function upsertProvider(payload: Payload, log: LogFn): SettingsEffects {
     { section, key: "api_key_env", value: apiKeyEnv },
     { section, key: "base_url", value: baseUrl || null },
   ];
+  for (const field of PROVIDER_BILLING_FIELDS) {
+    const value = providerBillingValue(payload, field);
+    if (value !== undefined) {
+      edits.push({ section, key: field, value });
+    } else if (renamedFrom !== null) {
+      const current = finiteNumber(config.dispatcher.providers[renamedFrom][field]);
+      if (current !== null) {
+        edits.push({ section, key: field, value: current });
+      }
+    }
+  }
   const removedTables: string[] = [];
-  if (original && original !== name) {
-    removedTables.push(`dispatcher.providers.${original}`);
-    if (config.dispatcher.active_provider === original) {
+  if (renamedFrom !== null) {
+    removedTables.push(`dispatcher.providers.${renamedFrom}`);
+    if (config.dispatcher.active_provider === renamedFrom) {
       edits.push({ section: "dispatcher", key: "active_provider", value: name });
     }
-    if (config.dispatcher.fallback_providers.includes(original)) {
+    if (config.dispatcher.fallback_providers.includes(renamedFrom)) {
       edits.push({
         section: "dispatcher",
         key: "fallback_providers",
-        value: config.dispatcher.fallback_providers.map((entry) => (entry === original ? name : entry)),
+        value: config.dispatcher.fallback_providers.map((entry) => (entry === renamedFrom ? name : entry)),
       });
     }
   }
   writeConfigEdits(edits, removedTables);
   logEdits(edits, removedTables, log);
+  if (renamedFrom !== null) {
+    try {
+      const moved = renameApiUsageChannel(db, renamedFrom, name);
+      log(`Settings: moved ${moved} API usage ${moved === 1 ? "record" : "records"} from ${renamedFrom} to ${name}`);
+    } catch (err) {
+      log(
+        `Settings: could not move API usage records from ${renamedFrom} to ${name}: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
   return NO_EFFECTS;
 }
 
@@ -1536,7 +1601,7 @@ export async function applySettingsMutation(
     case "settings_set":
       return applySettingsChanges(payload?.changes, log);
     case "settings_upsert_provider":
-      return upsertProvider(payload, log);
+      return upsertProvider(payload, log, db);
     case "settings_remove_provider":
       return removeProvider(payload, log);
     case "settings_upsert_engine":

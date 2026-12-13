@@ -103,6 +103,7 @@ import {
   type SettingsServerInfo,
 } from "./settings";
 import { getFollowupTranscript } from "./transcript";
+import { bindUsageLedger, buildApiUsageReport, taskApiUsage } from "./usage";
 import {
   getWorkbenchSession,
   renameWorkbenchSession,
@@ -192,6 +193,7 @@ export async function runServerDaemon(): Promise<void> {
       } catch {}
     }
   };
+  bindUsageLedger(db, log);
 
   let lastConfigProblems = "";
   const noteConfigProblems = (problems: string[]) => {
@@ -1319,6 +1321,20 @@ export async function runServerDaemon(): Promise<void> {
             case "get_reflect_lessons": {
               const report = getReflectLessonsAction(db);
               sendResp(true, { report });
+              break;
+            }
+            case "get_api_usage": {
+              const cfg = loadConfig();
+              sendResp(true, { report: buildApiUsageReport(db, cfg) });
+              break;
+            }
+            case "get_task_api_usage": {
+              const rawTaskId = req.payload?.task_id;
+              const taskId = typeof rawTaskId === "string" ? rawTaskId.trim() : "";
+              if (!taskId) {
+                throw new Error("task_id is required");
+              }
+              sendResp(true, { usage: taskApiUsage(db, taskId) });
               break;
             }
             case "run_reflect": {

@@ -576,6 +576,7 @@ export function startProjectDraft(
     config: narrowed,
     project,
     choice,
+    usageContext: { purpose: "project_draft", projectId: project.id, sessionId: job.state.job_id },
     runId: job.state.job_id,
     systemPrompt,
     prompt,

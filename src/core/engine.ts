@@ -1105,7 +1105,7 @@ export async function enqueuePR(
       screened = { provider: "k9", result: unscreenedPRDecision(config, changes.error) };
     } else {
       try {
-        screened = await screenPRDiff(config, pr, files, changes.diff);
+        screened = await screenPRDiff(config, taskId, pr, files, changes.diff);
       } catch (err) {
         screenError = err instanceof Error ? err.message : String(err);
       }
@@ -1537,7 +1537,7 @@ export async function enqueueIssue(
     summary = "Approved by maintainer for execution";
   } else {
     try {
-      const outcome = await triageIssueMetadata(config, issue, relatedPRs ?? []);
+      const outcome = await triageIssueMetadata(config, taskId, issue, relatedPRs ?? []);
       const decision = outcome.result;
       providerName = outcome.provider;
       summary = `[${outcome.provider}] ${decision.summary || "Triaged"}`;
@@ -6092,7 +6092,7 @@ export async function refreshIssueBriefs(
         continue;
       }
       try {
-        const outcome = await summarizeIssueBrief(config, {
+        const outcome = await summarizeIssueBrief(config, task.id, {
           number: task.number,
           title: task.title,
           author: task.author,

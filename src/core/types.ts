@@ -5,6 +5,125 @@ export interface ProviderConfig {
   model: string;
   api_key_env: string;
   base_url?: string;
+  monthly_budget_usd?: number;
+  input_usd_per_mtok?: number;
+  output_usd_per_mtok?: number;
+  cache_read_usd_per_mtok?: number;
+  cache_write_usd_per_mtok?: number;
+}
+
+export type ApiUsagePurpose =
+  | "issue_triage"
+  | "issue_brief"
+  | "pr_screen"
+  | "draft_comment"
+  | "decision_summary"
+  | "k9_agent"
+  | "project_draft";
+
+export type ApiPriceSource = "custom" | "catalog" | "unknown";
+
+export interface ApiUsageInsert {
+  created_at: string;
+  provider: string;
+  provider_type: ProviderType;
+  model: string;
+  purpose: ApiUsagePurpose;
+  project_id: string | null;
+  task_id: string | null;
+  session_id: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  reasoning_tokens: number;
+  cost_usd: number | null;
+  price_source: ApiPriceSource;
+  ok: boolean;
+}
+
+export interface ApiUsageRecord extends Omit<ApiUsageInsert, "ok"> {
+  id: number;
+  ok: number;
+}
+
+export interface ApiUsageTotals {
+  cost_usd: number;
+  calls: number;
+  unpriced_calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+}
+
+export interface ApiPriceRates {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+}
+
+export interface ApiChannelPricing {
+  source: ApiPriceSource;
+  rates: ApiPriceRates | null;
+  catalog: ApiPriceRates | null;
+}
+
+export interface ApiUsageChannelReport {
+  provider: string;
+  configured: boolean;
+  today: ApiUsageTotals;
+  month: ApiUsageTotals;
+  total: ApiUsageTotals;
+  monthly_budget_usd: number | null;
+  budget_exhausted: boolean;
+  pricing: ApiChannelPricing | null;
+}
+
+export interface ApiUsageDay {
+  date: string;
+  provider: string;
+  cost_usd: number;
+  calls: number;
+}
+
+export interface ApiUsagePurposeTotal {
+  purpose: ApiUsagePurpose;
+  cost_usd: number;
+  calls: number;
+}
+
+export interface ApiUsageReport {
+  generated_at: string;
+  today_start: string;
+  month_start: string;
+  today: ApiUsageTotals;
+  month: ApiUsageTotals;
+  total: ApiUsageTotals;
+  channels: ApiUsageChannelReport[];
+  days: ApiUsageDay[];
+  purposes: ApiUsagePurposeTotal[];
+}
+
+export interface ApiUsageEntry {
+  id: number;
+  created_at: string;
+  provider: string;
+  model: string;
+  purpose: ApiUsagePurpose;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cost_usd: number | null;
+  ok: boolean;
+}
+
+export interface TaskApiUsage {
+  task_id: string;
+  totals: ApiUsageTotals;
+  entries: ApiUsageEntry[];
 }
 
 export type PromptMode = "flag_i" | "positional";
@@ -619,10 +738,12 @@ export interface WorkbenchSessionSummary extends WorkbenchSessionRow {
   busy: boolean;
   activity: WorkbenchActivity | null;
   watching: string[];
+  usage: ApiUsageTotals | null;
 }
 
 export interface WorkbenchState {
   provider: string | null;
+  provider_budget_blocked: boolean;
   sessions: WorkbenchSessionSummary[];
 }
 
@@ -746,6 +867,8 @@ export interface IpcRequest {
     | "get_project_document_draft"
     | "stop_project_document_draft"
     | "dismiss_project_document_draft"
+    | "get_api_usage"
+    | "get_task_api_usage"
     | "shutdown";
   payload?: Record<string, unknown>;
 }

@@ -2,6 +2,11 @@ import { Database } from "bun:sqlite";
 import { ensureK9Home } from "./config";
 import { DB_PATH } from "./paths";
 import type {
+  ApiUsageDay,
+  ApiUsageInsert,
+  ApiUsagePurposeTotal,
+  ApiUsageRecord,
+  ApiUsageTotals,
   CIStatus,
   DraftKind,
   DraftRecord,
@@ -22,6 +27,16 @@ import type {
   WorkbenchSessionRow,
   WorkbenchSessionStatus,
 } from "./types";
+
+const API_USAGE_TOTALS_SQL = `
+  COALESCE(SUM(cost_usd), 0) AS cost_usd,
+  COUNT(*) AS calls,
+  COALESCE(SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END), 0) AS unpriced_calls,
+  COALESCE(SUM(input_tokens), 0) AS input_tokens,
+  COALESCE(SUM(output_tokens), 0) AS output_tokens,
+  COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
+  COALESCE(SUM(cache_write_tokens), 0) AS cache_write_tokens
+`;
 
 const TASK_ORDER_SQL = `
   ORDER BY
@@ -145,6 +160,31 @@ export class K9Database {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS api_usage (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        provider_type TEXT NOT NULL,
+        model TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        project_id TEXT,
+        task_id TEXT,
+        session_id TEXT,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+        reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+        cost_usd REAL,
+        price_source TEXT NOT NULL,
+        ok INTEGER NOT NULL DEFAULT 1
+      );
+
+      CREATE INDEX IF NOT EXISTS api_usage_provider_created ON api_usage (provider, created_at);
+      CREATE INDEX IF NOT EXISTS api_usage_created ON api_usage (created_at);
+      CREATE INDEX IF NOT EXISTS api_usage_task ON api_usage (task_id);
+      CREATE INDEX IF NOT EXISTS api_usage_session ON api_usage (session_id);
     `);
 
     const additions = [
@@ -344,6 +384,105 @@ export class K9Database {
   renameWorkbenchSession(id: string, title: string): WorkbenchSessionRecord | null {
     this.db.query("UPDATE workbench_sessions SET title = ? WHERE id = ?").run(title, id);
     return this.getWorkbenchSession(id);
+  }
+
+  insertApiUsage(row: ApiUsageInsert): void {
+    this.db
+      .query(
+        `INSERT INTO api_usage (
+          created_at, provider, provider_type, model, purpose, project_id, task_id, session_id,
+          input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens,
+          cost_usd, price_source, ok
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        row.created_at,
+        row.provider,
+        row.provider_type,
+        row.model,
+        row.purpose,
+        row.project_id,
+        row.task_id,
+        row.session_id,
+        row.input_tokens,
+        row.output_tokens,
+        row.cache_read_tokens,
+        row.cache_write_tokens,
+        row.reasoning_tokens,
+        row.cost_usd,
+        row.price_source,
+        row.ok ? 1 : 0
+      );
+  }
+
+  apiUsageCostSince(provider: string, since: string): number {
+    const row = this.db
+      .query("SELECT COALESCE(SUM(cost_usd), 0) AS cost FROM api_usage WHERE provider = ? AND created_at >= ?")
+      .get(provider, since) as { cost: number };
+    return row.cost;
+  }
+
+  apiUsageTotals(where: string, ...params: Array<string | null>): ApiUsageTotals {
+    return this.db
+      .query(`SELECT ${API_USAGE_TOTALS_SQL} FROM api_usage WHERE ${where}`)
+      .get(...params) as ApiUsageTotals;
+  }
+
+  apiUsageTotalsByProvider(since: string): Array<ApiUsageTotals & { provider: string }> {
+    return this.db
+      .query(
+        `SELECT provider, ${API_USAGE_TOTALS_SQL} FROM api_usage WHERE created_at >= ? GROUP BY provider ORDER BY provider`
+      )
+      .all(since) as Array<ApiUsageTotals & { provider: string }>;
+  }
+
+  apiUsageTotalsBySession(sessionIds: string[]): Map<string, ApiUsageTotals> {
+    const totals = new Map<string, ApiUsageTotals>();
+    if (sessionIds.length === 0) return totals;
+    const rows = this.db
+      .query(
+        `SELECT session_id, ${API_USAGE_TOTALS_SQL} FROM api_usage
+         WHERE session_id IN (SELECT value FROM json_each(?)) GROUP BY session_id`
+      )
+      .all(JSON.stringify(sessionIds)) as Array<ApiUsageTotals & { session_id: string }>;
+    for (const { session_id, ...rest } of rows) {
+      totals.set(session_id, rest);
+    }
+    return totals;
+  }
+
+  apiUsageDays(since: string): ApiUsageDay[] {
+    return this.db
+      .query(
+        `SELECT date(created_at, 'localtime') AS date, provider,
+                COALESCE(SUM(cost_usd), 0) AS cost_usd, COUNT(*) AS calls
+         FROM api_usage WHERE created_at >= ? GROUP BY date, provider ORDER BY date, provider`
+      )
+      .all(since) as ApiUsageDay[];
+  }
+
+  apiUsagePurposes(since: string): ApiUsagePurposeTotal[] {
+    return this.db
+      .query(
+        `SELECT purpose, COALESCE(SUM(cost_usd), 0) AS cost_usd, COUNT(*) AS calls
+         FROM api_usage WHERE created_at >= ? GROUP BY purpose ORDER BY cost_usd DESC, purpose`
+      )
+      .all(since) as ApiUsagePurposeTotal[];
+  }
+
+  listApiUsageForTask(taskId: string): ApiUsageRecord[] {
+    return this.db
+      .query("SELECT * FROM api_usage WHERE task_id = ? ORDER BY created_at, id")
+      .all(taskId) as ApiUsageRecord[];
+  }
+
+  renameApiUsageProvider(from: string, to: string): number {
+    const res = this.db.query("UPDATE api_usage SET provider = ? WHERE provider = ?").run(to, from);
+    return Number(res.changes);
+  }
+
+  deleteMeta(key: string): void {
+    this.db.query("DELETE FROM meta WHERE key = ?").run(key);
   }
 
   getMeta(key: string): string | null {

@@ -10,10 +10,11 @@ import {
   type ThinkingLevel,
 } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { agentModels, type AgentModelChoice } from "./agent-model";
+import { meteredAgentStream, type AgentModelChoice } from "./agent-model";
 import { runCommand } from "./exec";
 import { isLocalClone } from "./projects";
 import type { K9Config, ProjectConfig, RepoScopedConfig } from "./types";
+import type { UsageContext } from "./usage";
 import {
   REPO_PROPERTY,
   TOOL_OUTPUT_LIMIT,
@@ -58,6 +59,7 @@ export interface RepoReaderRequest {
   config: K9Config;
   project: ProjectConfig;
   choice: AgentModelChoice;
+  usageContext: UsageContext;
   runId: string;
   systemPrompt: string;
   prompt: string;
@@ -837,6 +839,7 @@ export async function runRepoReaderAgent(request: RepoReaderRequest): Promise<Re
     request.onActivity({ phase, ...(detail ? { detail } : {}), step: state.steps, toolCalls: state.toolCalls });
   };
 
+  const stream = meteredAgentStream(request.config, request.choice, request.usageContext);
   const agent: Agent = new Agent({
     initialState: {
       systemPrompt: request.systemPrompt,
@@ -847,7 +850,7 @@ export async function runRepoReaderAgent(request: RepoReaderRequest): Promise<Re
     },
     convertToLlm,
     streamFn: (model, context, options) =>
-      agentModels.streamSimple(model, context, {
+      stream(model, context, {
         ...options,
         maxTokens: state.forceFinal ? limits.finalMaxOutputTokens : limits.researchMaxOutputTokens,
         maxRetries: limits.maxRetries,
