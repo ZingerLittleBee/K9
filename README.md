@@ -61,19 +61,30 @@ These screenshots come from [demo mode](docs/demo-mode.md), which runs K9 on gen
 
 ## Requirements
 
-- macOS 15 or later.
-- [Bun](https://bun.sh).
-- `git`, and the GitHub CLI `gh`, signed in. All GitHub access goes through `gh`.
-- Rex, with its `rex` CLI on `PATH`.
-- At least one agent CLI: `claude` (Claude Code) or `agy`. Ad-hoc tasks can also use `codex`.
+- macOS 15 or later. The downloadable K9.app runs on Apple Silicon.
+- `git` (from the Xcode Command Line Tools: `xcode-select --install`), and the GitHub CLI `gh`, signed in. All GitHub access goes through `gh`.
+- Rex, with its `rex` CLI.
+- At least one agent CLI on your login shell's `PATH`: `claude` (Claude Code) or `agy`. Ad-hoc tasks can also use `codex`.
 - `rg` (ripgrep), used by the K9 Agent's repository search.
 - For iOS repositories: Xcode with iOS Simulator runtimes.
-- To build the app: Xcode and `xcodegen`.
 - API keys for the provider channels you configure.
+- To run from source: [Bun](https://bun.sh) 1.4.1 or later, and Xcode and `xcodegen` to build the app.
 
 ## Install
 
-From a checkout of this repository:
+### Download K9.app
+
+1. Download `K9-<version>.dmg` from [GitHub Releases](https://github.com/ZingerLittleBee/K9/releases/latest).
+2. Open the disk image and drag K9 to Applications.
+3. Open K9 from Applications and confirm that you want to open an app downloaded from the internet. K9 is signed and notarized, so macOS shows no other warning.
+
+Run K9 from Applications, not from the disk image or Downloads: the server it starts keeps running from the app's location, and updates replace the app in place. If K9 says it is running from a temporary location, quit it, move it to Applications in Finder, and open it from there.
+
+K9.app bundles the `k9` server and command-line tool, so it needs no Bun. It starts the server on launch with the environment of your interactive login shell, so the server finds the same tools as your terminal. Rex starts agents with your login shell's environment but without its interactive configuration (such as `~/.zshrc`), so the agent CLIs must be on `PATH` from your login configuration: `~/.zprofile` for zsh, or outside `status is-interactive` blocks in fish.
+
+To use `k9` in your own terminal, choose K9 > Install Command Line Tool…, which links `/usr/local/bin/k9` to the tool inside the app. Agents don't need the link. K9 checks for updates through Sparkle; choose K9 > Check for Updates… to check now. After an update, K9 restarts its server so that it runs the new version.
+
+### From source
 
 ```bash
 bun install
@@ -81,14 +92,14 @@ mkdir -p ~/.local/bin && ln -s "$PWD/bin/k9" ~/.local/bin/k9
 make app            # optional: builds macos/build/K9.app
 ```
 
-Agents call `k9 progress` from their Rex tab, so `k9` must be on `PATH`.
+Agents call `k9 progress` from their Rex tab, so `k9` must be on `PATH`. See [Development](docs/development.md) for how a source checkout and its Debug app work together.
 
 ## Quick start
 
-1. Run `k9 config` once. It creates `~/.k9/` with a default `config.toml` and a `.env` template (mode 600), and prints both paths.
+1. Open K9 once, or run `k9 config`. Either creates `~/.k9/` with a default `config.toml` and a `.env` template (mode 600); `k9 config` also prints both paths.
 2. Add your keys to `~/.k9/.env`, for example `ANTHROPIC_API_KEY=…` and `GEMINI_API_KEY=…`. Keys exported in the shell that starts the server (when you run `k9`) work too, but a server that K9.app starts does not see shell exports, so prefer `.env`.
 3. Add a project and its repositories in K9.app under Settings > Projects, or in `config.toml` (see [Projects](docs/projects.md)).
-4. Open the app with `k9 app`, or the terminal board with `k9`.
+4. Open K9.app from Applications or with `k9 app`, or open the terminal board with `k9`.
 5. Give K9 work: `k9 pr 123`, `k9 issue 45`, or `k9 local my-branch`. With `auto_poll_github` on (the default), new PRs and issues are picked up on their own.
 
 ## Documentation
@@ -101,3 +112,5 @@ Agents call `k9 progress` from their Rex tab, so `k9` must be on `PATH`.
 - [Configuration](docs/configuration.md): `config.toml` keys for autonomy, risk, API providers, agent engines, Simulators, and the build cache, and the files under `~/.k9/`.
 - [API provider billing](docs/api-billing.md): metering, prices, and monthly budgets.
 - [Demo mode](docs/demo-mode.md): K9 on generated data, for screenshots and walkthroughs.
+- [Development](docs/development.md): running K9 from a checkout, and the Debug app.
+- [Releasing](docs/releasing.md): building, notarizing, and publishing K9.app with `make publish`.

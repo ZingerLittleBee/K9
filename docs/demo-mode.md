@@ -1,6 +1,6 @@
 # Demo mode
 
-Demo mode runs the real server, app, and terminal board on generated data, which makes it suitable for screenshots and walkthroughs.
+Demo mode runs the real server, app, and terminal board on generated data, which makes it suitable for screenshots and walkthroughs. It runs from a source checkout: `k9 demo` seeds the data with the scripts and assets in `src/demo`, which the downloadable K9.app does not include.
 
 ```bash
 k9 demo                      # reseed ~/.k9-demo and start its server

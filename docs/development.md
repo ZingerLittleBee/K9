@@ -1,0 +1,28 @@
+# Development
+
+Development needs Bun 1.4.1 or later, Xcode, and XcodeGen (`brew install xcodegen`).
+
+```bash
+bun install                # install dependencies
+bin/k9 server start        # run the server from source
+bin/k9                     # open the terminal board from source
+make app                   # build the Debug app into macos/build/K9.app (ad-hoc signed)
+make run-app               # build the app if needed and open it
+```
+
+The Debug app has no bundled server. It starts the `k9` it finds on your `PATH` or in `~/.local/bin`, so link the checkout's `bin/k9` once:
+
+```bash
+mkdir -p ~/.local/bin
+ln -sf "$PWD/bin/k9" ~/.local/bin/k9
+```
+
+A server started from source reads `prompts/*.md` on every agent run, so template edits apply without a restart. It reports itself as a development server, and K9.app never restarts it automatically. Debug builds don't check for updates and can't install the command-line tool.
+
+K9.app bundles a standalone `k9` compiled with Bun. To build one on its own, for example to try it outside the app:
+
+```bash
+bun scripts/build-k9.ts --outfile dist/k9 --version 0.0.0
+```
+
+The standalone server loads its prompt templates from `K9.app/Contents/Resources/prompts` once at start, and `k9 demo` is not available in it, because demo mode seeds its data with the scripts and assets in `src/demo`. [Releasing](releasing.md) describes how the release build puts the app together.

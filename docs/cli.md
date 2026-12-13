@@ -5,7 +5,7 @@ Task ids and repository keys are described in [Projects](projects.md), and engin
 | Command | What it does |
 |---|---|
 | `k9` | Open the terminal board |
-| `k9 app [--rebuild]` | Open K9.app, building it first when it is missing |
+| `k9 app [--rebuild]` | Open K9.app. From a checkout it opens `macos/build/K9.app` and builds it first when it is missing; the tool inside an installed K9.app opens that app and takes no `--rebuild`. |
 | `k9 server start` / `stop` / `status` / `logs` | Manage the server. `status` prints projects, providers, engines, the queue, and Simulators. `logs` prints the last 60 log lines. |
 | `k9 pr <number> [--repo KEY] [--engine NAME]` | Screen and enqueue a PR |
 | `k9 issue <number> [--repo KEY] [--engine NAME]` | Triage and enqueue an issue |
@@ -20,7 +20,8 @@ Task ids and repository keys are described in [Projects](projects.md), and engin
 | `k9 audit-disk` | Report worktree, Simulator, and DerivedData disk usage |
 | `k9 reflect` | Distill recurring lessons from task history into `~/.k9/lessons.json` |
 | `k9 config` | Print config and secrets paths, projects, providers, engines, and build cache paths |
-| `k9 demo [--home PATH] [--app] [--lang CODE]` / `k9 demo stop [--home PATH]` | Run or stop [demo mode](demo-mode.md) |
+| `k9 demo [--home PATH] [--app] [--lang CODE]` / `k9 demo stop [--home PATH]` | Run or stop [demo mode](demo-mode.md), from a source checkout |
+| `k9 version` | Print the K9 version (`dev` from a source checkout) |
 | `k9 help` | Print usage |
 
 `k9 pr`, `k9 issue`, and `k9 local` pick the repository from `--repo` (a repository key or `owner/name`), else from the checkout or worktree root that contains the current directory, else the only configured repository. With several repositories and none of these, the command fails and lists the configured keys. `--engine` names an engine from `[executor.engines]`.
