@@ -330,6 +330,8 @@ struct K9WindowDragArea: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 
     private final class DragView: NSView {
+        private var systemHandlesDoubleClick = false
+
         override var mouseDownCanMoveWindow: Bool { false }
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
@@ -338,6 +340,7 @@ struct K9WindowDragArea: NSViewRepresentable {
 
         override func mouseDown(with event: NSEvent) {
             if event.clickCount == 2 {
+                systemHandlesDoubleClick = window.map { event.locationInWindow.y >= $0.contentLayoutRect.maxY } ?? false
                 return
             }
             window?.performDrag(with: event)
@@ -348,6 +351,9 @@ struct K9WindowDragArea: NSViewRepresentable {
                 super.mouseUp(with: event)
                 return
             }
+            let systemHandled = systemHandlesDoubleClick
+            systemHandlesDoubleClick = false
+            guard !systemHandled else { return }
             guard let window, !window.styleMask.contains(.fullScreen) else { return }
             let location = convert(event.locationInWindow, from: nil)
             guard bounds.contains(location) else { return }
