@@ -2284,7 +2284,7 @@ export async function skipTaskAction(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
-  await stopOwnedRexSession(task);
+  await stopTaskRexUntilSettled(db, task);
   db.releaseSimulator(taskId);
   db.dismissPendingDraftsForTask(taskId);
   db.closeOpenRuns(taskId);
@@ -2318,7 +2318,7 @@ export async function killTaskSession(
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
-  await stopOwnedRexSession(task);
+  const current = await stopTaskRexUntilSettled(db, task);
   db.releaseSimulator(taskId);
   db.closeOpenRuns(taskId);
   const failedFollowupJson = failPendingFollowupMessages(taskId, "Stopped by maintainer from K9 board");
@@ -2326,8 +2326,8 @@ export async function killTaskSession(
   lastTailHash.delete(taskId);
   transientErrorSeenAt.delete(taskId);
   const evalCancelPatch: Partial<TaskRecord> =
-    task.kind === "feature_eval" &&
-    (task.eval_stage === "testing" || task.eval_stage === "implementing")
+    current.kind === "feature_eval" &&
+    (current.eval_stage === "testing" || current.eval_stage === "implementing")
       ? {
           eval_stage:
             db.listRuns(taskId, { kind: "default", status: "done" }).length > 0
@@ -2367,7 +2367,7 @@ export async function rerunTaskAction(
     throw new Error(`Task ${taskId} not found`);
   }
   const config = scopeConfigForTask(cfg, task);
-  await stopOwnedRexSession(task);
+  await stopTaskRexUntilSettled(db, task);
   db.releaseSimulator(taskId);
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
@@ -2481,6 +2481,24 @@ function claimNextRun(db: K9Database, taskId: string): RunRecord {
   );
 }
 
+function launchSuperseded(db: K9Database, taskId: string, runId: number | null): boolean {
+  return db.getTask(taskId)?.status !== "queued" || (runId !== null && db.getRun(runId)?.status !== "pending");
+}
+
+function cancelPendingRun(db: K9Database, runId: number): void {
+  if (db.getRun(runId)?.status === "pending") {
+    db.updateRun(runId, { status: "cancelled", finished_at: new Date().toISOString() });
+  }
+}
+
+async function closeLaunchedTab(rex: { sessionId: string; windowId: string | null; label: string }): Promise<boolean> {
+  const fallbackLabel = rex.windowId ? null : rex.label;
+  return (
+    (await closeRexTaskTab(rex.sessionId, rex.windowId, fallbackLabel)) ||
+    (await closeRexTaskTab(rex.sessionId, rex.windowId, fallbackLabel))
+  );
+}
+
 async function dispatchQueuedTasksOnce(
   cfg: K9Config,
   db: K9Database,
@@ -2544,6 +2562,7 @@ async function dispatchQueuedTasksOnce(
             isThreadsMode ||
             isVerifyMode);
     let simUdid = task.simulator_udid;
+    let launched = false;
 
     if (needsSim) {
       const family = requiredSimulatorFamily(task);
@@ -2954,6 +2973,14 @@ async function dispatchQueuedTasksOnce(
               excludeRunId: run.id,
             })
           : { session: null, reason: "no engine configured" };
+      if (launchSuperseded(db, task.id, run.id)) {
+        if (needsSim) {
+          db.releaseSimulator(task.id);
+        }
+        cancelPendingRun(db, run.id);
+        log(`Dropped launch of ${task.id} run ${run.id}: the task changed while it was being prepared`);
+        continue;
+      }
       const rex = await launchRexAgent({
         config: launchConfig,
         label: tabLabel,
@@ -2964,6 +2991,19 @@ async function dispatchQueuedTasksOnce(
         existingWindowId: forceFreshRexTab ? null : task.rex_window_id,
         resume: resumeChoice?.session ? { engine: resumeChoice.session.engine, id: resumeChoice.session.id } : null,
       });
+      if (launchSuperseded(db, task.id, run.id)) {
+        const closed = await closeLaunchedTab(rex);
+        if (needsSim) {
+          db.releaseSimulator(task.id);
+        }
+        cancelPendingRun(db, run.id);
+        log(
+          closed
+            ? `Closed Rex tab "${rex.label}" for ${task.id} run ${run.id}: the task changed while its agent was starting`
+            : `Could not close Rex tab "${rex.label}" (${rex.windowId || rex.sessionId}) for ${task.id} run ${run.id} after the task changed while its agent was starting`
+        );
+        continue;
+      }
       const sessionEvidence = resumeChoice
         ? rex.session.resumed && rex.session.id
           ? `session=resumed:${rex.session.id}`
@@ -3031,6 +3071,7 @@ async function dispatchQueuedTasksOnce(
           agent_session: agentSession,
         }),
       });
+      launched = true;
       db.updateTask(task.id, {
         status: "running",
         engine: isVerifyMode || isInterrogateMode ? task.engine : rex.engine,
@@ -3081,12 +3122,21 @@ async function dispatchQueuedTasksOnce(
 
       log(`Launched ${task.id} in Rex tab "${rex.label}" (${rex.windowId || rex.sessionId}) using ${rex.engine}`);
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (launched && (db.getTask(task.id)?.status !== "queued" || db.getRun(run.id)?.status !== "running")) {
+        log(`Launched ${task.id} run ${run.id}, but a later dispatch step failed: ${message}`);
+        continue;
+      }
       if (needsSim) {
         db.releaseSimulator(task.id);
       }
+      if (!launched && launchSuperseded(db, task.id, run.id)) {
+        cancelPendingRun(db, run.id);
+        log(`Failed to launch ${task.id} run ${run.id} after the task changed: ${message}`);
+        continue;
+      }
       db.updateRun(run.id, { status: "failed", finished_at: new Date().toISOString() });
       db.closeOpenRuns(task.id);
-      const message = err instanceof Error ? err.message : String(err);
       const failedFollowupJson = failPendingFollowupMessages(task.id, `Launch failed: ${message.slice(0, 180)}`);
       const evalFailPatch: Partial<TaskRecord> =
         task.kind === "feature_eval" && (isEvalTestMode || isImplementMode)
@@ -3323,6 +3373,24 @@ async function stopOwnedRexSession(
   task: Pick<TaskRecord, "rex_session_id" | "rex_window_id" | "rex_session_label">
 ): Promise<void> {
   await closeRexTaskTab(task.rex_session_id, task.rex_window_id, task.rex_session_label);
+}
+
+async function stopTaskRexUntilSettled(db: K9Database, task: TaskRecord): Promise<TaskRecord> {
+  let target = task;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await stopOwnedRexSession(target);
+    const latest = db.getTask(task.id) ?? target;
+    if (
+      latest.rex_session_id === target.rex_session_id &&
+      latest.rex_window_id === target.rex_window_id &&
+      latest.rex_session_label === target.rex_session_label
+    ) {
+      return latest;
+    }
+    target = latest;
+  }
+  await stopOwnedRexSession(target);
+  return db.getTask(task.id) ?? target;
 }
 
 interface RunRequestPayload {
@@ -7239,8 +7307,7 @@ async function cleanupAndArchiveTask(
   { reason, summary, note }: ArchiveOutcome,
   log: LogFn
 ): Promise<TaskRecord> {
-  const current = db.getTask(task.id) ?? task;
-  await stopOwnedRexSession(current);
+  const current = await stopTaskRexUntilSettled(db, db.getTask(task.id) ?? task);
   db.releaseSimulator(task.id);
   db.closeOpenRuns(task.id);
   db.dismissPendingDraftsForTask(task.id);
@@ -7334,8 +7401,9 @@ export async function holdTaskAction(
     }
   } catch {}
 
-  if (task.rex_session_id || task.status === "running" || task.status === "awaiting_input") {
-    await stopOwnedRexSession(task);
+  let current = db.getTask(taskId) ?? task;
+  if (current.rex_session_id || current.status === "running" || current.status === "awaiting_input") {
+    current = await stopTaskRexUntilSettled(db, current);
     db.releaseSimulator(taskId);
   }
   db.closeOpenRuns(taskId);
@@ -7343,12 +7411,12 @@ export async function holdTaskAction(
   notifiedInputForTask.delete(taskId);
   lastTailHash.delete(taskId);
 
-  const prevStatus = task.status === "on_hold" ? task.hold_previous_status : task.status;
+  const prevStatus = current.status === "on_hold" ? current.hold_previous_status : current.status;
   const trimmedReason = reason && reason.trim() ? reason.trim() : null;
 
   const evalHoldPatch: Partial<TaskRecord> =
-    task.kind === "feature_eval" &&
-    (task.eval_stage === "testing" || task.eval_stage === "implementing")
+    current.kind === "feature_eval" &&
+    (current.eval_stage === "testing" || current.eval_stage === "implementing")
       ? {
           eval_stage:
             db.listRuns(taskId, { kind: "default", status: "done" }).length > 0
@@ -10522,6 +10590,7 @@ export async function dispatchAdhocTaskAction(
       summary: title,
     }, baseBranch);
     let run: RunRecord | null = null;
+    let launched = false;
     try {
       db.updateTask(taskId, {
         worktree_path: wt.worktreePath,
@@ -10540,6 +10609,14 @@ export async function dispatchAdhocTaskAction(
       let simUdid: string | null = null;
       if (needSimulator) {
         await syncSimulatorPool(config, db);
+        if (launchSuperseded(db, taskId, null)) {
+          log(`Dropped launch of ad-hoc task ${taskId}: the task changed while it was being prepared`);
+          return {
+            task: db.getTask(taskId) || task,
+            branch: branchName,
+            worktreePath: wt.worktreePath,
+          };
+        }
         const family = requiredSimulatorFamily(db.getTask(taskId) || task);
         const lease = db.acquireSimulator(taskId, family);
         if (!lease) {
@@ -10585,6 +10662,23 @@ export async function dispatchAdhocTaskAction(
         resultPath,
         preferredEngine,
       });
+      if (launchSuperseded(db, taskId, run.id)) {
+        const closed = await closeLaunchedTab(rex);
+        if (simUdid) {
+          db.releaseSimulator(taskId);
+        }
+        cancelPendingRun(db, run.id);
+        log(
+          closed
+            ? `Closed Rex tab "${rex.label}" for ad-hoc task ${taskId}: the task changed while its agent was starting`
+            : `Could not close Rex tab "${rex.label}" (${rex.windowId || rex.sessionId}) for ad-hoc task ${taskId} after the task changed while its agent was starting`
+        );
+        return {
+          task: db.getTask(taskId) || task,
+          branch: branchName,
+          worktreePath: wt.worktreePath,
+        };
+      }
 
       const nowIso = new Date().toISOString();
       const stepLabel = `Ad-hoc task in Rex (${rex.engine})`;
@@ -10604,6 +10698,7 @@ export async function dispatchAdhocTaskAction(
           agent_session: agentSession,
         }),
       });
+      launched = true;
       const updated = db.updateTask(taskId, {
         status: "running",
         engine: rex.engine,
@@ -10640,20 +10735,32 @@ export async function dispatchAdhocTaskAction(
         worktreePath: wt.worktreePath,
       };
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (launched && run && (db.getTask(taskId)?.status !== "queued" || db.getRun(run.id)?.status !== "running")) {
+        log(`Launched ad-hoc task ${taskId}, but a later step failed: ${message}`);
+        return {
+          task: db.getTask(taskId) || task,
+          branch: branchName,
+          worktreePath: wt.worktreePath,
+        };
+      }
       if (needSimulator) {
         db.releaseSimulator(taskId);
       }
-      if (run) {
-        db.updateRun(run.id, { status: "failed", finished_at: new Date().toISOString() });
+      if (launched || !launchSuperseded(db, taskId, run?.id ?? null)) {
+        if (run) {
+          db.updateRun(run.id, { status: "failed", finished_at: new Date().toISOString() });
+        }
+        db.closeOpenRuns(taskId);
+        db.updateTask(taskId, {
+          status: "failed",
+          simulator_udid: null,
+          last_error: message.slice(0, 240),
+          summary: `Launch failed: ${message.slice(0, 180)}`,
+        });
+      } else if (run) {
+        cancelPendingRun(db, run.id);
       }
-      db.closeOpenRuns(taskId);
-      const message = err instanceof Error ? err.message : String(err);
-      db.updateTask(taskId, {
-        status: "failed",
-        simulator_udid: null,
-        last_error: message.slice(0, 240),
-        summary: `Launch failed: ${message.slice(0, 180)}`,
-      });
       log(`Failed to launch ad-hoc task ${taskId}: ${message}`);
       throw new Error(`${message} (${taskId})`);
     }
