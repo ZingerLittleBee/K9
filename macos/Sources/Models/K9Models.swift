@@ -3775,6 +3775,7 @@ public enum IpcEventType: String, Codable, Sendable {
     case snapshot
     case shutdown
     case log
+    case settingsUpdated = "settings_updated"
 }
 
 public struct IpcEvent: Decodable, Sendable {

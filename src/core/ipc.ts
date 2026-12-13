@@ -192,6 +192,7 @@ export function subscribeToServer(handlers: {
   onSnapshot: (snapshot: ServerSnapshot) => void;
   onShutdown: (reason: string) => void;
   onLog?: (message: string) => void;
+  onSettingsUpdated?: () => void;
 }): ServerSubscription {
   const socket = net.createConnection(SOCK_PATH);
   let buffer = "";
@@ -221,6 +222,8 @@ export function subscribeToServer(handlers: {
           handlers.onSnapshot(ev.snapshot);
         } else if (ev.type === "log" && ev.message && handlers.onLog) {
           handlers.onLog(ev.message);
+        } else if (ev.type === "settings_updated" && handlers.onSettingsUpdated) {
+          handlers.onSettingsUpdated();
         } else if (ev.type === "shutdown") {
           triggerShutdown(ev.message || "K9 server stopped");
         }

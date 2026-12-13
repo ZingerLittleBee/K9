@@ -181,6 +181,8 @@ public final class K9Store {
 
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var settingsMutationGeneration = 0
+    @ObservationIgnored private var needsSettingsReload = false
+    @ObservationIgnored private var settingsLoadTask: Task<Void, Never>?
     @ObservationIgnored private var lastLoadedSignatureByTaskId: [String: String] = [:]
     @ObservationIgnored private var diffSummaryByTaskId: [String: WorktreeDiffSummary] = [:]
     @ObservationIgnored private var diffLoadingSignatures: Set<String> = []
@@ -3161,26 +3163,54 @@ public final class K9Store {
         set { terminalManager.fontSize = Float(min(20, max(11, newValue))) }
     }
 
+    private func triggerSettingsLoad() {
+        guard connectionState.isConnected else { return }
+        if isLoadingSettings || settingsLoadTask != nil {
+            needsSettingsReload = true
+            return
+        }
+        settingsLoadTask = Task { [weak self] in
+            guard let self else { return }
+            await self.loadSettings()
+            self.settingsLoadTask = nil
+            if self.needsSettingsReload {
+                self.needsSettingsReload = false
+                self.triggerSettingsLoad()
+            }
+        }
+    }
+
     public func loadSettings() async {
-        guard connectionState.isConnected, !isLoadingSettings else { return }
-        let generation = settingsMutationGeneration
+        guard connectionState.isConnected else { return }
+        if isLoadingSettings {
+            needsSettingsReload = true
+            return
+        }
         isLoadingSettings = true
         defer {
             isLoadingSettings = false
+            needsSettingsReload = false
         }
 
-        do {
-            let response = try await client.send(action: .settingsGet, timeoutSeconds: 20.0)
-            guard generation == settingsMutationGeneration else { return }
-            if response.ok == true {
-                settings = try Self.decodeSettingsPayload(response.data)
-                settingsLoadError = nil
-            } else {
-                settingsLoadError = response.error ?? String(localized: "Failed to load settings")
+        while connectionState.isConnected {
+            needsSettingsReload = false
+            let generation = settingsMutationGeneration
+            do {
+                let response = try await client.send(action: .settingsGet, timeoutSeconds: 20.0)
+                if generation == settingsMutationGeneration {
+                    if response.ok == true {
+                        settings = try Self.decodeSettingsPayload(response.data)
+                        settingsLoadError = nil
+                    } else {
+                        settingsLoadError = response.error ?? String(localized: "Failed to load settings")
+                    }
+                }
+            } catch {
+                if generation == settingsMutationGeneration {
+                    settingsLoadError = Self.describeSettingsError(error)
+                }
             }
-        } catch {
-            guard generation == settingsMutationGeneration else { return }
-            settingsLoadError = Self.describeSettingsError(error)
+            guard needsSettingsReload else { break }
         }
     }
 
@@ -3629,12 +3659,15 @@ public final class K9Store {
             connectionState = .connected
             errorMessage = nil
             noticeMessage = String(localized: "Connected to K9 server")
-            if selectedTab == .settings {
-                Task { await loadSettings() }
-            }
+            triggerSettingsLoad()
         case .snapshot(let incoming):
             connectionState = .connected
             applySnapshot(incoming)
+            if settings == nil && !isLoadingSettings && settingsLoadTask == nil {
+                triggerSettingsLoad()
+            }
+        case .settingsUpdated:
+            triggerSettingsLoad()
         case .log(let message):
             liveLogs.append(message)
             if liveLogs.count > 200 {

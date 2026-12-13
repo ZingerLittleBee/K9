@@ -743,7 +743,7 @@ export interface IpcRequest {
 }
 
 export interface IpcEvent {
-  type: "response" | "snapshot" | "shutdown" | "log";
+  type: "response" | "snapshot" | "shutdown" | "log" | "settings_updated";
   id?: string;
   ok?: boolean;
   error?: string;

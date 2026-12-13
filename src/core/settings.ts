@@ -170,6 +170,12 @@ export interface SettingsEffects {
   simulatorPool: boolean;
 }
 
+export interface BuildSettingsOptions {
+  awaitSimulatorCatalog?: boolean;
+  awaitProbes?: boolean;
+  onProbeUpdated?: () => void;
+}
+
 export type SettingsMutation =
   | "settings_set"
   | "settings_upsert_provider"
@@ -232,30 +238,106 @@ const ENTRY_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/;
 const ENV_NAME_PATTERN = /^[A-Z_][A-Z0-9_]*$/;
 const GITHUB_LOGIN_PATTERN = /^[A-Za-z0-9-]{1,39}$/;
 const NO_EFFECTS: SettingsEffects = { decisionBriefs: false, simulatorPool: false };
+const EMPTY_SIMULATOR_CATALOG: SimulatorCatalog = { devices: [], deviceTypes: [], runtimes: [] };
+
+function simulatorCatalogKey(catalog: SimulatorCatalog): string {
+  return JSON.stringify({
+    devices: [...catalog.devices]
+      .sort((a, b) => a.udid.localeCompare(b.udid))
+      .map((device) => ({
+        udid: device.udid,
+        name: device.name,
+        state: device.state,
+        isAvailable: device.isAvailable,
+        deviceTypeIdentifier: device.deviceTypeIdentifier ?? null,
+        runtime: device.runtime,
+      })),
+    deviceTypes: [...catalog.deviceTypes]
+      .sort((a, b) => a.identifier.localeCompare(b.identifier))
+      .map((type) => ({
+        identifier: type.identifier,
+        name: type.name,
+        productFamily: type.productFamily ?? null,
+      })),
+    runtimes: [...catalog.runtimes]
+      .sort((a, b) => a.identifier.localeCompare(b.identifier))
+      .map((runtime) => ({
+        identifier: runtime.identifier,
+        name: runtime.name,
+        version: runtime.version ?? null,
+        platform: runtime.platform ?? null,
+        isAvailable: runtime.isAvailable ?? true,
+        supportedDeviceTypes: (runtime.supportedDeviceTypes || []).map((type) => ({
+          identifier: type.identifier,
+          name: type.name,
+        })),
+      })),
+  });
+}
+
+const EMPTY_SIMULATOR_CATALOG_KEY = simulatorCatalogKey(EMPTY_SIMULATOR_CATALOG);
 
 let githubLoginCache: { value: string | null; at: number } | null = null;
 let githubLoginPending: Promise<string | null> | null = null;
-let simulatorCatalogCache: { catalog: SimulatorCatalog; at: number } | null = null;
+const githubLoginListeners = new Set<() => void>();
+let simulatorCatalogCache: { catalog: SimulatorCatalog; at: number; key: string } | null = null;
 let simulatorCatalogPending: Promise<SimulatorCatalog> | null = null;
+const simulatorCatalogListeners = new Set<() => void>();
 
-function currentGitHubLogin(): Promise<string | null> {
-  if (githubLoginCache) {
-    const ttl = githubLoginCache.value ? GITHUB_LOGIN_TTL_MS : GITHUB_LOGIN_FAILURE_TTL_MS;
-    if (Date.now() - githubLoginCache.at < ttl) {
-      return Promise.resolve(githubLoginCache.value);
-    }
+function notifyListeners(listeners: Set<() => void>): void {
+  const callbacks = [...listeners];
+  listeners.clear();
+  for (const callback of callbacks) {
+    try {
+      callback();
+    } catch {}
+  }
+}
+
+function isGitHubLoginFresh(): boolean {
+  if (!githubLoginCache) return false;
+  const ttl = githubLoginCache.value ? GITHUB_LOGIN_TTL_MS : GITHUB_LOGIN_FAILURE_TTL_MS;
+  return Date.now() - githubLoginCache.at < ttl;
+}
+
+function refreshGitHubLogin(onUpdated?: () => void): Promise<string | null> {
+  if (isGitHubLoginFresh()) {
+    return Promise.resolve(githubLoginCache!.value);
+  }
+  if (onUpdated) {
+    githubLoginListeners.add(onUpdated);
   }
   if (!githubLoginPending) {
-    githubLoginPending = runCommand(["gh", "api", "user", "--jq", ".login"], { timeoutMs: 5000 })
+    const pending: Promise<string | null> = runCommand(["gh", "api", "user", "--jq", ".login"], { timeoutMs: 5000 })
       .then((res) => (res.exitCode === 0 ? res.stdout.trim() || null : null))
       .catch(() => null)
       .then((value) => {
-        githubLoginCache = { value, at: Date.now() };
-        githubLoginPending = null;
+        if (githubLoginPending === pending) {
+          const previous = githubLoginCache ? githubLoginCache.value : null;
+          githubLoginCache = { value, at: Date.now() };
+          githubLoginPending = null;
+          if (value !== previous) {
+            notifyListeners(githubLoginListeners);
+          } else {
+            githubLoginListeners.clear();
+          }
+        }
         return value;
       });
+    githubLoginPending = pending;
   }
   return githubLoginPending;
+}
+
+function currentGitHubLogin(options?: { awaitProbe?: boolean; onUpdated?: () => void }): Promise<string | null> {
+  if (isGitHubLoginFresh()) {
+    return Promise.resolve(githubLoginCache!.value);
+  }
+  const pending = refreshGitHubLogin(options?.onUpdated);
+  if (options?.awaitProbe) {
+    return pending;
+  }
+  return Promise.resolve(githubLoginCache ? githubLoginCache.value : null);
 }
 
 async function listSimctl<T>(kind: "devicetypes" | "runtimes"): Promise<T[]> {
@@ -271,9 +353,16 @@ async function listSimctl<T>(kind: "devicetypes" | "runtimes"): Promise<T[]> {
   }
 }
 
-function loadSimulatorCatalog(): Promise<SimulatorCatalog> {
-  if (simulatorCatalogCache && Date.now() - simulatorCatalogCache.at < SIMULATOR_CATALOG_TTL_MS) {
-    return Promise.resolve(simulatorCatalogCache.catalog);
+function isSimulatorCatalogFresh(): boolean {
+  return Boolean(simulatorCatalogCache && Date.now() - simulatorCatalogCache.at < SIMULATOR_CATALOG_TTL_MS);
+}
+
+function refreshSimulatorCatalog(onUpdated?: () => void): Promise<SimulatorCatalog> {
+  if (isSimulatorCatalogFresh()) {
+    return Promise.resolve(simulatorCatalogCache!.catalog);
+  }
+  if (onUpdated) {
+    simulatorCatalogListeners.add(onUpdated);
   }
   if (!simulatorCatalogPending) {
     const pending: Promise<SimulatorCatalog> = Promise.all([
@@ -283,8 +372,15 @@ function loadSimulatorCatalog(): Promise<SimulatorCatalog> {
     ]).then(([devices, deviceTypes, runtimes]) => {
       const catalog = { devices, deviceTypes, runtimes };
       if (simulatorCatalogPending === pending) {
-        simulatorCatalogCache = { catalog, at: Date.now() };
+        const previousKey = simulatorCatalogCache ? simulatorCatalogCache.key : EMPTY_SIMULATOR_CATALOG_KEY;
+        const nextKey = simulatorCatalogKey(catalog);
+        simulatorCatalogCache = { catalog, at: Date.now(), key: nextKey };
         simulatorCatalogPending = null;
+        if (nextKey !== previousKey) {
+          notifyListeners(simulatorCatalogListeners);
+        } else {
+          simulatorCatalogListeners.clear();
+        }
       }
       return catalog;
     });
@@ -293,9 +389,29 @@ function loadSimulatorCatalog(): Promise<SimulatorCatalog> {
   return simulatorCatalogPending;
 }
 
+function loadSimulatorCatalog(options?: {
+  awaitProbe?: boolean;
+  onUpdated?: () => void;
+}): Promise<SimulatorCatalog> {
+  if (isSimulatorCatalogFresh()) {
+    return Promise.resolve(simulatorCatalogCache!.catalog);
+  }
+  const pending = refreshSimulatorCatalog(options?.onUpdated);
+  if (options?.awaitProbe) {
+    return pending;
+  }
+  return Promise.resolve(simulatorCatalogCache ? simulatorCatalogCache.catalog : EMPTY_SIMULATOR_CATALOG);
+}
+
+export function warmSettingsCaches(onUpdated?: () => void): void {
+  void refreshGitHubLogin(onUpdated);
+  void refreshSimulatorCatalog(onUpdated);
+}
+
 function invalidateSimulatorCatalog(): void {
   simulatorCatalogCache = null;
   simulatorCatalogPending = null;
+  simulatorCatalogListeners.clear();
 }
 
 function productFamily(value: string | undefined): SettingsDeviceFamily | null {
@@ -513,9 +629,18 @@ function projectSettings(config: K9Config, db: K9Database): SettingsProject[] {
   });
 }
 
-export async function buildSettingsPayload(db: K9Database, server: SettingsServerInfo): Promise<SettingsPayload> {
+export async function buildSettingsPayload(
+  db: K9Database,
+  server: SettingsServerInfo,
+  options?: BuildSettingsOptions
+): Promise<SettingsPayload> {
   const config = loadConfig();
-  const [githubLogin, catalog] = await Promise.all([currentGitHubLogin(), loadSimulatorCatalog()]);
+  const awaitGitHub = options?.awaitProbes === true;
+  const awaitSimulators = options?.awaitProbes === true || options?.awaitSimulatorCatalog === true;
+  const [githubLogin, catalog] = await Promise.all([
+    currentGitHubLogin({ awaitProbe: awaitGitHub, onUpdated: options?.onProbeUpdated }),
+    loadSimulatorCatalog({ awaitProbe: awaitSimulators, onUpdated: options?.onProbeUpdated }),
+  ]);
   return {
     config_path: CONFIG_PATH,
     k9_home: K9_HOME,

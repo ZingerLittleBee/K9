@@ -98,6 +98,7 @@ import { getRexFinalLogPath } from "./prompts";
 import {
   applySettingsMutation,
   buildSettingsPayload,
+  warmSettingsCaches,
   type SettingsEffects,
   type SettingsServerInfo,
 } from "./settings";
@@ -327,6 +328,17 @@ export async function runServerDaemon(): Promise<void> {
 
   const broadcastSnapshot = () => {
     const ev: IpcEvent = { type: "snapshot", snapshot: buildSnapshot() };
+    const encoded = `${JSON.stringify(ev)}\n`;
+    for (const sock of subscribers) {
+      try {
+        sock.write(encoded);
+      } catch {}
+    }
+  };
+
+  const broadcastSettingsUpdated = () => {
+    if (shuttingDown || subscribers.size === 0) return;
+    const ev: IpcEvent = { type: "settings_updated" };
     const encoded = `${JSON.stringify(ev)}\n`;
     for (const sock of subscribers) {
       try {
@@ -1361,7 +1373,12 @@ export async function runServerDaemon(): Promise<void> {
               break;
             }
             case "settings_get": {
-              sendResp(true, await buildSettingsPayload(db, settingsServerInfo()));
+              sendResp(
+                true,
+                await buildSettingsPayload(db, settingsServerInfo(), {
+                  onProbeUpdated: broadcastSettingsUpdated,
+                })
+              );
               break;
             }
             case "settings_set":
@@ -1398,7 +1415,15 @@ export async function runServerDaemon(): Promise<void> {
                 dropProjectDraft(typeof req.payload?.id === "string" ? req.payload.id.trim() : "");
               }
               broadcastSnapshot();
-              sendResp(true, await buildSettingsPayload(db, settingsServerInfo()), undefined, buildSnapshot());
+              sendResp(
+                true,
+                await buildSettingsPayload(db, settingsServerInfo(), {
+                  awaitSimulatorCatalog: req.action === "settings_create_simulator",
+                  onProbeUpdated: broadcastSettingsUpdated,
+                }),
+                undefined,
+                buildSnapshot()
+              );
               break;
             }
             case "get_project_document": {
@@ -1536,6 +1561,7 @@ export async function runServerDaemon(): Promise<void> {
 
   server.listen(SOCK_PATH, async () => {
     log(`K9 server started (pid=${process.pid}, socket=${SOCK_PATH})`);
+    warmSettingsCaches(broadcastSettingsUpdated);
     try {
       const bootCfg = loadConfig();
       await syncSimulatorPool(bootCfg, db);
