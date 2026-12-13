@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCommand } from "./exec";
 import { sameRepoSlug } from "./projects";
-import type { CICheckItem, CIStatus, MergeableStatus } from "./types";
+import type { CICheckItem, CIStatus, MergeableStatus, RelatedPRRecord } from "./types";
 
 export interface GitHubStatusCheckEntry {
   __typename?: string;
@@ -1196,6 +1196,197 @@ export async function findExistingFixesForIssue(
   }
 
   return null;
+}
+
+interface RawGraphQLRelatedPR {
+  __typename?: string;
+  number?: number;
+  title?: string | null;
+  url?: string | null;
+  state?: string | null;
+  isDraft?: boolean | null;
+  mergedAt?: string | null;
+  author?: { login?: string | null } | null;
+  repository?: { nameWithOwner?: string | null } | null;
+}
+
+function relatedPRSortRank(pr: RelatedPRRecord): number {
+  if (pr.state === "OPEN") {
+    return pr.is_draft ? 1 : 0;
+  }
+  if (pr.state === "MERGED") {
+    return 2;
+  }
+  return 3;
+}
+
+export function sortAndDedupeRelatedPRs(prs: RelatedPRRecord[]): RelatedPRRecord[] {
+  const byNumber = new Map<number, RelatedPRRecord>();
+  for (const pr of prs) {
+    if (!Number.isInteger(pr.number) || pr.number <= 0) {
+      continue;
+    }
+    if (!byNumber.has(pr.number)) {
+      byNumber.set(pr.number, pr);
+    }
+  }
+  return [...byNumber.values()].sort((a, b) => {
+    const rankDiff = relatedPRSortRank(a) - relatedPRSortRank(b);
+    if (rankDiff !== 0) {
+      return rankDiff;
+    }
+    return b.number - a.number;
+  });
+}
+
+function normalizeGraphQLRelatedPR(
+  node: RawGraphQLRelatedPR | null | undefined,
+  repo: string,
+  owner: string,
+  name: string
+): RelatedPRRecord | null {
+  if (!node || node.__typename !== "PullRequest") {
+    return null;
+  }
+  if (typeof node.number !== "number" || !Number.isInteger(node.number) || node.number <= 0) {
+    return null;
+  }
+  const repoSlug = typeof node.repository?.nameWithOwner === "string" ? node.repository.nameWithOwner.trim() : "";
+  if (!repoSlug || !sameRepoSlug(repoSlug, repo)) {
+    return null;
+  }
+  const rawState = (node.state || "").trim().toUpperCase();
+  const state: RelatedPRRecord["state"] | null =
+    rawState === "OPEN" || rawState === "MERGED" || rawState === "CLOSED"
+      ? rawState
+      : node.mergedAt
+        ? "MERGED"
+        : null;
+  if (!state) {
+    return null;
+  }
+  return {
+    number: node.number,
+    title: (node.title || "").trim() || `PR #${node.number}`,
+    url: (node.url || "").trim() || `https://github.com/${owner}/${name}/pull/${node.number}`,
+    state,
+    is_draft: Boolean(node.isDraft),
+    merged_at: typeof node.mergedAt === "string" && node.mergedAt.trim() ? node.mergedAt.trim() : null,
+    author: typeof node.author?.login === "string" && node.author.login.trim() ? node.author.login.trim() : null,
+  };
+}
+
+export async function listIssueLinkedPRs(repo: string, issueNumber: number): Promise<RelatedPRRecord[]> {
+  if (!Number.isInteger(issueNumber) || issueNumber <= 0) {
+    return [];
+  }
+  const { owner, name } = splitRepoOwnerName(repo);
+  const query = `
+    fragment RelatedPRFields on PullRequest {
+      __typename
+      number
+      title
+      url
+      state
+      isDraft
+      mergedAt
+      author {
+        login
+      }
+      repository {
+        nameWithOwner
+      }
+    }
+    query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) {
+        issue(number: $number) {
+          closedByPullRequestsReferences(first: 20, includeClosedPrs: true) {
+            nodes {
+              ...RelatedPRFields
+            }
+          }
+          timelineItems(first: 50, itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT]) {
+            nodes {
+              __typename
+              ... on CrossReferencedEvent {
+                source {
+                  ...RelatedPRFields
+                }
+              }
+              ... on ConnectedEvent {
+                source {
+                  ...RelatedPRFields
+                }
+                subject {
+                  ...RelatedPRFields
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  `;
+
+  const stdout = await runGhApiWithJsonInput(
+    "graphql",
+    { query, variables: { owner, name, number: issueNumber } },
+    [],
+    25000
+  );
+  const parsed = JSON.parse(stdout) as {
+    errors?: Array<{ message?: string }>;
+    data?: {
+      repository?: {
+        issue?: {
+          closedByPullRequestsReferences?: {
+            nodes?: Array<RawGraphQLRelatedPR | null> | null;
+          } | null;
+          timelineItems?: {
+            nodes?: Array<{
+              __typename?: string;
+              source?: RawGraphQLRelatedPR | null;
+              subject?: RawGraphQLRelatedPR | null;
+            } | null> | null;
+          } | null;
+        } | null;
+      } | null;
+    } | null;
+  };
+
+  const issue = parsed.data?.repository?.issue;
+  if (!issue && Array.isArray(parsed.errors) && parsed.errors.length > 0) {
+    const detail = parsed.errors.map((e) => e.message || "unknown GraphQL error").join("; ");
+    throw new Error(`gh api graphql issue #${issueNumber} related PRs failed: ${detail}`);
+  }
+  if (!issue) {
+    return [];
+  }
+
+  const collected: RelatedPRRecord[] = [];
+  const pushCandidate = (candidate: RawGraphQLRelatedPR | null | undefined) => {
+    const normalized = normalizeGraphQLRelatedPR(candidate, repo, owner, name);
+    if (normalized) {
+      collected.push(normalized);
+    }
+  };
+
+  for (const node of issue.closedByPullRequestsReferences?.nodes || []) {
+    pushCandidate(node);
+  }
+  for (const item of issue.timelineItems?.nodes || []) {
+    if (!item) {
+      continue;
+    }
+    if (item.__typename === "CrossReferencedEvent") {
+      pushCandidate(item.source);
+    } else if (item.__typename === "ConnectedEvent") {
+      pushCandidate(item.source);
+      pushCandidate(item.subject);
+    }
+  }
+
+  return sortAndDedupeRelatedPRs(collected);
 }
 
 export interface CreatedGitHubIssue {

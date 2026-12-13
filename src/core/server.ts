@@ -859,16 +859,33 @@ export async function runServerDaemon(): Promise<void> {
               const preferredEngine =
                 typeof req.payload?.engine === "string" ? req.payload.engine : null;
               const draft = req.payload?.draft === true;
-              const task = await approveEvaluationAction(cfg, db, taskId, {
-                guidance,
-                preferredEngine,
-                draft,
-                requestedBy: "operator",
-                log,
-              });
-              await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const force = req.payload?.force === true;
+              const prevRelatedPrsJson = db.getTask(taskId)?.related_prs_json ?? null;
+              try {
+                const task = await approveEvaluationAction(cfg, db, taskId, {
+                  guidance,
+                  preferredEngine,
+                  draft,
+                  force,
+                  requestedBy: "operator",
+                  log,
+                });
+                await refreshRexSessions();
+                broadcastSnapshot();
+                sendResp(true, { task }, undefined, buildSnapshot());
+              } catch (err) {
+                const nextRelatedPrsJson = db.getTask(taskId)?.related_prs_json ?? null;
+                const changed = nextRelatedPrsJson !== prevRelatedPrsJson;
+                if (changed) {
+                  broadcastSnapshot();
+                }
+                sendResp(
+                  false,
+                  undefined,
+                  err instanceof Error ? err.message : String(err),
+                  changed ? buildSnapshot() : undefined
+                );
+              }
               break;
             }
             case "reject_evaluation": {

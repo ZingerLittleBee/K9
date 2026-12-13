@@ -15,6 +15,10 @@ You are continuing a lightweight, strictly read-only evaluation conversation wit
 
 {{BODY}}
 
+## Related Pull Requests
+
+{{RELATED_PRS}}
+
 ## Attached Images & Screenshots (Inspect Every One First)
 
 {{ATTACHED_SCREENSHOTS}}
@@ -40,8 +44,9 @@ Example milestones: `30` (reading code & context), `85` (writing response).
 - **DO NOT** push to GitHub or post comments.
 
 1. Inspect EVERY attached image path listed under "Attached Images & Screenshots" first if any exist.
-2. Read relevant source files in `{{WORKTREE_PATH}}` to answer the maintainer's follow-up concretely with exact file paths, tradeoffs, risks, and refined design options.
-3. Update your evaluation (`recommendation`, `needs_hands_on_test`, `hands_on_test_plan`, `decision_card`, `details_markdown`) whenever the conversation refines the scope, recommendation, or design.
+2. Account for any `OPEN` or `MERGED` PRs listed under `## Related Pull Requests` above and current `origin/main` code; explicitly cite those PR number(s) and recommend `reject` (already implemented) or `defer` (in-progress PR) when they already satisfy the requirement so the maintainer avoids duplicate implementation.
+3. Read relevant source files in `{{WORKTREE_PATH}}` to answer the maintainer's follow-up concretely with exact file paths, tradeoffs, risks, and refined design options.
+4. Update your evaluation (`recommendation`, `needs_hands_on_test`, `hands_on_test_plan`, `decision_card`, `details_markdown`) whenever the conversation refines the scope, recommendation, or design.
 
 ## Output Contract
 

@@ -23,6 +23,10 @@ You are implementing a clean fix or feature for {{TARGET_LABEL}} in `{{REPO}}` i
 
 {{BODY}}
 
+## Related Pull Requests
+
+{{RELATED_PRS}}
+
 ## Prior Investigation Findings
 
 {{PRIOR_FINDINGS}}
@@ -40,7 +44,7 @@ Example milestones: `15` (reading codebase & prior findings), `45` (implementing
 ## Workflow
 
 1. Work cleanly inside `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}` (based on latest `{{BASE_REF}}`). If `.agents/skills/verify-heeler/SKILL.md` exists in the worktree, read it and run `bash .agents/skills/verify-heeler/scripts/doctor.sh` before building.
-2. **Verify-Existing-Fix Guard**: If `Existing Fix Detected` above is NOT `(none)`, inspect that PR/commit first. Do NOT author a redundant competing fix if the existing ref already fixes the issue; instead verify it and report clearly in `summary` and `decision_card`.
+2. **Verify-Existing-Fix Guard**: If `Existing Fix Detected` above is NOT `(none)` OR `## Related Pull Requests` lists an `OPEN` or `MERGED` PR, inspect that PR/commit and `{{BASE_REF}}` first. Do NOT author a redundant competing implementation if the existing PR or `{{BASE_REF}}` already satisfies the issue (unless `Maintainer Guidance` explicitly instructs you to implement a replacement or follow-up anyway); instead verify it and report clearly with PR number(s) in `summary` and `decision_card`.
 3. Read `AGENTS.md` and the prior investigation findings above. For bug fixes without prior confirmed repro, confirm the bug reproduces twice independently before editing code. Implement the minimal, clean fix or feature:
    - Write ZERO code comments (`//`, `/* */`, doc comments, TODOs) and ZERO lint/type suppressions (`swiftlint:disable`, `nonisolated(unsafe)`, `@ts-ignore`).
    - Regenerate `Heeler.xcodeproj` via `make generate` if Swift source files or `project.yml` changed.

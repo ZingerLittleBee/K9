@@ -1,6 +1,7 @@
 import { resolveSecret } from "./config";
 import type { GitHubIssue, GitHubPR } from "./github";
 import { renderProjectBrief, requireRepoScope } from "./projects";
+import { formatRelatedPRs } from "./prompts";
 import type {
   DecisionCard,
   DraftRecord,
@@ -8,6 +9,7 @@ import type {
   IssueBrief,
   K9Config,
   ProviderConfig,
+  RelatedPRRecord,
   RepoPlatform,
   RepoScopedConfig,
   RunResult,
@@ -349,14 +351,20 @@ const TRIAGE_SIBLING_RULE =
 
 export async function triageIssueMetadata(
   config: RepoScopedConfig,
-  issue: GitHubIssue
+  issue: GitHubIssue,
+  relatedPRs: RelatedPRRecord[] = []
 ): Promise<DispatchOutcome<IssueTriageDecision>> {
   const scoped = requireRepoScope(config, "triageIssueMetadata");
   const reportLanguage = scoped.report_language || "zh-CN";
+  const relatedPRRule =
+    relatedPRs.length > 0
+      ? "Related PRs already exist for this issue. If an OPEN or MERGED PR already appears to cover the request, explicitly cite its PR number(s) in summary and decision_reason or hold_reason so the maintainer avoids duplicate work."
+      : "";
   const systemPrompt = [
     `You are the strict gatekeeper dispatcher for the GitHub repository ${repoSubject(scoped)}.`,
     byPlatform(TRIAGE_RULES, scoped),
     ...(hasSiblingRepos(scoped) ? [TRIAGE_SIBLING_RULE] : []),
+    ...(relatedPRRule ? [relatedPRRule] : []),
     "",
     dispatcherContext(scoped),
     "",
@@ -372,6 +380,7 @@ export async function triageIssueMetadata(
     `Author: ${issue.author?.login || "unknown"}`,
     `Existing labels: ${(issue.labels || []).map((l) => l.name).join(", ") || "none"}`,
     `Report language for maintainer fields: ${reportLanguage}`,
+    ...(relatedPRs.length > 0 ? ["", "Related PRs:", formatRelatedPRs(relatedPRs)] : []),
     "",
     "Body:",
     (issue.body || "(empty)").slice(0, 6000),

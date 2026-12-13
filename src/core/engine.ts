@@ -58,6 +58,7 @@ import {
   getPRPushTarget,
   isBranchBehindError,
   issueRefIsLocal,
+  listIssueLinkedPRs,
   listOpenIssues,
   listOpenPRs,
   mergePR,
@@ -101,6 +102,7 @@ import {
   tryScopeConfigForTask,
 } from "./projects";
 import {
+  formatRelatedPRs,
   getAdhocSpecPath,
   getFollowupHistoryPath,
   getProgressPath,
@@ -109,6 +111,7 @@ import {
   getRexFinalLogPath,
   getRunDir,
   getRunHistoryDir,
+  parseRelatedPRs,
   renderAdhocPromptFile,
   renderPromptFile,
 } from "./prompts";
@@ -153,6 +156,7 @@ import type {
   IssueBrief,
   K9Config,
   MergeableStatus,
+  RelatedPRRecord,
   RepoScopedConfig,
   RunKind,
   RunRecord,
@@ -1348,6 +1352,115 @@ export async function enqueuePR(
   return db.getTask(taskId) || task;
 }
 
+const RELATED_PR_BACKFILL_BATCH_LIMIT = 10;
+const RELATED_PR_BACKFILL_CONCURRENCY = 3;
+const RELATED_PR_BACKFILL_RETRY_MS = 10 * 60 * 1000;
+const relatedPRBackfillRetryAt = new Map<string, number>();
+
+function blockingRelatedPRs(prs: RelatedPRRecord[]): RelatedPRRecord[] {
+  return prs.filter((pr) => pr.state === "OPEN" || pr.state === "MERGED");
+}
+
+function describeBlockingRelatedPRs(prs: RelatedPRRecord[], linkedPrNumber: number | null): string {
+  const seen = new Set<number>();
+  const labels: string[] = [];
+  for (const pr of blockingRelatedPRs(prs)) {
+    seen.add(pr.number);
+    const stateTag = pr.state === "OPEN" && pr.is_draft ? "OPEN DRAFT" : pr.state;
+    labels.push(`#${pr.number} ${stateTag}`);
+  }
+  if (linkedPrNumber !== null && !seen.has(linkedPrNumber)) {
+    labels.push(`#${linkedPrNumber} LINKED`);
+  }
+  return labels.join(", ");
+}
+
+function deriveExistingFixRefFromRelatedPRs(prs: RelatedPRRecord[]): string | null {
+  const primary = blockingRelatedPRs(prs)[0];
+  if (!primary) {
+    return null;
+  }
+  const stateTag = primary.state === "OPEN" && primary.is_draft ? "DRAFT" : primary.state;
+  return `PR #${primary.number} (${stateTag}: ${primary.title.slice(0, 80)})`;
+}
+
+async function refreshTaskRelatedPRs(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  log: LogFn = () => {}
+): Promise<{ prs: RelatedPRRecord[]; changed: boolean; refreshed: boolean }> {
+  const cached = parseRelatedPRs(task.related_prs_json);
+  if (task.number <= 0 || task.kind === "pr" || task.kind === "local") {
+    return { prs: cached, changed: false, refreshed: false };
+  }
+  try {
+    const prs = await listIssueLinkedPRs(config.repo, task.number);
+    const changed = db.setRelatedPRs(task.id, prs);
+    relatedPRBackfillRetryAt.delete(task.id);
+    if (changed && prs.length > 0) {
+      log(
+        `Updated related PRs for ${task.id}: ${prs.map((p) => `#${p.number}(${p.state})`).join(", ")}`
+      );
+    }
+    return { prs, changed, refreshed: true };
+  } catch (err) {
+    log(
+      `Related PR lookup failed for ${task.id}: ${err instanceof Error ? err.message : String(err)}`
+    );
+    return { prs: cached, changed: false, refreshed: false };
+  }
+}
+
+export async function backfillFeatureEvalRelatedPRs(
+  cfg: K9Config,
+  db: K9Database,
+  log: LogFn = () => {}
+): Promise<number> {
+  const now = Date.now();
+  const candidates = db
+    .listTasks(false)
+    .filter(
+      (task) =>
+        task.kind === "feature_eval" &&
+        task.number > 0 &&
+        task.related_prs_json === null &&
+        (relatedPRBackfillRetryAt.get(task.id) || 0) <= now
+    )
+    .slice(0, RELATED_PR_BACKFILL_BATCH_LIMIT);
+  if (candidates.length === 0) {
+    return 0;
+  }
+  const queue = [...candidates];
+  let updated = 0;
+  const worker = async () => {
+    for (let task = queue.shift(); task; task = queue.shift()) {
+      const config = scopeTaskOrSkip(cfg, task, log);
+      if (!config) {
+        continue;
+      }
+      try {
+        const prs = await listIssueLinkedPRs(config.repo, task.number);
+        db.setRelatedPRs(task.id, prs);
+        relatedPRBackfillRetryAt.delete(task.id);
+        updated += 1;
+      } catch (err) {
+        relatedPRBackfillRetryAt.set(task.id, Date.now() + RELATED_PR_BACKFILL_RETRY_MS);
+        log(
+          `Related PR backfill failed for ${task.id}: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(RELATED_PR_BACKFILL_CONCURRENCY, queue.length) }, worker)
+  );
+  if (updated > 0) {
+    log(`Backfilled related PRs for ${updated} feature evaluation(s)`);
+  }
+  return updated;
+}
+
 export async function enqueueIssue(
   cfg: RepoScopedConfig,
   db: K9Database,
@@ -1374,6 +1487,19 @@ export async function enqueueIssue(
   let draftFollowup = "";
   let providerName = "manual";
   let existingFixRef: string | null = null;
+  let relatedPRs: RelatedPRRecord[] | null = null;
+  try {
+    relatedPRs = await listIssueLinkedPRs(config.repo, issue.number);
+    if (relatedPRs.length > 0) {
+      log(
+        `Detected ${relatedPRs.length} related PR(s) for ${taskId}: ${relatedPRs.map((p) => `#${p.number}(${p.state})`).join(", ")}`
+      );
+    }
+  } catch (err) {
+    log(
+      `Related PR lookup failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
   try {
     const existingFix = await findExistingFixesForIssue(
       config.repo,
@@ -1387,6 +1513,12 @@ export async function enqueueIssue(
       log(`Detected existing fix candidate for ${taskId}: ${existingFixRef}`);
     }
   } catch {}
+  if (!existingFixRef && relatedPRs) {
+    const fromRelated = deriveExistingFixRefFromRelatedPRs(relatedPRs);
+    if (fromRelated) {
+      existingFixRef = fromRelated;
+    }
+  }
 
   if (options.force) {
     const labelNames = new Set((issue.labels || []).map((l) => l.name.toLowerCase()));
@@ -1395,7 +1527,7 @@ export async function enqueueIssue(
     summary = "Approved by maintainer for execution";
   } else {
     try {
-      const outcome = await triageIssueMetadata(config, issue);
+      const outcome = await triageIssueMetadata(config, issue, relatedPRs ?? []);
       const decision = outcome.result;
       providerName = outcome.provider;
       summary = `[${outcome.provider}] ${decision.summary || "Triaged"}`;
@@ -1437,6 +1569,15 @@ export async function enqueueIssue(
     }
   }
 
+  const persistRelatedMetadata = () => {
+    if (relatedPRs !== null) {
+      db.setRelatedPRs(taskId, relatedPRs);
+    }
+    if (existingFixRef) {
+      db.updateTask(taskId, { existing_fix_ref: existingFixRef });
+    }
+  };
+
   if (action === "needs_info") {
     const task = upsertRepoTask(config, db, {
       id: taskId,
@@ -1448,6 +1589,7 @@ export async function enqueueIssue(
       status: "needs_info",
       summary,
     });
+    persistRelatedMetadata();
     if (draftFollowup.trim()) {
       db.createDraft({
         task_id: taskId,
@@ -1461,7 +1603,7 @@ export async function enqueueIssue(
     if (config.notifications.macos_popup) {
       notifyMacOS("K9 · Issue Needs Info", `#${issue.number} ${issue.title}`, "Draft ready in Inbox");
     }
-    return task;
+    return db.getTask(taskId) || task;
   }
 
   if (action === "needs_decision") {
@@ -1476,6 +1618,7 @@ export async function enqueueIssue(
       status: "needs_decision",
       summary: detail,
     });
+    persistRelatedMetadata();
     const reportPath = renderHtmlReport(task, {
       task_id: taskId,
       kind: kind === "issue_feature" ? "issue_feature" : "issue_repro",
@@ -1513,6 +1656,7 @@ export async function enqueueIssue(
       status: "on_hold",
       summary: effectiveHoldReason,
     });
+    persistRelatedMetadata();
     db.updateTask(taskId, {
       hold_by: "ai",
       hold_reason: effectiveHoldReason,
@@ -1547,6 +1691,9 @@ export async function enqueueIssue(
   const bodySlice = (issue.body || "").slice(0, ISSUE_BODY_LIMIT);
   if (bodySlice) {
     db.setIssueBody(taskId, bodySlice);
+  }
+  if (relatedPRs !== null) {
+    db.setRelatedPRs(taskId, relatedPRs);
   }
   const extraPatch: Partial<TaskRecord> = {};
   if (existingFixRef) {
@@ -2691,6 +2838,17 @@ async function dispatchQueuedTasksOnce(
                             ? "issue-repro.md"
                             : "issue-feature.md";
 
+      let taskRelatedPRs = parseRelatedPRs(task.related_prs_json);
+      if (
+        task.number > 0 &&
+        (task.kind === "feature_eval" || isImplementMode || templateName === "issue-feature.md")
+      ) {
+        const refreshed = await refreshTaskRelatedPRs(config, db, task, log);
+        taskRelatedPRs = refreshed.prs;
+      }
+      const effectiveExistingFixRef =
+        task.existing_fix_ref || deriveExistingFixRefFromRelatedPRs(taskRelatedPRs) || "(none)";
+
       const chosenEngine = preferredRunEngine || config.executor.active_engine;
       const baseTabLabel = formatRexTabLabel(task.kind, task.number, false, branchName, rexLabelSuffix(config));
       const tabLabel = isVerifyMode
@@ -2740,7 +2898,8 @@ async function dispatchQueuedTasksOnce(
               BRANCH_NAME: effectiveBranchName,
               BASE_REF: baseRef,
               BASE_BRANCH: baseRef.replace(/^origin\//, ""),
-              EXISTING_FIX_REF: task.existing_fix_ref || "(none)",
+              EXISTING_FIX_REF: effectiveExistingFixRef,
+              RELATED_PRS: formatRelatedPRs(taskRelatedPRs),
               ...(iosPaths
                 ? {
                     SIMULATOR_UDID: simUdid || "NONE",
@@ -5823,6 +5982,7 @@ export async function runTick(
   await checkArmedAutoMerges(config, db, log);
   await runGC(config, db, log);
   await pollGitHubNewItems(config, db, log);
+  await backfillFeatureEvalRelatedPRs(config, db, log);
   refreshDecisionBriefs(config, db);
   await dispatchQueuedTasks(config, db, log);
   db.setMeta("last_tick_at", new Date().toISOString());
@@ -10221,6 +10381,7 @@ export async function createFeatureEvalAction(
   let author: string;
   let description: string;
   let existing: TaskRecord | null = null;
+  let relatedPRs: RelatedPRRecord[] | null = null;
 
   if (opts.issueNumber !== undefined && opts.issueNumber !== null) {
     const num = Number(opts.issueNumber);
@@ -10241,6 +10402,13 @@ export async function createFeatureEvalAction(
     author = issue.author?.login || "unknown";
     description = ((opts.description || "").trim() || issue.body || "").slice(0, ISSUE_BODY_LIMIT);
     await addIssueLabels(config.repo, issue.number, ["enhancement"]).catch(() => {});
+    try {
+      relatedPRs = await listIssueLinkedPRs(config.repo, issue.number);
+    } catch (err) {
+      log(
+        `Related PR lookup failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
   } else {
     title = (opts.title || "").trim();
     if (!title) {
@@ -10276,7 +10444,13 @@ export async function createFeatureEvalAction(
     summary: "Queued for lightweight evaluation",
   });
   db.setIssueBody(taskId, description || title);
+  if (relatedPRs !== null) {
+    db.setRelatedPRs(taskId, relatedPRs);
+  }
+  const derivedFixRef =
+    !existing?.existing_fix_ref && relatedPRs ? deriveExistingFixRefFromRelatedPRs(relatedPRs) : null;
   db.updateTask(taskId, {
+    ...(derivedFixRef ? { existing_fix_ref: derivedFixRef } : {}),
     eval_stage: "evaluating",
     eval_recommendation: null,
     eval_needs_hands_on_test: 0,
@@ -10319,6 +10493,7 @@ export async function approveEvaluationAction(
     guidance?: string | null;
     preferredEngine?: string | null;
     draft?: boolean;
+    force?: boolean;
     requestedBy?: RunRequester;
     log?: LogFn;
   } = {}
@@ -10335,6 +10510,19 @@ export async function approveEvaluationAction(
     throw new Error(`Task ${taskId} is archived; restore it before approving`);
   }
   const config = scopeConfigForTask(cfg, task);
+  if (task.number > 0) {
+    await refreshTaskRelatedPRs(config, db, task, log);
+  }
+  const currentTask = db.getTask(taskId) || task;
+  const relatedPRs = parseRelatedPRs(currentTask.related_prs_json);
+  const blocking = blockingRelatedPRs(relatedPRs);
+  const hasBlockingRelatedPR = blocking.length > 0 || currentTask.linked_pr_number !== null;
+  if (hasBlockingRelatedPR && options.force !== true) {
+    const blockingSummary = describeBlockingRelatedPRs(blocking, currentTask.linked_pr_number);
+    throw new Error(
+      `Related PR already exists (${blockingSummary}). Pass force=true after confirmation to implement anyway.`
+    );
+  }
   const explicitEngine =
     typeof options.preferredEngine === "string" && options.preferredEngine.trim()
       ? options.preferredEngine.trim()
@@ -10342,7 +10530,7 @@ export async function approveEvaluationAction(
   if (explicitEngine) {
     resolveLaunchConfigForAgent(config, explicitEngine);
   }
-  const nextEngine = explicitEngine || task.engine || config.executor.active_engine;
+  const nextEngine = explicitEngine || currentTask.engine || config.executor.active_engine;
   const draft = options.draft === true;
   const guidance = (options.guidance || "").trim();
 
@@ -10350,16 +10538,16 @@ export async function approveEvaluationAction(
     phase: "triage",
     decision: "approve-evaluation",
     why: "Maintainer approved feature evaluation for automatic implementation and PR creation",
-    evidence: `engine=${nextEngine} draft=${draft}`,
+    evidence: `engine=${nextEngine} draft=${draft} force=${options.force === true}`,
     result: "queued",
   });
   log(`Approved feature evaluation ${taskId} -> implementing with auto-PR (${nextEngine})`);
 
-  const busy = task.status === "running" || task.status === "awaiting_input";
+  const busy = currentTask.status === "running" || currentTask.status === "awaiting_input";
   if (busy) {
     db.updateTask(taskId, { eval_auto_pr: 1 });
   }
-  return requestRun(config, db, db.getTask(taskId) || task, {
+  return requestRun(config, db, db.getTask(taskId) || currentTask, {
     kind: "implement",
     requestedBy: options.requestedBy || "operator",
     request: { guidance, auto_pr_draft: draft },

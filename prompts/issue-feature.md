@@ -15,6 +15,10 @@ You are performing a fast, lightweight, strictly read-only architectural evaluat
 
 {{BODY}}
 
+## Related Pull Requests
+
+{{RELATED_PRS}}
+
 ## Live Progress Reporting
 
 Report progress to the K9 board at each milestone via:
@@ -27,8 +31,12 @@ Example milestones: `30` (reading codebase), `80` (writing evaluation).
 - **DO NOT** run builds (`xcodebuild`, `swift build`, `make sim-id`), test suites, simulators, servers, or any heavy runtime verification upfront. Hands-on testing / deep verification is triggered manually by the maintainer later only if needed.
 - **DO NOT** post comments to GitHub.
 
-1. Read `AGENTS.md`, relevant files in `docs/`, and the affected Swift modules in `Sources/` or `Packages/`.
-2. Evaluate the requirement across 6 concrete dimensions:
+1. **Duplicate & Existing-Work Check (Mandatory First Step)**: Inspect `## Related Pull Requests` above and check `origin/main` (current codebase and recent git log) first.
+   - If a `MERGED` PR or current code on `origin/main` already satisfies this requirement, recommend `reject` (already implemented) and explicitly cite the PR number(s) (and relevant code/commits) in `summary`, `decision_card`, and `details_markdown` instead of recommending duplicate implementation.
+   - If an `OPEN` (or `DRAFT`) PR is already in progress covering this requirement, recommend `defer` (in-progress PR), set `hold_reason` citing the PR number(s), and explicitly cite the PR number(s) in `summary`, `decision_card`, and `details_markdown` instead of recommending duplicate implementation.
+   - If a related PR is `CLOSED` without merge or only partially covers the requirement, note what it addressed and what gap remains.
+2. Read `AGENTS.md`, relevant files in `docs/`, and the affected Swift modules in `Sources/` or `Packages/`.
+3. Evaluate the requirement across 6 concrete dimensions:
    - Real user value and problem clarity
    - Scope and implementation effort (`S` / `M` / `L`) and affected modules
    - Architectural fit, edge cases, and potential conflicts with existing design
@@ -72,9 +80,9 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 ```
 
 Recommendation rules:
-- `accept`: the work is valuable and feasible to implement in this repository.
-- `defer`: the work should wait for something outside this evaluation, such as an upstream fix, another pending change, or a product decision. Set `hold_reason` to one sentence naming what must happen first.
-- `reject`: the request should be declined or does not fit the product.
+- `accept`: the work is valuable, not already covered by an existing OPEN or MERGED PR or `origin/main`, and feasible to implement in this repository.
+- `defer`: the work should wait for something outside this evaluation, such as an in-progress OPEN/DRAFT PR already covering the requirement, an upstream fix, another pending change, or a product decision. Set `hold_reason` to one sentence naming what must happen first (and cite the PR number(s) when deferring to an in-progress PR).
+- `reject`: the requirement is already implemented by a MERGED PR or existing code on `origin/main` (explicitly cite the PR number(s)), or the request should be declined / does not fit the product.
 
 Leave `hold_reason` as `""` unless `recommendation` is `defer`.
 Leave `hands_on_test_plan` as `""` unless `needs_hands_on_test` is `true`.

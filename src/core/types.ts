@@ -223,6 +223,16 @@ export interface IssueBrief {
   generated_at: string;
 }
 
+export interface RelatedPRRecord {
+  number: number;
+  title: string;
+  url: string;
+  state: "OPEN" | "MERGED" | "CLOSED";
+  is_draft: boolean;
+  merged_at: string | null;
+  author: string | null;
+}
+
 export type ArchiveReason =
   | "manual"
   | "skipped"
@@ -291,6 +301,7 @@ export interface TaskRecord {
   eval_auto_pr: number;
   linked_pr_number: number | null;
   linked_pr_url: string | null;
+  related_prs_json: string | null;
   base_branch: string | null;
   head_ref_name: string | null;
   parent_task_id: string | null;

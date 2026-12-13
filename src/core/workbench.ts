@@ -53,7 +53,7 @@ import {
   resolveRepoSelector,
   scopeConfig,
 } from "./projects";
-import { getRexFinalLogPath, getRunDir } from "./prompts";
+import { getRexFinalLogPath, getRunDir, parseRelatedPRs } from "./prompts";
 import { captureRexTaskTail } from "./rex";
 import type {
   AgentCli,
@@ -540,6 +540,7 @@ function taskLabel(task: TaskRecord): string {
 
 function compactTask(task: TaskRecord): Record<string, unknown> {
   const slop = parseJson<{ mustKillCount?: number }>(task.comment_slop_json);
+  const relatedPRs = parseRelatedPRs(task.related_prs_json);
   const active = ACTIVE_STATUSES.has(task.status);
   return prune({
     id: task.id,
@@ -560,6 +561,20 @@ function compactTask(task: TaskRecord): Record<string, unknown> {
     eval_needs_hands_on_test:
       task.kind === "feature_eval" && task.eval_needs_hands_on_test === 1 ? true : undefined,
     eval_auto_pr: task.kind === "feature_eval" && task.eval_auto_pr === 1 ? true : undefined,
+    related_prs:
+      relatedPRs.length > 0
+        ? relatedPRs.map((pr) =>
+            prune({
+              number: pr.number,
+              state: pr.state,
+              is_draft: pr.is_draft || undefined,
+              title: clip(pr.title, 120),
+              url: pr.url,
+              merged_at: pr.merged_at ?? undefined,
+              author: pr.author ?? undefined,
+            })
+          )
+        : undefined,
     verifier: task.verifier_verdict,
     ci: task.ci_status && task.ci_status !== "none" ? task.ci_status : undefined,
     comment_findings: slop?.mustKillCount || undefined,
@@ -771,6 +786,10 @@ function taskDetail({ host, config }: ToolContext, input: Record<string, unknown
         ? prune({ reason: task.archive_reason, note: clip(task.archive_note, 500) })
         : undefined,
     linked_pr: task.linked_pr_number ? `PR #${task.linked_pr_number}${labelSuffix(task)}` : undefined,
+    related_prs: (() => {
+      const prs = parseRelatedPRs(task.related_prs_json);
+      return prs.length > 0 ? prs : undefined;
+    })(),
     existing_fix: task.existing_fix_ref,
     review: prune({
       decision: task.review_decision,
@@ -1260,7 +1279,7 @@ const TOOLS: ToolHandler[] = [
   {
     name: "get_task",
     description:
-      "Everything K9 knows about one task: status and step, summary, decision brief, issue brief, verifier verdict, comment scan, adversarial review, CI checks, review state, recent runs, follow-ups, decision log and pending drafts.",
+      "Everything K9 knows about one task: status and step, summary, related PRs, decision brief, issue brief, verifier verdict, comment scan, adversarial review, CI checks, review state, recent runs, follow-ups, decision log and pending drafts.",
     parameters: taskSchema(),
     mutates: false,
     run: async (input, ctx) => taskDetail(ctx, input),
@@ -1549,11 +1568,16 @@ const TOOLS: ToolHandler[] = [
   {
     name: "approve_evaluation",
     description:
-      "Approve a Feature Evaluation item on explicit maintainer request, dispatching implementation and automatically opening a GitHub PR once finished.",
+      "Approve a Feature Evaluation item on explicit maintainer request, dispatching implementation and automatically opening a GitHub PR once finished. Blocked when OPEN or MERGED related PRs exist unless force: true is passed after explicit maintainer confirmation.",
     parameters: taskSchema({
       guidance: { type: "string", description: "Optional implementation guidance from the maintainer" },
       agent_cli: { type: "string", enum: ["agy", "claude", "codex"], description: "Optional coding agent CLI override" },
       draft: { type: "boolean", description: "Open the auto-created PR as a draft (default false)" },
+      force: {
+        type: "boolean",
+        description:
+          "Override the duplicate-PR guard when OPEN or MERGED related PRs already exist. Only pass true after warning the maintainer and receiving explicit confirmation (default false).",
+      },
     }),
     mutates: true,
     dispatches: true,
@@ -1563,6 +1587,7 @@ const TOOLS: ToolHandler[] = [
           guidance: optionalString(input, "guidance"),
           preferredEngine: optionalAgentCli(input),
           draft: input.draft === true,
+          force: input.force === true,
           requestedBy: "k9_agent",
           log: host.log,
         })
@@ -1939,6 +1964,7 @@ function describeInput(name: string, input: Record<string, unknown>): string {
   if (typeof input.query === "string") parts.push(`"${clip(input.query, 40)}"`);
   if (typeof input.contains === "string") parts.push(`"${clip(input.contains, 40)}"`);
   if (input.lines !== undefined) parts.push(`${String(input.lines)} lines`);
+  if (input.force === true) parts.push("force");
   if (name === "set_polling") parts.push(input.paused === true ? "pause" : "resume");
   for (const key of ["message", "guidance", "reason", "note"]) {
     const text = optionalString(input, key);
@@ -2081,7 +2107,7 @@ function buildSystemPrompt(config: K9Config, project: ProjectConfig | null): str
     "",
     "What you can do:",
     "- Investigate proactively with read-only tools: get_overview, get_project_context, list_tasks, get_task, read_logs, capture_rex_tail, list_ci_runs, get_ci_run_details, read_repo_file, search_repo and run_git_read.",
-    "- Feature Evaluation workflow: when the maintainer shares a new feature idea, requirement, or existing issue to evaluate before implementing, use create_feature_eval (no GitHub issue is required). It runs a lightweight read-only evaluation automatically. Use send_followup to discuss/refine an evaluation, test_evaluation ONLY when the maintainer explicitly asks for manual hands-on testing, reject_evaluation with an explicit reason to archive rejected ideas, and approve_evaluation ONLY when the maintainer explicitly approves implementing and auto-creating a PR.",
+    "- Feature Evaluation workflow: when the maintainer shares a new feature idea, requirement, or existing issue to evaluate before implementing, use create_feature_eval (no GitHub issue is required). It runs a lightweight read-only evaluation automatically. Use send_followup to discuss/refine an evaluation, test_evaluation ONLY when the maintainer explicitly asks for manual hands-on testing, reject_evaluation with an explicit reason to archive rejected ideas, and approve_evaluation ONLY when the maintainer explicitly approves implementing and auto-creating a PR. Always check related_prs (and linked_pr) on Feature Evaluation items before recommending or approving implementation: if any related PR is OPEN or MERGED, warn the maintainer clearly with the existing PR number(s) and state(s) to avoid duplicate implementation (suggest reject_evaluation if already covered, or reviewing the existing PR instead), and never pass force: true to approve_evaluation unless the maintainer explicitly confirms after being warned.",
     "- Dispatch and steer coding agents: use dispatch_adhoc whenever the maintainer wants an agent (agy, claude or codex) spun up in a Rex window and worktree for investigations, refactors, fixes or experiments without requiring a GitHub issue; use enqueue_local_branch for an existing local branch; use enqueue_pr, enqueue_issue, start_task, implement_issue, fix_pr_ci, rerun_task, send_followup, run_verify, run_interrogate and scan_comments for tracked tasks.",
     "- Take scoped GitHub actions when asked: use create_issue to open a GitHub issue (and enqueue or implement it in the same flow when requested), and approve_pr_workflows as a manual fallback for approving awaiting GitHub Actions runs on a PR (K9 automatically approves awaiting workflows whenever a PR enters active handling, CI fix loops, or armed auto-merge).",
     "- Monitor work automatically: K9 watches every task you dispatch work to (create_feature_eval, approve_evaluation, test_evaluation, create_issue when enqueued, dispatch_adhoc, enqueue_local_branch, fix_pr_ci, enqueue_pr, enqueue_issue, start_task, implement_issue, rerun_task, send_followup, run_verify, run_interrogate) and any task passed to watch_task. When a watched task finishes, fails, stalls or waits for input, K9 posts a [K9 event] message here and gives you a turn to report back.",

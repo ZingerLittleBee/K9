@@ -8,6 +8,7 @@ import type {
   DraftStatus,
   MergeableStatus,
   OpenRunSummary,
+  RelatedPRRecord,
   RunKind,
   RunRecord,
   RunRequester,
@@ -211,6 +212,7 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN eval_auto_pr INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE simulator_leases ADD COLUMN family TEXT",
       "ALTER TABLE tasks ADD COLUMN repo_key TEXT",
+      "ALTER TABLE tasks ADD COLUMN related_prs_json TEXT",
       "ALTER TABLE workbench_sessions ADD COLUMN project_id TEXT",
       "CREATE INDEX IF NOT EXISTS tasks_repo_key_number ON tasks (repo_key, number)",
     ];
@@ -220,6 +222,7 @@ export class K9Database {
       } catch {}
     }
     this.assertColumn("tasks", "repo_key");
+    this.assertColumn("tasks", "related_prs_json");
     this.assertColumn("workbench_sessions", "project_id");
 
     this.db.exec(`
@@ -525,6 +528,21 @@ export class K9Database {
 
   setIssueBrief(id: string, briefJson: string): void {
     this.db.query("UPDATE tasks SET issue_brief_json = ? WHERE id = ?").run(briefJson, id);
+  }
+
+  setRelatedPRs(id: string, prs: RelatedPRRecord[]): boolean {
+    const existing = this.getTask(id);
+    if (!existing) {
+      return false;
+    }
+    const serialized = JSON.stringify(prs);
+    if (existing.related_prs_json === serialized) {
+      return false;
+    }
+    this.db
+      .query("UPDATE tasks SET related_prs_json = ?, updated_at = ? WHERE id = ?")
+      .run(serialized, new Date().toISOString(), id);
+    return true;
   }
 
   updateTaskCI(id: string, ciStatus: CIStatus, ciChecksJson: string): void {

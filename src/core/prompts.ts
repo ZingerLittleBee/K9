@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PROMPTS_DIR, RUNS_DIR } from "./paths";
 import { renderProjectContext, requireRepoScope } from "./projects";
-import type { RepoPlatform, RepoScopedConfig } from "./types";
+import type { RelatedPRRecord, RepoPlatform, RepoScopedConfig } from "./types";
 
 export const PROMPT_TEMPLATE_NAMES = [
   "pr-qa.md",
@@ -124,6 +124,61 @@ export function renderAdhocPromptFile(config: RepoScopedConfig, input: AdhocProm
     REPORT_LANGUAGE: input.reportLanguage,
     INSTRUCTIONS: input.instructions,
   });
+}
+
+export function parseRelatedPRs(raw: string | null | undefined): RelatedPRRecord[] {
+  if (!raw) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    const items: RelatedPRRecord[] = [];
+    for (const entry of parsed) {
+      if (!entry || typeof entry !== "object") {
+        continue;
+      }
+      const record = entry as Record<string, unknown>;
+      const num = Number(record.number);
+      const rawState = typeof record.state === "string" ? record.state.trim().toUpperCase() : "";
+      if (
+        !Number.isInteger(num) ||
+        num <= 0 ||
+        (rawState !== "OPEN" && rawState !== "MERGED" && rawState !== "CLOSED")
+      ) {
+        continue;
+      }
+      items.push({
+        number: num,
+        title: typeof record.title === "string" && record.title.trim() ? record.title.trim() : `PR #${num}`,
+        url: typeof record.url === "string" ? record.url.trim() : "",
+        state: rawState,
+        is_draft: record.is_draft === true,
+        merged_at: typeof record.merged_at === "string" && record.merged_at.trim() ? record.merged_at.trim() : null,
+        author: typeof record.author === "string" && record.author.trim() ? record.author.trim() : null,
+      });
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+export function formatRelatedPRs(prs: RelatedPRRecord[]): string {
+  if (!Array.isArray(prs) || prs.length === 0) {
+    return "(none)";
+  }
+  return prs
+    .map((pr) => {
+      const stateLabel = pr.state === "OPEN" && pr.is_draft ? "OPEN (DRAFT)" : pr.state;
+      const mergedSuffix = pr.state === "MERGED" && pr.merged_at ? `, merged ${pr.merged_at.slice(0, 10)}` : "";
+      const authorSuffix = pr.author ? ` (@${pr.author})` : "";
+      const urlSuffix = pr.url ? ` (${pr.url})` : "";
+      return `- PR #${pr.number} [${stateLabel}${mergedSuffix}]: ${pr.title}${authorSuffix}${urlSuffix}`;
+    })
+    .join("\n");
 }
 
 function substituteVars(text: string, vars: Record<string, string>): string {

@@ -22,6 +22,10 @@ The maintainer explicitly requested hands-on testing / deep verification for {{T
 
 {{BODY}}
 
+## Related Pull Requests
+
+{{RELATED_PRS}}
+
 ## Prior Evaluation & Conversation Findings
 
 {{PRIOR_FINDINGS}}
