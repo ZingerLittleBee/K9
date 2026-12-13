@@ -9869,6 +9869,56 @@ export async function cleanDiskAction(
   return { report: freshReport, cleanup };
 }
 
+async function renamedLocalBranch(
+  config: RepoScopedConfig,
+  task: TaskRecord | null,
+  branchName: string
+): Promise<string | null> {
+  const tracked = task?.head_ref_name || task?.branch_name;
+  if (!task || task.status === "archived" || !tracked || tracked === branchName) {
+    return null;
+  }
+  if (!task.worktree_path || !existsSync(task.worktree_path)) {
+    return null;
+  }
+  const [trackedRef, worktreeHead] = await Promise.all([
+    runCommand(["git", "-C", config.repo_path, "rev-parse", "--verify", "--quiet", `refs/heads/${tracked}`], {
+      timeoutMs: 10000,
+    }),
+    runCommand(["git", "-C", task.worktree_path, "symbolic-ref", "--quiet", "--short", "HEAD"], { timeoutMs: 10000 }),
+  ]);
+  return trackedRef.exitCode !== 0 && worktreeHead.exitCode === 0 && worktreeHead.stdout.trim() === branchName
+    ? tracked
+    : null;
+}
+
+function assertLocalBranchOwnsTaskId(
+  config: RepoScopedConfig,
+  db: K9Database,
+  taskId: string,
+  branchName: string,
+  renamedFrom: string | null
+): void {
+  const existing = getRepoTask(config, db, taskId);
+  if (existsSync(join(RUNS_DIR, taskId, "adhoc-spec.json"))) {
+    throw new Error(
+      `Task ${taskId} is an ad-hoc task, so branch ${branchName} cannot use its id. Rename the branch to enqueue it`
+    );
+  }
+  const tracked = existing?.head_ref_name || existing?.branch_name;
+  if (tracked && tracked !== branchName && tracked !== renamedFrom) {
+    throw new Error(
+      `Task ${taskId} already tracks branch ${tracked}, so branch ${branchName} cannot use its id. Rename the branch to enqueue it`
+    );
+  }
+  const owner = db
+    .listTasksForRepo(config.repo_key)
+    .find((task) => task.id !== taskId && task.branch_name === branchName);
+  if (owner) {
+    throw new Error(`Branch ${branchName} belongs to task ${owner.id}. Send that task a follow-up instead`);
+  }
+}
+
 export async function enqueueLocalBranchAction(
   cfg: RepoScopedConfig,
   db: K9Database,
@@ -9878,12 +9928,15 @@ export async function enqueueLocalBranchAction(
   const config = requireRepoScope(cfg, "enqueueLocalBranchAction");
   assertIdFormAllowsNewTasks(config, db);
   const log = options.log || (() => {});
-  if (branchName.trim()) {
-    getRepoTask(config, db, localTaskId(config, slugifyBranchName(branchName)));
+  const cleanBranch = branchName.trim();
+  if (!cleanBranch) {
+    throw new Error("Local branch name is required");
   }
-  const inspected = await inspectLocalBranch(config, branchName);
-  const taskId = localTaskId(config, inspected.slug);
-  getRepoTask(config, db, taskId);
+  const taskId = localTaskId(config, slugifyBranchName(cleanBranch));
+  const renamedFrom = await renamedLocalBranch(config, getRepoTask(config, db, taskId), cleanBranch);
+  assertLocalBranchOwnsTaskId(config, db, taskId, cleanBranch, renamedFrom);
+  const inspected = await inspectLocalBranch(config, cleanBranch);
+  assertLocalBranchOwnsTaskId(config, db, taskId, cleanBranch, renamedFrom);
 
   db.closeOpenRuns(taskId);
   const guidance = options.guidance?.trim();

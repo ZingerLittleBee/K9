@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { runCommand } from "./exec";
 import type { RepoScopedConfig } from "./types";
@@ -274,12 +274,22 @@ export async function pushWorktreeWithLease(
 
 export interface LocalBranchInspection {
   branchName: string;
-  slug: string;
   worktreePath: string;
   attachedExisting: boolean;
   headSha: string | null;
   aheadCount: number;
   subject: string;
+}
+
+function sameFilePath(a: string, b: string): boolean {
+  const canonical = (path: string): string => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  return canonical(a) === canonical(b);
 }
 
 export function slugifyBranchName(branchName: string): string {
@@ -309,10 +319,13 @@ export async function inspectLocalBranch(
   }
   const headSha = verifyRes.stdout.trim() || null;
 
+  const slug = slugifyBranchName(cleanBranch);
+  const defaultWorktreePath = join(config.worktree_root, `local-${slug}`);
   const listRes = await runCommand(["git", "-C", config.repo_path, "worktree", "list", "--porcelain"], {
     timeoutMs: 15000,
   });
   let existingWorktreePath: string | null = null;
+  let defaultPathOccupant: string | null = null;
   if (listRes.exitCode === 0) {
     const blocks = listRes.stdout.split("\n\n");
     for (const block of blocks) {
@@ -325,18 +338,22 @@ export async function inspectLocalBranch(
           wtBranch = line.slice("branch refs/heads/".length).trim();
         }
       }
-      if (wtPath && wtBranch === cleanBranch) {
+      if (wtPath && wtBranch === cleanBranch && !existingWorktreePath) {
         existingWorktreePath = wtPath;
-        break;
+      }
+      if (wtPath && sameFilePath(wtPath, defaultWorktreePath)) {
+        defaultPathOccupant = wtBranch || "a detached HEAD";
       }
     }
   }
 
-  const slug = slugifyBranchName(cleanBranch);
-  let worktreePath = existingWorktreePath || join(config.worktree_root, `local-${slug}`);
+  let worktreePath = existingWorktreePath || defaultWorktreePath;
   let attachedExisting = Boolean(existingWorktreePath);
 
   if (!existingWorktreePath) {
+    if (defaultPathOccupant) {
+      throw new Error(`Worktree ${defaultWorktreePath} holds ${defaultPathOccupant}, not ${cleanBranch}`);
+    }
     mkdirSync(config.worktree_root, { recursive: true });
     if (existsSync(worktreePath)) {
       await removeWorktree(config.repo_path, worktreePath, null);
@@ -363,7 +380,6 @@ export async function inspectLocalBranch(
 
   return {
     branchName: cleanBranch,
-    slug,
     worktreePath,
     attachedExisting,
     headSha,
