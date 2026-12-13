@@ -698,7 +698,7 @@ struct WorkbenchAgentView: View {
     private var conversation: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
+                LazyVStack(alignment: .leading, spacing: 12) {
                     if session == nil && pendingMessage == nil {
                         introView
                     } else if isLoading {
@@ -712,7 +712,7 @@ struct WorkbenchAgentView: View {
                         turnView(turn, isLast: index == allTurns.count - 1)
                     }
                     if let pendingMessage {
-                        VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 8) {
                             userBubble(text: pendingMessage, createdAt: nil, id: "pending")
                             agentShell(isLive: true) {
                                 liveActivityRow(nil)
@@ -888,7 +888,7 @@ struct WorkbenchAgentView: View {
 
     private func turnView(_ turn: WorkbenchTurn, isLast: Bool) -> some View {
         let isLive = isLast && isBusy
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: 8) {
             if let user = turn.user {
                 userBubble(
                     text: user.text,
@@ -912,67 +912,97 @@ struct WorkbenchAgentView: View {
         taskIds: [String] = []
     ) -> some View {
         let isHovered = hoveredItemId == id
+        let hasCopyableText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasFooterMeta = createdAt != nil || hasCopyableText
+        let showsFooter = (isHovered || copiedItemId == id) && hasFooterMeta
         let lineCount = text.split(separator: "\n", omittingEmptySubsequences: false).count
         let isLong = text.count > 900 || lineCount > 14
         let isExpanded = expandedUserMessages.contains(id)
         let tasks = taskIds.compactMap { store.task(for: $0) }
-        let bubbleShape = UnevenRoundedRectangle(
-            topLeadingRadius: 14,
-            bottomLeadingRadius: 14,
-            bottomTrailingRadius: 4,
-            topTrailingRadius: 14,
-            style: .continuous
+        let copiedBinding = Binding<Bool>(
+            get: { copiedItemId == id },
+            set: { isCopied in
+                if !isCopied && copiedItemId == id {
+                    copiedItemId = nil
+                }
+            }
         )
 
-        return VStack(alignment: .trailing, spacing: 6) {
-            HStack(alignment: .bottom, spacing: 8) {
-                Spacer(minLength: 120)
-                if isHovered {
-                    HStack(spacing: 6) {
+        return HStack(alignment: .top, spacing: 0) {
+            Spacer(minLength: 96)
+            K9MaxWidthContainer(maxWidth: 560, alignment: .trailing) {
+                VStack(alignment: .trailing, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(text)
+                            .font(.system(size: 13))
+                            .lineSpacing(3)
+                            .foregroundStyle(.primary)
+                            .lineLimit(isLong && !isExpanded ? 12 : nil)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if isLong {
+                            Button {
+                                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                                    toggle(&expandedUserMessages, id)
+                                }
+                            } label: {
+                                HStack(alignment: .center, spacing: 4) {
+                                    Text(isExpanded ? String(localized: "Show less") : String(localized: "Show more"))
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                                }
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(K9TextColor.secondary)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(K9Surface.userMessageBubbleFill(colorScheme))
+                    )
+
+                    if !tasks.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(tasks) { task in
+                                attachedTaskChip(task)
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
+
+                    HStack(alignment: .center, spacing: 8) {
                         if let createdAt {
                             Text(WorkbenchFormat.clock(createdAt))
-                                .font(.system(size: 10.5))
+                                .font(.system(size: 11))
                                 .monospacedDigit()
                                 .foregroundStyle(K9TextColor.tertiary)
                         }
-                        copyButton(id: id, text: text)
-                    }
-                    .transition(.opacity)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(text)
-                        .font(.system(size: 13))
-                        .lineSpacing(2.5)
-                        .lineLimit(isLong && !isExpanded ? 12 : nil)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if isLong {
-                        Button(isExpanded ? String(localized: "Show less") : String(localized: "Show all")) {
-                            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                                toggle(&expandedUserMessages, id)
-                            }
+                        if hasCopyableText {
+                            K9MessageCopyButton(
+                                text: text,
+                                helpText: String(localized: "Copy message"),
+                                isCopied: copiedBinding,
+                                onCopy: { copy(text, id: id) }
+                            )
                         }
-                        .buttonStyle(.link)
-                        .font(.system(size: 11.5, weight: .medium))
                     }
+                    .padding(.trailing, 4)
+                    .frame(height: 24)
+                    .opacity(showsFooter ? 1 : 0)
+                    .allowsHitTesting(showsFooter)
+                    .accessibilityHidden(!showsFooter)
+                    .animation(reduceMotion ? nil : K9Motion.hoverEase, value: showsFooter)
                 }
-                .padding(.horizontal, 13)
-                .padding(.vertical, 9)
-                .background(bubbleShape.fill(Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.12)))
-                .overlay(bubbleShape.strokeBorder(Color.accentColor.opacity(colorScheme == .dark ? 0.34 : 0.22), lineWidth: 0.5))
-            }
-            if !tasks.isEmpty {
-                HStack(spacing: 6) {
-                    Spacer(minLength: 120)
-                    ForEach(tasks) { task in
-                        attachedTaskChip(task)
-                    }
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    setHovered(id, hovering)
                 }
             }
-        }
-        .contentShape(Rectangle())
-        .onHover { hovering in
-            setHovered(id, hovering)
         }
     }
 
@@ -1188,10 +1218,6 @@ struct WorkbenchAgentView: View {
                             .foregroundStyle(K9TextColor.tertiary)
                     }
                     Spacer(minLength: 4)
-                    if isHovered && !replyText.isEmpty {
-                        copyButton(id: replyId, text: replyText)
-                            .transition(.opacity)
-                    }
                 }
                 .frame(height: 26)
                 .padding(.bottom, -6)
@@ -1203,6 +1229,33 @@ struct WorkbenchAgentView: View {
                 }
                 if !references.isEmpty {
                     referenceGrid(references)
+                }
+                if !replyText.isEmpty && !isLive {
+                    let showsCopy = isHovered || copiedItemId == replyId
+                    let copiedBinding = Binding<Bool>(
+                        get: { copiedItemId == replyId },
+                        set: { isCopied in
+                            if !isCopied && copiedItemId == replyId {
+                                copiedItemId = nil
+                            }
+                        }
+                    )
+                    HStack(alignment: .center, spacing: 6) {
+                        K9MessageCopyButton(
+                            text: replyText,
+                            helpText: String(localized: "Copy response"),
+                            isCopied: copiedBinding,
+                            onCopy: { copy(replyText, id: replyId) }
+                        )
+                        Spacer(minLength: 0)
+                    }
+                    .frame(height: 24)
+                    .padding(.leading, -4)
+                    .padding(.top, 6)
+                    .opacity(showsCopy ? 1 : 0)
+                    .allowsHitTesting(showsCopy)
+                    .accessibilityHidden(!showsCopy)
+                    .animation(reduceMotion ? nil : K9Motion.hoverEase, value: showsCopy)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1734,7 +1787,7 @@ struct WorkbenchAgentView: View {
             copiedItemId = id
         }
         Task {
-            try? await Task.sleep(for: .seconds(1.4))
+            try? await Task.sleep(for: .milliseconds(1500))
             if copiedItemId == id {
                 withAnimation(K9Motion.hoverEase) {
                     copiedItemId = nil

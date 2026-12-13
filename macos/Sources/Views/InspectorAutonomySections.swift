@@ -1650,7 +1650,7 @@ struct FollowupThreadListView: View {
         ScrollViewReader { proxy in
             ZStack(alignment: .bottom) {
                 ScrollView(.vertical, showsIndicators: true) {
-                    LazyVStack(alignment: .leading, spacing: compact ? 8 : 10) {
+                    LazyVStack(alignment: .leading, spacing: compact ? 4 : 6) {
                         ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                             let turn = failedTurn(for: index)
                             FollowupMessageBubbleView(
@@ -1984,8 +1984,8 @@ struct FollowupMessageBubbleView: View {
 
     private func userBodyText(lineLimit: Int?) -> some View {
         Text(message.content)
-            .font(.system(size: compact ? 11.5 : 12))
-            .lineSpacing(2)
+            .font(.system(size: compact ? 12 : 13))
+            .lineSpacing(compact ? 2.5 : 3)
             .lineLimit(lineLimit)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -1994,24 +1994,27 @@ struct FollowupMessageBubbleView: View {
         !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var showsCopyAction: Bool {
+        (isHovered || copiedFeedback) && hasCopyableContent
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             if isUser {
-                Spacer(minLength: compact ? 22 : 44)
-                userColumn
-                    .frame(maxWidth: compact ? nil : 640, alignment: .trailing)
+                Spacer(minLength: compact ? 48 : 96)
+                K9MaxWidthContainer(maxWidth: compact ? 456 : 560, alignment: .trailing) {
+                    userColumn
+                }
             } else {
                 assistantBubble
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        isHovered = hovering
+                    }
                     .task(id: FollowupRunActivityView.loadKey(for: message)) {
                         await FollowupRunActivityView.load(store: store, taskId: taskId, message: message)
                     }
                 Spacer(minLength: compact ? 12 : 28)
-            }
-        }
-        .contentShape(Rectangle())
-        .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                isHovered = hovering
             }
         }
         .sheet(item: $lightboxItem) { item in
@@ -2021,9 +2024,8 @@ struct FollowupMessageBubbleView: View {
 
     private var userColumn: some View {
         let author = FollowupAuthor(source: message.source)
-        let hasBody = !message.content.isEmpty || !message.attachments.isEmpty
-        return VStack(alignment: .trailing, spacing: 5) {
-            if author != nil || runKind != nil || !hasBody {
+        return VStack(alignment: .trailing, spacing: 4) {
+            if author != nil || runKind != nil {
                 HStack(alignment: .center, spacing: 6) {
                     if let author {
                         FollowupAuthorLabel(author: author)
@@ -2031,82 +2033,133 @@ struct FollowupMessageBubbleView: View {
                     if let runKind {
                         FollowupRunKindLabel(kind: runKind)
                     }
-                    if !hasBody {
-                        Text(K9Formatter.formatShortTime(message.createdAt))
-                            .font(.system(size: 9.5, design: .monospaced))
-                            .foregroundStyle(K9TextColor.tertiary)
-                    }
                 }
-                .padding(.trailing, 2)
+                .padding(.trailing, 4)
+                .padding(.bottom, 1)
             }
-            if hasBody {
-                HStack(alignment: .bottom, spacing: 6) {
-                    if (isHovered || copiedFeedback) && hasCopyableContent {
-                        copyIconButton(text: message.content)
-                            .transition(.opacity)
-                    }
-                    userBubble
-                }
+            if !message.attachments.isEmpty {
+                attachmentImageGrid(
+                    filenames: message.attachments,
+                    symbolName: "photo",
+                    tint: Color.accentColor,
+                    alignment: .trailing
+                )
+                .padding(.bottom, !message.content.isEmpty ? 4 : 0)
             }
+            if !message.content.isEmpty {
+                userBubble
+            }
+            userFooterRow
         }
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+
+    @ViewBuilder
+    private var userStatusBadge: some View {
+        switch message.status {
+        case .queued:
+            Label(String(localized: "Queued"), systemImage: "clock.fill")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(K9Hue.blue.textColor)
+                .labelStyle(.titleAndIcon)
+        case .running:
+            Label(String(localized: "Sending"), systemImage: "arrow.up.circle")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(K9TextColor.secondary)
+                .labelStyle(.titleAndIcon)
+        case .failed:
+            Label(String(localized: "Failed"), systemImage: "exclamationmark.triangle.fill")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(K9Hue.red.textColor)
+                .labelStyle(.titleAndIcon)
+        case .cancelled:
+            Label(String(localized: "Cancelled"), systemImage: "xmark.circle")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(K9TextColor.tertiary)
+                .labelStyle(.titleAndIcon)
+        case .done, .none:
+            EmptyView()
+        }
+    }
+
+    private var userFooterRow: some View {
+        let showsFooter = isHovered || copiedFeedback
+        return HStack(alignment: .center, spacing: 8) {
+            userStatusBadge
+            HStack(alignment: .center, spacing: 8) {
+                Text(K9Formatter.formatShortTime(message.createdAt))
+                    .font(.system(size: compact ? 10.5 : 11))
+                    .monospacedDigit()
+                    .foregroundStyle(K9TextColor.tertiary)
+                if hasCopyableContent {
+                    K9MessageCopyButton(
+                        text: message.content,
+                        compact: compact,
+                        helpText: String(localized: "Copy message"),
+                        isCopied: $copiedFeedback
+                    )
+                }
+            }
+            .opacity(showsFooter ? 1 : 0)
+            .allowsHitTesting(showsFooter)
+            .accessibilityHidden(!showsFooter)
+            .animation(reduceMotion ? nil : K9Motion.hoverEase, value: showsFooter)
+        }
+        .padding(.trailing, 4)
+        .frame(height: compact ? 22 : 24)
     }
 
     private var userBubble: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !message.attachments.isEmpty {
-                attachmentImageGrid(filenames: message.attachments, symbolName: "photo", tint: Color.accentColor)
-            }
-
-            if !message.content.isEmpty {
-                userBodyText(lineLimit: isExpanded ? nil : Self.collapsedLineLimit)
-                    .foregroundStyle(.primary)
-                    .textSelection(.enabled)
-                    .background(alignment: .topLeading) {
-                        ZStack(alignment: .topLeading) {
-                            userBodyText(lineLimit: nil)
-                                .onGeometryChange(for: CGFloat.self) { proxy in
-                                    proxy.size.height
-                                } action: { height in
-                                    fullTextHeight = height
-                                }
-                            userBodyText(lineLimit: Self.collapsedLineLimit)
-                                .onGeometryChange(for: CGFloat.self) { proxy in
-                                    proxy.size.height
-                                } action: { height in
-                                    collapsedTextHeight = height
-                                }
-                        }
-                        .hidden()
-                        .accessibilityHidden(true)
+            userBodyText(lineLimit: isExpanded ? nil : Self.collapsedLineLimit)
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+                .background(alignment: .topLeading) {
+                    ZStack(alignment: .topLeading) {
+                        userBodyText(lineLimit: nil)
+                            .onGeometryChange(for: CGFloat.self) { proxy in
+                                proxy.size.height
+                            } action: { height in
+                                fullTextHeight = height
+                            }
+                        userBodyText(lineLimit: Self.collapsedLineLimit)
+                            .onGeometryChange(for: CGFloat.self) { proxy in
+                                proxy.size.height
+                            } action: { height in
+                                collapsedTextHeight = height
+                            }
                     }
-            }
+                    .hidden()
+                    .accessibilityHidden(true)
+                }
 
             if isLongContent {
-                Button(isExpanded ? String(localized: "Show less") : String(localized: "Show more")) {
+                Button {
                     withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                         isExpanded.toggle()
                     }
+                } label: {
+                    HStack(alignment: .center, spacing: 4) {
+                        Text(isExpanded ? String(localized: "Show less") : String(localized: "Show more"))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: compact ? 8.5 : 9, weight: .semibold))
+                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                    }
+                    .font(.system(size: compact ? 11 : 11.5, weight: .medium))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.link)
-                .font(.system(size: compact ? 10.5 : 11, weight: .medium))
-            }
-
-            HStack(spacing: 6) {
-                Spacer(minLength: 0)
-                Text(K9Formatter.formatShortTime(message.createdAt))
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(K9TextColor.tertiary)
+                .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, compact ? 12 : 16)
+        .padding(.vertical, compact ? 8 : 10)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.22 : 0.12))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.accentColor.opacity(colorScheme == .dark ? 0.36 : 0.24), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: compact ? 16 : 18, style: .continuous)
+                .fill(K9Surface.userMessageBubbleFill(colorScheme))
         )
     }
 
@@ -2160,10 +2213,6 @@ struct FollowupMessageBubbleView: View {
                             .textSelection(.enabled)
                     }
                     Spacer(minLength: 4)
-                    if (isHovered || copiedFeedback) && hasCopyableContent {
-                        copyIconButton(text: message.content)
-                            .transition(.opacity)
-                    }
                 }
                 .frame(height: glyphSize)
                 .padding(.bottom, compact ? -4 : -6)
@@ -2253,41 +2302,37 @@ struct FollowupMessageBubbleView: View {
                     }
                     .padding(.top, 2)
                 }
+
+                if hasCopyableContent && !isRunning && !isQueued {
+                    HStack(alignment: .center, spacing: 6) {
+                        K9MessageCopyButton(
+                            text: message.content,
+                            compact: compact,
+                            helpText: String(localized: "Copy response"),
+                            isCopied: $copiedFeedback
+                        )
+                        Spacer(minLength: 0)
+                    }
+                    .frame(height: compact ? 22 : 24)
+                    .padding(.leading, -4)
+                    .padding(.top, 6)
+                    .opacity(showsCopyAction ? 1 : 0)
+                    .allowsHitTesting(showsCopyAction)
+                    .accessibilityHidden(!showsCopyAction)
+                    .animation(reduceMotion ? nil : K9Motion.hoverEase, value: showsCopyAction)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private func copyIconButton(text: String) -> some View {
-        Button {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            withAnimation(K9Motion.hoverEase) {
-                copiedFeedback = true
-            }
-            Task {
-                try? await Task.sleep(for: .seconds(1.4))
-                withAnimation(K9Motion.hoverEase) {
-                    copiedFeedback = false
-                }
-            }
-        } label: {
-            Image(systemName: copiedFeedback ? "checkmark" : "doc.on.doc")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(copiedFeedback ? K9Hue.green.symbolColor : K9TextColor.secondary)
-                .frame(width: 22, height: 20)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(K9Surface.subtleFill(colorScheme))
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(copiedFeedback ? String(localized: "Copied") : String(localized: "Copy"))
-    }
-
     @ViewBuilder
-    private func attachmentImageGrid(filenames: [String], symbolName: String, tint: Color) -> some View {
+    private func attachmentImageGrid(
+        filenames: [String],
+        symbolName: String,
+        tint: Color,
+        alignment: HorizontalAlignment = .leading
+    ) -> some View {
         let resolved: [(filename: String, url: URL)] = filenames.compactMap { filename in
             guard let url = store.resolveFollowupAttachmentURL(taskId: taskId, attachment: filename) else {
                 return nil
@@ -2298,7 +2343,7 @@ struct FollowupMessageBubbleView: View {
         let unresolved = filenames.filter { !resolvedSet.contains($0) }
         let allURLs = resolved.map(\.url)
 
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: alignment, spacing: 6) {
             if resolved.count == 1, let single = resolved.first {
                 let displayName = URL(fileURLWithPath: single.filename).lastPathComponent
                 K9LocalImageThumbnail(

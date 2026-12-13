@@ -107,6 +107,94 @@ enum K9Surface {
             ? Color.white.opacity(0.045)
             : Color.black.opacity(0.035)
     }
+
+    static func userMessageBubbleFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.065)
+            : Color.black.opacity(0.05)
+    }
+}
+
+struct K9MaxWidthContainer: Layout {
+    let maxWidth: CGFloat
+    var alignment: HorizontalAlignment = .trailing
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let cappedWidth = proposal.width.map { min($0, maxWidth) } ?? maxWidth
+        return subview.sizeThatFits(ProposedViewSize(width: cappedWidth, height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        let anchor: UnitPoint = alignment == .trailing ? .topTrailing : .topLeading
+        let x = alignment == .trailing ? bounds.maxX : bounds.minX
+        subview.place(
+            at: CGPoint(x: x, y: bounds.minY),
+            anchor: anchor,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+}
+
+struct K9MessageCopyButton: View {
+    let text: String
+    var compact: Bool = false
+    var helpText: String = String(localized: "Copy")
+    @Binding var isCopied: Bool
+    var onCopy: (() -> Void)? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isButtonHovered = false
+
+    private var buttonSize: CGFloat {
+        compact ? 22 : 24
+    }
+
+    private var iconSize: CGFloat {
+        compact ? 11 : 12
+    }
+
+    var body: some View {
+        Button {
+            guard !isCopied else { return }
+            if let onCopy {
+                onCopy()
+            } else {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                isCopied = true
+                Task {
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    isCopied = false
+                }
+            }
+        } label: {
+            Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: iconSize, weight: .medium))
+                .foregroundStyle(
+                    isCopied
+                        ? K9Hue.green.symbolColor
+                        : (isButtonHovered ? Color.primary : K9TextColor.tertiary)
+                )
+                .frame(width: buttonSize, height: buttonSize)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isButtonHovered && !isCopied ? K9Surface.hoverFill(colorScheme) : Color.clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(isCopied)
+        .onHover { hovering in
+            isButtonHovered = hovering
+        }
+        .animation(reduceMotion ? nil : K9Motion.hoverEase, value: isButtonHovered)
+        .animation(reduceMotion ? nil : K9Motion.hoverEase, value: isCopied)
+        .help(isCopied ? String(localized: "Copied") : helpText)
+        .accessibilityLabel(Text(isCopied ? String(localized: "Copied") : helpText))
+    }
 }
 
 struct K9FramelessWindowConfigurator: NSViewRepresentable {
