@@ -132,6 +132,7 @@ import {
   type ResolveDisplayScreenshotsOptions,
 } from "./screenshots";
 import {
+  agentSessionKind,
   captureRexTaskTail,
   closeRexTaskTab,
   focusRexTaskTab,
@@ -144,8 +145,11 @@ import {
   sendRexTaskMessage,
 } from "./rex";
 import { discoverSimulators } from "./sim-pool";
+import { agentSessionExists, resolveRunAgentSessionId, runAgentSession, sameRealPath } from "./transcript";
 import type {
   AgentCli,
+  AgentSessionKind,
+  AgentSessionRecord,
   ArchiveReason,
   AutonomyLevel,
   BlockerTier,
@@ -2932,6 +2936,16 @@ async function dispatchQueuedTasksOnce(
         config,
         preferredRunEngine
       );
+      const followupEngine = isFollowupMode ? getEngineOrder(launchConfig, resolvedPreferredEngine)[0] : undefined;
+      const resumeChoice = !isFollowupMode
+        ? null
+        : followupEngine
+          ? findTaskResumeSession(launchConfig, db, task, {
+              engine: followupEngine,
+              cwd: agentWorktreePath,
+              excludeRunId: run.id,
+            })
+          : { session: null, reason: "no engine configured" };
       const rex = await launchRexAgent({
         config: launchConfig,
         label: tabLabel,
@@ -2940,7 +2954,26 @@ async function dispatchQueuedTasksOnce(
         resultPath,
         preferredEngine: resolvedPreferredEngine,
         existingWindowId: forceFreshRexTab ? null : task.rex_window_id,
+        resume: resumeChoice?.session ? { engine: resumeChoice.session.engine, id: resumeChoice.session.id } : null,
       });
+      const sessionEvidence = resumeChoice
+        ? rex.session.resumed && rex.session.id
+          ? `session=resumed:${rex.session.id}`
+          : `session=new (${rex.session.skipped || resumeChoice.reason})`
+        : null;
+      if (sessionEvidence) {
+        log(`Follow-up for ${task.id} run ${run.id}: ${sessionEvidence}`);
+      }
+      const agentSession: AgentSessionRecord = {
+        engine: rex.engine,
+        kind: rex.session.kind,
+        id: rex.session.id,
+        cwd: agentWorktreePath,
+        resumed: rex.session.resumed,
+        ...(rex.session.resumed && resumeChoice?.session
+          ? { resumed_from_run_id: String(resumeChoice.session.runId) }
+          : {}),
+      };
 
       const nowIso = new Date().toISOString();
       const stepLabel = isEvalReadOnlyFollowup
@@ -2981,7 +3014,15 @@ async function dispatchQueuedTasksOnce(
             nowIso
           )
         : undefined;
-      db.updateRun(run.id, { status: "running", engine: rex.engine, started_at: nowIso });
+      db.updateRun(run.id, {
+        status: "running",
+        engine: rex.engine,
+        started_at: nowIso,
+        request_json: JSON.stringify({
+          ...parseJsonSafe<RunRequestPayload>(db.getRun(run.id)?.request_json, {}),
+          agent_session: agentSession,
+        }),
+      });
       db.updateTask(task.id, {
         status: "running",
         engine: isVerifyMode || isInterrogateMode ? task.engine : rex.engine,
@@ -3008,7 +3049,7 @@ async function dispatchQueuedTasksOnce(
         phase: "start",
         decision: `dispatch:${isAdhocMode ? "adhoc-task.md" : templateName}`,
         why: stepLabel,
-        evidence: `run=${run.id}:${run.kind} by=${run.requested_by} engine=${rex.engine} tab=${rex.label} base=${baseRef}`,
+        evidence: `run=${run.id}:${run.kind} by=${run.requested_by} engine=${rex.engine} tab=${rex.label} base=${baseRef}${sessionEvidence ? ` ${sessionEvidence}` : ""}`,
         result: "running",
       });
 
@@ -3298,6 +3339,7 @@ interface RunRequestPayload {
   instructions?: string;
   need_simulator?: boolean;
   auto_pr_draft?: boolean;
+  agent_session?: AgentSessionRecord;
 }
 
 function mergeFollowupRequest(
@@ -3359,6 +3401,76 @@ function mergeFollowupRequest(
 
 function isReviewRunKind(kind: RunKind): boolean {
   return kind === "verify" || kind === "interrogate";
+}
+
+interface ResumableAgentSession {
+  engine: string;
+  kind: AgentSessionKind;
+  id: string;
+  runId: number;
+}
+
+function findTaskResumeSession(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  input: { engine: string; cwd: string; excludeRunId?: number }
+): { session: ResumableAgentSession | null; reason: string } {
+  const previous = db
+    .listRuns(task.id)
+    .filter((run) => run.id !== input.excludeRunId && run.started_at && !isReviewRunKind(run.kind))
+    .sort((left, right) => (right.started_at || "").localeCompare(left.started_at || ""))[0];
+  if (!previous) {
+    return { session: null, reason: "no prior authoring run" };
+  }
+  const recorded = runAgentSession(previous);
+  const engineName = recorded ? recorded.engine : previous.engine;
+  if (engineName !== input.engine) {
+    return {
+      session: null,
+      reason: `run ${previous.id} used engine ${engineName || "unknown"}, this run uses ${input.engine}`,
+    };
+  }
+  const kind = recorded ? recorded.kind : agentSessionKind(config.executor.engines[engineName]?.command);
+  if (!kind) {
+    return { session: null, reason: `engine ${engineName} cannot resume sessions` };
+  }
+  const previousCwd = recorded ? recorded.cwd : kind === "agy" ? task.worktree_path : null;
+  if ((recorded || kind === "agy") && (!previousCwd || !sameRealPath(previousCwd, input.cwd))) {
+    return { session: null, reason: `run ${previous.id} worked in a different directory` };
+  }
+  let id = recorded?.id || null;
+  if (!id) {
+    id = resolveRunAgentSessionId(config, db, previous, kind, input.cwd);
+    if (!id) {
+      return { session: null, reason: `session of run ${previous.id} not found in its transcript` };
+    }
+    const agentSession: AgentSessionRecord = recorded
+      ? { ...recorded, id }
+      : { engine: engineName, kind, id, cwd: input.cwd, resumed: false };
+    db.updateRun(previous.id, {
+      request_json: JSON.stringify({
+        ...parseJsonSafe<RunRequestPayload>(previous.request_json, {}),
+        agent_session: agentSession,
+      }),
+    });
+  }
+  if (!agentSessionExists(kind, id, input.cwd)) {
+    return { session: null, reason: `session ${id} of run ${previous.id} no longer exists` };
+  }
+  return { session: { engine: engineName, kind, id, runId: previous.id }, reason: `continuing run ${previous.id}` };
+}
+
+export function latestTaskAgentSession(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord
+): { engine: string; id: string } | null {
+  const engine = getEngineOrder(config, task.engine)[0];
+  if (!engine || !task.worktree_path) {
+    return null;
+  }
+  return findTaskResumeSession(config, db, task, { engine, cwd: task.worktree_path }).session;
 }
 
 async function queueTaskForNextRun(
@@ -10324,7 +10436,22 @@ export async function dispatchAdhocTaskAction(
 
     const nowIso = new Date().toISOString();
     const stepLabel = `Ad-hoc task in Rex (${rex.engine})`;
-    db.updateRun(run.id, { status: "running", engine: rex.engine, started_at: nowIso });
+    const agentSession: AgentSessionRecord = {
+      engine: rex.engine,
+      kind: rex.session.kind,
+      id: rex.session.id,
+      cwd: wt.worktreePath,
+      resumed: rex.session.resumed,
+    };
+    db.updateRun(run.id, {
+      status: "running",
+      engine: rex.engine,
+      started_at: nowIso,
+      request_json: JSON.stringify({
+        ...parseJsonSafe<RunRequestPayload>(run.request_json, {}),
+        agent_session: agentSession,
+      }),
+    });
     const updated = db.updateTask(taskId, {
       status: "running",
       engine: rex.engine,

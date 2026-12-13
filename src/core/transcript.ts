@@ -1,10 +1,11 @@
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync, type Stats } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { K9Database } from "./db";
 import { getFollowupHistory } from "./engine";
 import { RUNS_DIR } from "./paths";
-import type { K9Config, RunRecord, TaskRecord } from "./types";
+import { agentSessionKind } from "./rex";
+import type { AgentSessionKind, AgentSessionRecord, K9Config, RunRecord, TaskRecord } from "./types";
 
 export type TranscriptEngine = "agy" | "claude";
 
@@ -63,6 +64,8 @@ const ANSI_PATTERN = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*\u0007/g;
 
 const FINGERPRINT_BYTES = 64;
 const NEWLINE = 0x0a;
+const SCAN_CHUNK_BYTES = 1024 * 1024;
+const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 
 interface TranscriptReducer {
   push(record: Record<string, unknown>): void;
@@ -77,14 +80,34 @@ interface ParsedTranscript {
   ino: number;
   size: number;
   mtimeMs: number;
+  limit: number;
   offset: number;
   fingerprint: Buffer;
   reducer: TranscriptReducer;
   rows: TranscriptRow[];
 }
 
-const locatedByRunId = new Map<number, { engine: TranscriptEngine; path: string; startedAt: string }>();
-const parsedByPath = new Map<string, ParsedTranscript>();
+interface LocatedTranscript {
+  engine: TranscriptEngine;
+  path: string;
+}
+
+interface TranscriptSegment extends LocatedTranscript {
+  start: number;
+  end: number | null;
+}
+
+interface SegmentBound {
+  path: string;
+  anchor: string;
+  offset: number;
+}
+
+const locatedByRunId = new Map<number, LocatedTranscript & { startedAt: string }>();
+const segmentStartByRunId = new Map<number, SegmentBound>();
+const segmentEndByRunId = new Map<number, SegmentBound>();
+const scanProgressByKey = new Map<string, { path: string; ino: number; offset: number }>();
+const parsedBySegment = new Map<string, ParsedTranscript>();
 
 export function getFollowupTranscript(
   config: K9Config,
@@ -112,7 +135,7 @@ export function getFollowupTranscript(
   if (!located) {
     return { ...empty, run: runSummary };
   }
-  const rows = readTranscriptRows(located.engine, located.path, task);
+  const rows = readTranscriptRows(located, task);
   const settled = run.status !== "running" && run.status !== "pending";
   const finalRows = settled
     ? rows.map((row) => (row.type === "tool" && row.status === "running" ? { ...row, status: "no_result" as const } : row))
@@ -167,11 +190,134 @@ function requestField(run: RunRecord, key: string): unknown {
   }
 }
 
-function locateRunTranscript(
+export function runAgentSession(run: RunRecord): AgentSessionRecord | null {
+  const value = requestField(run, "agent_session");
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.engine !== "string" || typeof record.cwd !== "string") {
+    return null;
+  }
+  return {
+    engine: record.engine,
+    kind: record.kind === "claude" || record.kind === "agy" ? record.kind : null,
+    id: typeof record.id === "string" && SESSION_ID_PATTERN.test(record.id) ? record.id : null,
+    cwd: record.cwd,
+    resumed: record.resumed === true,
+    ...(typeof record.resumed_from_run_id === "string" ? { resumed_from_run_id: record.resumed_from_run_id } : {}),
+  };
+}
+
+export function sameRealPath(left: string, right: string): boolean {
+  return realPathOf(left) === realPathOf(right);
+}
+
+export function agentSessionExists(kind: AgentSessionKind, id: string, cwd: string): boolean {
+  if (!SESSION_ID_PATTERN.test(id)) {
+    return false;
+  }
+  if (kind === "agy") {
+    return existsSync(join(AGY_BRAIN_DIR, id));
+  }
+  return claudeProjectDirNames(cwd).some((dirName) => existsSync(join(CLAUDE_PROJECTS_DIR, dirName, `${id}.jsonl`)));
+}
+
+export function resolveRunAgentSessionId(
   config: K9Config,
   db: K9Database,
-  run: RunRecord
-): { engine: TranscriptEngine; path: string } | null {
+  run: RunRecord,
+  kind: AgentSessionKind,
+  cwd: string
+): string | null {
+  const located = locateRunFile(config, db, run);
+  if (!located || located.engine !== kind) {
+    return null;
+  }
+  if (kind === "claude" && !claudeProjectDirNames(cwd).includes(basename(dirname(located.path)))) {
+    return null;
+  }
+  if (!startsClosestToRun(db, run, located.path)) {
+    return null;
+  }
+  return sessionIdFromPath(located);
+}
+
+function startsClosestToRun(db: K9Database, run: RunRecord, path: string): boolean {
+  const startMs = run.started_at ? Date.parse(run.started_at) : Number.NaN;
+  if (!run.started_at || !Number.isFinite(startMs)) {
+    return false;
+  }
+  const at = matchTranscriptStart(path, startMs, runInstructions(db, run, run.started_at));
+  if (at === null) {
+    return false;
+  }
+  const distance = Math.abs(at - startMs);
+  return db.listRuns(run.task_id).every((other) => {
+    const otherMs = other.id !== run.id && other.started_at ? Date.parse(other.started_at) : Number.NaN;
+    return !Number.isFinite(otherMs) || Math.abs(at - otherMs) >= distance;
+  });
+}
+
+function runInstructions(db: K9Database, run: RunRecord, startedAt: string): string[] {
+  return [run.task_id, ...db.listRunTaskIdsStartedAt(startedAt, run.kind, run.task_id)].map(promptInstruction);
+}
+
+function realPathOf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+function claudeProjectDirNames(cwd: string): string[] {
+  const encode = (path: string) => path.replace(/[^A-Za-z0-9]/g, "-");
+  return Array.from(new Set([encode(resolve(cwd)), encode(realPathOf(cwd))]));
+}
+
+function agyTranscriptPath(id: string): string {
+  return join(AGY_BRAIN_DIR, id, ".system_generated", "logs", "transcript_full.jsonl");
+}
+
+function sessionIdFromPath(located: LocatedTranscript): string | null {
+  const id =
+    located.engine === "claude"
+      ? basename(located.path, ".jsonl")
+      : basename(dirname(dirname(dirname(located.path))));
+  return SESSION_ID_PATTERN.test(id) ? id : null;
+}
+
+function sessionTranscriptPath(kind: AgentSessionKind, id: string, cwd: string): string | null {
+  if (kind === "agy") {
+    const path = agyTranscriptPath(id);
+    return existsSync(path) ? path : null;
+  }
+  const fileName = `${id}.jsonl`;
+  for (const dirName of claudeProjectDirNames(cwd)) {
+    const path = join(CLAUDE_PROJECTS_DIR, dirName, fileName);
+    if (existsSync(path)) return path;
+  }
+  for (const dirName of safeReaddir(CLAUDE_PROJECTS_DIR)) {
+    const path = join(CLAUDE_PROJECTS_DIR, dirName, fileName);
+    if (existsSync(path)) return path;
+  }
+  return null;
+}
+
+function locateRunTranscript(config: K9Config, db: K9Database, run: RunRecord): TranscriptSegment | null {
+  const located = locateRunFile(config, db, run);
+  if (!located) {
+    return null;
+  }
+  const start = runSegmentStart(config, db, run, located);
+  if (start === null) {
+    return null;
+  }
+  return { ...located, start, end: runSegmentEnd(config, db, run, located) };
+}
+
+function locateRunFile(config: K9Config, db: K9Database, run: RunRecord): LocatedTranscript | null {
   const cached = locatedByRunId.get(run.id);
   if (cached && cached.startedAt === run.started_at) {
     return { engine: cached.engine, path: cached.path };
@@ -180,19 +326,25 @@ function locateRunTranscript(
   if (!run.started_at) {
     return null;
   }
+  const session = runAgentSession(run);
+  if (session?.kind && session.id) {
+    const path = sessionTranscriptPath(session.kind, session.id, session.cwd);
+    if (!path) {
+      return null;
+    }
+    locatedByRunId.set(run.id, { engine: session.kind, path, startedAt: run.started_at });
+    return { engine: session.kind, path };
+  }
+  if (session?.resumed) {
+    return null;
+  }
   const startMs = Date.parse(run.started_at);
   if (!Number.isFinite(startMs)) {
     return null;
   }
-  const taskIds = [run.task_id, ...db.listRunTaskIdsStartedAt(run.started_at, run.kind, run.task_id)];
-  const instructions = taskIds.map((id) => `Read ${join(RUNS_DIR, id, "PROMPT.md")} carefully`);
-  const command = run.engine ? config.executor.engines[run.engine]?.command : undefined;
-  const engines: TranscriptEngine[] =
-    command && basename(command) === "claude"
-      ? ["claude", "agy"]
-      : command && basename(command) === "agy"
-        ? ["agy", "claude"]
-        : ["agy", "claude"];
+  const instructions = runInstructions(db, run, run.started_at);
+  const preferred = agentSessionKind(run.engine ? config.executor.engines[run.engine]?.command : undefined);
+  const engines: TranscriptEngine[] = preferred === "claude" ? ["claude", "agy"] : ["agy", "claude"];
   for (const engine of engines) {
     const path =
       engine === "agy" ? locateAgyTranscript(startMs, instructions) : locateClaudeTranscript(startMs, instructions);
@@ -204,10 +356,165 @@ function locateRunTranscript(
   return null;
 }
 
+function promptInstruction(taskId: string): string {
+  return `Read ${join(RUNS_DIR, taskId, "PROMPT.md")} carefully`;
+}
+
+function runSegmentStart(
+  config: K9Config,
+  db: K9Database,
+  run: RunRecord,
+  located: LocatedTranscript
+): number | null {
+  const session = runAgentSession(run);
+  if (!session?.resumed) {
+    return 0;
+  }
+  const previousRunId = Number(session.resumed_from_run_id);
+  const candidate = Number.isSafeInteger(previousRunId) && previousRunId > 0 ? db.getRun(previousRunId) : null;
+  const previous = candidate && candidate.task_id === run.task_id && candidate.id !== run.id ? candidate : null;
+  const previousLocated = previous ? locateRunFile(config, db, previous) : null;
+  const previousStart =
+    previous && previousLocated && previousLocated.path === located.path
+      ? runSegmentStart(config, db, previous, previousLocated)
+      : null;
+  const previousFinishedMs = previous?.finished_at ? Date.parse(previous.finished_at) : Number.NaN;
+  if (previousStart !== null && Number.isFinite(previousFinishedMs)) {
+    const createdMs = Date.parse(run.created_at);
+    const afterMs = Number.isFinite(createdMs) ? Math.max(previousFinishedMs, createdMs) : previousFinishedMs;
+    return cachedInstructionLine(segmentStartByRunId, "start", run, {
+      path: located.path,
+      anchor: `${previousStart}>${afterMs}`,
+      from: previousStart,
+      after: -1,
+      matches: (at) => at > afterMs,
+    });
+  }
+  const startMs = run.started_at ? Date.parse(run.started_at) : Number.NaN;
+  if (!Number.isFinite(startMs)) {
+    return null;
+  }
+  return cachedInstructionLine(segmentStartByRunId, "start", run, {
+    path: located.path,
+    anchor: `${previousStart ?? 0}@${startMs}`,
+    from: previousStart ?? 0,
+    after: previousStart ?? -1,
+    matches: (at) => at >= startMs - START_SLACK_MS && at <= startMs + START_WINDOW_MS,
+  });
+}
+
+function runSegmentEnd(
+  config: K9Config,
+  db: K9Database,
+  run: RunRecord,
+  located: LocatedTranscript
+): number | null {
+  const finishedMs = run.finished_at ? Date.parse(run.finished_at) : Number.NaN;
+  if (run.status === "running" || run.status === "pending" || !Number.isFinite(finishedMs)) {
+    return null;
+  }
+  const start = runSegmentStart(config, db, run, located);
+  if (start === null) {
+    return null;
+  }
+  return cachedInstructionLine(segmentEndByRunId, "end", run, {
+    path: located.path,
+    anchor: `${start}>${finishedMs}`,
+    from: start,
+    after: -1,
+    matches: (at) => at > finishedMs,
+  });
+}
+
+function cachedInstructionLine(
+  cache: Map<number, SegmentBound>,
+  label: string,
+  run: RunRecord,
+  scan: { path: string; anchor: string; from: number; after: number; matches: (at: number) => boolean }
+): number | null {
+  const cached = cache.get(run.id);
+  if (cached && cached.path === scan.path && cached.anchor === scan.anchor) {
+    return cached.offset;
+  }
+  const progressKey = `${label}:${run.id}:${scan.anchor}`;
+  const offset = findInstructionLine(
+    progressKey,
+    scan.path,
+    scan.from,
+    scan.after,
+    scan.matches,
+    promptInstruction(run.task_id)
+  );
+  if (offset !== null) {
+    cache.set(run.id, { path: scan.path, anchor: scan.anchor, offset });
+    scanProgressByKey.delete(progressKey);
+  }
+  return offset;
+}
+
+function findInstructionLine(
+  progressKey: string,
+  path: string,
+  from: number,
+  after: number,
+  matches: (at: number) => boolean,
+  instruction: string
+): number | null {
+  let stats: Stats;
+  try {
+    stats = statSync(path);
+  } catch {
+    return null;
+  }
+  const progress = scanProgressByKey.get(progressKey);
+  let position =
+    progress && progress.path === path && progress.ino === stats.ino && progress.offset >= from && progress.offset <= stats.size
+      ? progress.offset
+      : from;
+  const needle = Buffer.from(instruction, "utf8");
+  let fd: number | null = null;
+  try {
+    fd = openSync(path, "r");
+    let carry: Buffer = Buffer.alloc(0);
+    let carryStart = position;
+    while (position < stats.size) {
+      const chunk = Buffer.alloc(Math.min(SCAN_CHUNK_BYTES, stats.size - position));
+      const bytes = readSync(fd, chunk, 0, chunk.length, position);
+      if (bytes <= 0) break;
+      position += bytes;
+      const data = carry.length > 0 ? Buffer.concat([carry, chunk.subarray(0, bytes)]) : chunk.subarray(0, bytes);
+      let lineStart = 0;
+      let newline = data.indexOf(NEWLINE, lineStart);
+      while (newline >= 0) {
+        const lineOffset = carryStart + lineStart;
+        const line = data.subarray(lineStart, newline);
+        if (lineOffset > after && line.includes(needle) && matches(lineStamp(line.toString("utf8")))) {
+          return lineOffset;
+        }
+        lineStart = newline + 1;
+        newline = data.indexOf(NEWLINE, lineStart);
+      }
+      carry = Buffer.from(data.subarray(lineStart));
+      carryStart += lineStart;
+    }
+    scanProgressByKey.set(progressKey, { path, ino: stats.ino, offset: carryStart });
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
+
+function lineStamp(line: string): number {
+  const stamp = line.match(/"(?:created_at|timestamp)"\s*:\s*"([^"]+)"/)?.[1];
+  return stamp ? Date.parse(stamp) : Number.NaN;
+}
+
 function locateAgyTranscript(startMs: number, instructions: string[]): string | null {
   let best: { path: string; at: number } | null = null;
   for (const id of safeReaddir(AGY_BRAIN_DIR)) {
-    const path = join(AGY_BRAIN_DIR, id, ".system_generated", "logs", "transcript_full.jsonl");
+    const path = agyTranscriptPath(id);
     const at = matchTranscriptStart(path, startMs, instructions);
     if (at !== null && (!best || at < best.at)) {
       best = { path, at };
@@ -281,29 +588,38 @@ function readHead(path: string): string {
   }
 }
 
-function readTranscriptRows(engine: TranscriptEngine, path: string, task: TaskRecord): TranscriptRow[] {
+function readTranscriptRows(segment: TranscriptSegment, task: TaskRecord): TranscriptRow[] {
+  const { engine, path } = segment;
+  const key = `${path}#${segment.start}`;
   let stats: Stats;
   try {
     stats = statSync(path);
   } catch {
-    return parsedByPath.get(path)?.rows || [];
+    return parsedBySegment.get(key)?.rows || [];
   }
-  const cached = parsedByPath.get(path);
-  if (cached && cached.size === stats.size && cached.mtimeMs === stats.mtimeMs) {
+  const cached = parsedBySegment.get(key);
+  const limit = segment.end === null ? stats.size : Math.min(segment.end, stats.size);
+  if (
+    cached &&
+    cached.dev === stats.dev &&
+    cached.ino === stats.ino &&
+    cached.limit === limit &&
+    (limit < stats.size || (cached.size === stats.size && cached.mtimeMs === stats.mtimeMs))
+  ) {
     return cached.rows;
   }
   const parsed =
     (cached && cached.engine === engine && cached.worktreePath === task.worktree_path
-      ? parseAppended(path, cached, stats)
-      : null) ?? parseFull(engine, path, task.worktree_path, stats);
+      ? parseAppended(path, cached, stats, limit)
+      : null) ?? parseFull(engine, path, task.worktree_path, stats, segment.start, limit);
   if (!parsed) {
     return cached?.rows || [];
   }
-  parsedByPath.delete(path);
-  parsedByPath.set(path, parsed);
-  if (parsedByPath.size > 24) {
-    const oldest = parsedByPath.keys().next().value;
-    if (oldest) parsedByPath.delete(oldest);
+  parsedBySegment.delete(key);
+  parsedBySegment.set(key, parsed);
+  if (parsedBySegment.size > 24) {
+    const oldest = parsedBySegment.keys().next().value;
+    if (oldest) parsedBySegment.delete(oldest);
   }
   return parsed.rows;
 }
@@ -312,25 +628,25 @@ function parseFull(
   engine: TranscriptEngine,
   path: string,
   worktreePath: string | null,
-  stats: Stats
+  stats: Stats,
+  start: number,
+  limit: number
 ): ParsedTranscript | null {
-  let data: Buffer;
-  try {
-    data = readFileSync(path);
-  } catch {
+  const data = readRange(path, start, limit - start);
+  if (!data) {
     return null;
   }
   const display = pathDisplay(worktreePath);
   const reducer = engine === "agy" ? agyReducer(display) : claudeReducer(display);
-  return consumeTranscript({ engine, worktreePath, stats, reducer, data, base: 0, offset: 0 });
+  return consumeTranscript({ engine, worktreePath, stats, limit, reducer, data, base: start, offset: start });
 }
 
-function parseAppended(path: string, cached: ParsedTranscript, stats: Stats): ParsedTranscript | null {
-  if (cached.dev !== stats.dev || cached.ino !== stats.ino || stats.size < cached.offset) {
+function parseAppended(path: string, cached: ParsedTranscript, stats: Stats, limit: number): ParsedTranscript | null {
+  if (cached.dev !== stats.dev || cached.ino !== stats.ino || limit < cached.offset) {
     return null;
   }
   const base = cached.offset - cached.fingerprint.length;
-  const data = readRange(path, base, stats.size - base);
+  const data = readRange(path, base, limit - base);
   if (!data || data.length < cached.fingerprint.length) {
     return null;
   }
@@ -341,6 +657,7 @@ function parseAppended(path: string, cached: ParsedTranscript, stats: Stats): Pa
     engine: cached.engine,
     worktreePath: cached.worktreePath,
     stats,
+    limit,
     reducer: cached.reducer,
     data,
     base,
@@ -352,6 +669,7 @@ function consumeTranscript(input: {
   engine: TranscriptEngine;
   worktreePath: string | null;
   stats: Stats;
+  limit: number;
   reducer: TranscriptReducer;
   data: Buffer;
   base: number;
@@ -379,6 +697,7 @@ function consumeTranscript(input: {
     ino: input.stats.ino,
     size: input.stats.size,
     mtimeMs: input.stats.mtimeMs,
+    limit: input.limit,
     offset: consumed,
     fingerprint: Buffer.from(data.subarray(Math.max(0, fingerprintEnd - FINGERPRINT_BYTES), fingerprintEnd)),
     reducer,

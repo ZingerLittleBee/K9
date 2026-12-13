@@ -530,6 +530,17 @@ export interface RunRecord {
   finished_at: string | null;
 }
 
+export type AgentSessionKind = "claude" | "agy";
+
+export interface AgentSessionRecord {
+  engine: string;
+  kind: AgentSessionKind | null;
+  id: string | null;
+  cwd: string;
+  resumed: boolean;
+  resumed_from_run_id?: string;
+}
+
 export interface RexWindowInfo {
   window_id: string;
   label: string;

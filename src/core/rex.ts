@@ -1,14 +1,29 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { runCommand } from "./exec";
 import { RUNTIME_DIR } from "./paths";
 import { TASK_ID_SEPARATOR } from "./projects";
-import type { EngineConfig, K9Config, RexSessionInfo, RexWindowInfo, TaskKind } from "./types";
+import type {
+  AgentSessionKind,
+  EngineConfig,
+  K9Config,
+  RexSessionInfo,
+  RexWindowInfo,
+  TaskKind,
+} from "./types";
 
 export const K9_REX_SESSION_LABEL = "k9";
 
 const PINNED_SESSION_PATH = join(RUNTIME_DIR, "rex-session-id");
 const LEGACY_TASK_SESSION_PATTERN = /^(pr|issue)-\d+$/;
+const SESSION_RELEASE_TIMEOUT_MS = 5000;
+const SESSION_RELEASE_POLL_MS = 250;
+const RESUME_INSTRUCTION_LEAD = "This continues your earlier work on this task; the maintainer sent a follow-up. ";
+const SESSION_FLAGS: Record<AgentSessionKind, string[]> = {
+  claude: ["--session-id", "--resume", "-r", "--continue", "-c"],
+  agy: ["--conversation", "--resume", "-r"],
+};
 
 export interface RexSessionSummary {
   session_id: string;
@@ -29,11 +44,24 @@ export interface RexInspectedSession {
   windows: RexInspectedWindow[];
 }
 
+export interface AgentSessionLaunch {
+  mode: "new" | "resume";
+  id: string;
+}
+
+export interface RexLaunchSession {
+  kind: AgentSessionKind | null;
+  id: string | null;
+  resumed: boolean;
+  skipped: string | null;
+}
+
 export interface RexLaunchResult {
   sessionId: string;
   windowId: string | null;
   label: string;
   engine: string;
+  session: RexLaunchSession;
 }
 
 export interface RexFocusResult {
@@ -104,19 +132,97 @@ export function getEngineOrder(config: K9Config, preferredEngine?: string | null
   return ordered;
 }
 
+export function agentSessionKind(command: string | null | undefined): AgentSessionKind | null {
+  const name = command ? basename(command) : "";
+  return name === "claude" || name === "agy" ? name : null;
+}
+
+function hasSessionFlag(kind: AgentSessionKind, args: string[]): boolean {
+  return args.some((arg) => SESSION_FLAGS[kind].some((flag) => arg === flag || arg.startsWith(`${flag}=`)));
+}
+
+function sessionFlags(engine: EngineConfig, session: AgentSessionLaunch | null): string[] {
+  const kind = agentSessionKind(engine.command);
+  if (!session || !kind || hasSessionFlag(kind, engine.args)) {
+    return [];
+  }
+  if (kind === "claude") {
+    return session.mode === "resume" ? ["--resume", session.id] : ["--session-id", session.id];
+  }
+  return session.mode === "resume" ? ["--conversation", session.id] : [];
+}
+
 function buildEngineCommand(
   engine: EngineConfig,
   effort: K9Config["executor"]["effort"],
-  instruction: string
+  instruction: string,
+  session: AgentSessionLaunch | null
 ): string[] {
   const args = [...engine.args];
   if (effort && !args.includes("--effort")) {
     args.push("--effort", effort);
   }
+  args.push(...sessionFlags(engine, session));
   if (engine.prompt_mode === "flag_i") {
     return [engine.command, ...args, "-i", instruction];
   }
   return [engine.command, ...args, instruction];
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+async function isHeldByProcess(pattern: string): Promise<boolean> {
+  const res = await runCommand(["pgrep", "-f", escapeRegex(pattern)], { timeoutMs: SESSION_RELEASE_TIMEOUT_MS });
+  return res.exitCode !== 1;
+}
+
+async function waitForSessionRelease(patterns: string[]): Promise<boolean> {
+  const deadline = Date.now() + SESSION_RELEASE_TIMEOUT_MS;
+  while (true) {
+    const held = await Promise.all(patterns.map(isHeldByProcess));
+    if (!held.some(Boolean)) {
+      return true;
+    }
+    if (Date.now() >= deadline) {
+      return false;
+    }
+    await Bun.sleep(SESSION_RELEASE_POLL_MS);
+  }
+}
+
+async function planAgentSession(
+  engineName: string,
+  engine: EngineConfig,
+  resume: { engine: string; id: string } | null,
+  promptPath: string
+): Promise<{ launch: AgentSessionLaunch | null; session: RexLaunchSession }> {
+  const kind = agentSessionKind(engine.command);
+  if (kind && hasSessionFlag(kind, engine.args)) {
+    return {
+      launch: null,
+      session: { kind, id: null, resumed: false, skipped: resume ? `engine ${engineName} args already select a session` : null },
+    };
+  }
+  let skipped: string | null = null;
+  if (resume) {
+    if (resume.engine !== engineName || !kind) {
+      skipped = `resume target uses engine ${resume.engine}, launching ${engineName}`;
+    } else if (!(await waitForSessionRelease([resume.id, promptPath]))) {
+      skipped = `session ${resume.id} is still held by a running process`;
+    } else {
+      return {
+        launch: { mode: "resume", id: resume.id },
+        session: { kind, id: resume.id, resumed: true, skipped: null },
+      };
+    }
+  }
+  if (kind === "claude") {
+    const id = randomUUID();
+    return { launch: { mode: "new", id }, session: { kind, id, resumed: false, skipped } };
+  }
+  return { launch: null, session: { kind, id: null, resumed: false, skipped } };
 }
 
 async function isCommandAvailable(command: string): Promise<boolean> {
@@ -277,6 +383,7 @@ export async function launchRexAgent(input: {
   resultPath: string;
   preferredEngine?: string | null;
   existingWindowId?: string | null;
+  resume?: { engine: string; id: string } | null;
 }): Promise<RexLaunchResult> {
   const order = getEngineOrder(input.config, input.preferredEngine);
   if (order.length === 0) {
@@ -294,7 +401,6 @@ export async function launchRexAgent(input: {
       continue;
     }
 
-    const agentCmd = buildEngineCommand(engine, input.config.executor.effort, instruction);
     const existingK9 = await findK9Session();
 
     if (existingK9) {
@@ -305,7 +411,17 @@ export async function launchRexAgent(input: {
           await closeRexTaskTab(existingK9.session_id, stale.window_id, input.label);
         }
       }
+    }
 
+    const plan = await planAgentSession(engineName, engine, input.resume || null, input.promptPath);
+    const agentCmd = buildEngineCommand(
+      engine,
+      input.config.executor.effort,
+      plan.launch?.mode === "resume" ? `${RESUME_INSTRUCTION_LEAD}${instruction}` : instruction,
+      plan.launch
+    );
+
+    if (existingK9) {
       const res = await runCommand(
         [
           "rex",
@@ -360,6 +476,7 @@ export async function launchRexAgent(input: {
         windowId,
         label: input.label,
         engine: engineName,
+        session: plan.session,
       };
     }
 
@@ -428,6 +545,7 @@ export async function launchRexAgent(input: {
       windowId,
       label: input.label,
       engine: engineName,
+      session: plan.session,
     };
   }
 
@@ -683,7 +801,8 @@ async function findAgyConversationIdForTask(
 export async function buildAgentResumeCommand(
   config: K9Config,
   preferredEngine?: string | null,
-  taskHint?: { kind: TaskKind; number: number; taskId: string } | null
+  taskHint?: { kind: TaskKind; number: number; taskId: string } | null,
+  session?: { engine: string; id: string } | null
 ): Promise<string[] | null> {
   const order = getEngineOrder(config, preferredEngine);
   for (const engineName of order) {
@@ -697,7 +816,14 @@ export async function buildAgentResumeCommand(
       args.push("--effort", config.executor.effort);
     }
 
-    if (engine.command === "agy") {
+    const kind = agentSessionKind(engine.command);
+    const knownId =
+      kind && session && session.engine === engineName && !hasSessionFlag(kind, engine.args) ? session.id : null;
+
+    if (kind === "agy") {
+      if (knownId) {
+        return [engine.command, ...args, "--conversation", knownId];
+      }
       if (taskHint) {
         const convId = await findAgyConversationIdForTask(taskHint.kind, taskHint.number, taskHint.taskId);
         if (convId) {
@@ -707,8 +833,8 @@ export async function buildAgentResumeCommand(
       return [engine.command, ...args];
     }
 
-    if (engine.command === "claude") {
-      return [engine.command, ...args, "--continue"];
+    if (kind === "claude") {
+      return [engine.command, ...args, ...(knownId ? ["--resume", knownId] : ["--continue"])];
     }
 
     return [engine.command, ...args];
@@ -722,7 +848,7 @@ export async function focusRexTaskTab(input: {
   tabLabel: string;
   worktreePath: string | null;
   openExternal?: boolean;
-  agentCommand?: string[] | null;
+  agentCommand?: (() => Promise<string[] | null>) | null;
 }): Promise<RexFocusResult> {
   let matchedSessionId: string | null = null;
   let matchedWindowId: string | null = null;
@@ -759,10 +885,9 @@ export async function focusRexTaskTab(input: {
 
   if (!matchedSessionId && input.worktreePath && existsSync(input.worktreePath)) {
     const k9Session = await findK9Session();
+    const agentCommand = input.agentCommand ? await input.agentCommand() : null;
     const cmdTail =
-      input.agentCommand && input.agentCommand.length > 0
-        ? ["--keep-open", "--json", "--", ...input.agentCommand]
-        : ["--json"];
+      agentCommand && agentCommand.length > 0 ? ["--keep-open", "--json", "--", ...agentCommand] : ["--json"];
     if (k9Session) {
       const res = await runCommand(
         [

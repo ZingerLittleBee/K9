@@ -35,6 +35,7 @@ import {
   implementIssueAction,
   installOnDeviceAction,
   killTaskSession,
+  latestTaskAgentSession,
   mergePRAction,
   reapCompletedAndStalledRuns,
   reconcileTaskScreenshotCounts,
@@ -609,11 +610,17 @@ export async function runServerDaemon(): Promise<void> {
                   : task.rex_session_label || task.id
                 : String(req.payload?.label || taskId || "Shell");
               const agentCommand = task
-                ? await buildAgentResumeCommand(cfg, task.engine, {
-                    kind: task.kind,
-                    number: task.number,
-                    taskId: task.id,
-                  })
+                ? () =>
+                    buildAgentResumeCommand(
+                      cfg,
+                      task.engine,
+                      {
+                        kind: task.kind,
+                        number: task.number,
+                        taskId: task.id,
+                      },
+                      latestTaskAgentSession(cfg, db, task)
+                    )
                 : null;
               const result = await focusRexTaskTab({
                 sessionId: explicitSessionId || task?.rex_session_id || null,
