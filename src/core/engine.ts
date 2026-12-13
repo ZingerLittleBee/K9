@@ -3642,7 +3642,7 @@ function countLiveTaskScreenshots(taskId: string, startedAtIso?: string | null):
 
 export function reconcileTaskScreenshotCounts(db: K9Database): number {
   let updated = 0;
-  for (const task of db.listTasks(false)) {
+  for (const task of db.listTasks(true)) {
     const runningRun =
       task.status === "running" || task.status === "awaiting_input"
         ? db.getRunningRun(task.id)
