@@ -5483,6 +5483,44 @@ function autoArchiveSummary(
   }
 }
 
+async function reattachLocalTaskWorktree(config: RepoScopedConfig, task: TaskRecord): Promise<string | null> {
+  const branch = task.branch_name || task.head_ref_name;
+  if (!branch) {
+    return null;
+  }
+  const remoteRef = `refs/remotes/origin/${branch}`;
+  const fetched = branch.startsWith("k9/") && (await fetchOriginBranch(config.repo_path, branch));
+  const localRef = await runCommand(
+    ["git", "-C", config.repo_path, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`],
+    { timeoutMs: 10000 }
+  );
+  if (localRef.exitCode !== 0) {
+    if (!fetched) {
+      return null;
+    }
+    const restored = await runCommand(["git", "-C", config.repo_path, "branch", branch, remoteRef], {
+      timeoutMs: 15000,
+    });
+    if (restored.exitCode !== 0) {
+      return null;
+    }
+  }
+  try {
+    const { worktreePath } = await inspectLocalBranch(config, branch);
+    if (fetched) {
+      const fastForward = await runCommand(["git", "-C", worktreePath, "merge", "--ff-only", remoteRef], {
+        timeoutMs: 30000,
+      });
+      if (fastForward.exitCode !== 0) {
+        return null;
+      }
+    }
+    return worktreePath;
+  } catch {
+    return null;
+  }
+}
+
 async function settleIssuesLinkedToPR(
   cfg: K9Config,
   db: K9Database,
@@ -5492,7 +5530,8 @@ async function settleIssuesLinkedToPR(
 ): Promise<void> {
   const config = requireRepoScope(cfg, "settleIssuesLinkedToPR");
   const isZh = (config.report_language || "zh-CN").toLowerCase().startsWith("zh");
-  for (const issue of db.listIssueTasksLinkedToPR(config.repo_key, prNumber)) {
+  const restoredLocalTasks: TaskRecord[] = [];
+  for (const issue of db.listTasksLinkedToPR(config.repo_key, prNumber)) {
     if (!taskMatchesRepo(issue, config.current_repo)) {
       continue;
     }
@@ -5515,7 +5554,7 @@ async function settleIssuesLinkedToPR(
         if (config.notifications.macos_popup) {
           notifyMacOS(
             `K9 · PR #${prNumber} merged`,
-            `Issue #${issue.number} has its own K9 work; decide whether it is still needed`,
+            `${hasGitHubIssue(issue) ? `Issue #${issue.number}` : issue.id} has its own K9 work; decide whether it is still needed`,
             issue.title
           );
         }
@@ -5543,6 +5582,9 @@ async function settleIssuesLinkedToPR(
         result: restoredStatus,
       });
       log(`Restored ${issue.id}: PR #${prNumber} closed without merging`);
+      if (issue.kind === "local") {
+        restoredLocalTasks.push(issue);
+      }
     } else if (issue.status !== "archived") {
       db.updateTask(issue.id, { linked_pr_number: null, linked_pr_url: null });
       recordTaskDecision(issue.id, {
@@ -5554,6 +5596,33 @@ async function settleIssuesLinkedToPR(
       });
       log(`${issue.id} no longer overlaps PR #${prNumber}; autonomy resumes`);
     }
+  }
+  const stillRestored = (taskId: string): boolean => {
+    const current = db.getTask(taskId);
+    return (
+      !!current &&
+      current.status === "needs_decision" &&
+      !current.worktree_path &&
+      current.linked_pr_number === null
+    );
+  };
+  for (const task of restoredLocalTasks) {
+    if (!stillRestored(task.id)) {
+      continue;
+    }
+    const worktreePath = await reattachLocalTaskWorktree(config, task);
+    if (!worktreePath || !stillRestored(task.id)) {
+      continue;
+    }
+    db.updateTask(task.id, { status: "fix_ready_for_pr", worktree_path: worktreePath, url: `file://${worktreePath}` });
+    recordTaskDecision(task.id, {
+      phase: "triage",
+      decision: "local-worktree-reattached",
+      why: `PR #${prNumber} closed without merging, so the branch is back in a worktree for another PR`,
+      evidence: `pr=${prNumber} worktree=${worktreePath}`,
+      result: "fix_ready_for_pr",
+    });
+    log(`Reattached ${task.id} to ${worktreePath}`);
   }
 }
 
@@ -7153,7 +7222,8 @@ async function cleanupAndArchiveTask(
   { reason, summary, note }: ArchiveOutcome,
   log: LogFn
 ): Promise<TaskRecord> {
-  await stopOwnedRexSession(task);
+  const current = db.getTask(task.id) ?? task;
+  await stopOwnedRexSession(current);
   db.releaseSimulator(task.id);
   db.closeOpenRuns(task.id);
   db.dismissPendingDraftsForTask(task.id);
@@ -7164,17 +7234,17 @@ async function cleanupAndArchiveTask(
   let removedWorktree = false;
   const config = tryScopeConfigForTask(cfg, task);
   if (!config) {
-    if (task.worktree_path) {
+    if (current.worktree_path) {
       log(
-        `Archiving ${task.id} without worktree cleanup: repository "${task.repo_key ?? "(none)"}" is not configured (worktree left at ${task.worktree_path})`
+        `Archiving ${task.id} without worktree cleanup: repository "${task.repo_key ?? "(none)"}" is not configured (worktree left at ${current.worktree_path})`
       );
     }
   } else if (
-    task.worktree_path &&
-    resolve(task.worktree_path) !== resolve(config.repo_path) &&
-    isPathInsideWorktreeRoot(config.worktree_root, task.worktree_path)
+    current.worktree_path &&
+    resolve(current.worktree_path) !== resolve(config.repo_path) &&
+    isPathInsideWorktreeRoot(config.worktree_root, current.worktree_path)
   ) {
-    await removeWorktree(config.repo_path, task.worktree_path, task.branch_name);
+    await removeWorktree(config.repo_path, current.worktree_path, current.branch_name);
     removedWorktree = true;
   }
 
@@ -7202,7 +7272,7 @@ async function cleanupAndArchiveTask(
     hold_comment_count: null,
     ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
     summary,
-    finished_at: task.finished_at || nowIso,
+    finished_at: current.finished_at || nowIso,
   })!;
   log(`Archived ${task.id}: ${summary}`);
   return updated;
@@ -9970,6 +10040,10 @@ export async function enqueueLocalBranchAction(
     head_ref_name: inspected.branchName,
     base_branch: config.base_branch,
     comment_slop_json: slopJson,
+    archive_reason: null,
+    archive_note: null,
+    linked_pr_number: null,
+    linked_pr_url: null,
   });
   await syncVerdictCache(db, taskId);
 

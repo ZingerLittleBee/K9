@@ -518,11 +518,11 @@ export class K9Database {
       .all(repoKey) as TaskRecord[];
   }
 
-  listIssueTasksLinkedToPR(repoKey: string, prNumber: number): TaskRecord[] {
+  listTasksLinkedToPR(repoKey: string, prNumber: number): TaskRecord[] {
     return this.db
       .query(
         `SELECT * FROM tasks
-         WHERE repo_key = ? AND linked_pr_number = ? AND kind IN ('issue_bug', 'issue_feature', 'issue_question', 'feature_eval')
+         WHERE repo_key = ? AND linked_pr_number = ? AND kind != 'pr'
          ORDER BY number ASC`
       )
       .all(repoKey, prNumber) as TaskRecord[];
