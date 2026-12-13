@@ -284,7 +284,7 @@ enum WorkbenchFormat {
             let isPR = text[kindRange].lowercased() == "pr"
             let repoKey = Range(match.range(at: 3), in: text).map { text[$0].lowercased() }
             let candidates = tasks.filter { task in
-                task.number == number && (isPR ? task.isPR : task.isIssue)
+                task.number == number && (isPR ? task.isPR : (task.isIssue || task.isFeatureEval))
             }
             if let repoKey,
                !candidates.contains(where: { $0.repoKey == repoKey }),

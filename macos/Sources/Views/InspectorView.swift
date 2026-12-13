@@ -7,6 +7,7 @@ struct InspectorView: View {
     var onRequestMergePR: (MergePRContext) -> Void
     var onRequestCreatePR: (CreatePRContext) -> Void
     var onRequestCloseTask: (CloseTaskContext) -> Void
+    var onRequestRejectEvaluation: (RejectEvaluationContext) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -48,7 +49,7 @@ struct InspectorView: View {
         let artifacts = store.artifacts(for: task.id)
         let hasWorktree = worktreeExists(for: task)
         let conflictState = task.isPR ? task.mergeConflictState(diffSummary: artifacts.diffSummary) : .unknown
-        let showsAgentTab = task.status != .archived || !store.followupMessages(for: task).isEmpty
+        let showsAgentTab = task.isFeatureEval || task.status != .archived || !store.followupMessages(for: task).isEmpty
         let tab = showsAgentTab ? selectedTab : .overview
 
         return VStack(spacing: 0) {
@@ -101,21 +102,29 @@ struct InspectorView: View {
                 EmptyView()
             }
             inspectorTabPill(.agent, isActive: selection == .agent) {
-                if isReplying {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .accessibilityLabel(String(localized: "Replying..."))
-                } else if followupCount > 0 {
-                    Text(String(followupCount))
-                        .font(K9Type.micro)
-                        .monospacedDigit()
-                        .foregroundStyle(selection == .agent ? K9TextColor.secondary : K9TextColor.tertiary)
+                if isReplying || followupCount > 0 {
+                    ZStack {
+                        if isReplying {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .scaleEffect(0.75)
+                                .accessibilityLabel(String(localized: "Replying..."))
+                        } else {
+                            Text(String(followupCount))
+                                .font(K9Type.micro)
+                                .monospacedDigit()
+                                .foregroundStyle(selection == .agent ? K9TextColor.secondary : K9TextColor.tertiary)
+                        }
+                    }
+                    .frame(minWidth: 14, minHeight: 14, maxHeight: 14, alignment: .center)
                 }
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 8)
+        .frame(height: 42)
+        .animation(nil, value: isReplying)
+        .animation(nil, value: followupCount)
     }
 
     private func inspectorTabPill<Accessory: View>(
@@ -195,9 +204,9 @@ struct InspectorView: View {
         let taskDrafts = mergedDrafts(taskId: task.id, focusedDraft: focusedDraft)
         let effectiveSummary = nonEmpty(task.summary) ?? nonEmpty(runResult?.summary)
         let needsDevice = task.needsDevice || (runResult?.needsPhysicalDevice == true)
-        let isUnprocessed = runResult == nil && (task.isIssue || task.status == .needsDecision)
+        let isUnprocessed = runResult == nil && (task.isIssue || task.isFeatureEval || task.status == .needsDecision)
         let issueBrief = task.issueBrief
-        let showDecisionCard = task.isFinishedForDecisionCard && artifacts.decisionCard != nil && !isUnprocessed
+        let showDecisionCard = (task.isFinishedForDecisionCard || task.isFeatureEval) && artifacts.decisionCard != nil && !isUnprocessed
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 15) {
@@ -208,6 +217,7 @@ struct InspectorView: View {
                     hasAheadCommits: artifacts.diffSummary?.hasAheadCommits == true,
                     headline: nonEmpty(issueBrief?.headline),
                     summary: (showDecisionCard || task.status == .tracking || task.status == .archived
+                        || (task.isFeatureEval && (issueBrief != nil || task.decisionBriefing != nil))
                         || (isUnprocessed && (issueBrief != nil || task.status == .needsDecision)))
                         ? nil
                         : effectiveSummary
@@ -225,7 +235,7 @@ struct InspectorView: View {
                         onHoldBanner(task: task)
                     }
 
-                    if task.isIssue, let fixRef = nonEmpty(task.existingFixRef) {
+                    if (task.isIssue || task.isFeatureEval), let fixRef = nonEmpty(task.existingFixRef) {
                         ExistingFixBannerView(fixRef: fixRef, baseBranch: task.effectiveBaseBranch)
                     }
 
@@ -306,6 +316,10 @@ struct InspectorView: View {
 
                     if task.isPR && task.isStacked && task.status != .archived {
                         StackedPRCardView(store: store, task: task)
+                    }
+
+                    if task.isFeatureEval && task.status != .archived && !isReadyForPR(task: task, artifacts: artifacts) {
+                        featureEvaluationCard(task: task, artifacts: artifacts)
                     }
 
                     if task.isIssue && (task.status == .reproduced || task.status == .needsReview) {
@@ -470,6 +484,22 @@ struct InspectorView: View {
                         symbolName: "clock.badge.checkmark"
                     )
                 }
+                if task.isFeatureEval, task.status != .archived, let rec = task.evalRecommendationEnum {
+                    K9StatusBadge(
+                        text: rec.displayLabel,
+                        tone: rec.tone,
+                        symbolName: rec.symbolName
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                if task.isFeatureEval && task.evalAutoPr && task.status != .archived {
+                    K9StatusBadge(
+                        text: String(localized: "Auto-PR"),
+                        tone: .cyan,
+                        symbolName: "arrow.up.doc.fill"
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                }
                 if task.isPR && (conflictState == .conflicting || conflictState == .resolvedLocally) {
                     K9StatusBadge(
                         text: conflictState.displayLabel,
@@ -528,6 +558,9 @@ struct InspectorView: View {
                     InspectorAutonomyMenu(store: store, task: task)
                 }
             }
+            .frame(minHeight: 24)
+            .animation(nil, value: task.status)
+            .animation(nil, value: task.evalStage)
 
             if let summary {
                 Text(summary)
@@ -551,22 +584,35 @@ struct InspectorView: View {
     }
 
     private func archivedBanner(task: TaskRecord) -> some View {
-        let reasonText = nonEmpty(task.summary)
-            ?? String(localized: "Archived out of active queues. Local worktree and Rex tab have been cleaned up.")
+        let isRejected = task.isRejected
+        let reasonText = task.resolvedArchiveReasonText
+            ?? (isRejected
+                ? String(localized: "No rejection reason recorded.")
+                : String(localized: "Archived out of active queues. Local worktree and Rex tab have been cleaned up."))
 
-        return HStack(alignment: .center, spacing: 11) {
+        return HStack(alignment: .top, spacing: 11) {
             K9SheetHeaderIcon(
-                symbolName: "archivebox.fill",
-                color: K9TextColor.secondary,
+                symbolName: isRejected ? "xmark.circle.fill" : "archivebox.fill",
+                color: isRejected ? K9Hue.red.symbolColor : K9TextColor.secondary,
                 size: 32
             )
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Archived")
-                    .font(.system(size: 12.5, weight: .bold))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(isRejected ? String(localized: "Rejected & Archived") : String(localized: "Archived"))
+                        .font(.system(size: 12.5, weight: .bold))
+                    if isRejected {
+                        K9StatusBadge(
+                            text: String(localized: "Rejection Reason"),
+                            tone: .red,
+                            style: .subtleDot
+                        )
+                    }
+                }
                 Text(reasonText)
-                    .font(.system(size: 12))
-                    .foregroundStyle(K9TextColor.secondary)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(isRejected ? Color.primary : K9TextColor.secondary)
+                    .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -591,11 +637,14 @@ struct InspectorView: View {
         .padding(12)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
+                .fill(isRejected ? Color(nsColor: .systemRed).opacity(0.09) : Color.primary.opacity(0.05))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.75)
+                .strokeBorder(
+                    isRejected ? Color(nsColor: .systemRed).opacity(0.30) : Color(nsColor: .separatorColor).opacity(0.65),
+                    lineWidth: 0.75
+                )
         )
     }
 
@@ -1077,11 +1126,11 @@ struct InspectorView: View {
                         if let problemText {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack(alignment: .center, spacing: 6) {
-                                    Image(systemName: task.isPR ? "exclamationmark.bubble.fill" : "ladybug.fill")
+                                    Image(systemName: task.isPR ? "exclamationmark.bubble.fill" : (task.isFeatureEval ? "lightbulb.fill" : "ladybug.fill"))
                                         .font(.system(size: 11.5, weight: .semibold))
                                         .foregroundStyle(K9Hue.amber.symbolColor)
                                         .frame(width: 14, height: 14, alignment: .center)
-                                    Text(task.isPR ? String(localized: "Problem Fixed") : String(localized: "Reported Problem"))
+                                    Text(task.isPR ? String(localized: "Problem Fixed") : (task.isFeatureEval ? String(localized: "Requirement") : String(localized: "Reported Problem")))
                                         .font(.system(size: 11, weight: .bold))
                                         .foregroundStyle(K9TextColor.secondary)
                                 }
@@ -1806,6 +1855,376 @@ struct InspectorView: View {
         )
     }
 
+    private func featureEvaluationCard(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
+        let stage = task.evalStageEnum
+        let isRunning = task.isRunningInRex || task.status == .queued || task.status == .triaging
+        let isImplementing = stage == .implementing
+        let isApproving = store.approvingEvaluationTaskId == task.id
+        let isTesting = store.testingEvaluationTaskId == task.id
+        let isBusy = isRunning || isImplementing || isApproving || isTesting || store.isPerformingAction || !store.connectionState.isConnected
+        let canReject = !isApproving && !isTesting && !store.isPerformingAction && store.connectionState.isConnected
+        let guidanceBinding = Binding<String>(
+            get: { issueGuidanceByTaskId[task.id] ?? "" },
+            set: { issueGuidanceByTaskId[task.id] = $0 }
+        )
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
+                K9SheetHeaderIcon(
+                    symbolName: stage?.symbolName ?? "lightbulb.max.fill",
+                    color: (stage?.tone ?? .purple).symbolColor,
+                    size: 30
+                )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .center, spacing: 6) {
+                        Text(String(localized: "Feature Evaluation"))
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: true, vertical: false)
+                        if let rec = task.evalRecommendationEnum {
+                            K9StatusBadge(
+                                text: rec.displayLabel,
+                                tone: rec.tone,
+                                symbolName: rec.symbolName
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        if task.evalTestedAt != nil {
+                            K9StatusBadge(
+                                text: String(localized: "Hands-on Tested"),
+                                tone: .green,
+                                symbolName: "checkmark.seal.fill"
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 20, alignment: .leading)
+
+                    Text(evaluationStageSubtitle(task: task, isRunning: isRunning))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if isRunning || isImplementing {
+                evaluationProgressBlock(task: task, stage: stage, isRunning: isRunning)
+            } else {
+                handsOnTestBlock(task: task, isBusy: isBusy, isTesting: isTesting)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                TextField(
+                    "Optional implementation guidance for Approve & Create PR...",
+                    text: guidanceBinding
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color(nsColor: .windowBackgroundColor))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
+                )
+                .opacity(isBusy ? 0.6 : 1.0)
+                .disabled(isBusy)
+                .onSubmit {
+                    triggerApproveEvaluation(task: task)
+                }
+
+                HStack(alignment: .center, spacing: 8) {
+                    Button {
+                        triggerApproveEvaluation(task: task)
+                    } label: {
+                        ZStack {
+                            K9ActionButtonLabel(
+                                title: String(localized: "Approve & Create PR"),
+                                symbolName: "checkmark.circle.fill",
+                                iconSize: 11,
+                                fontSize: 11.5,
+                                weight: .semibold
+                            )
+                            .hidden()
+                            K9ActionButtonLabel(
+                                title: String(localized: "Implementing..."),
+                                symbolName: "hammer.fill",
+                                iconSize: 11,
+                                fontSize: 11.5,
+                                weight: .semibold
+                            )
+                            .hidden()
+                            K9ActionButtonLabel(
+                                title: isImplementing ? String(localized: "Implementing...") : String(localized: "Approve & Create PR"),
+                                symbolName: isImplementing ? "hammer.fill" : "checkmark.circle.fill",
+                                iconSize: 11,
+                                fontSize: 11.5,
+                                weight: .semibold,
+                                isLoading: isApproving || (isImplementing && isRunning)
+                            )
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color(nsColor: .systemGreen).opacity(isBusy ? 0.45 : 1.0))
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(K9PressableStyle())
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(isBusy)
+
+                    Button(role: .destructive) {
+                        onRequestRejectEvaluation(RejectEvaluationContext(task: task))
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Reject…"),
+                            symbolName: "xmark.circle",
+                            iconSize: 11,
+                            fontSize: 11.5,
+                            weight: .semibold
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(K9Hue.red.solidFillColor)
+                    .controlSize(.regular)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(!canReject)
+
+                    Button {
+                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                            selectedTab = .agent
+                        }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Discuss with Agent"),
+                            symbolName: "ellipsis.bubble",
+                            iconSize: 11,
+                            fontSize: 11.5,
+                            weight: .medium
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    Spacer(minLength: 0)
+                }
+                .frame(height: 30)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .systemPurple).opacity(colorScheme == .dark ? 0.11 : 0.07))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .systemPurple).opacity(0.26), lineWidth: 0.75)
+        )
+        .animation(nil, value: task.status)
+        .animation(nil, value: task.evalStage)
+        .animation(nil, value: task.progressPercent)
+    }
+
+    private func evaluationProgressBlock(task: TaskRecord, stage: FeatureEvalStage?, isRunning: Bool) -> some View {
+        let titleText: String = {
+            switch stage {
+            case .implementing:
+                return String(localized: "Implementing & Auto-PR In Progress")
+            case .testing:
+                return String(localized: "Manual Hands-on Testing In Progress")
+            default:
+                return String(localized: "Lightweight Read-Only Evaluation In Progress")
+            }
+        }()
+        let stepText = nonEmpty(task.progressStep)
+            ?? nonEmpty(task.liveActivity)
+            ?? (task.status == .queued ? String(localized: "Waiting for an available worker slot...") : String(localized: "Working..."))
+
+        return HStack(alignment: .center, spacing: 10) {
+            ProgressView()
+                .controlSize(.small)
+                .scaleEffect(0.8)
+                .frame(width: 16, height: 16)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(titleText)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("\(String(task.clampedProgress))%")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(K9TextColor.secondary)
+                        .opacity(task.clampedProgress > 0 ? 1 : 0)
+                }
+
+                Text(stepText)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.primary.opacity(0.08))
+                        Capsule()
+                            .fill(Color.accentColor)
+                            .frame(width: max(8, geo.size.width * CGFloat(max(8, task.clampedProgress)) / 100.0))
+                    }
+                }
+                .frame(height: 3.5)
+                .opacity(isRunning ? 1 : 0.35)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color(nsColor: .systemBlue).opacity(0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color(nsColor: .systemBlue).opacity(0.24), lineWidth: 0.5)
+        )
+    }
+
+    private func evaluationStageSubtitle(task: TaskRecord, isRunning: Bool) -> String {
+        if task.evalStageEnum == .implementing {
+            if let step = nonEmpty(task.progressStep), isRunning {
+                return String(localized: "Approved for implementation & auto-PR: \(step)")
+            }
+            return String(localized: "Approved for implementation. K9 will commit locally and create a GitHub PR automatically once complete.")
+        }
+        if isRunning {
+            if task.evalStageEnum == .testing {
+                return String(localized: "Running manual hands-on test in an isolated worktree. No PR will be created until you approve.")
+            }
+            return String(localized: "Running lightweight read-only initial evaluation (no builds, tests, or simulator).")
+        }
+        return String(localized: "Review findings or chat with the Agent to refine scope. Approving dispatches implementation and creates a PR automatically; rejecting archives with your reason.")
+    }
+
+    private func handsOnTestBlock(task: TaskRecord, isBusy: Bool, isTesting: Bool) -> some View {
+        let recommended = task.evalNeedsHandsOnTest && task.evalTestedAt == nil
+        let testedAge = task.evalTestedAt.map { K9Formatter.formatAge($0) }
+        let planText = nonEmpty(task.evalHandsOnTestPlan)
+
+        return HStack(alignment: .top, spacing: 10) {
+            K9LineAlignedIcon(
+                symbolName: recommended ? "wrench.and.screwdriver.fill" : (testedAge != nil ? "checkmark.seal.fill" : "wrench.and.screwdriver"),
+                color: recommended ? K9Hue.amber.symbolColor : (testedAge != nil ? K9Hue.green.symbolColor : K9TextColor.secondary),
+                iconSize: 13,
+                boxWidth: 16,
+                lineHeight: 17
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(
+                    recommended
+                        ? String(localized: "Hands-on Testing Recommended")
+                        : (testedAge != nil
+                            ? String(localized: "Hands-on Test Completed")
+                            : String(localized: "Lightweight Read-Only Evaluation"))
+                )
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.primary)
+
+                if let planText, recommended {
+                    Text(planText)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let testedAge {
+                    Text(String(localized: "Last verified \(testedAge) ago. You can re-run hands-on testing if requirements changed."))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(
+                        task.isIOSRepo
+                            ? String(localized: "Initial evaluation skips builds and Simulator. Trigger hands-on testing manually if you need deep verification.")
+                            : String(localized: "Initial evaluation skips builds and runtime tests. Trigger hands-on testing manually if you need deep verification.")
+                    )
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                Task { await store.testEvaluation(task) }
+            } label: {
+                ZStack {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Re-run Hands-on Test"),
+                        symbolName: "wrench.and.screwdriver",
+                        iconSize: 10.5,
+                        fontSize: 11.5,
+                        weight: .semibold
+                    )
+                    .hidden()
+                    K9ActionButtonLabel(
+                        title: String(localized: "Run Hands-on Test"),
+                        symbolName: "wrench.and.screwdriver",
+                        iconSize: 10.5,
+                        fontSize: 11.5,
+                        weight: .semibold
+                    )
+                    .hidden()
+                    K9ActionButtonLabel(
+                        title: testedAge != nil ? String(localized: "Re-run Hands-on Test") : String(localized: "Run Hands-on Test"),
+                        symbolName: "wrench.and.screwdriver",
+                        iconSize: 10.5,
+                        fontSize: 11.5,
+                        weight: .semibold,
+                        isLoading: isTesting
+                    )
+                }
+            }
+            .buttonStyle(.bordered)
+            .tint(recommended ? K9Hue.amber.solidFillColor : nil)
+            .controlSize(.small)
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(isBusy)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(
+                    recommended
+                        ? Color(nsColor: .systemOrange).opacity(0.11)
+                        : (testedAge != nil ? Color(nsColor: .systemGreen).opacity(0.08) : K9Surface.subtleFill(colorScheme))
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(
+                    recommended
+                        ? Color(nsColor: .systemOrange).opacity(0.32)
+                        : (testedAge != nil ? Color(nsColor: .systemGreen).opacity(0.25) : K9Surface.hairlineBorder(colorScheme)),
+                    lineWidth: 0.5
+                )
+        )
+    }
+
     private func issueResolutionCard(task: TaskRecord) -> some View {
         let isFeature = task.kind == .issueFeature
         let isImplementing = store.implementingTaskId == task.id
@@ -1952,8 +2371,9 @@ struct InspectorView: View {
     }
 
     private func readyForPRBanner(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
-        let branchLabel = nonEmpty(task.branchName) ?? "k9/issue-\(String(task.number))"
+        let branchLabel = nonEmpty(task.branchName) ?? (task.number > 0 ? "k9/issue-\(String(task.number))" : "k9/\(task.baseTaskId)")
         let aheadCount = artifacts.diffSummary?.aheadCommits.count ?? 0
+        let autoPrError = task.isFeatureEval ? nonEmpty(task.lastError) : nil
 
         return HStack(alignment: .center, spacing: 11) {
             K9SheetHeaderIcon(
@@ -1965,6 +2385,13 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Fix Verified & Ready for PR")
                     .font(.system(size: 12.5, weight: .bold))
+                if let autoPrError {
+                    Text(String(localized: "Auto-PR did not complete: \(autoPrError)"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(K9Hue.red.textColor)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(alignment: .center, spacing: 6) {
                     K9MetaTag(text: branchLabel, symbolName: "arrow.branch", monospaced: true)
                     if let stat = artifacts.diffSummary?.statLabel {
@@ -2033,17 +2460,24 @@ struct InspectorView: View {
 
     private func linkedIssueBanner(issue: TaskRecord) -> some View {
         let number = String(issue.number)
+        let hasIssueNumber = issue.number > 0
         return taskLinkBanner(
             hue: issue.hasCompetingPR ? .amber : .blue,
-            symbolName: "exclamationmark.circle",
+            symbolName: issue.isFeatureEval ? "lightbulb.max" : "exclamationmark.circle",
             title: issue.hasCompetingPR
-                ? String(localized: "K9 is also working on Issue #\(number)")
-                : String(localized: "Resolves Issue #\(number)"),
+                ? (hasIssueNumber
+                    ? String(localized: "K9 is also working on Issue #\(number)")
+                    : String(localized: "K9 is also working on \(issue.displayBadgeTag)"))
+                : (hasIssueNumber
+                    ? String(localized: "Resolves Issue #\(number)")
+                    : String(localized: "Implemented from Feature Evaluation")),
             detail: issue.hasCompetingPR
                 ? String(localized: "Autonomy is paused on that issue. Keep one of them: archive the issue or close this PR.")
                 : issue.title,
-            buttonTitle: String(localized: "Open Issue #\(number)"),
-            buttonSymbol: "exclamationmark.circle"
+            buttonTitle: hasIssueNumber
+                ? String(localized: "Open Issue #\(number)")
+                : String(localized: "Open Evaluation"),
+            buttonSymbol: issue.isFeatureEval ? "lightbulb.max" : "exclamationmark.circle"
         ) {
             store.jumpToTaskDetail(issue)
         }
@@ -2725,7 +3159,7 @@ struct InspectorView: View {
             .disabled(!hasReport)
             .help(String(localized: "Open HTML Report"))
 
-            if !task.isLocal && !task.url.isEmpty {
+            if task.hasGitHubItem {
                 Button {
                     store.openGitHubURL(for: task)
                 } label: {
@@ -2748,7 +3182,7 @@ struct InspectorView: View {
             .disabled(!hasWorktree)
             .help(String(localized: "Reveal Worktree in Finder"))
 
-            if canOpenRex {
+            if canOpenRex || task.isFeatureEval {
                 Button {
                     store.openInRex(for: task)
                 } label: {
@@ -2757,14 +3191,17 @@ struct InspectorView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
                 .fixedSize(horizontal: true, vertical: false)
+                .disabled(!canOpenRex)
                 .help(
-                    hasLiveRexTab
-                        ? String(localized: "Focus \(task.rexDisplayTabLabel) tab in Rex (k9 session)")
-                        : String(localized: "Open \(task.rexDisplayTabLabel) tab in Rex (k9 session)")
+                    canOpenRex
+                        ? (hasLiveRexTab
+                            ? String(localized: "Focus \(task.rexDisplayTabLabel) tab in Rex (k9 session)")
+                            : String(localized: "Open \(task.rexDisplayTabLabel) tab in Rex (k9 session)"))
+                        : String(localized: "No active Rex session or worktree yet")
                 )
             }
 
-            if task.isPR || task.isIssue {
+            if task.isPR || task.isIssue || task.isFeatureEval {
                 Button {
                     store.openInWorkbench(task)
                 } label: {
@@ -2789,7 +3226,7 @@ struct InspectorView: View {
                 .help(String(localized: "Put on hold (auto-wakes on new reply or commit)"))
             }
 
-            if task.status != .archived {
+            if task.status != .archived && !task.isFeatureEval {
                 Button {
                     Task { await store.archiveTask(task) }
                 } label: {
@@ -2846,6 +3283,82 @@ struct InspectorView: View {
                 .tint(task.isAIHeld ? K9Hue.purple.solidFillColor : K9Hue.indigo.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            } else if task.isFeatureEval && !isReadyForPR(task: task, artifacts: artifacts) {
+                let isPendingEvalRun = task.isRunningInRex || task.status == .queued || task.status == .triaging || task.evalStageEnum == .implementing
+                if task.status == .failed || task.status == .stalled {
+                    Button {
+                        Task { await store.rerunTask(task.id) }
+                    } label: {
+                        K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                }
+
+                Button(role: .destructive) {
+                    onRequestRejectEvaluation(RejectEvaluationContext(task: task))
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Reject…"), symbolName: "xmark.circle")
+                }
+                .buttonStyle(.bordered)
+                .tint(K9Hue.red.solidFillColor)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button {
+                    Task { await store.testEvaluation(task) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Hands-on Test"),
+                        symbolName: "wrench.and.screwdriver",
+                        isLoading: store.testingEvaluationTaskId == task.id
+                    )
+                }
+                .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(isPendingEvalRun || store.isPerformingAction || store.testingEvaluationTaskId != nil || !store.connectionState.isConnected)
+
+                if task.isRunningInRex {
+                    Button(role: .destructive) {
+                        Task { await store.killTask(task.id) }
+                    } label: {
+                        ZStack {
+                            K9ActionButtonLabel(
+                                title: String(localized: "Approve & Create PR"),
+                                symbolName: "checkmark.circle.fill",
+                                iconSize: 10.5,
+                                weight: .semibold
+                            )
+                            .hidden()
+                            K9ActionButtonLabel(title: String(localized: "Stop Rex"), symbolName: "stop.fill", weight: .semibold)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(K9Hue.red.solidFillColor)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                } else {
+                    Button {
+                        triggerApproveEvaluation(task: task)
+                    } label: {
+                        ZStack {
+                            K9ActionButtonLabel(title: String(localized: "Stop Rex"), symbolName: "stop.fill", weight: .semibold)
+                                .hidden()
+                            K9ActionButtonLabel(
+                                title: String(localized: "Approve & Create PR"),
+                                symbolName: "checkmark.circle.fill",
+                                iconSize: 10.5,
+                                weight: .semibold,
+                                isLoading: store.approvingEvaluationTaskId == task.id
+                            )
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(K9Hue.green.solidFillColor)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(isPendingEvalRun || store.isPerformingAction || store.approvingEvaluationTaskId != nil || !store.connectionState.isConnected)
+                }
             } else if task.isRunningInRex {
                 Button(role: .destructive) {
                     Task { await store.killTask(task.id) }
@@ -3345,8 +3858,10 @@ struct InspectorView: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .frame(height: 50)
         .background(K9Surface.canvasBackground(colorScheme))
+        .animation(nil, value: task.status)
+        .animation(nil, value: task.evalStage)
     }
 
     private var emptyInspector: some View {
@@ -3411,16 +3926,24 @@ struct InspectorView: View {
     }
 
     private func makeCreatePRContext(task: TaskRecord, artifacts: TaskArtifacts) -> CreatePRContext {
+        let isFeature = task.kind == .issueFeature || task.isFeatureEval
         let defaultTitle = nonEmpty(artifacts.runResult?.prTitle)
-            ?? "\(task.kind == .issueFeature ? "feat" : "fix"): \(task.title)"
+            ?? "\(isFeature ? "feat" : "fix"): \(task.title)"
         let fallbackDetail = nonEmpty(artifacts.decisionCard?.solutionSummary)
             ?? nonEmpty(task.summary)
             ?? ""
-        let defaultBody = nonEmpty(artifacts.runResult?.prBody)
-            ?? (fallbackDetail.isEmpty
-                ? "Closes #\(String(task.number))"
-                : "Closes #\(String(task.number))\n\n\(fallbackDetail)")
-        let branchName = nonEmpty(task.branchName) ?? "k9/issue-\(String(task.number))"
+        let defaultBody: String = {
+            if let explicit = nonEmpty(artifacts.runResult?.prBody) {
+                return explicit
+            }
+            if task.number > 0 {
+                return fallbackDetail.isEmpty
+                    ? "Closes #\(String(task.number))"
+                    : "Closes #\(String(task.number))\n\n\(fallbackDetail)"
+            }
+            return fallbackDetail
+        }()
+        let branchName = nonEmpty(task.branchName) ?? (task.number > 0 ? "k9/issue-\(String(task.number))" : "k9/\(task.baseTaskId)")
         return CreatePRContext(
             task: task,
             decisionCard: artifacts.decisionCard,
@@ -3447,6 +3970,19 @@ struct InspectorView: View {
         let guidance = nonEmpty(issueGuidanceByTaskId[task.id])
         Task {
             let ok = await store.implementIssue(task, guidance: guidance)
+            if ok {
+                issueGuidanceByTaskId[task.id] = ""
+            }
+        }
+    }
+
+    private func triggerApproveEvaluation(task: TaskRecord) {
+        guard store.approvingEvaluationTaskId == nil, !store.isPerformingAction, store.connectionState.isConnected else {
+            return
+        }
+        let guidance = nonEmpty(issueGuidanceByTaskId[task.id])
+        Task {
+            let ok = await store.approveEvaluation(task, guidance: guidance)
             if ok {
                 issueGuidanceByTaskId[task.id] = ""
             }

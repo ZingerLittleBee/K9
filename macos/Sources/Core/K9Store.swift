@@ -17,6 +17,7 @@ public final class K9Store {
     public private(set) var linkedIssuesByPrKey: [String: [TaskRecord]] = [:]
     public private(set) var prFilterCounts: [K9FilterMode: Int] = [:]
     public private(set) var issueFilterCounts: [K9FilterMode: Int] = [:]
+    public private(set) var evaluationFilterCounts: [K9FilterMode: Int] = [:]
     public private(set) var localFilterCounts: [K9FilterMode: Int] = [:]
     public var connectionState: K9ConnectionState = .connecting
     public var selectedTab: K9Tab = .prs {
@@ -87,6 +88,9 @@ public final class K9Store {
     public private(set) var refreshingSummaryTaskId: String?
     public private(set) var implementingTaskId: String?
     public private(set) var creatingPRTaskId: String?
+    public private(set) var approvingEvaluationTaskId: String?
+    public private(set) var rejectingEvaluationTaskId: String?
+    public private(set) var testingEvaluationTaskId: String?
     public private(set) var sendingFollowupTaskId: String?
     public private(set) var isSendingWorkbenchMessage = false
     public var selectedWorkbenchSessionId: String? {
@@ -341,6 +345,17 @@ public final class K9Store {
             .sorted(by: Self.descendingNumberOrder)
     }
 
+    public var filteredEvaluationTasks: [TaskRecord] {
+        let query = normalizedSearchQuery
+        return tasks
+            .filter { task in
+                task.isFeatureEval
+                    && filterMode.matches(task)
+                    && matchesSearch(task, query: query)
+            }
+            .sorted(by: Self.stableEvaluationOrder)
+    }
+
     public var filteredLocalTasks: [TaskRecord] {
         let query = normalizedSearchQuery
         return tasks
@@ -369,6 +384,8 @@ public final class K9Store {
             return prFilterCounts[mode] ?? 0
         case .issues:
             return issueFilterCounts[mode] ?? 0
+        case .evaluations:
+            return evaluationFilterCounts[mode] ?? 0
         case .local:
             return localFilterCounts[mode] ?? 0
         case .workbench, .inProgress, .inbox, .liveRex, .runtime, .settings:
@@ -453,6 +470,21 @@ public final class K9Store {
         return lhs.id < rhs.id
     }
 
+    private static func stableEvaluationOrder(_ lhs: TaskRecord, _ rhs: TaskRecord) -> Bool {
+        let leftGroup = lhs.status == .archived ? 2 : (lhs.status == .onHold ? 1 : 0)
+        let rightGroup = rhs.status == .archived ? 2 : (rhs.status == .onHold ? 1 : 0)
+        if leftGroup != rightGroup {
+            return leftGroup < rightGroup
+        }
+        if lhs.createdAt != rhs.createdAt {
+            return lhs.createdAt > rhs.createdAt
+        }
+        if lhs.number != rhs.number {
+            return lhs.number > rhs.number
+        }
+        return lhs.id < rhs.id
+    }
+
     public var inboxItems: [K9InboxItem] {
         var result: [K9InboxItem] = []
         let lookup = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
@@ -490,6 +522,14 @@ public final class K9Store {
 
     public var issueActiveCount: Int {
         tasks.filter { $0.isIssue && $0.status != .archived && $0.status != .onHold }.count
+    }
+
+    public var evaluationActiveCount: Int {
+        tasks.filter { $0.isFeatureEval && $0.status != .archived && $0.status != .onHold }.count
+    }
+
+    public var evaluationPendingReviewCount: Int {
+        tasks.filter { $0.isFeatureEval && ($0.status == .needsReview || $0.status == .needsDecision) }.count
     }
 
     public var localActiveCount: Int {
@@ -844,7 +884,7 @@ public final class K9Store {
                     selectedDraftId = nil
                     selectedTaskId = location.taskId
                 }
-            case .inProgress, .prs, .issues, .local:
+            case .inProgress, .prs, .issues, .evaluations, .local:
                 selectedDraftId = nil
                 selectedTaskId = location.taskId
             case .liveRex, .runtime, .settings:
@@ -898,6 +938,8 @@ public final class K9Store {
             return listed(filteredPRTasks)
         case .issues:
             return listed(filteredIssueTasks)
+        case .evaluations:
+            return listed(filteredEvaluationTasks)
         case .local:
             return listed(filteredLocalTasks)
         case .liveRex, .runtime, .settings:
@@ -936,6 +978,8 @@ public final class K9Store {
             selectedTab = .local
         } else if task.isPR {
             selectedTab = .prs
+        } else if task.isFeatureEval {
+            selectedTab = .evaluations
         } else {
             selectedTab = .issues
         }
@@ -1627,6 +1671,223 @@ public final class K9Store {
         } catch {
             errorMessage = error.localizedDescription
             return nil
+        }
+    }
+
+    @discardableResult
+    public func createFeatureEval(
+        title: String? = nil,
+        description: String? = nil,
+        issueNumber: Int? = nil,
+        repoKey: String? = nil,
+        engine: String? = nil
+    ) async -> Bool {
+        var payload: [String: JSONValue] = [:]
+        if let title {
+            let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedTitle.isEmpty {
+                payload["title"] = .string(trimmedTitle)
+            }
+        }
+        if let description {
+            let trimmedDesc = description.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedDesc.isEmpty {
+                payload["description"] = .string(trimmedDesc)
+            }
+        }
+        if let issueNumber, issueNumber > 0 {
+            payload["issue_number"] = .int(issueNumber)
+        }
+        if let engine, !engine.isEmpty {
+            payload["engine"] = .string(engine)
+        }
+        if isProjectAware, let repoKey {
+            payload["repo"] = .string(repoKey)
+        }
+
+        let label: String = {
+            if let issueNumber, issueNumber > 0 {
+                return "Issue #\(String(issueNumber))"
+            }
+            if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return title.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return String(localized: "Feature Evaluation")
+        }()
+
+        errorMessage = nil
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Creating feature evaluation...")
+        defer {
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .createFeatureEval,
+                payload: payload,
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                finishEnqueue(
+                    response,
+                    tab: .evaluations,
+                    label: label,
+                    repoKey: repoKey,
+                    notice: String(localized: "Created feature evaluation: \(label)")
+                )
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.createFeatureEval.rawValue) failed")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func approveEvaluation(
+        _ task: TaskRecord,
+        guidance: String? = nil,
+        engine: String? = nil,
+        isDraft: Bool = false
+    ) async -> Bool {
+        var payload: [String: JSONValue] = [
+            "task_id": .string(task.id),
+            "draft": .bool(isDraft)
+        ]
+        if let guidance, !guidance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["guidance"] = .string(guidance.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if let engine, !engine.isEmpty {
+            payload["engine"] = .string(engine)
+        }
+
+        errorMessage = nil
+        approvingEvaluationTaskId = task.id
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Approving \(task.id) for implementation & auto-PR...")
+        defer {
+            approvingEvaluationTaskId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .approveEvaluation,
+                payload: payload,
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                noticeMessage = String(localized: "Approved \(task.id). Implementing and creating PR automatically.")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.approveEvaluation.rawValue) failed")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func rejectEvaluation(_ task: TaskRecord, reason: String) async -> Bool {
+        let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            errorMessage = String(localized: "Rejection reason cannot be empty")
+            return false
+        }
+
+        errorMessage = nil
+        rejectingEvaluationTaskId = task.id
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Rejecting \(task.id)...")
+        defer {
+            rejectingEvaluationTaskId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .rejectEvaluation,
+                payload: [
+                    "task_id": .string(task.id),
+                    "reason": .string(trimmed)
+                ],
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                noticeMessage = String(localized: "Rejected and archived \(task.id)")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.rejectEvaluation.rawValue) failed")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func testEvaluation(
+        _ task: TaskRecord,
+        guidance: String? = nil,
+        engine: String? = nil,
+        needSimulator: Bool? = nil
+    ) async -> Bool {
+        var payload: [String: JSONValue] = ["task_id": .string(task.id)]
+        if let guidance, !guidance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["guidance"] = .string(guidance.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if let engine, !engine.isEmpty {
+            payload["engine"] = .string(engine)
+        }
+        if let needSimulator {
+            payload["need_simulator"] = .bool(needSimulator)
+        }
+
+        errorMessage = nil
+        testingEvaluationTaskId = task.id
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Starting hands-on test for \(task.id)...")
+        defer {
+            testingEvaluationTaskId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .testEvaluation,
+                payload: payload,
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                noticeMessage = String(localized: "Started hands-on test for \(task.id)")
+                return true
+            } else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.testEvaluation.rawValue) failed")
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -3411,6 +3672,8 @@ public final class K9Store {
             keepTaskSelection(within: filteredPRTasks)
         case .issues:
             keepTaskSelection(within: filteredIssueTasks)
+        case .evaluations:
+            keepTaskSelection(within: filteredEvaluationTasks)
         case .local:
             keepTaskSelection(within: filteredLocalTasks)
         case .inbox:
@@ -4024,10 +4287,11 @@ public final class K9Store {
         var linked: [String: [TaskRecord]] = [:]
         var prCounts: [K9FilterMode: Int] = [:]
         var issueCounts: [K9FilterMode: Int] = [:]
+        var evalCounts: [K9FilterMode: Int] = [:]
         var localCounts: [K9FilterMode: Int] = [:]
 
         for task in newTasks {
-            if task.isIssue, let prNumber = task.linkedPrNumber {
+            if (task.isIssue || task.isFeatureEval), let prNumber = task.linkedPrNumber {
                 linked["\(task.repoKey ?? "")#\(prNumber)", default: []].append(task)
             }
             switch task.kind {
@@ -4038,6 +4302,10 @@ public final class K9Store {
             case .issueBug, .issueFeature, .issueQuestion:
                 for mode in K9FilterMode.allCases where mode.matches(task) {
                     issueCounts[mode, default: 0] += 1
+                }
+            case .featureEval:
+                for mode in K9FilterMode.allCases where mode.matches(task) {
+                    evalCounts[mode, default: 0] += 1
                 }
             case .local:
                 for mode in K9FilterMode.allCases where mode.matches(task) {
@@ -4052,6 +4320,7 @@ public final class K9Store {
         linkedIssuesByPrKey = linked
         prFilterCounts = prCounts
         issueFilterCounts = issueCounts
+        evaluationFilterCounts = evalCounts
         localFilterCounts = localCounts
     }
 
@@ -4068,7 +4337,7 @@ public final class K9Store {
     }
 
     private func taskHaystack(_ task: TaskRecord) -> String {
-        let haystack = "\(task.id) #\(task.number) \(task.title) \(task.author) \(task.status.rawValue) \(task.summary ?? "")"
+        let haystack = "\(task.id) #\(task.number) \(task.title) \(task.author) \(task.status.rawValue) \(task.summary ?? "") \(task.archiveNote ?? "")"
         guard hasMultipleRepos else { return haystack }
         return "\(haystack) \(task.repoKey ?? "") \(task.repoSlug)"
     }

@@ -76,9 +76,9 @@ struct TaskListView: View {
             )
 
             Group {
-                if store.selectedTab == .prs || store.selectedTab == .issues || store.selectedTab == .local {
+                if store.selectedTab == .prs || store.selectedTab == .issues || store.selectedTab == .evaluations || store.selectedTab == .local {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 3) {
                             ForEach(K9FilterMode.allCases) { mode in
                                 FilterPillView(
                                     mode: mode,
@@ -95,7 +95,7 @@ struct TaskListView: View {
                             }
                         }
                         .padding(.vertical, 1)
-                        .padding(.trailing, 14)
+                        .padding(.trailing, 8)
                     }
                     .mask(
                         HStack(spacing: 0) {
@@ -317,6 +317,8 @@ struct TaskListView: View {
             return store.filteredPRTasks
         case .issues:
             return store.filteredIssueTasks
+        case .evaluations:
+            return store.filteredEvaluationTasks
         case .local:
             return store.filteredLocalTasks
         case .workbench, .inbox, .liveRex, .runtime, .settings:
@@ -415,7 +417,7 @@ private struct FilterPillView: View {
 
     var body: some View {
         Button(action: onSelect) {
-            HStack(alignment: .center, spacing: 3.5) {
+            HStack(alignment: .center, spacing: 3) {
                 ZStack {
                     Text(mode.title)
                         .font(K9Type.captionSemibold)
@@ -432,7 +434,7 @@ private struct FilterPillView: View {
             }
             .frame(minHeight: 16)
             .foregroundStyle(isActive ? Color.primary : (isHovered ? Color.primary : K9TextColor.secondary))
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 6.5)
             .padding(.vertical, 3.5)
             .background {
                 ZStack {
@@ -486,6 +488,10 @@ private struct TaskRowView: View, Equatable {
     }
 
     private var rowSubtitleText: String? {
+        if task.status == .archived,
+           let reason = task.resolvedArchiveReasonText {
+            return reason
+        }
         if task.status == .onHold,
            let reason = task.holdReason?.trimmingCharacters(in: .whitespacesAndNewlines),
            !reason.isEmpty {
@@ -495,6 +501,14 @@ private struct TaskRowView: View, Equatable {
            let step = task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines),
            !step.isEmpty {
             return step
+        }
+        if task.isFeatureEval && task.status != .archived {
+            if task.evalAutoPr {
+                return String(localized: "Approved · Auto-PR armed")
+            }
+            if task.evalNeedsHandsOnTest && task.evalTestedAt == nil {
+                return String(localized: "Hands-on test recommended")
+            }
         }
         if task.isWaitingOnCIFixLoopChecks {
             if let step = task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines), !step.isEmpty {
@@ -547,6 +561,10 @@ private struct TaskRowView: View, Equatable {
         let showsExistingFix = !(existingFixRef?.isEmpty ?? true)
         let showsStack = task.stackPositionLabel != nil
         let showsOnHold = task.status == .onHold
+        let showsEvalRecommendation = task.isFeatureEval && task.evalRecommendationEnum != nil && task.status != .archived
+        let showsEvalAutoPr = task.isFeatureEval && task.evalAutoPr && task.status != .archived
+        let showsEvalTested = task.isFeatureEval && task.evalTestedAt != nil && task.status != .archived
+        let showsEvalNeedsTest = task.isFeatureEval && task.evalNeedsHandsOnTest && task.evalTestedAt == nil && task.status != .archived
         let showsRepoTag = repoTag != nil
         let showsNeedsDevice = task.needsDevice
         let showsDraft = pendingDraftCount > 0
@@ -559,6 +577,10 @@ private struct TaskRowView: View, Equatable {
             || showsExistingFix
             || showsStack
             || showsOnHold
+            || showsEvalRecommendation
+            || showsEvalAutoPr
+            || showsEvalTested
+            || showsEvalNeedsTest
             || showsRepoTag
             || showsNeedsDevice
             || showsDraft
@@ -571,7 +593,7 @@ private struct TaskRowView: View, Equatable {
                             .font(.system(size: K9IconSize.compact, weight: .semibold))
                             .foregroundStyle(isEmphasized ? Color.white : effectiveTone.symbolColor)
                             .frame(width: 14, height: 14, alignment: .center)
-                        Text(task.isLocal ? task.displayBadgeTag : "\(task.kind.shortLabel) #\(String(task.number))")
+                        Text((task.isLocal || task.isFeatureEval) ? task.displayBadgeTag : "\(task.kind.shortLabel) #\(String(task.number))")
                             .font(K9Type.code)
                             .foregroundStyle(isEmphasized ? Color.white.opacity(0.92) : K9TextColor.secondary)
                             .lineLimit(1)
@@ -585,6 +607,7 @@ private struct TaskRowView: View, Equatable {
                         tone: effectiveTone,
                         inverted: isEmphasized
                     )
+                    .frame(minWidth: task.isFeatureEval ? 58 : nil, alignment: .trailing)
                     .fixedSize(horizontal: true, vertical: false)
                     .layoutPriority(1)
                 }
@@ -601,6 +624,13 @@ private struct TaskRowView: View, Equatable {
                         .foregroundStyle(isEmphasized ? Color.white.opacity(0.84) : K9TextColor.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .frame(height: 15, alignment: .leading)
+                } else if task.isFeatureEval {
+                    Text(" ")
+                        .font(K9Type.caption)
+                        .frame(height: 15, alignment: .leading)
+                        .opacity(0)
+                        .accessibilityHidden(true)
                 }
 
                 HStack(alignment: .center, spacing: 6) {
@@ -630,16 +660,19 @@ private struct TaskRowView: View, Equatable {
                         }
 
                         if task.isPR, let firstIssue = linkedIssues.first {
+                            let firstTag = firstIssue.number > 0 ? "#\(String(firstIssue.number))" : "EVAL"
                             let label = linkedIssues.count > 1
-                                ? "#\(String(firstIssue.number))+\(String(linkedIssues.count - 1))"
-                                : "#\(String(firstIssue.number))"
+                                ? "\(firstTag)+\(String(linkedIssues.count - 1))"
+                                : firstTag
                             let tooltip = linkedIssues.count > 1
-                                ? String(localized: "Linked issues: \(linkedIssues.map { "#\(String($0.number))" }.joined(separator: ", "))")
-                                : String(localized: "Linked issue #\(String(firstIssue.number))")
+                                ? String(localized: "Linked issues: \(linkedIssues.map { $0.number > 0 ? "#\(String($0.number))" : $0.displayBadgeTag }.joined(separator: ", "))")
+                                : (firstIssue.number > 0
+                                    ? String(localized: "Linked issue #\(String(firstIssue.number))")
+                                    : String(localized: "Linked evaluation: \(firstIssue.title)"))
                             let hasCompeting = linkedIssues.contains(where: \.hasCompetingPR)
                             rowQuietCounter(
                                 text: label,
-                                symbol: "exclamationmark.circle",
+                                symbol: firstIssue.isFeatureEval ? "lightbulb.max" : "exclamationmark.circle",
                                 hue: hasCompeting ? .amber : nil,
                                 inverted: isEmphasized
                             )
@@ -785,6 +818,41 @@ private struct TaskRowView: View, Equatable {
                             )
                         }
 
+                        if showsEvalRecommendation, let rec = task.evalRecommendationEnum {
+                            rowMiniPill(
+                                text: rec.shortLabel,
+                                symbol: rec.symbolName,
+                                hue: rec.tone.hue,
+                                inverted: isEmphasized
+                            )
+                            .help(rec.displayLabel)
+                        }
+
+                        if showsEvalAutoPr {
+                            rowMiniPill(
+                                text: String(localized: "Auto-PR"),
+                                symbol: "arrow.up.doc.fill",
+                                hue: .cyan,
+                                inverted: isEmphasized
+                            )
+                        }
+
+                        if showsEvalTested {
+                            rowMiniPill(
+                                text: String(localized: "Tested"),
+                                symbol: "checkmark.seal",
+                                hue: .green,
+                                inverted: isEmphasized
+                            )
+                        } else if showsEvalNeedsTest {
+                            rowMiniPill(
+                                text: String(localized: "Hands-on Test"),
+                                symbol: "wrench.and.screwdriver",
+                                hue: .amber,
+                                inverted: isEmphasized
+                            )
+                        }
+
                         if let repoTag {
                             rowMiniPill(
                                 text: repoTag,
@@ -797,7 +865,7 @@ private struct TaskRowView: View, Equatable {
                     .padding(.top, 1)
                 }
 
-                if task.isRunningInRex {
+                if task.isRunningInRex || (task.isFeatureEval && task.status != .archived) {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule()
@@ -813,8 +881,13 @@ private struct TaskRowView: View, Equatable {
                     }
                     .frame(height: 3.5)
                     .padding(.top, 1)
+                    .opacity(task.isRunningInRex ? 1 : 0)
+                    .accessibilityHidden(!task.isRunningInRex)
                 }
             }
+            .animation(nil, value: task.status)
+            .animation(nil, value: task.progressPercent)
+            .animation(nil, value: task.evalStage)
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -963,6 +1036,25 @@ private struct TaskRowContextMenuContent: View {
             }
 
             Divider()
+        } else if task.isFeatureEval
+            && task.status != .archived
+            && !task.isRunningInRex
+        {
+            Button {
+                Task { await store.approveEvaluation(task) }
+            } label: {
+                Label(String(localized: "Approve & Create PR"), systemImage: "checkmark.circle.fill")
+            }
+            .disabled(store.isPerformingAction || store.approvingEvaluationTaskId != nil || !store.connectionState.isConnected)
+
+            Button {
+                Task { await store.testEvaluation(task) }
+            } label: {
+                Label(String(localized: "Run Hands-on Test"), systemImage: "wrench.and.screwdriver")
+            }
+            .disabled(store.isPerformingAction || store.testingEvaluationTaskId != nil || !store.connectionState.isConnected)
+
+            Divider()
         } else if !task.isPR
             && task.status != .archived
             && !task.isRunningInRex
@@ -1017,10 +1109,12 @@ private struct TaskRowContextMenuContent: View {
 
         Divider()
 
-        Button {
-            store.openGitHubURL(for: task)
-        } label: {
-            Label("Open on GitHub", systemImage: "safari")
+        if task.hasGitHubItem {
+            Button {
+                store.openGitHubURL(for: task)
+            } label: {
+                Label("Open on GitHub", systemImage: "safari")
+            }
         }
 
         Button {
@@ -1062,7 +1156,7 @@ private struct InboxRowView: View, Equatable {
                             .font(.system(size: K9IconSize.compact, weight: .semibold))
                             .foregroundStyle(isEmphasized ? Color.white : K9Hue.purple.symbolColor)
                             .frame(width: 14, height: 14, alignment: .center)
-                        Text("\(task.kind.shortLabel) #\(String(task.number))")
+                        Text((task.isLocal || task.isFeatureEval) ? task.displayBadgeTag : "\(task.kind.shortLabel) #\(String(task.number))")
                             .font(K9Type.code)
                             .foregroundStyle(isEmphasized ? Color.white.opacity(0.9) : K9TextColor.secondary)
                         if let repoTag {

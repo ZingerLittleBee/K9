@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var mergePRContext: MergePRContext?
     @State private var createPRContext: CreatePRContext?
     @State private var closeTaskContext: CloseTaskContext?
+    @State private var rejectEvalContext: RejectEvaluationContext?
     @State private var shortcutMonitor: Any?
     @State private var isSidebarToggleHovered = false
     @State private var hoveredTopAction: String?
@@ -48,6 +49,8 @@ struct ContentView: View {
             return store.filteredPRTasks.count
         case .issues:
             return store.filteredIssueTasks.count
+        case .evaluations:
+            return store.filteredEvaluationTasks.count
         case .local:
             return store.filteredLocalTasks.count
         case .inbox:
@@ -171,6 +174,10 @@ struct ContentView: View {
         }
         .sheet(item: $closeTaskContext) { context in
             CloseTaskSheet(store: store, context: context)
+                .k9PreventInitialAutoFocus()
+        }
+        .sheet(item: $rejectEvalContext) { context in
+            RejectEvaluationSheet(store: store, context: context)
                 .k9PreventInitialAutoFocus()
         }
         .sheet(item: $store.editingDocumentProject) { project in
@@ -348,6 +355,9 @@ struct ContentView: View {
                                     },
                                     onRequestCloseTask: { context in
                                         closeTaskContext = context
+                                    },
+                                    onRequestRejectEvaluation: { context in
+                                        rejectEvalContext = context
                                     }
                                 )
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -372,6 +382,7 @@ struct ContentView: View {
 
                 Text(headerSubtitleText)
                     .font(.system(size: 11.5, weight: .regular))
+                    .monospacedDigit()
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
 

@@ -15,7 +15,7 @@ struct IssueOverviewCardView: View {
     }
 
     static func hasContent(for task: TaskRecord) -> Bool {
-        task.isIssue && (task.issueBrief != nil || task.issueBody != nil)
+        (task.isIssue || task.isFeatureEval) && (task.issueBrief != nil || task.issueBody != nil)
     }
 
     private var brief: IssueBrief? { task.issueBrief }
@@ -29,8 +29,8 @@ struct IssueOverviewCardView: View {
 
     var body: some View {
         K9CollapsibleSectionCard(
-            title: String(localized: "Issue Overview"),
-            symbolName: "text.alignleft",
+            title: task.isFeatureEval ? String(localized: "Requirement Overview") : String(localized: "Issue Overview"),
+            symbolName: task.isFeatureEval ? "lightbulb" : "text.alignleft",
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,
             onToggle: {

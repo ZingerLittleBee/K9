@@ -266,19 +266,17 @@ struct SidebarView: View {
                     .truncationMode(.tail)
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
-                if let dotColor {
-                    Circle()
-                        .fill(dotColor)
-                        .frame(width: 6, height: 6)
-                }
+                Circle()
+                    .fill(dotColor ?? Color.clear)
+                    .frame(width: 6, height: 6)
+                    .opacity(dotColor == nil ? 0 : 1)
 
-                if badgeCount > 0 {
-                    Text(String(badgeCount))
-                        .font(.system(size: 11, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(isSelected ? K9TextColor.secondary : K9TextColor.tertiary)
-                        .fixedSize()
-                }
+                Text(badgeCount > 0 ? String(badgeCount) : "0")
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(isSelected ? K9TextColor.secondary : K9TextColor.tertiary)
+                    .frame(minWidth: 16, alignment: .trailing)
+                    .opacity(badgeCount > 0 ? 1 : 0)
             }
             .padding(.horizontal, 8)
             .frame(height: 30)
@@ -486,6 +484,8 @@ struct SidebarView: View {
             return store.prActiveCount
         case .issues:
             return store.issueActiveCount
+        case .evaluations:
+            return store.evaluationActiveCount
         case .local:
             return store.localActiveCount
         case .inbox:
@@ -520,6 +520,8 @@ struct SidebarView: View {
             return store.allAwaitingInputCount > 0 ? K9Hue.amber.symbolColor : nil
         case .settings:
             return store.snapshot?.configProblems.isEmpty == false ? K9Hue.amber.symbolColor : nil
+        case .evaluations:
+            return store.evaluationPendingReviewCount > 0 ? K9Hue.purple.symbolColor : nil
         case .prs, .issues, .local:
             return nil
         }

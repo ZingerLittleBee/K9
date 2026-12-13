@@ -904,7 +904,7 @@ struct WorkbenchComposer: View {
         guard let trigger else { return }
         switch item {
         case .task(let task):
-            let reference = task.isLocal ? task.id : task.displayBadgeTag
+            let reference = (task.isLocal || (task.isFeatureEval && task.number <= 0)) ? task.id : task.displayBadgeTag
             controller.replace(trigger.range, with: "\(reference) ")
             updateDraft { draft in
                 if !draft.taskIds.contains(task.id) {

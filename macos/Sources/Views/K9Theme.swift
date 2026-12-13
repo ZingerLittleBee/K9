@@ -539,6 +539,7 @@ struct K9ActionButtonLabel: View {
 
             Text(title)
                 .font(.system(size: fontSize, weight: weight))
+                .monospacedDigit()
                 .lineLimit(1)
         }
     }
@@ -677,19 +678,23 @@ struct K9StatusBadge: View {
                 Circle()
                     .fill(inverted ? Color.white : tone.symbolColor)
                     .frame(width: 6, height: 6)
+                    .frame(width: 6, height: 14, alignment: .center)
             } else if let symbolName {
                 Image(systemName: symbolName)
                     .font(.system(size: K9IconSize.compact, weight: .semibold))
-                    .frame(height: 14, alignment: .center)
+                    .frame(width: 12, height: 14, alignment: .center)
             } else {
                 Circle()
                     .fill(inverted ? Color.white : tone.symbolColor)
                     .frame(width: 6, height: 6)
+                    .frame(width: 6, height: 14, alignment: .center)
             }
             Text(text)
                 .font(style == .subtleDot ? K9Type.caption : K9Type.captionSemibold)
+                .monospacedDigit()
                 .lineLimit(1)
         }
+        .frame(minHeight: 14)
         .foregroundStyle(
             inverted
                 ? Color.white
@@ -1260,6 +1265,11 @@ struct CloseTaskContext: Identifiable, Equatable {
     let id = UUID()
     let task: TaskRecord
     let defaultComment: String
+}
+
+struct RejectEvaluationContext: Identifiable, Equatable {
+    let id = UUID()
+    let task: TaskRecord
 }
 
 struct CreatePRContext: Identifiable, Equatable {

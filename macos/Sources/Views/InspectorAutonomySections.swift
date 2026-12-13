@@ -2590,7 +2590,7 @@ struct FollowupConversationPane: View {
                     .padding(.horizontal, 20)
                     .padding(.bottom, 8)
                     .frame(maxWidth: .infinity)
-            } else if task.isRunningInRex || task.canOpenInRex {
+            } else if task.isRunningInRex || task.canOpenInRex || (task.isFeatureEval && task.status != .archived) {
                 quickStatusActionBar
                     .frame(maxWidth: maxContentWidth ?? .infinity)
                     .padding(.horizontal, 20)
@@ -2632,18 +2632,23 @@ struct FollowupConversationPane: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "ellipsis.bubble")
+        let isEvalDiscussion = task.isFeatureEval && task.evalStageEnum != .implementing
+        return VStack(spacing: 8) {
+            Image(systemName: isEvalDiscussion ? "lightbulb.max" : "ellipsis.bubble")
                 .font(.system(size: 26, weight: .regular))
                 .foregroundStyle(K9TextColor.tertiary)
-            Text(String(localized: "No follow-up yet"))
+            Text(isEvalDiscussion ? String(localized: "Discuss this Requirement") : String(localized: "No follow-up yet"))
                 .font(K9Type.sectionTitle)
                 .foregroundStyle(.primary)
-            Text(String(localized: "Ask the Agent a question or request a change. It keeps working in this task's worktree."))
-                .font(.system(size: 12))
-                .foregroundStyle(K9TextColor.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 320)
+            Text(
+                isEvalDiscussion
+                    ? String(localized: "Discuss scope, trade-offs, or questions with the Agent to refine this evaluation before approving or rejecting.")
+                    : String(localized: "Ask the Agent a question or request a change. It keeps working in this task's worktree.")
+            )
+            .font(.system(size: 12))
+            .foregroundStyle(K9TextColor.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 320)
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2732,14 +2737,16 @@ struct FollowupConversationPane: View {
     }
 
     private var quickStatusActionBar: some View {
-        HStack(alignment: .center, spacing: 8) {
-            if task.isRunningInRex {
+        let isActiveRun = task.isRunningInRex || task.status == .queued || task.status == .triaging
+        return HStack(alignment: .center, spacing: 8) {
+            if isActiveRun {
                 ProgressView()
                     .controlSize(.mini)
+                    .frame(width: 12, height: 12)
                 Text(
                     trimmedLiveActivity
                         ?? trimmedProgressStep
-                        ?? String(localized: "Running in Rex...")
+                        ?? (task.status == .queued ? String(localized: "Queued...") : String(localized: "Running in Rex..."))
                 )
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
@@ -2749,11 +2756,22 @@ struct FollowupConversationPane: View {
                 Image(systemName: "terminal")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(K9TextColor.tertiary)
+                    .frame(width: 12, height: 12)
                 Text(task.rexDisplayTabLabel)
                     .font(K9Type.microMono)
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+            } else if task.isFeatureEval {
+                Image(systemName: "lightbulb.max")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .frame(width: 12, height: 12)
+                Text(String(localized: "Lightweight read-only evaluation mode"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
 
             Spacer(minLength: 8)
@@ -2793,7 +2811,7 @@ struct FollowupConversationPane: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .frame(height: 30)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(K9Surface.subtleFill(colorScheme))
@@ -2802,6 +2820,7 @@ struct FollowupConversationPane: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
+        .animation(nil, value: task.status)
     }
 
     private func sendFromInspector() {

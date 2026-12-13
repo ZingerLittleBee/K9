@@ -8,6 +8,8 @@ struct EnqueueTaskSheet: View {
     @State private var targetKind: EnqueueKind = .pr
     @State private var numberText: String = ""
     @State private var branchText: String = ""
+    @State private var evalTitleText: String = ""
+    @State private var evalDescriptionText: String = ""
     @State private var guidanceText: String = ""
     @State private var selectedEngine: String = ""
     @State private var repoKey: String?
@@ -17,12 +19,14 @@ struct EnqueueTaskSheet: View {
     enum EnqueueKind: String, CaseIterable, Identifiable {
         case pr
         case issue
+        case featureEval
         case local
         var id: String { rawValue }
         var title: String {
             switch self {
             case .pr: return String(localized: "Pull Request")
             case .issue: return String(localized: "Issue")
+            case .featureEval: return String(localized: "Feature Eval")
             case .local: return String(localized: "Local Branch")
             }
         }
@@ -34,6 +38,8 @@ struct EnqueueTaskSheet: View {
         switch initialTab {
         case .issues:
             initial = .issue
+        case .evaluations:
+            initial = .featureEval
         case .local:
             initial = .local
         default:
@@ -80,12 +86,20 @@ struct EnqueueTaskSheet: View {
             HStack(alignment: .top, spacing: 12) {
                 K9BrandGlyph(size: 30)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(targetKind == .local ? String(localized: "Enqueue Local Branch") : String(localized: "Enqueue PR or Issue"))
-                        .font(K9Type.heroTitle)
+                    Text(
+                        targetKind == .local
+                            ? String(localized: "Enqueue Local Branch")
+                            : (targetKind == .featureEval
+                                ? String(localized: "New Feature Evaluation")
+                                : String(localized: "Enqueue PR or Issue"))
+                    )
+                    .font(K9Type.heroTitle)
                     Text(
                         targetKind == .local
                             ? localBranchSubtitle
-                            : String(localized: "Fetch from GitHub and run through K9's verification pipeline.")
+                            : (targetKind == .featureEval
+                                ? String(localized: "Run a lightweight read-only evaluation on a new idea or GitHub issue before deciding to implement.")
+                                : String(localized: "Fetch from GitHub and run through K9's verification pipeline."))
                     )
                     .font(K9Type.subhead)
                     .foregroundStyle(K9TextColor.secondary)
@@ -157,6 +171,52 @@ struct EnqueueTaskSheet: View {
                     TextField("e.g. Verify onboarding and dark mode layout", text: $guidanceText)
                         .textFieldStyle(.roundedBorder)
                         .font(K9Type.body)
+                        .onSubmit { submit() }
+                }
+            } else if targetKind == .featureEval {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Feature Title")
+                        .font(K9Type.subhead)
+                    TextField("e.g. Support keyboard shortcut for quick filter", text: $evalTitleText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(K9Type.body)
+                        .onChange(of: evalTitleText) {
+                            if validationError != nil {
+                                validationError = nil
+                            }
+                        }
+                        .onSubmit { submit() }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Requirement Details (Optional)")
+                        .font(K9Type.subhead)
+                    TextEditor(text: $evalDescriptionText)
+                        .font(K9Type.body)
+                        .frame(minHeight: 78, maxHeight: 130)
+                        .padding(5)
+                        .scrollContentBackground(.hidden)
+                        .background(
+                            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                                .fill(Color(nsColor: .textBackgroundColor))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.8), lineWidth: 0.5)
+                        )
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("GitHub Issue Number (Optional)")
+                        .font(K9Type.subhead)
+                    TextField("Leave empty for a standalone idea, or e.g. 1162", text: $numberText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 13, design: .monospaced))
+                        .onChange(of: numberText) {
+                            if validationError != nil {
+                                validationError = nil
+                            }
+                        }
                         .onSubmit { submit() }
                 }
             } else {
@@ -272,6 +332,39 @@ struct EnqueueTaskSheet: View {
                     dismiss()
                 } else {
                     validationError = store.errorMessage ?? String(localized: "Failed to enqueue branch \(trimmedBranch).")
+                }
+            }
+            return
+        }
+
+        if targetKind == .featureEval {
+            let trimmedTitle = evalTitleText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedDescription = evalDescriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawNumber = numberText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let issueNum = parsedNumber
+            if !rawNumber.isEmpty && issueNum == nil {
+                validationError = String(localized: "Enter a valid positive Issue number or leave it blank.")
+                return
+            }
+            guard !trimmedTitle.isEmpty || issueNum != nil else {
+                validationError = String(localized: "Enter a feature title or a GitHub issue number.")
+                return
+            }
+            validationError = nil
+            isSubmitting = true
+            Task {
+                let ok = await store.createFeatureEval(
+                    title: trimmedTitle.isEmpty ? nil : trimmedTitle,
+                    description: trimmedDescription.isEmpty ? nil : trimmedDescription,
+                    issueNumber: issueNum,
+                    repoKey: repoKey,
+                    engine: engineOverride
+                )
+                isSubmitting = false
+                if ok {
+                    dismiss()
+                } else {
+                    validationError = store.errorMessage ?? String(localized: "Failed to create feature evaluation.")
                 }
             }
             return
@@ -983,7 +1076,9 @@ struct CreatePRSheet: View {
             K9SheetHeader(
                 symbolName: "arrow.up.doc.fill",
                 color: K9Hue.green.symbolColor,
-                title: String(localized: "Create Pull Request · Issue #\(String(context.task.number))"),
+                title: context.task.number > 0
+                    ? String(localized: "Create Pull Request · Issue #\(String(context.task.number))")
+                    : String(localized: "Create Pull Request · \(context.task.displayBadgeTag)"),
                 onClose: { dismiss() }
             ) {
                 Text(verbatim: "\(context.branchName) → \(context.task.effectiveBaseBranch)")
@@ -1228,7 +1323,11 @@ struct CreatePRSheet: View {
             if prTaskId != nil {
                 dismiss()
             } else {
-                submitError = store.errorMessage ?? String(localized: "Failed to create PR for Issue #\(String(context.task.number)).")
+                submitError = store.errorMessage ?? (
+                    context.task.number > 0
+                        ? String(localized: "Failed to create PR for Issue #\(String(context.task.number)).")
+                        : String(localized: "Failed to create PR for \(context.task.displayBadgeTag).")
+                )
             }
         }
     }
@@ -1367,6 +1466,152 @@ struct CloseTaskSheet: View {
                 dismiss()
             } else {
                 submitError = store.errorMessage ?? String(localized: "Failed to close \(context.task.id).")
+            }
+        }
+    }
+}
+
+struct RejectEvaluationSheet: View {
+    @Bindable var store: K9Store
+    let context: RejectEvaluationContext
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var reasonText: String = ""
+    @State private var isSubmitting: Bool = false
+    @State private var submitError: String?
+
+    private var trimmedReason: String {
+        reasonText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            K9SheetHeader(
+                symbolName: "xmark.circle.fill",
+                color: K9Hue.red.symbolColor,
+                title: String(localized: "Reject & Archive Evaluation"),
+                onClose: { dismiss() }
+            ) {
+                Text(context.task.title)
+                    .font(K9Type.subhead)
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(2)
+                K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Rejection Reason (Required)")
+                    .font(K9Type.subhead)
+                TextEditor(text: $reasonText)
+                    .font(K9Type.body)
+                    .frame(minHeight: 110, maxHeight: 190)
+                    .padding(6)
+                    .scrollContentBackground(.hidden)
+                    .background(
+                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                            .fill(K9Surface.inputFill(colorScheme))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                            .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
+                    )
+                    .disabled(isSubmitting)
+                Text("This reason will be saved and displayed on the archived evaluation.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(K9TextColor.tertiary)
+            }
+
+            HStack(alignment: .top, spacing: 8) {
+                K9LineAlignedIcon(
+                    symbolName: "archivebox.fill",
+                    color: K9Hue.amber.symbolColor,
+                    iconSize: 13,
+                    boxWidth: 16,
+                    lineHeight: 16
+                )
+                Text(
+                    context.task.hasGitHubItem
+                        ? String(localized: "Archiving will stop any active runs, clean up local worktrees, and record the rejection reason. The GitHub issue remains open unless you close it separately.")
+                        : String(localized: "Archiving will stop any active runs, clean up local worktrees, and record the rejection reason.")
+                )
+                .font(.system(size: 11.5))
+                .foregroundStyle(K9TextColor.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(nsColor: .systemOrange).opacity(0.10))
+            )
+
+            if let submitError {
+                HStack(alignment: .top, spacing: 7) {
+                    K9LineAlignedIcon(
+                        symbolName: "exclamationmark.triangle.fill",
+                        color: K9Hue.red.symbolColor,
+                        iconSize: 12,
+                        boxWidth: 15,
+                        lineHeight: 16
+                    )
+                    Text(submitError)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(K9Hue.red.textColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .disabled(isSubmitting)
+
+                Button(role: .destructive) {
+                    submit()
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Reject & Archive"),
+                        symbolName: "xmark.circle.fill",
+                        iconSize: 11.5,
+                        fontSize: 12,
+                        weight: .semibold,
+                        isLoading: isSubmitting
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(K9Hue.red.solidFillColor)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(isSubmitting || trimmedReason.isEmpty || !store.connectionState.isConnected)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+    }
+
+    private func submit() {
+        let reason = trimmedReason
+        guard !reason.isEmpty else {
+            submitError = String(localized: "Please enter a rejection reason.")
+            return
+        }
+        submitError = nil
+        isSubmitting = true
+        Task {
+            let ok = await store.rejectEvaluation(context.task, reason: reason)
+            isSubmitting = false
+            if ok {
+                dismiss()
+            } else {
+                submitError = store.errorMessage ?? String(localized: "Failed to reject \(context.task.id).")
             }
         }
     }
