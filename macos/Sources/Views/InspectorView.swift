@@ -386,11 +386,18 @@ struct InspectorView: View {
                         detailsMarkdownCard(taskId: task.id, markdown: markdown)
                     }
 
+                    if let usage = store.taskApiUsageByTaskId[task.id], !usage.entries.isEmpty {
+                        TaskApiUsageCardView(usage: usage, reduceMotion: reduceMotion)
+                    }
+
                     DecisionTrailCardView(store: store, taskId: task.id, reduceMotion: reduceMotion)
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
                 .padding(.bottom, 20)
+                .task(id: "\(task.id)|\(task.updatedAt)|\(task.issueBriefJson ?? "")") {
+                    await store.fetchTaskApiUsage(for: task.id)
+                }
         }
     }
 

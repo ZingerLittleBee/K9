@@ -148,6 +148,7 @@ public final class K9Store {
     public private(set) var isCleaningDisk: Bool = false
     public private(set) var isRunningReflect: Bool = false
     public var decisionLogByTaskId: [String: [DecisionLogEntry]] = [:]
+    public var taskApiUsageByTaskId: [String: TaskApiUsage] = [:]
     public var taskConversationByTaskId: [String: [FollowupMessage]] = [:]
     public var followupTranscriptsByMessageId: [String: FollowupTranscript] = [:]
     public var followupDraftTexts: [String: String] = [:] {
@@ -1524,9 +1525,11 @@ public final class K9Store {
                     applySnapshot(updated)
                 }
                 noticeMessage = String(localized: "Regenerated draft #\(draftIdText)")
+                await fetchTaskApiUsage(for: draft.taskId)
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Action \(IpcAction.regenerateDraft.rawValue) failed")
+                await fetchTaskApiUsage(for: draft.taskId)
                 return false
             }
         } catch {
@@ -1558,6 +1561,7 @@ public final class K9Store {
                     applySnapshot(updated)
                 }
                 reloadArtifacts(for: task.id)
+                await fetchTaskApiUsage(for: task.id)
                 noticeMessage = String(localized: "Refreshed summary for \(task.id)")
                 return true
             } else {
@@ -2850,6 +2854,23 @@ public final class K9Store {
         } catch {}
     }
 
+    public func fetchTaskApiUsage(for taskId: String) async {
+        guard connectionState.isConnected else { return }
+        do {
+            let response = try await client.send(
+                action: .getTaskApiUsage,
+                payload: ["task_id": .string(taskId)],
+                timeoutSeconds: 15.0
+            )
+            if response.ok == true,
+               let usage = response.data?["usage"]?.decoded(as: TaskApiUsage.self),
+               taskApiUsageByTaskId[taskId] != usage
+            {
+                taskApiUsageByTaskId[taskId] = usage
+            }
+        } catch {}
+    }
+
     @discardableResult
     public func restackStack(for task: TaskRecord) async -> Bool {
         let key = task.stackId ?? task.id
@@ -3353,7 +3374,8 @@ public final class K9Store {
         type: String,
         model: String,
         apiKeyEnv: String,
-        baseURL: String?
+        baseURL: String?,
+        billing: ProviderBilling
     ) async -> Bool {
         var payload: [String: JSONValue] = [
             "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -3362,6 +3384,9 @@ public final class K9Store {
             "api_key_env": .string(apiKeyEnv.trimmingCharacters(in: .whitespacesAndNewlines)),
             "base_url": .string(baseURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
         ]
+        for (key, value) in billing.payloadValues {
+            payload[key] = value.map(JSONValue.double) ?? .null
+        }
         if let originalName, !originalName.isEmpty {
             payload["original_name"] = .string(originalName)
         }

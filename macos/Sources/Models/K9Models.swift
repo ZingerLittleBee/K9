@@ -2994,6 +2994,7 @@ public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable
     public let messageCount: Int
     public let createdAt: String
     public let updatedAt: String
+    public let usage: ApiUsageTotals?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -3007,6 +3008,23 @@ public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable
         case messageCount = "message_count"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
+        case usage
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        projectId = try container.decodeIfPresent(String.self, forKey: .projectId)
+        title = try container.decode(String.self, forKey: .title)
+        status = try container.decode(String.self, forKey: .status)
+        busy = try container.decode(Bool.self, forKey: .busy)
+        activity = try container.decodeIfPresent(WorkbenchActivity.self, forKey: .activity)
+        watching = try container.decodeIfPresent([String].self, forKey: .watching)
+        preview = try container.decodeIfPresent(String.self, forKey: .preview)
+        messageCount = try container.decode(Int.self, forKey: .messageCount)
+        createdAt = try container.decode(String.self, forKey: .createdAt)
+        updatedAt = try container.decode(String.self, forKey: .updatedAt)
+        usage = try? container.decodeIfPresent(ApiUsageTotals.self, forKey: .usage)
     }
 
     public var isArchived: Bool {
@@ -3031,10 +3049,18 @@ public struct WorkbenchSession: Codable, Hashable, Sendable {
 
 public struct WorkbenchState: Codable, Hashable, Sendable {
     public let provider: String?
+    public let providerBudgetBlocked: Bool?
     public let sessions: [WorkbenchSessionSummary]
 
-    public init(provider: String?, sessions: [WorkbenchSessionSummary]) {
+    enum CodingKeys: String, CodingKey {
+        case provider
+        case providerBudgetBlocked = "provider_budget_blocked"
+        case sessions
+    }
+
+    public init(provider: String?, providerBudgetBlocked: Bool? = nil, sessions: [WorkbenchSessionSummary]) {
         self.provider = provider
+        self.providerBudgetBlocked = providerBudgetBlocked
         self.sessions = sessions
     }
 
@@ -3409,6 +3435,351 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
     }
 }
 
+public struct ApiUsageTotals: Codable, Hashable, Sendable {
+    public var costUsd: Double
+    public var calls: Int
+    public var unpricedCalls: Int
+    public var inputTokens: Int
+    public var outputTokens: Int
+    public var cacheReadTokens: Int
+    public var cacheWriteTokens: Int
+
+    enum CodingKeys: String, CodingKey {
+        case costUsd = "cost_usd"
+        case calls
+        case unpricedCalls = "unpriced_calls"
+        case inputTokens = "input_tokens"
+        case outputTokens = "output_tokens"
+        case cacheReadTokens = "cache_read_tokens"
+        case cacheWriteTokens = "cache_write_tokens"
+    }
+
+    public init(
+        costUsd: Double = 0,
+        calls: Int = 0,
+        unpricedCalls: Int = 0,
+        inputTokens: Int = 0,
+        outputTokens: Int = 0,
+        cacheReadTokens: Int = 0,
+        cacheWriteTokens: Int = 0
+    ) {
+        self.costUsd = costUsd
+        self.calls = calls
+        self.unpricedCalls = unpricedCalls
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+        self.cacheReadTokens = cacheReadTokens
+        self.cacheWriteTokens = cacheWriteTokens
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        costUsd = (try? container.decodeIfPresent(Double.self, forKey: .costUsd)) ?? 0
+        calls = (try? container.decodeIfPresent(Int.self, forKey: .calls)) ?? 0
+        unpricedCalls = (try? container.decodeIfPresent(Int.self, forKey: .unpricedCalls)) ?? 0
+        inputTokens = (try? container.decodeIfPresent(Int.self, forKey: .inputTokens)) ?? 0
+        outputTokens = (try? container.decodeIfPresent(Int.self, forKey: .outputTokens)) ?? 0
+        cacheReadTokens = (try? container.decodeIfPresent(Int.self, forKey: .cacheReadTokens)) ?? 0
+        cacheWriteTokens = (try? container.decodeIfPresent(Int.self, forKey: .cacheWriteTokens)) ?? 0
+    }
+
+    public static let empty = ApiUsageTotals()
+
+    public var isFullyUnpriced: Bool {
+        calls > 0 && unpricedCalls >= calls
+    }
+
+    public var costLabel: String {
+        isFullyUnpriced ? String(localized: "\(calls) API calls") : K9Formatter.usd(costUsd)
+    }
+
+    public var breakdownText: String {
+        var lines = [
+            String(localized: "API Calls: \(calls.formatted())"),
+            String(localized: "Input Tokens: \(inputTokens.formatted())"),
+            String(localized: "Output Tokens: \(outputTokens.formatted())"),
+            String(localized: "Cache Read Tokens: \(cacheReadTokens.formatted())"),
+            String(localized: "Cache Write Tokens: \(cacheWriteTokens.formatted())")
+        ]
+        if unpricedCalls > 0 {
+            lines.append(String(localized: "Calls Without a Price: \(unpricedCalls.formatted())"))
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+public struct ApiPriceRates: Codable, Hashable, Sendable {
+    public var input: Double
+    public var output: Double
+    public var cacheRead: Double
+    public var cacheWrite: Double
+
+    enum CodingKeys: String, CodingKey {
+        case input
+        case output
+        case cacheRead = "cache_read"
+        case cacheWrite = "cache_write"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        input = try container.decode(Double.self, forKey: .input)
+        output = try container.decode(Double.self, forKey: .output)
+        cacheRead = (try? container.decodeIfPresent(Double.self, forKey: .cacheRead)) ?? 0
+        cacheWrite = (try? container.decodeIfPresent(Double.self, forKey: .cacheWrite)) ?? 0
+    }
+}
+
+public struct ApiChannelPricing: Codable, Hashable, Sendable {
+    public var source: String
+    public var rates: ApiPriceRates?
+    public var catalog: ApiPriceRates?
+
+    enum CodingKeys: String, CodingKey {
+        case source
+        case rates
+        case catalog
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        source = (try? container.decodeIfPresent(String.self, forKey: .source)) ?? "unknown"
+        rates = try? container.decodeIfPresent(ApiPriceRates.self, forKey: .rates)
+        catalog = try? container.decodeIfPresent(ApiPriceRates.self, forKey: .catalog)
+    }
+
+    public var isUnknown: Bool {
+        source == "unknown"
+    }
+}
+
+public struct ApiUsageChannelReport: Codable, Hashable, Sendable, Identifiable {
+    public var provider: String
+    public var configured: Bool
+    public var today: ApiUsageTotals
+    public var month: ApiUsageTotals
+    public var total: ApiUsageTotals
+    public var monthlyBudgetUsd: Double?
+    public var budgetExhausted: Bool
+    public var pricing: ApiChannelPricing?
+
+    public var id: String { provider }
+
+    enum CodingKeys: String, CodingKey {
+        case provider
+        case configured
+        case today
+        case month
+        case total
+        case monthlyBudgetUsd = "monthly_budget_usd"
+        case budgetExhausted = "budget_exhausted"
+        case pricing
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        provider = try container.decode(String.self, forKey: .provider)
+        configured = (try? container.decodeIfPresent(Bool.self, forKey: .configured)) ?? true
+        today = (try? container.decodeIfPresent(ApiUsageTotals.self, forKey: .today)) ?? .empty
+        month = (try? container.decodeIfPresent(ApiUsageTotals.self, forKey: .month)) ?? .empty
+        total = (try? container.decodeIfPresent(ApiUsageTotals.self, forKey: .total)) ?? .empty
+        monthlyBudgetUsd = try? container.decodeIfPresent(Double.self, forKey: .monthlyBudgetUsd)
+        budgetExhausted = (try? container.decodeIfPresent(Bool.self, forKey: .budgetExhausted)) ?? false
+        pricing = try? container.decodeIfPresent(ApiChannelPricing.self, forKey: .pricing)
+    }
+}
+
+public struct ApiUsageDay: Codable, Hashable, Sendable {
+    public var date: String
+    public var provider: String
+    public var costUsd: Double
+    public var calls: Int
+
+    enum CodingKeys: String, CodingKey {
+        case date
+        case provider
+        case costUsd = "cost_usd"
+        case calls
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        date = try container.decode(String.self, forKey: .date)
+        provider = try container.decode(String.self, forKey: .provider)
+        costUsd = (try? container.decodeIfPresent(Double.self, forKey: .costUsd)) ?? 0
+        calls = (try? container.decodeIfPresent(Int.self, forKey: .calls)) ?? 0
+    }
+}
+
+public struct ApiUsagePurposeTotal: Codable, Hashable, Sendable, Identifiable {
+    public var purpose: String
+    public var costUsd: Double
+    public var calls: Int
+
+    public var id: String { purpose }
+
+    enum CodingKeys: String, CodingKey {
+        case purpose
+        case costUsd = "cost_usd"
+        case calls
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        purpose = try container.decode(String.self, forKey: .purpose)
+        costUsd = (try? container.decodeIfPresent(Double.self, forKey: .costUsd)) ?? 0
+        calls = (try? container.decodeIfPresent(Int.self, forKey: .calls)) ?? 0
+    }
+}
+
+public struct ApiUsageReport: Codable, Hashable, Sendable {
+    public var generatedAt: String
+    public var todayStart: String
+    public var monthStart: String
+    public var today: ApiUsageTotals
+    public var month: ApiUsageTotals
+    public var total: ApiUsageTotals
+    public var channels: [ApiUsageChannelReport]
+    public var days: [ApiUsageDay]
+    public var purposes: [ApiUsagePurposeTotal]
+
+    enum CodingKeys: String, CodingKey {
+        case generatedAt = "generated_at"
+        case todayStart = "today_start"
+        case monthStart = "month_start"
+        case today
+        case month
+        case total
+        case channels
+        case days
+        case purposes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        generatedAt = (try? container.decodeIfPresent(String.self, forKey: .generatedAt)) ?? ""
+        todayStart = (try? container.decodeIfPresent(String.self, forKey: .todayStart)) ?? ""
+        monthStart = (try? container.decodeIfPresent(String.self, forKey: .monthStart)) ?? ""
+        today = (try? container.decodeIfPresent(ApiUsageTotals.self, forKey: .today)) ?? .empty
+        month = (try? container.decodeIfPresent(ApiUsageTotals.self, forKey: .month)) ?? .empty
+        total = (try? container.decodeIfPresent(ApiUsageTotals.self, forKey: .total)) ?? .empty
+        channels = (try? container.decodeIfPresent(K9LossyArray<ApiUsageChannelReport>.self, forKey: .channels))?.elements ?? []
+        days = (try? container.decodeIfPresent(K9LossyArray<ApiUsageDay>.self, forKey: .days))?.elements ?? []
+        purposes = (try? container.decodeIfPresent(K9LossyArray<ApiUsagePurposeTotal>.self, forKey: .purposes))?.elements ?? []
+    }
+
+    public func channel(named name: String) -> ApiUsageChannelReport? {
+        channels.first { $0.provider == name }
+    }
+}
+
+public struct ApiUsageEntry: Codable, Hashable, Sendable, Identifiable {
+    public var id: Int
+    public var createdAt: String
+    public var provider: String
+    public var model: String
+    public var purpose: String
+    public var inputTokens: Int
+    public var outputTokens: Int
+    public var cacheReadTokens: Int
+    public var cacheWriteTokens: Int
+    public var costUsd: Double?
+    public var ok: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case createdAt = "created_at"
+        case provider
+        case model
+        case purpose
+        case inputTokens = "input_tokens"
+        case outputTokens = "output_tokens"
+        case cacheReadTokens = "cache_read_tokens"
+        case cacheWriteTokens = "cache_write_tokens"
+        case costUsd = "cost_usd"
+        case ok
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(Int.self, forKey: .id)
+        createdAt = (try? container.decodeIfPresent(String.self, forKey: .createdAt)) ?? ""
+        provider = (try? container.decodeIfPresent(String.self, forKey: .provider)) ?? ""
+        model = (try? container.decodeIfPresent(String.self, forKey: .model)) ?? ""
+        purpose = (try? container.decodeIfPresent(String.self, forKey: .purpose)) ?? ""
+        inputTokens = (try? container.decodeIfPresent(Int.self, forKey: .inputTokens)) ?? 0
+        outputTokens = (try? container.decodeIfPresent(Int.self, forKey: .outputTokens)) ?? 0
+        cacheReadTokens = (try? container.decodeIfPresent(Int.self, forKey: .cacheReadTokens)) ?? 0
+        cacheWriteTokens = (try? container.decodeIfPresent(Int.self, forKey: .cacheWriteTokens)) ?? 0
+        costUsd = try? container.decodeIfPresent(Double.self, forKey: .costUsd)
+        ok = (try? container.decodeIfPresent(Bool.self, forKey: .ok)) ?? true
+    }
+
+    public var totals: ApiUsageTotals {
+        ApiUsageTotals(
+            costUsd: costUsd ?? 0,
+            calls: 1,
+            unpricedCalls: costUsd == nil ? 1 : 0,
+            inputTokens: inputTokens,
+            outputTokens: outputTokens,
+            cacheReadTokens: cacheReadTokens,
+            cacheWriteTokens: cacheWriteTokens
+        )
+    }
+}
+
+public struct TaskApiUsage: Codable, Hashable, Sendable {
+    public var taskId: String
+    public var totals: ApiUsageTotals
+    public var entries: [ApiUsageEntry]
+
+    enum CodingKeys: String, CodingKey {
+        case taskId = "task_id"
+        case totals
+        case entries
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        taskId = (try? container.decodeIfPresent(String.self, forKey: .taskId)) ?? ""
+        totals = (try? container.decodeIfPresent(ApiUsageTotals.self, forKey: .totals)) ?? .empty
+        entries = (try? container.decodeIfPresent(K9LossyArray<ApiUsageEntry>.self, forKey: .entries))?.elements ?? []
+    }
+}
+
+public struct ProviderBilling: Hashable, Sendable {
+    public var monthlyBudgetUsd: Double?
+    public var inputUsdPerMtok: Double?
+    public var outputUsdPerMtok: Double?
+    public var cacheReadUsdPerMtok: Double?
+    public var cacheWriteUsdPerMtok: Double?
+
+    public var payloadValues: [(String, Double?)] {
+        [
+            ("monthly_budget_usd", monthlyBudgetUsd),
+            ("input_usd_per_mtok", inputUsdPerMtok),
+            ("output_usd_per_mtok", outputUsdPerMtok),
+            ("cache_read_usd_per_mtok", cacheReadUsdPerMtok),
+            ("cache_write_usd_per_mtok", cacheWriteUsdPerMtok)
+        ]
+    }
+}
+
+public enum ApiUsagePurpose {
+    public static func label(for purpose: String) -> String {
+        switch purpose {
+        case "issue_triage": return String(localized: "Issue Triage")
+        case "issue_brief": return String(localized: "Issue Summary")
+        case "pr_screen": return String(localized: "PR Screening")
+        case "draft_comment": return String(localized: "Comment Draft")
+        case "decision_summary": return String(localized: "Decision Summary")
+        case "k9_agent": return String(localized: "K9 Agent")
+        case "project_draft": return String(localized: "Project Document Draft")
+        default: return purpose
+        }
+    }
+}
+
 public struct SettingsPayload: Codable, Hashable, Sendable {
     public var configPath: String
     public var k9Home: String
@@ -3426,6 +3797,8 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
     public var configLayout: String?
     public var configProblems: [String]?
     public var documentInlineLimit: Int?
+    public var apiUsage: ApiUsageReport?
+    public var agentModelBudgetBlocked: Bool?
 
     enum CodingKeys: String, CodingKey {
         case configPath = "config_path"
@@ -3444,6 +3817,8 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
         case configLayout = "config_layout"
         case configProblems = "config_problems"
         case documentInlineLimit = "document_inline_limit"
+        case apiUsage = "api_usage"
+        case agentModelBudgetBlocked = "agent_model_budget_blocked"
     }
 
     public init(from decoder: Decoder) throws {
@@ -3464,6 +3839,8 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
         configLayout = try? container.decodeIfPresent(String.self, forKey: .configLayout)
         configProblems = try? container.decodeIfPresent([String].self, forKey: .configProblems)
         documentInlineLimit = try? container.decodeIfPresent(Int.self, forKey: .documentInlineLimit)
+        apiUsage = try? container.decodeIfPresent(ApiUsageReport.self, forKey: .apiUsage)
+        agentModelBudgetBlocked = try? container.decodeIfPresent(Bool.self, forKey: .agentModelBudgetBlocked)
     }
 }
 
@@ -3536,6 +3913,11 @@ public struct SettingsProvider: Codable, Hashable, Sendable, Identifiable {
     public var apiKeyEnv: String
     public var baseUrl: String?
     public var keyConfigured: Bool
+    public var monthlyBudgetUsd: Double?
+    public var inputUsdPerMtok: Double?
+    public var outputUsdPerMtok: Double?
+    public var cacheReadUsdPerMtok: Double?
+    public var cacheWriteUsdPerMtok: Double?
 
     public var id: String { name }
 
@@ -3546,6 +3928,26 @@ public struct SettingsProvider: Codable, Hashable, Sendable, Identifiable {
         case apiKeyEnv = "api_key_env"
         case baseUrl = "base_url"
         case keyConfigured = "key_configured"
+        case monthlyBudgetUsd = "monthly_budget_usd"
+        case inputUsdPerMtok = "input_usd_per_mtok"
+        case outputUsdPerMtok = "output_usd_per_mtok"
+        case cacheReadUsdPerMtok = "cache_read_usd_per_mtok"
+        case cacheWriteUsdPerMtok = "cache_write_usd_per_mtok"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        type = try container.decode(String.self, forKey: .type)
+        model = try container.decode(String.self, forKey: .model)
+        apiKeyEnv = try container.decode(String.self, forKey: .apiKeyEnv)
+        baseUrl = try container.decodeIfPresent(String.self, forKey: .baseUrl)
+        keyConfigured = try container.decode(Bool.self, forKey: .keyConfigured)
+        monthlyBudgetUsd = try? container.decodeIfPresent(Double.self, forKey: .monthlyBudgetUsd)
+        inputUsdPerMtok = try? container.decodeIfPresent(Double.self, forKey: .inputUsdPerMtok)
+        outputUsdPerMtok = try? container.decodeIfPresent(Double.self, forKey: .outputUsdPerMtok)
+        cacheReadUsdPerMtok = try? container.decodeIfPresent(Double.self, forKey: .cacheReadUsdPerMtok)
+        cacheWriteUsdPerMtok = try? container.decodeIfPresent(Double.self, forKey: .cacheWriteUsdPerMtok)
     }
 }
 
@@ -3732,6 +4134,8 @@ public enum IpcAction: String, Codable, Sendable {
     case getProjectDocumentDraft = "get_project_document_draft"
     case stopProjectDocumentDraft = "stop_project_document_draft"
     case dismissProjectDocumentDraft = "dismiss_project_document_draft"
+    case getApiUsage = "get_api_usage"
+    case getTaskApiUsage = "get_task_api_usage"
     case shutdown = "shutdown"
 }
 
@@ -4068,6 +4472,15 @@ public enum K9Formatter {
     public static func formatShortTime(_ iso: String?) -> String {
         guard let date = parseISO(iso) else { return "-" }
         return shortTimeFormatter.string(from: date)
+    }
+
+    public static func usd(_ value: Double) -> String {
+        guard value != 0, value.isFinite else { return "$0.00" }
+        return String(format: abs(value) >= 1 ? "$%.2f" : "$%.4f", value)
+    }
+
+    public static func compactCount(_ value: Int) -> String {
+        value.formatted(.number.notation(.compactName))
     }
 
     public static func formatBytes(_ bytes: Int64) -> String {

@@ -175,11 +175,27 @@ struct ProviderEditorSheet: View {
     @State private var model: String
     @State private var apiKeyEnv: String
     @State private var baseURL: String
+    @State private var budget: String
+    @State private var inputPrice: String
+    @State private var outputPrice: String
+    @State private var cacheReadPrice: String
+    @State private var cacheWritePrice: String
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
     @State private var showsDeleteConfirmation: Bool = false
 
     private static let providerTypes = ["anthropic", "gemini", "openai"]
+
+    private enum AmountInput {
+        case empty
+        case value(Double)
+        case invalid
+
+        var number: Double? {
+            if case .value(let amount) = self { return amount }
+            return nil
+        }
+    }
 
     init(store: K9Store, provider: SettingsProvider?) {
         self.store = store
@@ -190,6 +206,31 @@ struct ProviderEditorSheet: View {
         _model = State(initialValue: provider?.model ?? "")
         _apiKeyEnv = State(initialValue: provider?.apiKeyEnv ?? Self.defaultKeyEnv(for: initialType))
         _baseURL = State(initialValue: provider?.baseUrl ?? "")
+        _budget = State(initialValue: Self.editableAmount(provider?.monthlyBudgetUsd))
+        _inputPrice = State(initialValue: Self.editableAmount(provider?.inputUsdPerMtok))
+        _outputPrice = State(initialValue: Self.editableAmount(provider?.outputUsdPerMtok))
+        _cacheReadPrice = State(initialValue: Self.editableAmount(provider?.cacheReadUsdPerMtok))
+        _cacheWritePrice = State(initialValue: Self.editableAmount(provider?.cacheWriteUsdPerMtok))
+    }
+
+    private static func editableAmount(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return "" }
+        return value.formatted(
+            .number
+                .grouping(.never)
+                .precision(.fractionLength(0...10))
+                .locale(Locale(identifier: "en_US_POSIX"))
+        )
+    }
+
+    private static func amount(_ text: String) -> AmountInput {
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("$") {
+            trimmed = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !trimmed.isEmpty else { return .empty }
+        guard let value = Double(trimmed), value.isFinite else { return .invalid }
+        return .value(value)
     }
 
     static func defaultKeyEnv(for type: String) -> String {
@@ -258,6 +299,58 @@ struct ProviderEditorSheet: View {
         return String(localized: "Base URL must start with http:// or https://.")
     }
 
+    private var budgetError: String? {
+        switch Self.amount(budget) {
+        case .empty:
+            return nil
+        case .value(let value) where value > 0:
+            return nil
+        default:
+            return String(localized: "Enter a number greater than 0.")
+        }
+    }
+
+    private func priceError(_ text: String) -> String? {
+        switch Self.amount(text) {
+        case .empty:
+            return nil
+        case .value(let value) where value >= 0:
+            return nil
+        default:
+            return String(localized: "Enter a number of 0 or more.")
+        }
+    }
+
+    private var hasPriceError: Bool {
+        [inputPrice, outputPrice, cacheReadPrice, cacheWritePrice].contains { priceError($0) != nil }
+    }
+
+    private var savedPricing: ApiChannelPricing? {
+        guard let provider, trimmedModel == provider.model, type == provider.type else { return nil }
+        return store.settings?.apiUsage?.channel(named: provider.name)?.pricing
+    }
+
+    private var catalogRates: ApiPriceRates? {
+        savedPricing?.catalog
+    }
+
+    private var priceHint: String {
+        if let pricing = savedPricing, pricing.catalog == nil {
+            return String(localized: "K9 has no built-in price for this model. Set Input and Output to estimate its cost.")
+        }
+        return String(localized: "Leave empty to use the built-in price list.")
+    }
+
+    private var billing: ProviderBilling {
+        ProviderBilling(
+            monthlyBudgetUsd: Self.amount(budget).number,
+            inputUsdPerMtok: Self.amount(inputPrice).number,
+            outputUsdPerMtok: Self.amount(outputPrice).number,
+            cacheReadUsdPerMtok: Self.amount(cacheReadPrice).number,
+            cacheWriteUsdPerMtok: Self.amount(cacheWritePrice).number
+        )
+    }
+
     private var canSave: Bool {
         store.connectionState.isConnected
             && !trimmedName.isEmpty
@@ -266,6 +359,8 @@ struct ProviderEditorSheet: View {
             && !trimmedKeyEnv.isEmpty
             && keyEnvError == nil
             && baseURLError == nil
+            && budgetError == nil
+            && !hasPriceError
     }
 
     var body: some View {
@@ -323,6 +418,10 @@ struct ProviderEditorSheet: View {
                     .font(.system(size: 12.5, design: .monospaced))
             }
 
+            Divider()
+
+            billingSection
+
             if let submitError {
                 SettingsSheetError(message: submitError)
             }
@@ -359,6 +458,59 @@ struct ProviderEditorSheet: View {
         }
     }
 
+    private var billingSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Billing")
+                .font(K9Type.sectionTitle)
+
+            SettingsSheetField(
+                title: String(localized: "Monthly Budget (USD)"),
+                hint: String(localized: "Optional. Once this month's spend reaches the budget, K9 skips this provider until next month."),
+                error: budgetError
+            ) {
+                TextField("", text: $budget, prompt: Text("No Limit"))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12.5, design: .monospaced))
+            }
+
+            SettingsSheetField(
+                title: String(localized: "Prices (USD per Million Tokens)"),
+                hint: priceHint,
+                labelsContent: false
+            ) {
+                Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 8) {
+                    GridRow {
+                        priceField(String(localized: "Input"), text: $inputPrice, catalog: catalogRates?.input)
+                        priceField(String(localized: "Output"), text: $outputPrice, catalog: catalogRates?.output)
+                    }
+                    GridRow {
+                        priceField(String(localized: "Cache Read"), text: $cacheReadPrice, catalog: catalogRates?.cacheRead)
+                        priceField(String(localized: "Cache Write"), text: $cacheWritePrice, catalog: catalogRates?.cacheWrite)
+                    }
+                }
+            }
+        }
+    }
+
+    private func priceField(_ title: String, text: Binding<String>, catalog: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(K9TextColor.secondary)
+            TextField("", text: text, prompt: Text(verbatim: catalog.map { Self.editableAmount($0) } ?? "—"))
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12.5, design: .monospaced))
+                .accessibilityLabel(Text(title))
+            if let error = priceError(text.wrappedValue) {
+                Text(error)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(K9Hue.red.textColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func save() {
         guard canSave, !isSubmitting else { return }
         submitError = nil
@@ -370,7 +522,8 @@ struct ProviderEditorSheet: View {
                 type: type,
                 model: trimmedModel,
                 apiKeyEnv: trimmedKeyEnv,
-                baseURL: trimmedBaseURL
+                baseURL: trimmedBaseURL,
+                billing: billing
             )
             isSubmitting = false
             if ok {

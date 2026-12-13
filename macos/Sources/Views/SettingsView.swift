@@ -68,6 +68,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
     case afterMerge
     case risk
     case providers
+    case providerUsage
     case providerFallback
     case engines
     case engineFallback
@@ -82,7 +83,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .projects: return .projects
         case .location, .myPRs: return .repository
         case .level, .advance, .gates, .verification, .afterMerge, .risk: return .autonomy
-        case .providers, .providerFallback: return .providers
+        case .providers, .providerUsage, .providerFallback: return .providers
         case .engines, .engineFallback: return .engines
         case .simulatorPool, .buildCache: return .simulators
         case .terminal, .dataLocation: return .app
@@ -105,6 +106,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .afterMerge: return String(localized: "After Merge")
         case .risk: return String(localized: "Risk Assessment")
         case .providers: return String(localized: "Providers")
+        case .providerUsage: return String(localized: "Usage")
         case .providerFallback, .engineFallback: return String(localized: "Fallback & Effort")
         case .engines: return String(localized: "Engines")
         case .simulatorPool: return String(localized: "Simulator Pool")
@@ -130,6 +132,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .afterMerge: return "arrow.triangle.merge"
         case .risk: return "exclamationmark.shield"
         case .providers: return "cpu"
+        case .providerUsage: return "chart.bar"
         case .providerFallback, .engineFallback: return "list.number"
         case .engines: return "terminal"
         case .simulatorPool: return "iphone"
@@ -1543,6 +1546,9 @@ struct SettingsView: View {
             if filter.card(.providers) {
                 providersCard(settings, filter)
             }
+            if let report = settings.apiUsage, filter.card(.providerUsage) {
+                providerUsageCard(report)
+            }
             if filter.card(.providerFallback) {
                 providerFallbackCard(settings, filter)
             }
@@ -1572,12 +1578,17 @@ struct SettingsView: View {
                         onSelect: { selectProvider(provider.name, settings) },
                         onEdit: { providerEditor = ProviderEditorContext(provider: provider) }
                     ) {
-                        K9StatusBadge(
-                            text: provider.keyConfigured
-                                ? String(localized: "\(provider.apiKeyEnv) Configured")
-                                : String(localized: "\(provider.apiKeyEnv) Not Configured"),
-                            tone: provider.keyConfigured ? .green : .amber
-                        )
+                        HStack(alignment: .center, spacing: 6) {
+                            if let channel = settings.apiUsage?.channel(named: provider.name) {
+                                providerSpendBadges(channel)
+                            }
+                            K9StatusBadge(
+                                text: provider.keyConfigured
+                                    ? String(localized: "\(provider.apiKeyEnv) Configured")
+                                    : String(localized: "\(provider.apiKeyEnv) Not Configured"),
+                                tone: provider.keyConfigured ? .green : .amber
+                            )
+                        }
                     }
                 }
             }
@@ -1585,6 +1596,51 @@ struct SettingsView: View {
             Text("The selected provider is the active one. Keys are read from \(SettingsPath.collapsed(settings.envPath)) or the server process environment, and only whether a key is configured is shown here.")
             SettingsLinkButton(title: String(localized: "Reveal .env in Finder"), symbolName: "folder") {
                 store.revealPathInFinder(settings.envPath)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func providerSpendBadges(_ channel: ApiUsageChannelReport) -> some View {
+        let spent = K9Formatter.usd(channel.month.costUsd)
+        if channel.pricing?.isUnknown == true {
+            K9StatusBadge(text: String(localized: "No Price"), tone: .amber)
+                .fixedSize()
+                .help(String(localized: "K9 has no built-in price for this model, so its calls aren't counted toward spend. Set prices with Edit…"))
+        }
+        if let budget = channel.monthlyBudgetUsd {
+            let limit = K9Formatter.usd(budget)
+            let ratio = channel.month.costUsd / budget
+            K9StatusBadge(
+                text: channel.budgetExhausted
+                    ? String(localized: "Budget Reached \(spent) / \(limit)")
+                    : String(localized: "This Month \(spent) / \(limit)"),
+                tone: channel.budgetExhausted ? .red : (ratio >= 0.8 ? .amber : .green)
+            )
+            .fixedSize()
+            .help(channel.month.breakdownText)
+        } else {
+            K9StatusBadge(text: String(localized: "This Month \(spent)"), tone: .gray)
+                .fixedSize()
+                .help(channel.month.breakdownText)
+        }
+    }
+
+    private func providerUsageCard(_ report: ApiUsageReport) -> some View {
+        SettingsCard(kind: .providerUsage) {
+            if report.total.calls == 0 {
+                settingsEmptyRow(String(localized: "No API calls recorded yet."))
+            } else {
+                ApiUsageSummaryTiles(report: report)
+                ApiUsageDailyChart(report: report)
+                if !report.purposes.isEmpty {
+                    ApiUsagePurposeList(purposes: report.purposes)
+                }
+            }
+        } note: {
+            Text("Costs are estimated from the built-in price list or each provider's custom prices, and can differ from the provider's bill.")
+            if report.month.unpricedCalls > 0 {
+                Text("\(report.month.unpricedCalls) calls this month had no price and aren't included.")
             }
         }
     }
@@ -1634,6 +1690,8 @@ struct SettingsView: View {
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
                 .textSelection(.enabled)
+        } else if settings.agentModelBudgetBlocked == true {
+            K9StatusBadge(text: String(localized: "Monthly Budget Reached"), tone: .red)
         } else {
             K9StatusBadge(text: String(localized: "Not Configured"), tone: .amber)
         }
@@ -2231,6 +2289,19 @@ struct SettingsView: View {
                 providerRowID(provider.name), .providers, K9HarnessMark.displayTitle(for: provider.name),
                 "\(provider.type) · \(provider.model)",
                 ["dispatcher.providers.\(provider.name)", "dispatcher.active_provider", provider.name, provider.apiKeyEnv, provider.baseUrl ?? ""]
+            )
+        }
+        if let report = settings.apiUsage {
+            var usageTerms = ["usage", "cost", "spend", "budget", "billing", "price", "token", "api_usage"]
+            usageTerms.append(String(localized: "API Usage"))
+            usageTerms.append(String(localized: "Monthly Budget (USD)"))
+            usageTerms.append(String(localized: "This Month"))
+            usageTerms.append(String(localized: "Last 30 Days"))
+            usageTerms.append(contentsOf: report.channels.map(\.provider))
+            add(
+                "providerUsage", .providerUsage, SettingsCardKind.providerUsage.title,
+                String(localized: "Costs are estimated from the built-in price list or each provider's custom prices, and can differ from the provider's bill."),
+                usageTerms
             )
         }
         let providerFallback = stringsValue("dispatcher.fallback_providers", values.fallbackProviders)

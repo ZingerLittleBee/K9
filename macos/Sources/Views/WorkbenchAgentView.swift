@@ -678,6 +678,12 @@ struct WorkbenchAgentView: View {
                 metaSeparator
                 Text(String(localized: "Started \(WorkbenchFormat.clock(session.createdAt))"))
                 metaSeparator
+                if let usage = session.usage, usage.calls > 0 {
+                    Text(verbatim: usage.costLabel)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .help(usage.breakdownText)
+                    metaSeparator
+                }
             }
             if let provider = store.workbench.provider {
                 Image(systemName: "cpu")
@@ -689,8 +695,12 @@ struct WorkbenchAgentView: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(K9Hue.amber.symbolColor)
-                Text(String(localized: "No Anthropic or Gemini provider"))
-                    .foregroundStyle(K9Hue.amber.textColor)
+                Text(
+                    store.workbench.providerBudgetBlocked == true
+                        ? String(localized: "Every K9 Agent provider reached its monthly budget")
+                        : String(localized: "No Anthropic or Gemini provider")
+                )
+                .foregroundStyle(K9Hue.amber.textColor)
             }
         }
         .font(.system(size: 11))
