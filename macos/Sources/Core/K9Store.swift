@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import os
 
 @Observable
 @MainActor
@@ -182,6 +183,7 @@ public final class K9Store {
     public let terminalManager = K9TerminalManager()
 
     @ObservationIgnored private var hasStarted = false
+    @ObservationIgnored private var didRestartOutdatedServer = false
     @ObservationIgnored private var settingsMutationGeneration = 0
     @ObservationIgnored private var needsSettingsReload = false
     @ObservationIgnored private var settingsLoadTask: Task<Void, Never>?
@@ -191,6 +193,7 @@ public final class K9Store {
     @ObservationIgnored private var followupDraftPersistTask: Task<Void, Never>?
     @ObservationIgnored private var didRestoreScope = false
 
+    private static let logger = Logger(subsystem: "com.k9.app", category: "server")
     private static let followupDraftTextsDefaultsKey = "k9.followup.draftTexts.v1"
     private static let followupDraftEnginesDefaultsKey = "k9.followup.draftEngines.v1"
     private static let scopeDefaultsKey = "k9.projectScope.v1"
@@ -775,9 +778,12 @@ public final class K9Store {
         hasStarted = true
         connectionState = .connecting
 
+        K9ShellEnvironment.shared.prefetch()
         Task { [weak self] in
             guard let self else { return }
-            if !(await self.client.isServerAlive()) {
+            if let server = await self.client.ping() {
+                await self.restartServerIfOutdated(server)
+            } else {
                 self.noticeMessage = String(localized: "Starting K9 server...")
                 do {
                     try await self.client.startServer()
@@ -792,6 +798,53 @@ public final class K9Store {
                 }
             }
         }
+    }
+
+    private func restartServerIfOutdated(_ server: K9ServerInfo) async {
+        guard !didRestartOutdatedServer,
+              let bundledExecutable = K9SocketClient.bundledK9Executable,
+              server.standalone == true,
+              let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        else {
+            return
+        }
+        let notice: String
+        if server.version != appVersion {
+            let serverVersion = server.version ?? "unknown"
+            Self.logger.notice("Restarting K9 server \(serverVersion, privacy: .public) to match app \(appVersion, privacy: .public)")
+            notice = String(localized: "Restarting the K9 server: it runs version \(serverVersion), this app is version \(appVersion).")
+        } else if let serverExecutable = server.executable,
+                  Self.resolvedPath(serverExecutable) != Self.resolvedPath(bundledExecutable) {
+            Self.logger.notice("Restarting K9 server running from \(serverExecutable, privacy: .public) to use \(bundledExecutable, privacy: .public)")
+            let serverApp = Self.appBundlePath(ofHelper: serverExecutable)
+            notice = String(localized: "Restarting the K9 server: it was started from another copy of K9 at \(serverApp).")
+        } else {
+            return
+        }
+        didRestartOutdatedServer = true
+        noticeMessage = notice
+        do {
+            try await client.stopServer()
+            try await client.startServer()
+        } catch {
+            Self.logger.error("Restarting the K9 server failed: \(error.localizedDescription, privacy: .public)")
+            connectionState = .serverStopped
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private static func resolvedPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    private static func appBundlePath(ofHelper path: String) -> String {
+        let bundle = URL(fileURLWithPath: path)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        return bundle.pathExtension == "app" ? bundle.path : path
     }
 
     public var liveRexTabCount: Int {

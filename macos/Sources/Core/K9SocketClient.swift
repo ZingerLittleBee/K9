@@ -43,6 +43,12 @@ public enum K9SocketError: LocalizedError, Sendable {
     }
 }
 
+public struct K9ServerInfo: Decodable, Sendable {
+    public let version: String?
+    public let standalone: Bool?
+    public let executable: String?
+}
+
 public enum K9StreamEvent: Sendable {
     case connecting
     case connected
@@ -260,13 +266,15 @@ public final class K9SocketClient: @unchecked Sendable {
         }
     }
 
-    public func isServerAlive() async -> Bool {
-        do {
-            let response = try await send(action: .ping, timeoutSeconds: 1.5)
-            return response.ok == true
-        } catch {
-            return false
+    public func ping() async -> K9ServerInfo? {
+        guard let response = try? await send(action: .ping, timeoutSeconds: 1.5), response.ok == true else {
+            return nil
         }
+        return response.data?.decoded(as: K9ServerInfo.self) ?? K9ServerInfo(version: nil, standalone: nil, executable: nil)
+    }
+
+    public func isServerAlive() async -> Bool {
+        await ping() != nil
     }
 
     public func startServer() async throws {
@@ -295,35 +303,81 @@ public final class K9SocketClient: @unchecked Sendable {
         _ = try? await runK9Command(["server", "stop"])
     }
 
-    public func resolveK9Executable() -> String? {
-        let fm = FileManager.default
-        let home = fm.homeDirectoryForCurrentUser.path
-        var candidates: [String] = [
+    public static var bundledK9Executable: String? {
+        let path = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/k9").path
+        return FileManager.default.isExecutableFile(atPath: path) ? path : nil
+    }
+
+    public static func resolveK9Executable(searchPath: String?) -> String? {
+        if let bundled = bundledK9Executable {
+            return bundled
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        var candidates = (searchPath ?? "").split(separator: ":").map { "\($0)/k9" }
+        candidates += [
             "\(home)/.local/bin/k9",
-            "/Users/zingerbee/.local/bin/k9",
             "/opt/homebrew/bin/k9",
             "/usr/local/bin/k9"
         ]
-        if let pathEnv = ProcessInfo.processInfo.environment["PATH"] {
-            for dir in pathEnv.split(separator: ":") {
-                candidates.append("\(dir)/k9")
-            }
-        }
-        candidates.append("\(home)/Documents/K9/bin/k9")
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
 
-        for candidate in candidates {
-            if fm.isExecutableFile(atPath: candidate) {
-                return candidate
-            }
+    private static let bunRuntimeVariablePrefixes = [
+        "BUN_OPTIONS",
+        "BUN_BE_BUN",
+        "BUN_INSPECT",
+        "BUN_JSC_",
+        "BUN_FEATURE_FLAG_",
+        "BUN_INTERNAL_",
+        "BUN_CONFIG_VERBOSE_FETCH",
+        "BUN_GARBAGE_COLLECTOR_LEVEL",
+        "BUN_GC_",
+        "BUN_IDLE_GC_SECONDS"
+    ]
+
+    public static func processEnvironment(k9Home: URL) async -> [String: String] {
+        let shell = await K9ShellEnvironment.shared.snapshot()
+        var env = shell.variables.filter { key, _ in
+            !bunRuntimeVariablePrefixes.contains { key.hasPrefix($0) }
         }
-        return nil
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let rexDirectories = RexCLIRunner.resolveRexExecutable(searchPath: env["PATH"]).map {
+            [URL(fileURLWithPath: $0).deletingLastPathComponent().path]
+        } ?? []
+        let fallbackPaths = [
+            "\(home)/.local/bin",
+            "\(home)/.local/share/mise/shims",
+            "\(home)/.local/share/mise/installs/bun/latest/bin",
+            "\(home)/.bun/bin",
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin"
+        ]
+        let existing = (env["PATH"] ?? "").split(separator: ":").map(String.init)
+        let ordered = rexDirectories + (shell.isImported ? existing + fallbackPaths : fallbackPaths + existing)
+        var merged: [String] = []
+        var seen = Set<String>()
+        for entry in ordered where !entry.isEmpty && !seen.contains(entry) {
+            seen.insert(entry)
+            merged.append(entry)
+        }
+        env["PATH"] = merged.joined(separator: ":")
+        env["HOME"] = home
+        env["K9_HOME"] = k9Home.path
+        if (env["LANG"] ?? "").isEmpty {
+            env["LANG"] = "en_US.UTF-8"
+        }
+        return env
     }
 
     private func runK9Command(_ arguments: [String]) async throws -> String {
-        guard let executable = resolveK9Executable() else {
+        let environment = await Self.processEnvironment(k9Home: k9HomeURL)
+        guard let executable = Self.resolveK9Executable(searchPath: environment["PATH"]) else {
             throw K9SocketError.k9ExecutableNotFound
         }
-        let environment = buildProcessEnvironment()
 
         return try await withCheckedThrowingContinuation { continuation in
             processQueue.async {
@@ -355,36 +409,6 @@ public final class K9SocketClient: @unchecked Sendable {
                 }
             }
         }
-    }
-
-    private func buildProcessEnvironment() -> [String: String] {
-        var env = ProcessInfo.processInfo.environment
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let extraPaths = [
-            "\(home)/.local/bin",
-            "\(home)/.local/share/mise/shims",
-            "\(home)/.local/share/mise/installs/bun/latest/bin",
-            "\(home)/.bun/bin",
-            "\(home)/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS",
-            "/opt/homebrew/bin",
-            "/usr/local/bin",
-            "/usr/bin",
-            "/bin",
-            "/usr/sbin",
-            "/sbin"
-        ]
-        let existing = (env["PATH"] ?? "").split(separator: ":").map(String.init)
-        var merged: [String] = []
-        var seen = Set<String>()
-        for entry in extraPaths + existing {
-            if !entry.isEmpty && !seen.contains(entry) {
-                seen.insert(entry)
-                merged.append(entry)
-            }
-        }
-        env["PATH"] = merged.joined(separator: ":")
-        env["HOME"] = home
-        return env
     }
 
     private func connectStream() {

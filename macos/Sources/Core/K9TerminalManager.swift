@@ -56,41 +56,37 @@ public struct K9TerminalDescriptor: Identifiable, Hashable, Sendable {
 }
 
 public enum RexCLIRunner {
-    public static let resolvedRexPath: String = {
-        let candidates = [
-            "/Users/zingerbee/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex",
-            "\(NSHomeDirectory())/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex",
-            "/opt/homebrew/bin/rex",
-            "/usr/local/bin/rex",
-        ]
-        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
-            return path
-        }
-        return "/usr/bin/env"
-    }()
+    private static let rexBundleIdentifier = "com.superlogical.rex"
 
-    private static func makeArguments(_ subargs: [String]) -> (executable: String, arguments: [String]) {
-        if resolvedRexPath == "/usr/bin/env" {
-            return ("/usr/bin/env", ["rex"] + subargs)
+    public static func resolveRexExecutable(searchPath: String?) -> String? {
+        var candidates = [
+            "\(NSHomeDirectory())/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+        ]
+        if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: rexBundleIdentifier) {
+            candidates.append(appURL.appendingPathComponent("Contents/Helpers/Rex Server.rex/Contents/MacOS/rex").path)
         }
-        return (resolvedRexPath, subargs)
+        candidates += (searchPath ?? "").split(separator: ":").map { "\($0)/rex" }
+        candidates += [
+            "/opt/homebrew/bin/rex",
+            "/usr/local/bin/rex"
+        ]
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
     public static func run(
         _ subargs: [String],
         timeoutSeconds: TimeInterval = 8.0
     ) async -> (exitCode: Int32, stdout: Data, stderr: String) {
-        await withCheckedContinuation { continuation in
+        let environment = await K9SocketClient.processEnvironment(k9Home: K9SocketClient.resolveK9HomeURL())
+        guard let rexPath = resolveRexExecutable(searchPath: environment["PATH"]) else {
+            return (-1, Data(), String(localized: "Could not locate the rex CLI. Install Rex and open it once."))
+        }
+        return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let (execPath, args) = makeArguments(subargs)
                 let process = Process()
-                process.executableURL = URL(fileURLWithPath: execPath)
-                process.arguments = args
-
-                var env = ProcessInfo.processInfo.environment
-                let basePath = env["PATH"] ?? "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-                env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(basePath)"
-                process.environment = env
+                process.executableURL = URL(fileURLWithPath: rexPath)
+                process.arguments = subargs
+                process.environment = environment
 
                 let outPipe = Pipe()
                 let errPipe = Pipe()
