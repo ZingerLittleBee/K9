@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
+import { resolveAgentProviderLabel } from "./agent-model";
 import { ensureK9Home, loadConfig } from "./config";
 import { getTaskConversation } from "./conversation";
 import { K9Database } from "./db";
@@ -63,6 +64,16 @@ import {
 import { getCanonicalRepoSlug } from "./github";
 import { isServerAlive } from "./ipc";
 import { LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
+import {
+  dismissProjectDraft,
+  dropProjectDraft,
+  getProjectDraft,
+  projectDraftsSnapshot,
+  startProjectDraft,
+  stopAllProjectDrafts,
+  stopProjectDraft,
+  type ProjectDraftHost,
+} from "./project-draft";
 import {
   ensureProjectInstructions,
   findProject,
@@ -287,6 +298,8 @@ export async function runServerDaemon(): Promise<void> {
       available_engines: Object.keys(cfg.executor.engines),
       repo: (legacyRepo(cfg) ?? listRepos(cfg)[0])?.repo ?? "",
       projects: summarizeProjects(cfg),
+      project_drafts: projectDraftsSnapshot(cfg),
+      project_draft_provider: resolveAgentProviderLabel(cfg),
       config_problems: configProblems,
       autonomy: cfg.autonomy,
       tasks: allTasks,
@@ -425,6 +438,15 @@ export async function runServerDaemon(): Promise<void> {
       if (refreshRex) {
         void refreshRexSessions().then(broadcastSnapshot);
       } else {
+        broadcastSnapshot();
+      }
+    },
+  };
+
+  const projectDraftHost: ProjectDraftHost = {
+    log,
+    changed: () => {
+      if (!shuttingDown) {
         broadcastSnapshot();
       }
     },
@@ -1355,6 +1377,9 @@ export async function runServerDaemon(): Promise<void> {
                 }
               }
               applySettingsEffects(await applySettingsMutation(req.action, req.payload, log, db));
+              if (req.action === "settings_remove_project") {
+                dropProjectDraft(typeof req.payload?.id === "string" ? req.payload.id.trim() : "");
+              }
               broadcastSnapshot();
               sendResp(true, await buildSettingsPayload(db, settingsServerInfo()), undefined, buildSnapshot());
               break;
@@ -1380,6 +1405,37 @@ export async function runServerDaemon(): Promise<void> {
               const document = writeProjectInstructions(project, req.payload?.text as string, baseRevision);
               log(`Saved the project document of ${project.id} (${document.inline_chars} characters for agents)`);
               sendResp(true, document);
+              break;
+            }
+            case "draft_project_document": {
+              const cfg = loadConfig();
+              const project = requireProject(cfg, req.payload?.project_id);
+              const draft = startProjectDraft(projectDraftHost, cfg, project, {
+                notes: req.payload?.notes,
+                currentText: req.payload?.current_text,
+              });
+              sendResp(true, { draft });
+              break;
+            }
+            case "get_project_document_draft": {
+              const project = requireProject(loadConfig(), req.payload?.project_id);
+              const jobId = typeof req.payload?.job_id === "string" && req.payload.job_id ? req.payload.job_id : undefined;
+              sendResp(true, getProjectDraft(project.id, jobId));
+              break;
+            }
+            case "stop_project_document_draft": {
+              const project = requireProject(loadConfig(), req.payload?.project_id);
+              const stopping = stopProjectDraft(project.id);
+              if (!stopping) {
+                broadcastSnapshot();
+              }
+              sendResp(true, { stopping });
+              break;
+            }
+            case "dismiss_project_document_draft": {
+              const project = requireProject(loadConfig(), req.payload?.project_id);
+              const jobId = typeof req.payload?.job_id === "string" ? req.payload.job_id : "";
+              sendResp(true, { dismissed: dismissProjectDraft(project.id, jobId) });
               break;
             }
             case "shutdown": {
@@ -1424,6 +1480,7 @@ export async function runServerDaemon(): Promise<void> {
     }
     stopWorkbenchMonitor?.();
     stopWorkbenchMonitor = null;
+    stopAllProjectDrafts();
 
     const ev: IpcEvent = { type: "shutdown", message: reason };
     const encoded = `${JSON.stringify(ev)}\n`;

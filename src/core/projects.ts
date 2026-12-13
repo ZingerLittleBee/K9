@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { collapseHome } from "./paths";
 import type {
@@ -51,6 +51,14 @@ export function isPathInside(child: string, parent: string): boolean {
 
 export function pathsOverlap(a: string, b: string): boolean {
   return isPathInside(a, b) || isPathInside(b, a);
+}
+
+export function isLocalClone(path: string): boolean {
+  try {
+    return statSync(path).isDirectory() && existsSync(join(path, ".git"));
+  } catch {
+    return false;
+  }
 }
 
 export function guardInstanceConfig<T extends object>(config: T): T {

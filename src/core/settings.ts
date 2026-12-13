@@ -22,6 +22,7 @@ import {
   findProject,
   findRepo,
   idFormProblems,
+  isLocalClone,
   isPathInside,
   legacyRepo,
   listRepos,
@@ -505,7 +506,7 @@ function projectSettings(config: K9Config, db: K9Database): SettingsProject[] {
         return {
           ...repo,
           open_task_count: Object.hasOwn(open, repo.key) ? open[repo.key] : 0,
-          repo_path_ok: isDirectory(expanded) && existsSync(join(expanded, ".git")),
+          repo_path_ok: isLocalClone(expanded),
         };
       }),
     };

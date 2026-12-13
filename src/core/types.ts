@@ -160,6 +160,41 @@ export interface ProjectDocumentPayload {
   revision: string;
 }
 
+export type ProjectDraftStatus = "running" | "ready" | "failed" | "stopped";
+
+export type ProjectDraftWarning = "truncated_output" | "budget_reached" | "redacted_secrets";
+
+export type ProjectDraftErrorCode =
+  | "timeout"
+  | "budget"
+  | "refused"
+  | "empty"
+  | "not_a_document"
+  | "too_long"
+  | "provider";
+
+export interface ProjectDraftState {
+  project_id: string;
+  job_id: string;
+  status: ProjectDraftStatus;
+  mode: "draft" | "revise";
+  provider: string;
+  started_at: string;
+  finished_at: string | null;
+  base_revision: string;
+  activity: WorkbenchActivity | null;
+  steps: number;
+  max_steps: number;
+  tool_calls: number;
+  max_tool_calls: number;
+  chars: number | null;
+  review_notes_count: number;
+  warnings: ProjectDraftWarning[];
+  usage: { input_tokens: number; cached_input_tokens: number; output_tokens: number } | null;
+  error: string | null;
+  error_code: ProjectDraftErrorCode | null;
+}
+
 export type TaskKind = "pr" | "issue_bug" | "issue_feature" | "issue_question" | "feature_eval" | "local";
 
 export type EvalStage = "evaluating" | "reviewed" | "testing" | "implementing";
@@ -553,7 +588,7 @@ export interface WorkbenchSessionRecord {
 export type WorkbenchSessionRow = Omit<WorkbenchSessionRecord, "messages_json" | "history_json">;
 
 export interface WorkbenchActivity {
-  phase: "thinking" | "tool";
+  phase: "thinking" | "tool" | "writing";
   tool_name?: string;
   detail?: string;
   step: number;
@@ -590,6 +625,8 @@ export interface ServerSnapshot {
   available_engines: string[];
   repo: string;
   projects: ProjectSummary[];
+  project_drafts: ProjectDraftState[];
+  project_draft_provider: string | null;
   config_problems: string[];
   autonomy: AutonomyConfig;
   tasks: TaskRecord[];
@@ -686,6 +723,10 @@ export interface IpcRequest {
     | "settings_remove_repo"
     | "get_project_document"
     | "set_project_document"
+    | "draft_project_document"
+    | "get_project_document_draft"
+    | "stop_project_document_draft"
+    | "dismiss_project_document_draft"
     | "shutdown";
   payload?: Record<string, unknown>;
 }

@@ -73,3 +73,12 @@ export function resolveAgentModel(config: K9Config): AgentModelChoice {
     `The K9 agent needs an Anthropic or Gemini provider in the API channel (${skipped.join(" | ") || "none configured"})`
   );
 }
+
+export function resolveAgentProviderLabel(config: K9Config): string | null {
+  try {
+    const choice = resolveAgentModel(config);
+    return `${choice.name} · ${choice.model.id}`;
+  } catch {
+    return null;
+  }
+}

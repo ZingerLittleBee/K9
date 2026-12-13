@@ -119,10 +119,13 @@ export interface WorkbenchSessionView {
   messages: WorkbenchMessage[];
 }
 
-interface ToolContext {
-  host: WorkbenchHost;
+export interface RepoToolContext {
   config: K9Config;
   project: ProjectConfig | null;
+}
+
+interface ToolContext extends RepoToolContext {
+  host: WorkbenchHost;
   sessionId: string;
 }
 
@@ -173,7 +176,7 @@ const PREVIEW_LIMIT = 120;
 const HISTORY_LIMIT = 80;
 const MAX_STEPS = 20;
 const MAX_OUTPUT_TOKENS = 32000;
-const TOOL_OUTPUT_LIMIT = 16000;
+export const TOOL_OUTPUT_LIMIT = 16000;
 const TOOL_DETAIL_LIMIT = 2400;
 const REPO_FILE_MAX_BYTES = 2 * 1024 * 1024;
 const REPO_FILE_MAX_LINES = 400;
@@ -514,7 +517,7 @@ function prune(record: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-function errorText(err: unknown): string {
+export function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
@@ -861,7 +864,7 @@ function taskDetail({ host, config }: ToolContext, input: Record<string, unknown
   });
 }
 
-function projectContext({ config, project }: ToolContext, input: Record<string, unknown>): unknown {
+function projectContext({ config, project }: RepoToolContext, input: Record<string, unknown>): unknown {
   const wanted = optionalString(input, "project");
   const target = wanted
     ? findProject(config, wanted)
@@ -883,7 +886,7 @@ async function readLogs(input: Record<string, unknown>): Promise<unknown> {
   return { lines: filtered.slice(-lines) };
 }
 
-function resolveRepoPath(
+export function resolveRepoPath(
   repoPath: string,
   rawPath: string
 ): { repoRoot: string; targetPath: string; relativePath: string } {
@@ -910,7 +913,7 @@ function resolveRepoPath(
   return { repoRoot, targetPath, relativePath: realRel || "." };
 }
 
-function readRepoFile(ctx: ToolContext, input: Record<string, unknown>): unknown {
+export function readRepoFile(ctx: RepoToolContext, input: Record<string, unknown>): unknown {
   const rawPath = optionalString(input, "path");
   if (!rawPath) {
     throw new Error("path is required");
@@ -975,7 +978,7 @@ function readRepoFile(ctx: ToolContext, input: Record<string, unknown>): unknown
   };
 }
 
-async function searchRepo(ctx: ToolContext, input: Record<string, unknown>): Promise<unknown> {
+export async function searchRepo(ctx: RepoToolContext, input: Record<string, unknown>): Promise<unknown> {
   const pattern = optionalString(input, "pattern");
   if (!pattern || pattern.includes("\0")) {
     throw new Error("pattern is required");
@@ -1115,7 +1118,7 @@ function validateGitReadArgs(subcommand: string, rawArgs: unknown): string[] {
   return args;
 }
 
-async function runGitRead(ctx: ToolContext, input: Record<string, unknown>): Promise<unknown> {
+export async function runGitRead(ctx: RepoToolContext, input: Record<string, unknown>): Promise<unknown> {
   const subcommand = optionalString(input, "subcommand");
   if (!subcommand) {
     throw new Error("subcommand is required");
@@ -1207,13 +1210,13 @@ function taskSchema(extra: Record<string, unknown> = {}, required: string[] = []
   };
 }
 
-const REPO_PROPERTY = {
+export const REPO_PROPERTY = {
   type: "string",
   description:
     "Repository key (or owner/name) from the project context. Optional when this conversation's project has exactly one repository or K9 has only one repository",
 };
 
-function toolRepo(ctx: ToolContext, input: Record<string, unknown>): RepoScopedConfig {
+export function toolRepo(ctx: RepoToolContext, input: Record<string, unknown>): RepoScopedConfig {
   const selector = optionalString(input, "repo");
   if (selector) {
     return resolveRepoSelector(ctx.config, selector);
@@ -1940,7 +1943,7 @@ const TOOLS: ToolHandler[] = [
   },
 ];
 
-function describeInput(name: string, input: Record<string, unknown>): string {
+export function describeInput(name: string, input: Record<string, unknown>): string {
   const parts: string[] = [];
   if (typeof input.task_id === "string") parts.push(input.task_id);
   if (typeof input.repo === "string") parts.push(`repo=${input.repo}`);
@@ -2011,6 +2014,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+export function encodeToolOutput(result: unknown): string {
+  const encoded = JSON.stringify(result);
+  return encoded.length > TOOL_OUTPUT_LIMIT ? `${encoded.slice(0, TOOL_OUTPUT_LIMIT)}… (truncated)` : encoded;
+}
+
 async function executeTool(
   ctx: ToolContext,
   tool: ToolHandler,
@@ -2037,8 +2045,7 @@ async function executeTool(
         monitoring: "K9 watches this task and posts a [K9 event] message here when it finishes, fails, stalls or waits for input.",
       };
     }
-    const encoded = JSON.stringify(result);
-    const output = encoded.length > TOOL_OUTPUT_LIMIT ? `${encoded.slice(0, TOOL_OUTPUT_LIMIT)}… (truncated)` : encoded;
+    const output = encodeToolOutput(result);
     return {
       content: [{ type: "text", text: output }],
       details: prune({
@@ -2071,6 +2078,17 @@ function agentTools(ctx: ToolContext): AgentTool<any, ToolDetails>[] {
     executionMode: tool.mutates ? "sequential" : "parallel",
     execute: (_toolCallId, params) => executeTool(ctx, tool, isRecord(params) ? params : {}),
   }));
+}
+
+export function repoToolSpec(name: "read_repo_file" | "search_repo" | "run_git_read"): {
+  description: string;
+  parameters: Record<string, unknown>;
+} {
+  const tool = TOOLS.find((entry) => entry.name === name);
+  if (!tool) {
+    throw new Error(`Unknown repository tool: ${name}`);
+  }
+  return { description: tool.description, parameters: tool.parameters };
 }
 
 function projectScopeBlock(config: K9Config, project: ProjectConfig | null): string {
@@ -2137,7 +2155,7 @@ function buildSystemPrompt(config: K9Config, project: ProjectConfig | null): str
   ].join("\n");
 }
 
-function convertToLlm(messages: AgentMessage[]): Message[] {
+export function convertToLlm(messages: AgentMessage[]): Message[] {
   return messages.flatMap((message): Message[] => {
     if (message.role === "k9_event") {
       return [{ role: "user", content: message.content, timestamp: message.timestamp }];
@@ -2154,7 +2172,7 @@ function convertToLlm(messages: AgentMessage[]): Message[] {
   });
 }
 
-function assistantText(message: AssistantMessage): string {
+export function assistantText(message: AssistantMessage): string {
   return message.content
     .filter((block) => block.type === "text")
     .map((block) => block.text)
@@ -2162,7 +2180,7 @@ function assistantText(message: AssistantMessage): string {
     .trim();
 }
 
-function hasToolCalls(message: AssistantMessage): boolean {
+export function hasToolCalls(message: AssistantMessage): boolean {
   return message.content.some((block) => block.type === "toolCall");
 }
 
