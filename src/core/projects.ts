@@ -121,6 +121,10 @@ export function scopeConfig(config: K9Config, repoKey: string): RepoScopedConfig
   };
 }
 
+export function hasGitHubItem(task: Pick<TaskRecord, "kind" | "number">): boolean {
+  return task.kind !== "local" && task.number > 0;
+}
+
 export function taskUrlSlug(url: string | null | undefined): string | null {
   const match = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+/.exec(url || "");
   return match ? match[1] : null;

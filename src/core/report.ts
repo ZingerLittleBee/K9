@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { hasGitHubItem } from "./projects";
 import { getRunDir } from "./prompts";
 import {
   resolveDisplayScreenshots,
@@ -161,7 +162,9 @@ export function renderHtmlReport(
       </section>`
     : "";
 
-  const draftHtml = result.draft_github_comment
+  const githubItem = hasGitHubItem(task);
+
+  const draftHtml = githubItem && result.draft_github_comment
     ? `<section class="card">
         <h2>Draft GitHub Comment (Pending Approval)</h2>
         <pre class="notes">${escapeHtml(result.draft_github_comment)}</pre>
@@ -211,7 +214,8 @@ export function renderHtmlReport(
       <h1>${escapeHtml(task.id.toUpperCase())}: ${escapeHtml(task.title)}</h1>
       <p>${escapeHtml(result.summary)}</p>
       <div class="meta">
-        <span><strong>GitHub:</strong> <a href="${escapeHtml(task.url)}" target="_blank">#${task.number}</a></span>
+        ${githubItem ? `<span><strong>GitHub:</strong> <a href="${escapeHtml(task.url)}" target="_blank">#${task.number}</a></span>` : ""}
+        ${!githubItem && task.branch_name ? `<span><strong>Branch:</strong> <code>${escapeHtml(task.branch_name)}</code></span>` : ""}
         <span><strong>Author:</strong> ${escapeHtml(task.author)}</span>
         <span><strong>Engine:</strong> ${escapeHtml(result.engine || task.engine || "unknown")}</span>
         ${task.simulator_udid ? `<span><strong>Simulator:</strong> <code>${escapeHtml(task.simulator_udid)}</code></span>` : ""}

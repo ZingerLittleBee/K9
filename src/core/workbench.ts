@@ -51,6 +51,7 @@ import {
   TASK_ID_SEPARATOR,
   findProject,
   findRepo,
+  hasGitHubItem,
   issueTaskId,
   listRepos,
   parseTaskId,
@@ -599,7 +600,7 @@ function compactTask(task: TaskRecord): Record<string, unknown> {
     repo: task.repo_key ?? undefined,
     ref: labelSuffix(task) ? taskLabel(task) : undefined,
     kind: task.kind,
-    number: task.number || undefined,
+    number: hasGitHubItem(task) ? task.number : undefined,
     title: task.title,
     status: task.status,
     author: task.author,
@@ -775,7 +776,7 @@ function listTasks({ host, config }: ToolContext, input: Record<string, unknown>
     if (statuses.length > 0 && !statuses.includes(task.status)) return false;
     if (query) {
       const haystack =
-        `${task.id} #${task.number} ${task.repo_key ?? ""} ${task.title} ${task.author} ${task.summary ?? ""}`.toLowerCase();
+        `${task.id} ${hasGitHubItem(task) ? `#${task.number}` : ""} ${task.repo_key ?? ""} ${task.title} ${task.author} ${task.summary ?? ""}`.toLowerCase();
       if (!haystack.includes(query)) return false;
     }
     return true;

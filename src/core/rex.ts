@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { runCommand } from "./exec";
 import { RUNTIME_DIR } from "./paths";
-import { TASK_ID_SEPARATOR } from "./projects";
+import { TASK_ID_SEPARATOR, hasGitHubItem } from "./projects";
 import type {
   AgentSessionKind,
   EngineConfig,
@@ -782,8 +782,8 @@ async function findAgyConversationIdForTask(
   const pattern = new RegExp(`\\b${prefix}[\\s#-]+${number}\\b(?!${TASK_ID_SEPARATOR})`, "i");
   const escapedTaskId = taskId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const idPattern = new RegExp(`(?<![a-z0-9-])${escapedTaskId}(?![a-z0-9-])`, "i");
-  const matchesTitle = (title: string): boolean =>
-    suffixed ? idPattern.test(title) : pattern.test(title);
+  const byNumber = !suffixed && hasGitHubItem({ kind, number });
+  const matchesTitle = (title: string): boolean => (byNumber ? pattern.test(title) : idPattern.test(title));
   const lines = res.stdout.split("\n").reverse();
   for (const line of lines) {
     const trimmed = line.trim();

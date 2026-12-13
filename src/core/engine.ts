@@ -81,6 +81,7 @@ import {
   featureEvalTaskId,
   findRepo,
   guardInstanceConfig,
+  hasGitHubItem,
   idFormProblems,
   issueTaskId,
   legacyRepo,
@@ -2696,7 +2697,7 @@ async function dispatchQueuedTasksOnce(
       } else if (isVerifyMode || isInterrogateMode) {
         if (task.worktree_path && existsSync(task.worktree_path)) {
           worktreePath = task.worktree_path;
-          branchName = task.branch_name || (task.kind === "pr" ? `k9/pr-${task.number}` : `k9/issue-${task.number}`);
+          branchName = task.branch_name || (task.kind === "pr" ? `k9/pr-${task.number}` : evalDefaultBranchName(task));
         } else if (task.kind === "pr") {
           const wt = await preparePRWorktree(config, task.number);
           worktreePath = wt.worktreePath;
@@ -4223,7 +4224,7 @@ function isIssueTask(task: TaskRecord): boolean {
 }
 
 function hasGitHubIssue(task: Pick<TaskRecord, "kind" | "number">): boolean {
-  return task.kind !== "pr" && task.kind !== "local" && task.number > 0;
+  return task.kind !== "pr" && hasGitHubItem(task);
 }
 
 function isEvalReadOnlyPhase(db: K9Database, task: TaskRecord): boolean {
@@ -4235,7 +4236,7 @@ function isEvalReadOnlyPhase(db: K9Database, task: TaskRecord): boolean {
 }
 
 function evalDefaultBranchName(
-  task: Pick<TaskRecord, "id" | "number" | "branch_name" | "head_ref_name">
+  task: Pick<TaskRecord, "id" | "kind" | "number" | "branch_name" | "head_ref_name">
 ): string {
   if (task.branch_name && task.branch_name.trim()) {
     return task.branch_name.trim();
@@ -4243,7 +4244,7 @@ function evalDefaultBranchName(
   if (task.head_ref_name && task.head_ref_name.trim()) {
     return task.head_ref_name.trim();
   }
-  if (task.number > 0) {
+  if (hasGitHubIssue(task)) {
     return `k9/issue-${task.number}`;
   }
   return `k9/${parseTaskId(task.id).base}`;
@@ -4985,7 +4986,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           await labelIssueForStatus(config, task, completionPatch.status);
         }
 
-        if (task.kind !== "local" && task.number > 0 && result.draft_github_comment && result.draft_github_comment.trim()) {
+        if (hasGitHubItem(task) && result.draft_github_comment && result.draft_github_comment.trim()) {
           const targetType = task.kind === "pr" ? "pr" : "issue";
           const draftKind = result.status === "close_recommended" ? "close" : "comment";
           db.createDraft({
@@ -5657,7 +5658,7 @@ export async function runGC(
   const cleaned: string[] = [];
   const targets = db
     .listTasks(false)
-    .filter((t) => t.kind !== "local" && t.number > 0)
+    .filter((t) => hasGitHubItem(t))
     .flatMap((task) => {
       const config = scopeTaskOrSkip(cfg, task, log);
       return config ? [{ task, config }] : [];
@@ -6378,7 +6379,7 @@ export async function refreshDecisionSummaryAction(
       if (files.length > 0) {
         filesChanged = files;
       }
-    } else if (task.number > 0) {
+    } else if (hasGitHubIssue(task)) {
       const issue = await getIssue(config.repo, task.number);
       itemTitle = issue.title || task.title;
       itemBody = issue.body || "";
@@ -7241,7 +7242,7 @@ export async function holdTaskAction(
     if (task.kind === "pr" && task.number > 0) {
       const pr = await getPR(config.repo, task.number);
       commentsCount = pr.commentsCount;
-    } else if (task.kind !== "local" && task.number > 0) {
+    } else if (hasGitHubItem(task)) {
       const issue = await getIssue(config.repo, task.number);
       commentsCount = issue.commentsCount;
     }
@@ -9172,7 +9173,7 @@ export async function closeTaskAction(
     throw new Error(`Task ${taskId} not found`);
   }
   const config = scopeConfigForTask(cfg, task);
-  if (task.kind === "local" || task.number <= 0) {
+  if (!hasGitHubItem(task)) {
     throw new Error(`Task ${taskId} has no GitHub item to close; archive or reject it instead`);
   }
   const targetType = task.kind === "pr" ? "pr" : "issue";

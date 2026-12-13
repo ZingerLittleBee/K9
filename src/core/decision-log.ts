@@ -1,7 +1,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { hasGitHubItem } from "./projects";
 import { resolveDisplayScreenshots } from "./screenshots";
-import type { CICheckItem, CIStatus, DecisionRiskLevel, RunResult } from "./types";
+import type { CICheckItem, CIStatus, DecisionRiskLevel, RunResult, TaskKind } from "./types";
 import type { ReviewThreadSummary } from "./watch-pr";
 import { isExemptGateCheck } from "./watch-pr";
 
@@ -44,7 +45,8 @@ export interface DecisionBriefing {
 export interface KetchupBriefingInput {
   task: {
     id: string;
-    kind: string;
+    kind: TaskKind;
+    number: number;
     status: string;
     url?: string | null;
     author?: string | null;
@@ -472,7 +474,12 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   } else if (needsDevice || card?.verdict === "merge_after_device_check") {
     recommendedAction = isZh ? "真机验证" : "Device Check";
   } else if (task.status === "close_recommended" || card?.verdict === "close") {
-    recommendedAction = isZh ? "建议关闭" : "Close Item";
+    recommendedAction =
+      task.kind === "feature_eval"
+        ? isZh ? "拒绝" : "Reject"
+        : hasGitHubItem(task)
+          ? isZh ? "建议关闭" : "Close Item"
+          : isZh ? "归档" : "Archive";
   } else if (checkSummary.pending.length > 0 || task.ci_status === "pending") {
     recommendedAction = isZh ? "等待 CI" : "Wait for CI";
   } else if (task.status === "needs_review") {
