@@ -1,5 +1,6 @@
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 export function expandHome(inputPath: string): string {
   if (inputPath === "~") {
@@ -35,8 +36,22 @@ export const PROJECTS_DIR = join(K9_HOME, "projects");
 export const WORKTREES_DIR = join(K9_HOME, "worktrees");
 export const WORKBENCH_IMAGES_DIR = join(K9_HOME, "workbench", "images");
 export const LESSONS_PATH = join(K9_HOME, "lessons.json");
-export const PROJECT_ROOT = resolve(dirname(import.meta.dir), "..");
-export const PROMPTS_DIR = join(PROJECT_ROOT, "prompts");
+export const IS_STANDALONE = Bun.isStandaloneExecutable;
+export const EXECUTABLE_PATH = realpathSync(process.execPath);
+export const SOURCE_ROOT = IS_STANDALONE ? null : resolve(import.meta.dir, "..", "..");
+export const APP_BUNDLE_PATH = IS_STANDALONE ? containingAppBundle(EXECUTABLE_PATH) : null;
+export const PROMPTS_DIR = SOURCE_ROOT
+  ? join(SOURCE_ROOT, "prompts")
+  : resolve(dirname(EXECUTABLE_PATH), "..", "Resources", "prompts");
+
+function containingAppBundle(executablePath: string): string | null {
+  const helpersDir = dirname(executablePath);
+  const contentsDir = dirname(helpersDir);
+  const bundle = dirname(contentsDir);
+  return basename(helpersDir) === "Helpers" && basename(contentsDir) === "Contents" && bundle.endsWith(".app")
+    ? bundle
+    : null;
+}
 
 export function projectDocumentPath(projectId: string): string {
   return join(PROJECTS_DIR, projectId, "PROJECT.md");

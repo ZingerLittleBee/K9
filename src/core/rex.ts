@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DEMO_MODE } from "./demo";
 import { runCommand } from "./exec";
-import { RUNTIME_DIR } from "./paths";
+import { IS_STANDALONE, K9_HOME, RUNTIME_DIR } from "./paths";
 import { TASK_ID_SEPARATOR, hasGitHubItem } from "./projects";
 import type {
   AgentSessionKind,
@@ -25,6 +25,7 @@ const SESSION_FLAGS: Record<AgentSessionKind, string[]> = {
   claude: ["--session-id", "--resume", "-r", "--continue", "-c"],
   agy: ["--conversation", "--resume", "-r"],
 };
+const TERMINAL_ENV_ARGS = IS_STANDALONE ? ["--env", `K9_HOME=${K9_HOME}`] : [];
 
 export interface RexSessionSummary {
   session_id: string;
@@ -436,6 +437,7 @@ export async function launchRexAgent(input: {
           "--keep-open",
           "--focus=false",
           "--json",
+          ...TERMINAL_ENV_ARGS,
           "--",
           ...agentCmd,
         ],
@@ -490,6 +492,7 @@ export async function launchRexAgent(input: {
         input.cwd,
         "--keep-open",
         "--json",
+        ...TERMINAL_ENV_ARGS,
         "--",
         ...agentCmd,
       ],
@@ -900,6 +903,7 @@ export async function focusRexTaskTab(input: {
           input.tabLabel,
           "--cwd",
           input.worktreePath,
+          ...TERMINAL_ENV_ARGS,
           ...cmdTail,
         ],
         { timeoutMs: 15000 }
@@ -933,7 +937,7 @@ export async function focusRexTaskTab(input: {
       }
     } else {
       const res = await runCommand(
-        ["rex", "new", K9_REX_SESSION_LABEL, "--cwd", input.worktreePath, ...cmdTail],
+        ["rex", "new", K9_REX_SESSION_LABEL, "--cwd", input.worktreePath, ...TERMINAL_ENV_ARGS, ...cmdTail],
         { timeoutMs: 15000 }
       );
       if (res.exitCode === 0) {

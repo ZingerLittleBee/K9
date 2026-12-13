@@ -2,7 +2,7 @@ import { closeSync, existsSync, openSync, readFileSync, unlinkSync } from "node:
 import net from "node:net";
 import { join } from "node:path";
 import { ensureK9Home } from "./config";
-import { LOG_PATH, PID_PATH, PROJECT_ROOT, SOCK_PATH } from "./paths";
+import { EXECUTABLE_PATH, LOG_PATH, PID_PATH, RUNTIME_DIR, SOCK_PATH, SOURCE_ROOT } from "./paths";
 import type { IpcEvent, IpcRequest, ServerSnapshot } from "./types";
 
 function makeId(): string {
@@ -109,12 +109,14 @@ export async function startServerDetached(): Promise<{ pid: number; alreadyRunni
     } catch {}
   }
 
-  const cliEntry = join(PROJECT_ROOT, "src", "cli.ts");
+  const command = SOURCE_ROOT
+    ? [process.execPath, join(SOURCE_ROOT, "src", "cli.ts"), "server", "__run"]
+    : [EXECUTABLE_PATH, "server", "__run"];
   const logFd = openSync(LOG_PATH, "a");
   let proc: ReturnType<typeof Bun.spawn>;
   try {
-    proc = Bun.spawn([process.execPath, cliEntry, "server", "__run"], {
-      cwd: PROJECT_ROOT,
+    proc = Bun.spawn(command, {
+      cwd: SOURCE_ROOT ?? RUNTIME_DIR,
       env: process.env,
       stdin: "ignore",
       stdout: logFd,
@@ -133,6 +135,9 @@ export async function startServerDetached(): Promise<{ pid: number; alreadyRunni
     if (await isServerAlive()) {
       const pid = existsSync(PID_PATH) ? Number(readFileSync(PID_PATH, "utf8").trim()) : proc.pid;
       return { pid, alreadyRunning: false };
+    }
+    if (proc.exitCode !== null) {
+      throw new Error(`K9 server exited during startup (exit code ${proc.exitCode}). Check logs at ${LOG_PATH}`);
     }
     await Bun.sleep(120);
   }

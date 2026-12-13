@@ -17,7 +17,16 @@ import {
   startServerDetached,
   stopServer,
 } from "./core/ipc";
-import { CONFIG_PATH, ENV_PATH, LOG_PATH, PROJECT_ROOT, RUNS_DIR, collapseHome } from "./core/paths";
+import {
+  APP_BUNDLE_PATH,
+  CONFIG_PATH,
+  ENV_PATH,
+  EXECUTABLE_PATH,
+  LOG_PATH,
+  RUNS_DIR,
+  SOURCE_ROOT,
+  collapseHome,
+} from "./core/paths";
 import {
   PROJECT_DOCUMENT_INLINE_LIMIT,
   legacyRepo,
@@ -31,15 +40,24 @@ import {
 } from "./core/projects";
 import { runServerDaemon } from "./core/server";
 import type { K9Config, ProjectConfig, RepoScopedConfig } from "./core/types";
+import { K9_VERSION } from "./core/version";
 import { runDemo, stopDemo } from "./demo/command";
 import { App } from "./tui/App";
 
 function printHelp(): void {
+  const appUsage = SOURCE_ROOT
+    ? "k9 app [--rebuild]              Launch native macOS K9.app (builds if missing)"
+    : "k9 app                          Open K9.app (starts the server if stopped)";
+  const demoUsage = SOURCE_ROOT
+    ? `  k9 demo [--home PATH] [--app] [--lang CODE]  Reseed a demo home (default ~/.k9-demo) and start its server; --app opens K9.app on it
+  k9 demo stop [--home PATH]      Stop the server of a demo home
+`
+    : "";
   console.log(`K9 - Local macOS automation board and orchestrator for GitHub repositories
 
 Usage:
   k9                              Open TUI board (auto-starts server if stopped)
-  k9 app [--rebuild]              Launch native macOS K9.app (builds if missing)
+  ${appUsage}
   k9 server start                 Start persistent background server
   k9 server stop                  Stop server (connected TUI boards exit automatically)
   k9 server status                Show server and queue status
@@ -57,8 +75,7 @@ Usage:
   k9 audit-disk                   Audit worktree, Simulator, and DerivedData disk usage
   k9 reflect                      Distill recurring lessons from task history
   k9 config                       Show config and secret file paths
-  k9 demo [--home PATH] [--app] [--lang CODE]  Reseed a demo home (default ~/.k9-demo) and start its server; --app opens K9.app on it
-  k9 demo stop [--home PATH]      Stop the server of a demo home
+${demoUsage}  k9 version                      Print the K9 version
 `);
 }
 
@@ -207,9 +224,43 @@ async function runBoard(): Promise<void> {
   process.exit(0);
 }
 
+function resolveAppPath(rebuild: boolean): string {
+  if (SOURCE_ROOT) {
+    const appPath = join(SOURCE_ROOT, "macos", "build", "K9.app");
+    if (rebuild || !existsSync(appPath)) {
+      console.log("Building K9.app...");
+      const build = Bun.spawnSync(["make", "app"], {
+        cwd: SOURCE_ROOT,
+        stdin: "inherit",
+        stdout: "inherit",
+        stderr: "inherit",
+      });
+      if (build.exitCode !== 0 || !existsSync(appPath)) {
+        console.error("Failed to build K9.app.");
+        process.exit(build.exitCode || 1);
+      }
+    }
+    return appPath;
+  }
+  if (rebuild) {
+    console.error("k9 app --rebuild builds K9.app from a source checkout; this k9 is a release build. Run it from the K9 repository instead.");
+    process.exit(1);
+  }
+  if (!APP_BUNDLE_PATH) {
+    console.error(`k9 app opens the K9.app that contains this k9, but ${EXECUTABLE_PATH} is not inside K9.app/Contents/Helpers.`);
+    process.exit(1);
+  }
+  return APP_BUNDLE_PATH;
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const cmd = args[0];
+
+  if (cmd === "-v" || cmd === "--version" || cmd === "version") {
+    console.log(K9_VERSION);
+    return;
+  }
 
   if (cmd === "demo") {
     runDemoCommand(args);
@@ -229,21 +280,7 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "app") {
-    const rebuild = args.includes("--rebuild");
-    const appPath = join(PROJECT_ROOT, "macos", "build", "K9.app");
-    if (rebuild || !existsSync(appPath)) {
-      console.log("Building K9.app...");
-      const build = Bun.spawnSync(["make", "app"], {
-        cwd: PROJECT_ROOT,
-        stdin: "inherit",
-        stdout: "inherit",
-        stderr: "inherit",
-      });
-      if (build.exitCode !== 0 || !existsSync(appPath)) {
-        console.error("Failed to build K9.app.");
-        process.exit(build.exitCode || 1);
-      }
-    }
+    const appPath = resolveAppPath(args.includes("--rebuild"));
     try {
       await startServerDetached();
     } catch {}

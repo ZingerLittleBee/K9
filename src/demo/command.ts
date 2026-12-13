@@ -2,16 +2,13 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { K9_HOME, PROJECT_ROOT, collapseHome, expandHome } from "../core/paths";
+import { EXECUTABLE_PATH, K9_HOME, SOURCE_ROOT, collapseHome, expandHome } from "../core/paths";
 
 export const DEFAULT_DEMO_HOME = "~/.k9-demo";
 
 const SOCKET_PATH_LIMIT = 104;
 const APP_PROCESS_NAME = "K9";
 const LANGUAGE_PATTERN = /^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*$/;
-const CLI_ENTRY = join(PROJECT_ROOT, "src", "cli.ts");
-const SEED_ENTRY = join(PROJECT_ROOT, "src", "demo", "seed.ts");
-const APP_PATH = join(PROJECT_ROOT, "macos", "build", "K9.app");
 
 export interface DemoOptions {
   home: string | null;
@@ -22,6 +19,17 @@ export interface DemoOptions {
 function fail(message: string): never {
   console.error(message);
   process.exit(1);
+}
+
+function requireSourceRoot(): string {
+  if (SOURCE_ROOT === null) {
+    fail("`k9 demo` needs a K9 source checkout: it seeds the demo with scripts and assets from src/demo, which K9.app does not include.");
+  }
+  return SOURCE_ROOT;
+}
+
+function k9Command(args: string[]): string[] {
+  return SOURCE_ROOT ? [process.execPath, join(SOURCE_ROOT, "src", "cli.ts"), ...args] : [EXECUTABLE_PATH, ...args];
 }
 
 function resolveDemoHome(input: string | null): string {
@@ -106,9 +114,9 @@ function assertResettable(home: string): void {
   }
 }
 
-function runK9Script(home: string, args: string[]): number {
-  const result = Bun.spawnSync([process.execPath, ...args], {
-    cwd: PROJECT_ROOT,
+function runK9Script(home: string, command: string[]): number {
+  const result = Bun.spawnSync(command, {
+    cwd: SOURCE_ROOT ?? home,
     env: { ...process.env, K9_HOME: home },
     stdin: "inherit",
     stdout: "inherit",
@@ -118,7 +126,7 @@ function runK9Script(home: string, args: string[]): number {
 }
 
 function stopDemoServer(home: string): void {
-  const code = runK9Script(home, [CLI_ENTRY, "server", "stop"]);
+  const code = runK9Script(home, k9Command(["server", "stop"]));
   if (code !== 0) {
     fail(`Could not stop the K9 server of ${collapseHome(home)} (exit ${code}).`);
   }
@@ -152,30 +160,32 @@ function isAppRunning(): boolean {
   return result.exitCode === 0;
 }
 
-function launchApp(home: string, lang: string | null): void {
+function launchApp(sourceRoot: string, home: string, lang: string | null): void {
   const label = collapseHome(home);
+  const appPath = join(sourceRoot, "macos", "build", "K9.app");
   if (isAppRunning()) {
     fail(
       `K9.app is already running. macOS would bring that instance forward instead of opening one on ${label}. Quit K9.app, then run \`k9 demo --app\` again.`
     );
   }
-  if (!existsSync(APP_PATH)) {
+  if (!existsSync(appPath)) {
     fail(
-      `K9.app is not built yet (${collapseHome(APP_PATH)}). Build it with \`make app\` in ${collapseHome(PROJECT_ROOT)} or \`k9 app --rebuild\`, quit the app that opens, then run \`k9 demo --app\` again.`
+      `K9.app is not built yet (${collapseHome(appPath)}). Build it with \`make app\` in ${collapseHome(sourceRoot)} or \`k9 app --rebuild\`, quit the app that opens, then run \`k9 demo --app\` again.`
     );
   }
-  const command = ["open", "--env", `K9_HOME=${home}`, APP_PATH];
+  const command = ["open", "--env", `K9_HOME=${home}`, appPath];
   if (lang) {
     command.push("--args", "-AppleLanguages", `(${lang})`);
   }
   const result = Bun.spawnSync(command, { stdin: "ignore", stdout: "inherit", stderr: "inherit" });
   if (result.exitCode !== 0) {
-    fail(`Failed to open ${collapseHome(APP_PATH)} on ${label}.`);
+    fail(`Failed to open ${collapseHome(appPath)} on ${label}.`);
   }
   console.log(`Opened K9.app on ${label}${lang ? ` (language ${lang})` : ""}.`);
 }
 
 export function runDemo(options: DemoOptions): void {
+  const sourceRoot = requireSourceRoot();
   if (options.lang !== null && !LANGUAGE_PATTERN.test(options.lang)) {
     fail(`--lang needs a language code such as en, de or zh-Hans, got "${options.lang}".`);
   }
@@ -194,13 +204,13 @@ export function runDemo(options: DemoOptions): void {
   writeFileSync(join(home, "demo.json"), `${JSON.stringify({ version: 1 })}\n`, "utf8");
 
   console.log(`Seeding demo data into ${label}...`);
-  const seedCode = runK9Script(home, [SEED_ENTRY]);
+  const seedCode = runK9Script(home, [process.execPath, join(sourceRoot, "src", "demo", "seed.ts")]);
   if (seedCode !== 0) {
     fail(`Seeding ${label} failed (exit ${seedCode}). Fix the error above and run \`k9 demo\` again.`);
   }
   const counts = seededCounts(home);
 
-  const startCode = runK9Script(home, [CLI_ENTRY, "server", "start"]);
+  const startCode = runK9Script(home, k9Command(["server", "start"]));
   if (startCode !== 0) {
     fail(`The demo server on ${label} did not start (exit ${startCode}). See ${collapseHome(join(home, "runtime", "server.log"))}.`);
   }
@@ -217,7 +227,7 @@ export function runDemo(options: DemoOptions): void {
 
   if (options.app) {
     console.log("");
-    launchApp(home, options.lang);
+    launchApp(sourceRoot, home, options.lang);
   }
 }
 

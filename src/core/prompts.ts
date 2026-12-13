@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PROMPTS_DIR, RUNS_DIR } from "./paths";
+import { EXECUTABLE_PATH, IS_STANDALONE, PROMPTS_DIR, RUNS_DIR } from "./paths";
 import { renderProjectContext, requireRepoScope } from "./projects";
 import type { RelatedPRRecord, RepoPlatform, RepoScopedConfig } from "./types";
 
@@ -26,6 +26,68 @@ const GENERIC_PROMPTS_DIR = join(PROMPTS_DIR, "generic");
 const PROJECT_CONTEXT_TOKEN = "{{PROJECT_CONTEXT}}";
 const PROJECT_CONTEXT_LINE = `\n${PROJECT_CONTEXT_TOKEN}\n`;
 const TEMPLATE_TOKEN_PATTERN = /\{\{([A-Z][A-Z0-9_]*)\}\}/g;
+const K9_COMMAND_PREFIX = "`k9 ";
+
+let bundledPromptTemplates: ReadonlyMap<string, string> | null = null;
+
+export function loadBundledPromptTemplates(): string | null {
+  if (!existsSync(PROMPTS_DIR)) {
+    return `the prompt templates directory ${PROMPTS_DIR} does not exist`;
+  }
+  const missing = PROMPT_TEMPLATE_NAMES.filter((name) => !existsSync(join(PROMPTS_DIR, name)));
+  if (missing.length > 0) {
+    return `prompt templates are missing from ${PROMPTS_DIR}: ${missing.join(", ")}`;
+  }
+  const paths = PROMPT_TEMPLATE_NAMES.flatMap((name) => [join(PROMPTS_DIR, name), join(GENERIC_PROMPTS_DIR, name)]);
+  const templates = new Map<string, string>();
+  for (const path of paths.filter((candidate) => existsSync(candidate))) {
+    try {
+      templates.set(path, readFileSync(path, "utf8"));
+    } catch (error) {
+      return `prompt template ${path} could not be read: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+  bundledPromptTemplates = templates;
+  return null;
+}
+
+function loadedBundledPromptTemplates(): ReadonlyMap<string, string> {
+  const problem = bundledPromptTemplates ? null : loadBundledPromptTemplates();
+  if (!bundledPromptTemplates) {
+    throw new Error(`Cannot render prompts: ${problem}. Reinstall K9.app to restore them.`);
+  }
+  return bundledPromptTemplates;
+}
+
+function promptTemplateExists(path: string): boolean {
+  return IS_STANDALONE ? loadedBundledPromptTemplates().has(path) : existsSync(path);
+}
+
+function readPromptTemplate(path: string): string {
+  if (!IS_STANDALONE) {
+    return readFileSync(path, "utf8");
+  }
+  const template = loadedBundledPromptTemplates().get(path);
+  if (template === undefined) {
+    throw new Error(`Prompt template ${path} is not part of this K9.app`);
+  }
+  return template;
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+function substituteTemplateText(text: string, vars: Record<string, string>): string {
+  if (!IS_STANDALONE) {
+    return substituteVars(text, vars);
+  }
+  const k9Command = `\`${shellQuote(EXECUTABLE_PATH)} `;
+  return text
+    .split(K9_COMMAND_PREFIX)
+    .map((part) => substituteVars(part, vars))
+    .join(k9Command);
+}
 
 export function resolvePromptTemplatePath(platform: RepoPlatform, templateName: PromptTemplateName): string {
   if (!(PROMPT_TEMPLATE_NAMES as readonly string[]).includes(templateName)) {
@@ -35,7 +97,7 @@ export function resolvePromptTemplatePath(platform: RepoPlatform, templateName: 
     throw new Error(`Unknown repository platform: ${String(platform)}`);
   }
   const genericPath = join(GENERIC_PROMPTS_DIR, templateName);
-  return platform === "generic" && existsSync(genericPath) ? genericPath : join(PROMPTS_DIR, templateName);
+  return platform === "generic" && promptTemplateExists(genericPath) ? genericPath : join(PROMPTS_DIR, templateName);
 }
 
 export function getRunDir(taskId: string): string {
@@ -203,7 +265,7 @@ export function renderPromptFile(
     throw new Error(`Prompt for ${taskId}: REPO is ${String(vars.REPO)} but the task's repository is ${config.repo}`);
   }
   const templatePath = resolvePromptTemplatePath(config.platform, templateName);
-  const template = readFileSync(templatePath, "utf8");
+  const template = readPromptTemplate(templatePath);
   const at = template.indexOf(PROJECT_CONTEXT_LINE);
   if (at < 0 || template.split(PROJECT_CONTEXT_TOKEN).length !== 2) {
     throw new Error(`Prompt template ${templatePath} must contain exactly one line that reads ${PROJECT_CONTEXT_TOKEN}`);
@@ -218,7 +280,7 @@ export function renderPromptFile(
     }
   }
   const block = renderProjectContext(config);
-  const content = `${substituteVars(head, vars)}${block ? `${block}\n\n` : ""}${substituteVars(tail, vars)}`;
+  const content = `${substituteTemplateText(head, vars)}${block ? `${block}\n\n` : ""}${substituteTemplateText(tail, vars)}`;
   const promptPath = getPromptPath(taskId);
   writeFileSync(promptPath, content, "utf8");
   return promptPath;

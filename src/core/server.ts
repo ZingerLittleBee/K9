@@ -66,7 +66,7 @@ import {
 } from "./engine";
 import { getCanonicalRepoSlug } from "./github";
 import { isServerAlive } from "./ipc";
-import { LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
+import { EXECUTABLE_PATH, IS_STANDALONE, LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
 import {
   dismissProjectDraft,
   dropProjectDraft,
@@ -95,7 +95,7 @@ import {
   tryScopeConfigForTask,
   writeProjectInstructions,
 } from "./projects";
-import { getRexFinalLogPath } from "./prompts";
+import { getRexFinalLogPath, loadBundledPromptTemplates } from "./prompts";
 import {
   applySettingsMutation,
   buildSettingsPayload,
@@ -105,6 +105,7 @@ import {
 } from "./settings";
 import { getFollowupTranscript } from "./transcript";
 import { bindUsageLedger, buildApiUsageReport, taskApiUsage } from "./usage";
+import { K9_VERSION } from "./version";
 import {
   getWorkbenchSession,
   renameWorkbenchSession,
@@ -174,6 +175,11 @@ export async function runServerDaemon(): Promise<void> {
   ensureK9Home();
   if (await isServerAlive()) {
     return;
+  }
+  const promptsProblem = IS_STANDALONE ? loadBundledPromptTemplates() : null;
+  if (promptsProblem) {
+    console.error(`[${new Date().toISOString()}] K9 server cannot start: ${promptsProblem}. Reinstall K9.app to restore them.`);
+    process.exit(1);
   }
   if (existsSync(SOCK_PATH)) {
     try {
@@ -558,7 +564,12 @@ export async function runServerDaemon(): Promise<void> {
         try {
           switch (req.action) {
             case "ping": {
-              sendResp(true, { pid: process.pid });
+              sendResp(true, {
+                pid: process.pid,
+                version: K9_VERSION,
+                standalone: IS_STANDALONE,
+                executable: EXECUTABLE_PATH,
+              });
               break;
             }
             case "status": {
