@@ -1076,7 +1076,7 @@ struct CreatePRSheet: View {
             K9SheetHeader(
                 symbolName: "arrow.up.doc.fill",
                 color: K9Hue.green.symbolColor,
-                title: context.task.number > 0
+                title: context.task.hasGitHubItem
                     ? String(localized: "Create Pull Request · Issue #\(String(context.task.number))")
                     : String(localized: "Create Pull Request · \(context.task.displayBadgeTag)"),
                 onClose: { dismiss() }
@@ -1324,7 +1324,7 @@ struct CreatePRSheet: View {
                 dismiss()
             } else {
                 submitError = store.errorMessage ?? (
-                    context.task.number > 0
+                    context.task.hasGitHubItem
                         ? String(localized: "Failed to create PR for Issue #\(String(context.task.number)).")
                         : String(localized: "Failed to create PR for \(context.task.displayBadgeTag).")
                 )
@@ -2069,6 +2069,11 @@ struct ScreenshotLightboxSheet: View {
         }
     }
 
+    private var taskTag: String {
+        let task = context.task
+        return (task.isLocal || task.isFeatureEval) ? task.displayBadgeTag : "\(task.kind.shortLabel) #\(String(task.number))"
+    }
+
     private var topToolbar: some View {
         HStack(alignment: .center, spacing: 8) {
             Image(systemName: "iphone")
@@ -2077,8 +2082,8 @@ struct ScreenshotLightboxSheet: View {
                 .frame(width: 16, height: 16, alignment: .center)
             Text(
                 viewMode == .compare
-                    ? "\(context.task.kind.shortLabel) #\(String(context.task.number)) · \(String(localized: "Before / After Compare"))"
-                    : "\(context.task.kind.shortLabel) #\(String(context.task.number)) · \(currentShot?.filename ?? String(localized: "Screenshot"))"
+                    ? "\(taskTag) · \(String(localized: "Before / After Compare"))"
+                    : "\(taskTag) · \(currentShot?.filename ?? String(localized: "Screenshot"))"
             )
                 .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)

@@ -2503,7 +2503,7 @@ struct InspectorView: View {
     }
 
     private func readyForPRBanner(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
-        let branchLabel = nonEmpty(task.branchName) ?? (task.number > 0 ? "k9/issue-\(String(task.number))" : "k9/\(task.baseTaskId)")
+        let branchLabel = nonEmpty(task.branchName) ?? (task.hasGitHubItem ? "k9/issue-\(String(task.number))" : "k9/\(task.baseTaskId)")
         let aheadCount = artifacts.diffSummary?.aheadCommits.count ?? 0
         let autoPrError = task.isFeatureEval ? nonEmpty(task.lastError) : nil
 
@@ -3599,7 +3599,7 @@ struct InspectorView: View {
                 .tint(K9Hue.green.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || store.creatingPRTaskId != nil || !store.connectionState.isConnected)
-            } else if !task.isPR && (task.status == .reproduced || task.status == .needsReview) {
+            } else if !task.isPR && task.hasGitHubItem && (task.status == .reproduced || task.status == .needsReview) {
                 Button {
                     onRequestCloseTask(makeCloseTaskContext(task: task, artifacts: artifacts))
                 } label: {
@@ -3721,7 +3721,7 @@ struct InspectorView: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
-            } else if task.status == .closeRecommended {
+            } else if task.status == .closeRecommended && task.hasGitHubItem {
                 Button {
                     Task { await store.rerunTask(task.id) }
                 } label: {
@@ -3917,7 +3917,7 @@ struct InspectorView: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
-            } else if !task.isPR && (task.status == .needsInfo || task.status == .failed) {
+            } else if !task.isPR && task.hasGitHubItem && (task.status == .needsInfo || task.status == .failed) {
                 Button {
                     onRequestCloseTask(makeCloseTaskContext(task: task, artifacts: artifacts))
                 } label: {
@@ -4081,14 +4081,14 @@ struct InspectorView: View {
             if let explicit = nonEmpty(artifacts.runResult?.prBody) {
                 return explicit
             }
-            if task.number > 0 {
+            if task.hasGitHubItem {
                 return fallbackDetail.isEmpty
                     ? "Closes #\(String(task.number))"
                     : "Closes #\(String(task.number))\n\n\(fallbackDetail)"
             }
             return fallbackDetail
         }()
-        let branchName = nonEmpty(task.branchName) ?? (task.number > 0 ? "k9/issue-\(String(task.number))" : "k9/\(task.baseTaskId)")
+        let branchName = nonEmpty(task.branchName) ?? (task.hasGitHubItem ? "k9/issue-\(String(task.number))" : "k9/\(task.baseTaskId)")
         return CreatePRContext(
             task: task,
             decisionCard: artifacts.decisionCard,

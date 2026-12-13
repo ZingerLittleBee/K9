@@ -579,7 +579,7 @@ public final class K9Store {
                 return lhs.id < rhs.id
             }
         for task in decisionTasks {
-            let haystack = "\(task.id) #\(task.number) \(task.title) \(task.author) \(task.summary ?? "")\(repoSearchTerm(task))"
+            let haystack = "\(task.id) \(githubNumberSearchTerm(task)) \(task.title) \(task.author) \(task.summary ?? "")\(repoSearchTerm(task))"
             if matchesSearch(haystack) {
                 result.append(.decision(task))
             }
@@ -4803,9 +4803,13 @@ public final class K9Store {
     }
 
     private func taskHaystack(_ task: TaskRecord) -> String {
-        let haystack = "\(task.id) #\(task.number) \(task.title) \(task.author) \(task.status.rawValue) \(task.summary ?? "") \(task.archiveNote ?? "")"
+        let haystack = "\(task.id) \(githubNumberSearchTerm(task)) \(task.title) \(task.author) \(task.status.rawValue) \(task.summary ?? "") \(task.archiveNote ?? "")"
         guard hasMultipleRepos else { return haystack }
         return "\(haystack) \(task.repoKey ?? "") \(task.repoSlug)"
+    }
+
+    private func githubNumberSearchTerm(_ task: TaskRecord) -> String {
+        task.hasGitHubItem ? "#\(task.number)" : ""
     }
 
     private func repoSearchTerm(_ task: TaskRecord?) -> String {
