@@ -356,15 +356,15 @@ struct InspectorView: View {
                         draftCard(draft: draft, task: task, highlighted: focusedDraft?.id == draft.id)
                     }
 
-                    if task.isIOSRepo && runResult?.visualChange == false {
-                        NonVisualVerificationCardView(reason: nonEmpty(runResult?.visualSkipReason))
+                    if task.isIOSRepo && artifacts.noVisualChange {
+                        NonVisualVerificationCardView(reason: nonEmpty(artifacts.visualSkipReason))
                     } else if task.isIOSRepo && !artifacts.screenshots.isEmpty {
                         screenshotGalleryCard(
                             task: task,
                             screenshots: artifacts.screenshots,
                             checks: artifacts.screenshotChecks.isEmpty ? checks : artifacts.screenshotChecks,
                             simulatorName: simulator?.name,
-                            explicitPairs: runResult?.screenshotPairs
+                            explicitPairs: artifacts.screenshotPairs
                         )
                     }
 
@@ -373,7 +373,8 @@ struct InspectorView: View {
                             task: task,
                             checks: checks,
                             screenshots: artifacts.screenshots,
-                            simulatorName: simulator?.name
+                            simulatorName: simulator?.name,
+                            explicitPairs: artifacts.screenshotPairs
                         )
                     }
 
@@ -3149,7 +3150,8 @@ struct InspectorView: View {
         task: TaskRecord,
         checks: [RunCheckItem],
         screenshots: [TaskScreenshot],
-        simulatorName: String?
+        simulatorName: String?,
+        explicitPairs: [ScreenshotPairSpec]?
     ) -> some View {
         let passedCount = checks.filter(\.passed).count
         let failedCount = checks.count - passedCount
@@ -3203,7 +3205,9 @@ struct InspectorView: View {
                         Spacer(minLength: 8)
 
                         if let shotName = check.screenshot,
-                           let shotIndex = screenshots.firstIndex(where: { $0.filename == shotName }) {
+                           let shotIndex = screenshots.firstIndex(where: {
+                               $0.filename == URL(fileURLWithPath: shotName).lastPathComponent
+                           }) {
                             Button {
                                 onOpenLightbox(
                                     ScreenshotLightboxContext(
@@ -3211,7 +3215,8 @@ struct InspectorView: View {
                                         screenshots: screenshots,
                                         checks: checks,
                                         simulatorName: simulatorName,
-                                        initialIndex: shotIndex
+                                        initialIndex: shotIndex,
+                                        explicitPairs: explicitPairs
                                     )
                                 )
                             } label: {

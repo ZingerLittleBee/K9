@@ -1895,13 +1895,30 @@ struct ScreenshotLightboxSheet: View {
         _viewMode = State(initialValue: startCompare ? .compare : .single)
         _currentIndex = State(initialValue: clamped)
 
-        let fallbackLeft = context.screenshots.firstIndex { $0.phase == .before } ?? 0
+        let firstExplicitPair: (before: Int, after: Int)? = {
+            guard let explicitPairs = context.explicitPairs else { return nil }
+            var indexByFilename: [String: Int] = [:]
+            for (index, shot) in context.screenshots.enumerated() {
+                indexByFilename[shot.filename] = index
+            }
+            for spec in explicitPairs {
+                let bName = URL(fileURLWithPath: spec.before).lastPathComponent
+                let aName = URL(fileURLWithPath: spec.after).lastPathComponent
+                if let bIdx = indexByFilename[bName], let aIdx = indexByFilename[aName], bIdx != aIdx {
+                    return (bIdx, aIdx)
+                }
+            }
+            return nil
+        }()
+        let fallbackLeft = firstExplicitPair?.before ?? context.screenshots.firstIndex { $0.phase == .before } ?? 0
         let defaultLeft = context.initialCompareLeftIndex
             .map { min(max(0, $0), max(0, count - 1)) }
             ?? fallbackLeft
+        let fallbackRight = firstExplicitPair?.after
+            ?? (context.screenshots.firstIndex { $0.phase == .after } ?? min(1, max(0, count - 1)))
         var defaultRight = context.initialCompareRightIndex
             .map { min(max(0, $0), max(0, count - 1)) }
-            ?? (context.screenshots.firstIndex { $0.phase == .after } ?? min(1, max(0, count - 1)))
+            ?? fallbackRight
         if count >= 2 && defaultRight == defaultLeft {
             defaultRight = defaultLeft == 0 ? 1 : 0
         }

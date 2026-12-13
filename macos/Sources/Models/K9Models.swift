@@ -2705,6 +2705,7 @@ public struct RunResult: Codable, Hashable, Sendable {
     public let checks: [RunCheckItem]?
     public let needsPhysicalDevice: Bool?
     public let summary: String
+    public let reply: String?
     public let detailsMarkdown: String?
     public let draftGithubComment: String?
     public let recommendation: String?
@@ -2726,6 +2727,7 @@ public struct RunResult: Codable, Hashable, Sendable {
         case checks
         case needsPhysicalDevice = "needs_physical_device"
         case summary
+        case reply
         case detailsMarkdown = "details_markdown"
         case draftGithubComment = "draft_github_comment"
         case recommendation
@@ -2764,6 +2766,9 @@ public struct TaskArtifacts: Hashable, Sendable {
     public let runResult: RunResult?
     public let screenshots: [TaskScreenshot]
     public let screenshotChecks: [RunCheckItem]
+    public let screenshotPairs: [ScreenshotPairSpec]?
+    public let noVisualChange: Bool
+    public let visualSkipReason: String?
     public let reportURL: URL?
     public let diffSummary: WorktreeDiffSummary?
     public let decisionCard: DecisionCard?
@@ -2778,6 +2783,9 @@ public struct TaskArtifacts: Hashable, Sendable {
         runResult: RunResult?,
         screenshots: [TaskScreenshot],
         screenshotChecks: [RunCheckItem] = [],
+        screenshotPairs: [ScreenshotPairSpec]? = nil,
+        noVisualChange: Bool = false,
+        visualSkipReason: String? = nil,
         reportURL: URL?,
         diffSummary: WorktreeDiffSummary? = nil,
         decisionCard: DecisionCard? = nil
@@ -2787,6 +2795,9 @@ public struct TaskArtifacts: Hashable, Sendable {
         self.runResult = runResult
         self.screenshots = screenshots
         self.screenshotChecks = screenshotChecks
+        self.screenshotPairs = screenshotPairs
+        self.noVisualChange = noVisualChange
+        self.visualSkipReason = visualSkipReason
         self.reportURL = reportURL
         self.diffSummary = diffSummary
         self.decisionCard = decisionCard

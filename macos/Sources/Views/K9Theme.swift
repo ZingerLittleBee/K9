@@ -1232,7 +1232,7 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
             checks: artifacts.screenshotChecks.isEmpty ? (runResult?.checks ?? []) : artifacts.screenshotChecks,
             simulatorName: simulatorName,
             initialIndex: shots.firstIndex(where: { $0.filename == filename }) ?? 0,
-            explicitPairs: runResult?.screenshotPairs,
+            explicitPairs: artifacts.screenshotPairs,
             workbenchSessionId: workbenchSessionId
         )
     }
