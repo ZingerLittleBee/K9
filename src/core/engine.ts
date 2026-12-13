@@ -2684,7 +2684,7 @@ async function dispatchQueuedTasksOnce(
         const testSlug = parseTaskId(task.id).base;
         const testBranch =
           task.number > 0 ? `k9/eval-test-issue-${task.number}` : `k9/eval-test-${testSlug}`;
-        const testDir = `eval-test-${testSlug}`;
+        const testDir = evalTestWorktreeDir(task);
         const wt = await prepareAdhocWorktree(
           config,
           testBranch,
@@ -2755,7 +2755,7 @@ async function dispatchQueuedTasksOnce(
             (task.retry_count || 0) > 0 &&
             task.worktree_path &&
             existsSync(task.worktree_path) &&
-            !basename(task.worktree_path).startsWith("eval-test-");
+            basename(task.worktree_path) !== evalTestWorktreeDir(task);
           if (canReuseWorktree && task.worktree_path) {
             worktreePath = task.worktree_path;
             branchName = task.branch_name || `k9/issue-${task.number}`;
@@ -2772,7 +2772,7 @@ async function dispatchQueuedTasksOnce(
             (task.retry_count || 0) > 0 &&
             task.worktree_path &&
             existsSync(task.worktree_path) &&
-            !basename(task.worktree_path).startsWith("eval-test-");
+            basename(task.worktree_path) !== evalTestWorktreeDir(task);
           if (canReuseWorktree && task.worktree_path) {
             worktreePath = task.worktree_path;
             branchName = task.branch_name || implBranch;
@@ -4258,6 +4258,10 @@ function evalDefaultBranchName(
     return `k9/issue-${task.number}`;
   }
   return `k9/${parseTaskId(task.id).base}`;
+}
+
+function evalTestWorktreeDir(task: Pick<TaskRecord, "id">): string {
+  return `eval-test-${parseTaskId(task.id).base}`;
 }
 
 function normalizeEvalRecommendation(value: unknown): EvalRecommendation | null {
