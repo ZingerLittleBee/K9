@@ -344,14 +344,8 @@ struct LiveRexView: View {
                         Spacer(minLength: 4)
 
                         if let linkedTask {
-                            let badgeText: String = {
-                                if linkedTask.status == .running && linkedTask.clampedProgress > 0 {
-                                    return "\(String(linkedTask.clampedProgress))%"
-                                }
-                                return linkedTask.status.shortLabel
-                            }()
                             K9StatusBadge(
-                                text: badgeText,
+                                text: linkedTask.status.shortLabel,
                                 tone: linkedTask.status.tone,
                                 inverted: isSelected
                             )

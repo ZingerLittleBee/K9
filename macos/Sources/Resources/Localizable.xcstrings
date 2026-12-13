@@ -12469,19 +12469,19 @@
         }
       }
     },
-    "Ready to Merge": {
+    "Ready to Review": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ready to Merge"
+            "value": "Ready to Review"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "待合并"
+            "value": "待 Review"
           }
         }
       }
@@ -17582,23 +17582,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "排队中"
-          }
-        }
-      }
-    },
-    "ready": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ready"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待合并"
           }
         }
       }

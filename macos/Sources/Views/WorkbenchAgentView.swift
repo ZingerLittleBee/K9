@@ -1127,7 +1127,7 @@ struct WorkbenchAgentView: View {
                         .frame(maxWidth: 280, alignment: .trailing)
                         .help(step)
                 }
-                Text(task.status == .running && task.clampedProgress > 0 ? "\(task.clampedProgress)%" : task.status.shortLabel)
+                Text(task.status.shortLabel)
                     .font(K9Type.captionSemibold)
                     .monospacedDigit()
                     .foregroundStyle(task.status.tone.textColor)
@@ -1572,7 +1572,7 @@ struct WorkbenchAgentView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer(minLength: 4)
-                        Text(isRunning ? "\(task.clampedProgress)%" : task.status.shortLabel)
+                        Text(task.status.shortLabel)
                             .font(K9Type.captionSemibold)
                             .foregroundStyle(task.status.tone.textColor)
                             .lineLimit(1)

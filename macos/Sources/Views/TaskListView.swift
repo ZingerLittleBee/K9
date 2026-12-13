@@ -524,9 +524,6 @@ private struct TaskRowView: View, Equatable {
             if task.status == .awaitingInput {
                 return task.status.shortLabel
             }
-            if task.status == .running && task.clampedProgress > 0 {
-                return "\(String(task.clampedProgress))%"
-            }
             return task.effectiveStatusShortLabel(hasAheadCommits: hasAheadCommits)
         }()
 

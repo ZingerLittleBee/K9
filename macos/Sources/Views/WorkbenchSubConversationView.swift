@@ -374,7 +374,7 @@ struct WorkbenchSubConversationsButton: View {
                         .truncationMode(.middle)
                 }
                 Spacer(minLength: 8)
-                Text(task.status == .running && task.clampedProgress > 0 ? "\(task.clampedProgress)%" : task.status.shortLabel)
+                Text(task.status.shortLabel)
                     .font(K9Type.captionSemibold)
                     .monospacedDigit()
                     .foregroundStyle(task.status.tone.textColor)
