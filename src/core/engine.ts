@@ -2374,7 +2374,7 @@ export async function rerunTaskAction(
   transientErrorSeenAt.delete(taskId);
   autoWorkflowApprovalAttempts.delete(taskId);
   const nextEngine =
-    options.preferredEngine || (isAdhocTask(taskId) && task.engine) || config.executor.active_engine;
+    options.preferredEngine || (isAdhocTask(task) && task.engine) || config.executor.active_engine;
   const interrupted = db.getRunningRun(taskId);
   db.closeOpenRuns(taskId);
   let rerunKind: RunKind = "default";
@@ -4307,7 +4307,7 @@ async function deferredIssueHold(
 }
 
 function joinsGateChain(db: K9Database, task: TaskRecord): boolean {
-  if (task.kind === "local" && isAdhocTask(task.id)) {
+  if (isAdhocTask(task)) {
     return false;
   }
   if (task.kind === "feature_eval") {
@@ -6629,7 +6629,7 @@ export async function createPRFromIssueAction(
 
   try {
     for (const file of readdirSync(issueRunDir)) {
-      if (file === "progress.json" || file === "history") {
+      if (file === "progress.json" || file === "history" || file === "adhoc-spec.json") {
         continue;
       }
       const src = join(issueRunDir, file);
@@ -10090,8 +10090,8 @@ function writeAdhocSpec(taskId: string, spec: AdhocTaskSpec): void {
   renameSync(tmpPath, specPath);
 }
 
-function isAdhocTask(taskId: string): boolean {
-  return readAdhocSpec(taskId) !== null;
+function isAdhocTask(task: Pick<TaskRecord, "id" | "kind">): boolean {
+  return task.kind === "local" && readAdhocSpec(task.id) !== null;
 }
 
 function resolveLaunchConfigForAgent(
