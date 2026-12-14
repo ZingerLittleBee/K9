@@ -466,6 +466,10 @@ function loadWatches(db: K9Database): WorkbenchWatch[] {
   return parseArray<WorkbenchWatch>(db.getMeta(WATCH_META_KEY));
 }
 
+export function hasWorkbenchWatches(db: K9Database): boolean {
+  return loadWatches(db).length > 0;
+}
+
 function saveWatches(db: K9Database, watches: WorkbenchWatch[]): void {
   db.setMeta(WATCH_META_KEY, JSON.stringify(watches));
 }
@@ -2737,7 +2741,7 @@ function deliverEvent(host: WorkbenchHost, sessionId: string, event: WorkbenchEv
   launch(host, loadConversation(session), event);
 }
 
-function checkWorkbenchWatches(host: WorkbenchHost): void {
+export function checkWorkbenchWatches(host: WorkbenchHost): void {
   const watches = loadWatches(host.db);
   if (watches.length === 0) return;
   const openTasks = new Set(host.db.listOpenRuns().map((run) => run.task_id));

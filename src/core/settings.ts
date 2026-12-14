@@ -185,6 +185,7 @@ export interface SettingsEffects {
 export interface BuildSettingsOptions {
   awaitSimulatorCatalog?: boolean;
   awaitProbes?: boolean;
+  probeGitHub?: boolean;
   onProbeUpdated?: () => void;
 }
 
@@ -321,7 +322,7 @@ function isGitHubLoginFresh(): boolean {
   return Date.now() - githubLoginCache.at < ttl;
 }
 
-function refreshGitHubLogin(onUpdated?: () => void): Promise<string | null> {
+export function refreshGitHubLogin(onUpdated?: () => void): Promise<string | null> {
   if (isGitHubLoginFresh()) {
     return Promise.resolve(githubLoginCache!.value);
   }
@@ -350,12 +351,19 @@ function refreshGitHubLogin(onUpdated?: () => void): Promise<string | null> {
   return githubLoginPending;
 }
 
-function currentGitHubLogin(options?: { awaitProbe?: boolean; onUpdated?: () => void }): Promise<string | null> {
+function currentGitHubLogin(options?: {
+  awaitProbe?: boolean;
+  onUpdated?: () => void;
+  probe?: boolean;
+}): Promise<string | null> {
   if (DEMO_MODE) {
     return Promise.resolve(readDemoState()?.github_login ?? null);
   }
   if (isGitHubLoginFresh()) {
     return Promise.resolve(githubLoginCache!.value);
+  }
+  if (options?.probe === false) {
+    return Promise.resolve(githubLoginCache ? githubLoginCache.value : null);
   }
   const pending = refreshGitHubLogin(options?.onUpdated);
   if (options?.awaitProbe) {
@@ -430,8 +438,13 @@ function loadSimulatorCatalog(options?: {
   return Promise.resolve(simulatorCatalogCache ? simulatorCatalogCache.catalog : EMPTY_SIMULATOR_CATALOG);
 }
 
-export function warmSettingsCaches(onUpdated?: () => void): void {
-  void refreshGitHubLogin(onUpdated);
+export function warmSettingsCaches(
+  onUpdated?: () => void,
+  options?: { includeGitHub?: boolean }
+): void {
+  if (options?.includeGitHub !== false) {
+    void refreshGitHubLogin(onUpdated);
+  }
   void refreshSimulatorCatalog(onUpdated);
 }
 
@@ -672,9 +685,14 @@ export async function buildSettingsPayload(
 ): Promise<SettingsPayload> {
   const config = loadConfig();
   const awaitGitHub = options?.awaitProbes === true;
+  const probeGitHub = options?.probeGitHub ?? (awaitGitHub || listRepos(config).length > 0);
   const awaitSimulators = options?.awaitProbes === true || options?.awaitSimulatorCatalog === true;
   const [githubLogin, catalog] = await Promise.all([
-    currentGitHubLogin({ awaitProbe: awaitGitHub, onUpdated: options?.onProbeUpdated }),
+    currentGitHubLogin({
+      awaitProbe: awaitGitHub,
+      onUpdated: options?.onProbeUpdated,
+      probe: probeGitHub,
+    }),
     loadSimulatorCatalog({ awaitProbe: awaitSimulators, onUpdated: options?.onProbeUpdated }),
   ]);
   return {
