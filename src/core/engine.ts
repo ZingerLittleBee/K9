@@ -76,6 +76,7 @@ import {
   retargetPRBase,
   updatePRBranch,
   type GitHubPR,
+  type GitHubPRPushTarget,
   type GitHubReviewThread,
   type MergeMethod,
   type PRMergeReadBack,
@@ -200,9 +201,12 @@ import {
   checkWorktreeMergeability,
   fetchOriginBranch,
   fetchOriginCommit,
+  fetchOriginHead,
   inspectLocalBranch,
   isCommitSha,
   isPathInsideWorktreeRoot,
+  markWorktreeSynced,
+  moveWorktreeToHead,
   prepareIssueWorktree,
   preparePRWorktree,
   prepareScratchWorktree,
@@ -2843,6 +2847,9 @@ async function dispatchQueuedTasksOnce(
     if (!task || task.status !== "queued") {
       continue;
     }
+    if (restackingTaskIds.has(task.id)) {
+      continue;
+    }
     const config = scopeTaskOrSkip(cfg, task, log);
     if (!config) {
       continue;
@@ -4270,6 +4277,7 @@ const REPRO_TIMEOUT_MS = 5 * 60 * 1000;
 const REPRO_MAX_FINDINGS = 12;
 const BLOCKING_SEVERITIES = new Set(["high", "critical"]);
 const scratchWorktreesInUse = new Set<string>();
+const restackingTaskIds = new Set<string>();
 
 interface InterrogationContext {
   run: RunRecord | null;
@@ -7219,6 +7227,7 @@ export async function createPRFromIssueAction(
     const detail = pushRes.stderr.trim() || pushRes.stdout.trim() || `exit ${pushRes.exitCode}`;
     throw new Error(`Failed to push branch ${branchName}: ${detail}`);
   }
+  await markWorktreeSynced(task.worktree_path, branchName, `refs/heads/${branchName}`);
 
   const revRes = await runCommand(["git", "-C", task.worktree_path, "rev-parse", "HEAD"], {
     timeoutMs: 10000,
@@ -8094,6 +8103,7 @@ async function pushPRWorktreeFixes(
   const pushedSha = revRes.exitCode === 0 ? revRes.stdout.trim() : null;
   if (pushedSha) {
     db.updateTask(task.id, { head_sha: pushedSha, accepted_head_sha: pushedSha });
+    await markWorktreeSynced(task.worktree_path, task.branch_name || `k9/pr-${task.number}`, pushedSha);
   }
   db.updateTaskCI(task.id, "pending", "[]");
   let localClean = 1;
@@ -9113,7 +9123,13 @@ export async function mergePRAction(
   cfg: K9Config,
   db: K9Database,
   taskId: string,
-  options: { method?: MergeMethod; pushFixes?: boolean; waitForCI?: boolean; log?: LogFn } = {}
+  options: {
+    method?: MergeMethod;
+    pushFixes?: boolean;
+    waitForCI?: boolean;
+    skipChildRestack?: boolean;
+    log?: LogFn;
+  } = {}
 ): Promise<{ task: TaskRecord; armed: boolean }> {
   const log = options.log || (() => {});
   const task = db.getTask(taskId);
@@ -9168,114 +9184,129 @@ export async function mergePRAction(
     }
   } catch {}
 
+  const localRebasePossible =
+    method === "rebase" && Boolean(options.pushFixes) && Boolean(task.worktree_path && existsSync(task.worktree_path));
+  const worktreeBusy = localRebasePossible ? worktreeRewriteBlocker(db, taskId) : null;
+  const holdsRewriteGuard = localRebasePossible && !worktreeBusy;
+  if (holdsRewriteGuard) {
+    restackingTaskIds.add(taskId);
+  }
   let localClean: boolean | null =
     task.local_merge_clean === 1 ? true : task.local_merge_clean === 0 ? false : null;
   let localConflictFiles: string[] = [];
   let didLocalRebase = false;
-  if (task.worktree_path && existsSync(task.worktree_path)) {
-    try {
-      const check = await checkWorktreeMergeability(task.worktree_path, baseRef);
-      localClean = check.clean;
-      localConflictFiles = check.conflictFiles;
-    } catch {}
-    try {
-      const isCrossRepository = !livePR || Boolean(livePR.isCrossRepository);
-      const rebaseAssessment = await evaluatePreMergeRebase(
-        task.worktree_path,
-        baseRef,
-        task.rebase_attempts || 0,
-        {
-          mergeMethod: method,
-          pushFixes: Boolean(options.pushFixes),
-          isCrossRepository,
-          remoteHeadSha: currentHeadSha,
-          knownMergeTreeClean: localClean,
-        }
-      );
-      recordTaskDecision(taskId, {
-        phase: "rebase",
-        decision: rebaseAssessment.recommendation,
-        why: rebaseAssessment.reason,
-        evidence: `base=${baseRef} behind=${rebaseAssessment.commitsBehind} attempts=${rebaseAssessment.rebaseAttempts}`,
-        result: rebaseAssessment.mergeTreeClean ? "clean" : "conflicting",
-      });
-      const canLocalRebase =
-        method === "rebase" &&
-        Boolean(options.pushFixes) &&
-        !isCrossRepository &&
-        Boolean(currentHeadSha);
-      if (canLocalRebase && rebaseAssessment.recommendation === "halt_max_rebases") {
-        throw new Error(
-          `Cannot merge PR #${task.number}: ${rebaseAssessment.reason}. Resolve manually before retrying.`
-        );
-      }
-      if (
-        canLocalRebase &&
-        (rebaseAssessment.recommendation === "safe_rebase" ||
-          rebaseAssessment.recommendation === "lockfile_rebase")
-      ) {
-        const rebased = await rebaseWorktreeOnto(task.worktree_path, baseRef);
-        const nextAttempts = (task.rebase_attempts || 0) + 1;
-        if (!rebased.ok) {
-          db.updateTask(taskId, { rebase_attempts: nextAttempts });
-          throw new Error(
-            `Pre-merge rebase onto ${baseRef} failed for PR #${task.number}: ${rebased.error || "conflict"}`
-          );
-        }
-        db.updateTask(taskId, { rebase_attempts: nextAttempts });
-        await syncVerdictCache(db, taskId);
-        localClean = true;
-        localConflictFiles = [];
-        didLocalRebase = true;
-      }
-    } catch (err) {
-      if (
-        (err instanceof Error && err.message.startsWith("Cannot merge PR")) ||
-        (err instanceof Error && err.message.startsWith("Pre-merge rebase"))
-      ) {
-        throw err;
-      }
-    }
-  }
-
-  const conflictFilesJson =
-    localClean === null ? task.conflict_files_json : JSON.stringify(localConflictFiles);
-  db.updateTaskMergeState(taskId, {
-    mergeable: remoteMergeable,
-    merge_state_status: remoteMergeState,
-    local_merge_clean: localClean === null ? null : localClean ? 1 : 0,
-    conflict_files_json: conflictFilesJson,
-  });
-
-  if (localClean === false) {
-    const fileSummary =
-      localConflictFiles.length > 0 ? ` (${localConflictFiles.slice(0, 5).join(", ")})` : "";
-    throw new Error(
-      `Cannot merge PR #${task.number}: merge conflicts detected against latest ${baseRef}${fileSummary}. Resolve conflicts in Rex first.`
-    );
-  }
-
-  const remoteConflicting = remoteMergeable === "CONFLICTING" || remoteMergeState === "DIRTY";
-  if (remoteConflicting && (!options.pushFixes || localClean !== true)) {
-    throw new Error(
-      `Cannot merge PR #${task.number}: GitHub reports merge conflicts with ${baseRef}. Resolve conflicts in Rex or push a verified conflict-free local resolution first.`
-    );
-  }
-
-  await requireVerifiedLanding(options.pushFixes ? "HEAD" : currentHeadSha || "HEAD");
-
+  let conflictFilesJson: string | null = task.conflict_files_json;
+  let remoteConflicting = false;
   let pushedNewCommits = false;
   let pushedSha: string | null = null;
+  try {
+    if (task.worktree_path && existsSync(task.worktree_path)) {
+      try {
+        const check = await checkWorktreeMergeability(task.worktree_path, baseRef);
+        localClean = check.clean;
+        localConflictFiles = check.conflictFiles;
+      } catch {}
+      try {
+        const isCrossRepository = !livePR || Boolean(livePR.isCrossRepository);
+        const rebaseAssessment = await evaluatePreMergeRebase(
+          task.worktree_path,
+          baseRef,
+          task.rebase_attempts || 0,
+          {
+            mergeMethod: method,
+            pushFixes: Boolean(options.pushFixes),
+            isCrossRepository,
+            remoteHeadSha: currentHeadSha,
+            knownMergeTreeClean: localClean,
+            worktreeBusy,
+          }
+        );
+        recordTaskDecision(taskId, {
+          phase: "rebase",
+          decision: rebaseAssessment.recommendation,
+          why: rebaseAssessment.reason,
+          evidence: `base=${baseRef} behind=${rebaseAssessment.commitsBehind} attempts=${rebaseAssessment.rebaseAttempts}`,
+          result: rebaseAssessment.mergeTreeClean ? "clean" : "conflicting",
+        });
+        const canLocalRebase =
+          method === "rebase" &&
+          Boolean(options.pushFixes) &&
+          !isCrossRepository &&
+          Boolean(currentHeadSha);
+        if (canLocalRebase && rebaseAssessment.recommendation === "halt_max_rebases") {
+          throw new Error(
+            `Cannot merge PR #${task.number}: ${rebaseAssessment.reason}. Resolve manually before retrying.`
+          );
+        }
+        if (
+          canLocalRebase &&
+          (rebaseAssessment.recommendation === "safe_rebase" ||
+            rebaseAssessment.recommendation === "lockfile_rebase")
+        ) {
+          const rebased = await rebaseWorktreeOnto(task.worktree_path, baseRef);
+          const nextAttempts = (task.rebase_attempts || 0) + 1;
+          if (!rebased.ok) {
+            db.updateTask(taskId, { rebase_attempts: nextAttempts });
+            throw new Error(
+              `Pre-merge rebase onto ${baseRef} failed for PR #${task.number}: ${rebased.error || "conflict"}`
+            );
+          }
+          db.updateTask(taskId, { rebase_attempts: nextAttempts });
+          await syncVerdictCache(db, taskId);
+          localClean = true;
+          localConflictFiles = [];
+          didLocalRebase = true;
+        }
+      } catch (err) {
+        if (
+          (err instanceof Error && err.message.startsWith("Cannot merge PR")) ||
+          (err instanceof Error && err.message.startsWith("Pre-merge rebase"))
+        ) {
+          throw err;
+        }
+      }
+    }
 
-  if (options.pushFixes) {
-    const pushRes = await pushPRWorktreeFixes(config, db, task, log, {
-      forceWithLease: didLocalRebase,
-      expectedHeadSha: didLocalRebase ? currentHeadSha : null,
+    conflictFilesJson =
+      localClean === null ? task.conflict_files_json : JSON.stringify(localConflictFiles);
+    db.updateTaskMergeState(taskId, {
+      mergeable: remoteMergeable,
+      merge_state_status: remoteMergeState,
+      local_merge_clean: localClean === null ? null : localClean ? 1 : 0,
+      conflict_files_json: conflictFilesJson,
     });
-    if (pushRes.pushed) {
-      pushedSha = pushRes.pushedSha;
-      pushedNewCommits = true;
-      currentCiStatus = "pending";
+
+    if (localClean === false) {
+      const fileSummary =
+        localConflictFiles.length > 0 ? ` (${localConflictFiles.slice(0, 5).join(", ")})` : "";
+      throw new Error(
+        `Cannot merge PR #${task.number}: merge conflicts detected against latest ${baseRef}${fileSummary}. Resolve conflicts in Rex first.`
+      );
+    }
+
+    remoteConflicting = remoteMergeable === "CONFLICTING" || remoteMergeState === "DIRTY";
+    if (remoteConflicting && (!options.pushFixes || localClean !== true)) {
+      throw new Error(
+        `Cannot merge PR #${task.number}: GitHub reports merge conflicts with ${baseRef}. Resolve conflicts in Rex or push a verified conflict-free local resolution first.`
+      );
+    }
+
+    await requireVerifiedLanding(options.pushFixes ? "HEAD" : currentHeadSha || "HEAD");
+
+    if (options.pushFixes) {
+      const pushRes = await pushPRWorktreeFixes(config, db, task, log, {
+        forceWithLease: didLocalRebase,
+        expectedHeadSha: didLocalRebase ? currentHeadSha : null,
+      });
+      if (pushRes.pushed) {
+        pushedSha = pushRes.pushedSha;
+        pushedNewCommits = true;
+        currentCiStatus = "pending";
+      }
+    }
+  } finally {
+    if (holdsRewriteGuard) {
+      restackingTaskIds.delete(taskId);
     }
   }
 
@@ -9425,7 +9456,7 @@ export async function mergePRAction(
     log
   );
   await settleIssuesLinkedToPR(config, db, task.number, "MERGED", log);
-  if (config.autonomy.auto_restack_children) {
+  if (config.autonomy.auto_restack_children && !options.skipChildRestack) {
     await restackChildrenAfterParentMerge(config, db, task.number, readBack.baseRefName || baseBranch, log);
   }
   syncAllPRStacks(config, db);
@@ -10262,6 +10293,28 @@ export function getDecisionLogAction(taskId: string): DecisionEntry[] {
   return readDecisionLog(getRunDir(taskId));
 }
 
+interface RestackResult {
+  taskId: string;
+  ok: boolean;
+  verdictRetained: boolean;
+  error?: string;
+}
+
+function worktreeRewriteBlocker(db: K9Database, taskId: string): string | null {
+  if (restackingTaskIds.has(taskId)) {
+    return "K9 is already restacking or rebasing this worktree";
+  }
+  const task = db.getTask(taskId);
+  if (task && (K9_WORKING_STATUSES.has(task.status) || db.getRunningRun(taskId))) {
+    return "A K9 run is queued or in progress in this worktree";
+  }
+  return null;
+}
+
+function compactDetail(detail: string): string {
+  return detail.replace(/\s+/g, " ").trim().slice(0, 300);
+}
+
 async function restackSingleChildPR(
   cfg: K9Config,
   db: K9Database,
@@ -10269,103 +10322,245 @@ async function restackSingleChildPR(
   newBaseBranch: string,
   retargetRemote: boolean,
   log: LogFn
-): Promise<{ taskId: string; ok: boolean; verdictRetained: boolean; error?: string }> {
+): Promise<RestackResult> {
   const config = scopeConfigForTask(cfg, child);
   const targetBaseRef = newBaseBranch.startsWith("origin/") ? newBaseBranch : `origin/${newBaseBranch}`;
-  if (retargetRemote && child.base_branch !== newBaseBranch) {
-    try {
-      await retargetPRBase(config.repo, child.number, newBaseBranch);
-      db.updateTask(child.id, { base_branch: newBaseBranch });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return { taskId: child.id, ok: false, verdictRetained: false, error: msg };
-    }
-  }
-
-  const expectedSha = child.head_sha;
-  if (!expectedSha) {
-    return { taskId: child.id, ok: false, verdictRetained: false, error: `PR #${child.number} has no recorded head commit` };
-  }
-  let worktreePath = child.worktree_path;
-  if (!worktreePath || !existsSync(worktreePath)) {
-    try {
-      const wt = await preparePRWorktree(config, child.number, expectedSha);
-      worktreePath = wt.worktreePath;
-      db.updateTask(child.id, { worktree_path: wt.worktreePath, branch_name: wt.branchName });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return { taskId: child.id, ok: false, verdictRetained: false, error: msg };
-    }
-  } else {
-    const containsRes = await runCommand(
-      ["git", "-C", worktreePath, "merge-base", "--is-ancestor", expectedSha, "HEAD"],
-      { timeoutMs: 15000 }
+  const n = child.number;
+  let retargeted = false;
+  const stop = (
+    decision: string,
+    result: string,
+    error: string,
+    evidence = `target=${targetBaseRef}`
+  ): RestackResult => {
+    const message = retargeted ? `${error}; it now targets ${newBaseBranch}` : error;
+    recordTaskDecision(child.id, { phase: "restack", decision, why: message, evidence, result });
+    refreshTaskDecisionBrief(config, db, child.id);
+    log(`Did not restack ${child.id} onto ${newBaseBranch}: ${message}`);
+    return { taskId: child.id, ok: false, verdictRetained: false, error: message };
+  };
+  if (restackingTaskIds.has(child.id)) {
+    return stop(
+      "skipped:restack-in-progress",
+      "skipped",
+      `K9 is already restacking or rebasing PR #${n} in its worktree, so it did not start another restack; run Cascade Restack after that finishes`
     );
-    if (containsRes.exitCode !== 0) {
-      return {
-        taskId: child.id,
-        ok: false,
-        verdictRetained: false,
-        error: `The worktree of PR #${child.number} does not contain its head ${shortSha(expectedSha)}, so K9 does not rebase and push it; rerun the PR to refresh its worktree`,
-      };
-    }
   }
+  restackingTaskIds.add(child.id);
+  let moved: { worktreePath: string; branchName: string; sha: string } | null = null;
+  try {
+    const initial = db.getTask(child.id) || child;
+    if (retargetRemote && initial.base_branch !== newBaseBranch) {
+      try {
+        await retargetPRBase(config.repo, n, newBaseBranch);
+      } catch (err) {
+        return stop("retarget-failed", "failed", err instanceof Error ? err.message : String(err));
+      }
+      db.updateTask(child.id, { base_branch: newBaseBranch });
+      retargeted = true;
+    }
 
-  const rebaseRes = await rebaseWorktreeOnto(worktreePath, targetBaseRef);
-  const nextAttempts = (child.rebase_attempts || 0) + 1;
-  if (!rebaseRes.ok) {
-    db.updateTask(child.id, { rebase_attempts: nextAttempts });
+    let target: GitHubPRPushTarget;
+    try {
+      target = await getPRPushTarget(config.repo, n);
+    } catch (err) {
+      const detail = compactDetail(err instanceof Error ? err.message : String(err));
+      return stop(
+        "head-lookup-failed",
+        "failed",
+        `K9 could not read PR #${n}'s head from GitHub (${detail}), so it did not rebase or push it`
+      );
+    }
+    if (target.isCrossRepository) {
+      const owner = target.headRepositoryOwner?.login;
+      const repoName = target.headRepository?.name;
+      const fork = owner && repoName ? `the fork ${owner}/${repoName}` : "a fork";
+      return stop(
+        "skipped:fork",
+        "skipped",
+        `PR #${n} comes from ${fork}, and K9 does not force-push to a contributor's branch; ask the author to rebase it onto ${newBaseBranch}`
+      );
+    }
+    const headRefName = (target.headRefName || "").trim();
+    if (!headRefName) {
+      return stop(
+        "head-lookup-failed",
+        "failed",
+        `K9 could not read PR #${n}'s head from GitHub (no head branch name), so it did not rebase or push it`
+      );
+    }
+    const fetched = await fetchOriginHead(config.repo_path, headRefName);
+    if (!fetched.ok) {
+      return stop(
+        "head-fetch-failed",
+        "failed",
+        `K9 could not read PR #${n}'s head from GitHub (${compactDetail(fetched.error)}), so it did not rebase or push it`,
+        `target=${targetBaseRef} branch=${headRefName}`
+      );
+    }
+    const liveHead = fetched.sha;
+    const live = shortSha(liveHead);
+    const evidence = `target=${targetBaseRef} branch=${headRefName} head=${live}`;
+
+    const current = db.getTask(child.id) || child;
+    if (K9_WORKING_STATUSES.has(current.status) || db.getRunningRun(child.id)) {
+      return stop(
+        "skipped:run-in-progress",
+        "skipped",
+        `PR #${n} has a K9 run queued or in progress in its worktree, so K9 did not rebase or push it; run Cascade Restack after the run ends`,
+        evidence
+      );
+    }
+    const selfBypassed = isSelfBypassedPR(config, current.author);
+    if (isUnacceptedPR(config, current) || (!selfBypassed && liveHead !== current.accepted_head_sha)) {
+      return stop(
+        retargeted ? "retargeted-only" : "skipped:not-accepted",
+        "skipped",
+        unacceptedRestackNote({ ...current, head_sha: liveHead }, null, { ok: true }),
+        `${evidence} accepted=${shortSha(current.accepted_head_sha) || "none"}`
+      );
+    }
+    if (selfBypassed && (current.head_sha !== liveHead || current.accepted_head_sha !== liveHead)) {
+      db.updateTask(child.id, { head_sha: liveHead, accepted_head_sha: liveHead });
+      recordTaskDecision(child.id, {
+        phase: "restack",
+        decision: "accepted-head:self-authored",
+        why: "Self-authored PR; K9 restacks its current head",
+        evidence: `previous=${shortSha(current.accepted_head_sha) || "none"} live=${live}`,
+        result: "accepted",
+      });
+    }
+
+    let worktreePath = current.worktree_path;
+    let branchName = current.branch_name || `k9/pr-${n}`;
+    if (!worktreePath || !existsSync(worktreePath)) {
+      try {
+        const wt = await preparePRWorktree(config, n, liveHead);
+        worktreePath = wt.worktreePath;
+        branchName = wt.branchName;
+        db.updateTask(child.id, { worktree_path: wt.worktreePath, branch_name: wt.branchName });
+      } catch (err) {
+        const detail = compactDetail(err instanceof Error ? err.message : String(err));
+        return stop(
+          "worktree-failed",
+          "failed",
+          `K9 could not prepare the worktree of PR #${n} (${detail}), so it did not rebase or push it`,
+          evidence
+        );
+      }
+    }
+
+    const move = await moveWorktreeToHead(worktreePath, branchName, liveHead);
+    if (!move.ok) {
+      const detail = compactDetail(move.error);
+      if (move.reason === "dirty") {
+        return stop(
+          "skipped:uncommitted-changes",
+          "skipped",
+          `PR #${n} has uncommitted changes in its worktree (${worktreePath}), so K9 did not rebase or push it; commit or discard them there, then run Cascade Restack`,
+          evidence
+        );
+      }
+      if (move.reason === "local_commits") {
+        const count = move.localCommits > 0 ? `${move.localCommits} commit(s)` : "commits";
+        return stop(
+          "skipped:local-commits",
+          "skipped",
+          `PR #${n} has ${count} in its worktree that are not on GitHub (PR head ${live}), so K9 did not rebase or push it; a restack only pushes what is already on the PR. Push them first (K9 does once the quality gates pass, or use Push Fixes & Merge), or discard them in ${worktreePath}, then run Cascade Restack`,
+          `${evidence} local=${move.localCommits}`
+        );
+      }
+      if (move.reason === "missing_head") {
+        return stop(
+          "head-fetch-failed",
+          "failed",
+          `K9 could not read PR #${n}'s head from GitHub (${live} is missing after the fetch: ${detail}), so it did not rebase or push it`,
+          evidence
+        );
+      }
+      return stop(
+        "worktree-failed",
+        "failed",
+        `K9 could not move the worktree of PR #${n} to its head ${live} (${detail}), so it did not rebase or push it`,
+        evidence
+      );
+    }
+    moved = { worktreePath, branchName, sha: liveHead };
+
+    const rebaseRes = await rebaseWorktreeOnto(worktreePath, targetBaseRef);
+    const nextAttempts = (current.rebase_attempts || 0) + 1;
+    if (!rebaseRes.ok) {
+      db.updateTask(child.id, { rebase_attempts: nextAttempts });
+      return stop(
+        rebaseRes.conflicting ? "rebase-conflict" : "rebase-failed",
+        rebaseRes.conflicting ? "conflict" : "failed",
+        `Rebasing PR #${n} onto ${targetBaseRef} stopped: ${compactDetail(rebaseRes.error || "rebase failed")}`,
+        evidence
+      );
+    }
+
+    const pushRes = await pushWorktreeWithLease(worktreePath, headRefName, liveHead);
+    if (!pushRes.ok) {
+      const detail = pushRes.error || "push failed";
+      return /\(stale info\)/.test(detail)
+        ? stop(
+            "push-rejected",
+            "rejected",
+            `PR #${n}'s branch ${headRefName} changed on GitHub after K9 read its head ${live}, so the push was refused and nothing was overwritten; run Cascade Restack again`,
+            evidence
+          )
+        : stop(
+            "push-failed",
+            "failed",
+            `Pushing the restacked PR #${n} to ${headRefName} failed: ${compactDetail(detail)}`,
+            evidence
+          );
+    }
+    moved = null;
+
+    const newHeadSha = pushRes.headSha || rebaseRes.headSha || liveHead;
+    await markWorktreeSynced(worktreePath, branchName, newHeadSha);
+    db.updateTask(child.id, {
+      base_branch: newBaseBranch,
+      head_sha: newHeadSha,
+      accepted_head_sha: newHeadSha,
+      rebase_attempts: nextAttempts,
+    });
+    await tryBestEffortAutoApprovePRWorkflows(config, db, db.getTask(child.id) || child, {
+      headSha: newHeadSha,
+      reason: "restacked child PR",
+      forceCheck: true,
+      log,
+    });
+    const retained = await syncVerdictCache(db, child.id);
+    const verdictRetained = Boolean(retained);
     recordTaskDecision(child.id, {
       phase: "restack",
-      decision: "rebase-conflict",
-      why: rebaseRes.error || "Rebase conflict during restack",
-      evidence: `target=${targetBaseRef}`,
-      result: "conflict",
+      decision: verdictRetained ? "restacked+verdict-retained" : "restacked",
+      why: `Rebased the PR head ${live} onto ${targetBaseRef} and pushed it with a lease on ${live}`,
+      evidence: `from=${live} to=${shortSha(newHeadSha)} verdict=${retained?.verdict || "none"} verifiedAt=${shortSha(retained?.head_sha)}`,
+      result: "ok",
     });
-    return {
-      taskId: child.id,
-      ok: false,
-      verdictRetained: false,
-      error: rebaseRes.error || "Rebase conflict",
-    };
+    refreshTaskDecisionBrief(config, db, child.id);
+    log(`Restacked ${child.id} onto ${newBaseBranch} (verdictRetained=${verdictRetained})`);
+    return { taskId: child.id, ok: true, verdictRetained };
+  } catch (err) {
+    const detail = compactDetail(err instanceof Error ? err.message : String(err));
+    return stop("restack-failed", "failed", `Restacking PR #${n} failed: ${detail}`);
+  } finally {
+    if (moved) {
+      const restoreRes = await runCommand(
+        ["git", "-C", moved.worktreePath, "checkout", "-B", moved.branchName, moved.sha],
+        { timeoutMs: 20000 }
+      );
+      if (restoreRes.exitCode !== 0) {
+        log(
+          `Could not put the worktree of ${child.id} back on ${shortSha(moved.sha)}: ${compactDetail(restoreRes.stderr || restoreRes.stdout)}`
+        );
+      }
+    }
+    restackingTaskIds.delete(child.id);
   }
-
-  const remoteBranch = child.head_ref_name || child.branch_name || `k9/pr-${child.number}`;
-  const pushRes = await pushWorktreeWithLease(worktreePath, remoteBranch, expectedSha);
-  if (!pushRes.ok) {
-    return {
-      taskId: child.id,
-      ok: false,
-      verdictRetained: false,
-      error: pushRes.error || "force-with-lease push failed",
-    };
-  }
-
-  const newHeadSha = pushRes.headSha || rebaseRes.headSha || expectedSha;
-  db.updateTask(child.id, {
-    base_branch: newBaseBranch,
-    head_sha: newHeadSha,
-    accepted_head_sha: newHeadSha,
-    rebase_attempts: nextAttempts,
-  });
-  await tryBestEffortAutoApprovePRWorkflows(config, db, db.getTask(child.id) || child, {
-    headSha: newHeadSha,
-    reason: "restacked child PR",
-    forceCheck: true,
-    log,
-  });
-  const retained = await syncVerdictCache(db, child.id);
-  const verdictRetained = Boolean(retained);
-  recordTaskDecision(child.id, {
-    phase: "restack",
-    decision: verdictRetained ? "restacked+verdict-retained" : "restacked",
-    why: `Rebased onto ${targetBaseRef} and pushed with --force-with-lease`,
-    evidence: `verdict=${retained?.verdict || "none"} verifiedAt=${(retained?.head_sha || "").slice(0, 7)}`,
-    result: "ok",
-  });
-  refreshTaskDecisionBrief(config, db, child.id);
-  log(`Restacked ${child.id} onto ${newBaseBranch} (verdictRetained=${verdictRetained})`);
-  return { taskId: child.id, ok: true, verdictRetained };
 }
 
 function isUnacceptedPR(config: K9Config, task: TaskRecord): boolean {
@@ -10429,13 +10624,18 @@ async function restackChildrenAfterParentMerge(
   mergedPrNumber: number,
   targetBaseBranch: string,
   log: LogFn
-): Promise<Array<{ taskId: string; ok: boolean; verdictRetained: boolean; error?: string }>> {
+): Promise<void> {
   const config = requireRepoScope(cfg, "restackChildrenAfterParentMerge");
   const parentTaskId = prTaskId(config, mergedPrNumber);
-  const children = db.listChildTasks(parentTaskId);
-  const results: Array<{ taskId: string; ok: boolean; verdictRetained: boolean; error?: string }> = [];
-  for (const child of children) {
-    if (child.kind !== "pr" || !scopeTaskOrSkip(config, child, log) || child.repo_key !== config.repo_key) {
+  for (const listed of db.listChildTasks(parentTaskId)) {
+    const child = db.getTask(listed.id);
+    if (
+      !child ||
+      child.kind !== "pr" ||
+      child.status === "archived" ||
+      !scopeTaskOrSkip(config, child, log) ||
+      child.repo_key !== config.repo_key
+    ) {
       continue;
     }
     if (isUnacceptedPR(config, child)) {
@@ -10443,10 +10643,8 @@ async function restackChildrenAfterParentMerge(
       log(`After #${mergedPrNumber} merged: ${unacceptedRestackNote(child, targetBaseBranch, retarget)}`);
       continue;
     }
-    const res = await restackSingleChildPR(config, db, child, targetBaseBranch, true, log);
-    results.push(res);
+    await restackSingleChildPR(config, db, child, targetBaseBranch, true, log);
   }
-  return results;
 }
 
 function resolveStackTasks(db: K9Database, stackIdOrTaskId: string): TaskRecord[] {
@@ -10472,10 +10670,10 @@ export async function restackStackAction(
   db: K9Database,
   stackIdOrTaskId: string,
   log: LogFn = () => {}
-): Promise<{ results: Array<{ taskId: string; ok: boolean; verdictRetained: boolean; error?: string }> }> {
+): Promise<{ results: RestackResult[] }> {
   syncAllPRStacks(cfg, db);
   const { config, stackTasks } = resolveStackScope(cfg, db, stackIdOrTaskId);
-  const results: Array<{ taskId: string; ok: boolean; verdictRetained: boolean; error?: string }> = [];
+  const results: RestackResult[] = [];
 
   for (let i = 0; i < stackTasks.length; i++) {
     const current = db.getTask(stackTasks[i].id) || stackTasks[i];
@@ -10558,6 +10756,7 @@ export async function shipStackAction(
       method,
       pushFixes: false,
       waitForCI: false,
+      skipChildRestack: true,
       log,
     });
     if (mergeRes.armed) {

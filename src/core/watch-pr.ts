@@ -109,6 +109,7 @@ export interface PreMergeRebaseOptions {
   isCrossRepository?: boolean;
   remoteHeadSha?: string | null;
   knownMergeTreeClean?: boolean | null;
+  worktreeBusy?: string | null;
 }
 
 export interface PreMergeRebaseAssessment {
@@ -782,6 +783,10 @@ export async function evaluatePreMergeRebase(
     );
   }
 
+  if (options.worktreeBusy) {
+    return skipResult(requestedBaseRef, `${options.worktreeBusy}; skipping local pre-merge rebase`);
+  }
+
   const remoteHeadSha = options.remoteHeadSha?.trim() || null;
   if (remoteHeadSha) {
     const localHeadRes = await runCommand(["git", "-C", worktreePath, "rev-parse", "HEAD"], {
@@ -804,6 +809,16 @@ export async function evaluatePreMergeRebase(
       return skipResult(
         requestedBaseRef,
         `Local HEAD has no unpushed commits ahead of remote PR head (${remoteHeadSha.slice(0, 7)}); skipping local pre-merge rebase`
+      );
+    }
+    const containsRes = await runCommand(
+      ["git", "-C", worktreePath, "merge-base", "--is-ancestor", remoteHeadSha, "HEAD"],
+      { timeoutMs: 15000 }
+    );
+    if (containsRes.exitCode !== 0) {
+      return skipResult(
+        requestedBaseRef,
+        `Local HEAD does not contain the PR head on GitHub (${remoteHeadSha.slice(0, 7)}); skipping local pre-merge rebase so a push cannot drop commits that are only on GitHub`
       );
     }
   }

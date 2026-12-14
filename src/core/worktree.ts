@@ -49,6 +49,46 @@ export async function fetchOriginCommit(
   return { ok: res.exitCode === 0, error: res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}` };
 }
 
+export async function fetchOriginHead(
+  repoPath: string,
+  branchName: string
+): Promise<{ ok: true; sha: string } | { ok: false; error: string }> {
+  const trackingRef = `refs/remotes/origin/${branchName}`;
+  const fetchRes = await runCommand(
+    [
+      "git",
+      "-C",
+      repoPath,
+      "fetch",
+      "--no-tags",
+      "--no-write-fetch-head",
+      "origin",
+      `+refs/heads/${branchName}:${trackingRef}`,
+    ],
+    { timeoutMs: 60000 }
+  );
+  if (fetchRes.exitCode !== 0) {
+    return { ok: false, error: fetchRes.stderr.trim() || fetchRes.stdout.trim() || `exit ${fetchRes.exitCode}` };
+  }
+  const revRes = await runCommand(
+    ["git", "-C", repoPath, "rev-parse", "--verify", "--quiet", `${trackingRef}^{commit}`],
+    { timeoutMs: 10000 }
+  );
+  const sha = revRes.stdout.trim();
+  if (revRes.exitCode !== 0 || !isCommitSha(sha)) {
+    return { ok: false, error: `${trackingRef} is not a commit after the fetch` };
+  }
+  return { ok: true, sha };
+}
+
+function syncedRef(branchName: string): string {
+  return `refs/k9/synced/${branchName}`;
+}
+
+export async function markWorktreeSynced(gitPath: string, branchName: string, commit: string): Promise<void> {
+  await runCommand(["git", "-C", gitPath, "update-ref", syncedRef(branchName), commit], { timeoutMs: 10000 });
+}
+
 export async function preparePRWorktree(
   config: RepoScopedConfig,
   prNumber: number,
@@ -73,6 +113,7 @@ export async function preparePRWorktree(
       { timeoutMs: 20000 }
     );
     if (resetRes.exitCode === 0) {
+      await markWorktreeSynced(config.repo_path, branchName, sha);
       linkSourcePackagesCache(config.repo_path, worktreePath);
       return { worktreePath, branchName };
     }
@@ -89,6 +130,7 @@ export async function preparePRWorktree(
     throw new Error(`Failed to create worktree ${worktreePath}: ${addRes.stderr.trim()}`);
   }
 
+  await markWorktreeSynced(config.repo_path, branchName, sha);
   linkSourcePackagesCache(config.repo_path, worktreePath);
   return { worktreePath, branchName };
 }
@@ -178,6 +220,9 @@ export async function removeWorktree(
     });
   }
   await runCommand(["git", "-C", repoPath, "worktree", "prune"], { timeoutMs: 15000 });
+  if (branchName) {
+    await runCommand(["git", "-C", repoPath, "update-ref", "-d", syncedRef(branchName)], { timeoutMs: 10000 });
+  }
   if (branchName && branchName.startsWith("k9/")) {
     await runCommand(["git", "-C", repoPath, "branch", "-D", branchName], { timeoutMs: 15000 });
   }
@@ -277,6 +322,59 @@ export async function rebaseWorktreeOnto(
   const shaRes = await runCommand(["git", "-C", worktreePath, "rev-parse", "HEAD"], { timeoutMs: 10000 });
   const headSha = shaRes.exitCode === 0 ? shaRes.stdout.trim() : null;
   return { ok: true, conflicting: false, headSha };
+}
+
+type MoveWorktreeResult =
+  | { ok: true }
+  | {
+      ok: false;
+      reason: "missing_head" | "dirty" | "local_commits" | "checkout_failed";
+      localCommits: number;
+      error: string;
+    };
+
+export async function moveWorktreeToHead(
+  worktreePath: string,
+  branchName: string,
+  headSha: string
+): Promise<MoveWorktreeResult> {
+  const detailOf = (res: { exitCode: number; stdout: string; stderr: string }): string =>
+    res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
+  const objectRes = await runCommand(["git", "-C", worktreePath, "cat-file", "-e", `${headSha}^{commit}`], {
+    timeoutMs: 10000,
+  });
+  if (objectRes.exitCode !== 0) {
+    return { ok: false, reason: "missing_head", localCommits: 0, error: detailOf(objectRes) };
+  }
+  const statusRes = await runCommand(["git", "-C", worktreePath, "status", "--porcelain", "--untracked-files=no"], {
+    timeoutMs: 15000,
+  });
+  if (statusRes.exitCode !== 0 || statusRes.stdout.trim()) {
+    return { ok: false, reason: "dirty", localCommits: 0, error: detailOf(statusRes) };
+  }
+  const markerRes = await runCommand(
+    ["git", "-C", worktreePath, "rev-parse", "--verify", "--quiet", `${syncedRef(branchName)}^{commit}`],
+    { timeoutMs: 10000 }
+  );
+  const marker = markerRes.exitCode === 0 ? markerRes.stdout.trim() : "";
+  const countRes = await runCommand(
+    marker
+      ? ["git", "-C", worktreePath, "rev-list", "--count", "HEAD", "--not", headSha, marker]
+      : ["git", "-C", worktreePath, "rev-list", "--count", "--right-only", "--cherry-pick", `${headSha}...HEAD`],
+    { timeoutMs: 20000 }
+  );
+  const localCommits = countRes.exitCode === 0 ? Number.parseInt(countRes.stdout.trim() || "0", 10) || 0 : 0;
+  if (countRes.exitCode !== 0 || localCommits > 0) {
+    return { ok: false, reason: "local_commits", localCommits, error: detailOf(countRes) };
+  }
+  const checkoutRes = await runCommand(["git", "-C", worktreePath, "checkout", "-B", branchName, headSha], {
+    timeoutMs: 20000,
+  });
+  if (checkoutRes.exitCode !== 0) {
+    return { ok: false, reason: "checkout_failed", localCommits: 0, error: detailOf(checkoutRes) };
+  }
+  await markWorktreeSynced(worktreePath, branchName, headSha);
+  return { ok: true };
 }
 
 export async function pushWorktreeWithLease(

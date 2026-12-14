@@ -33,7 +33,7 @@ Projects and their repositories are tables in the same file, described in [Proje
 | `auto_ship_after_gates` | `true` | Ship once the gates pass |
 | `require_independent_verifier` | `false` | Block every merge K9 performs, at any autonomy level, until a passing verifier verdict covers the head commit. In autopilot it also starts the verifier. |
 | `verifier_harness` | `"claude"` | Engine used for verifier runs |
-| `auto_restack_children` | `true` | Restack stacked child PRs after K9 merges their parent. Children that wait for your decision, were blocked or recommended for closing, or are on hold and not your own only get their base changed: K9 does not check them out, rebase or push them, also not from Ship Stack or Cascade Restack |
+| `auto_restack_children` | `true` | Restack stacked child PRs after K9 merges their parent. A restack rebases the child's current head on GitHub and pushes it only while the branch still has that head, so commits pushed in the meantime are kept. Children that wait for your decision, were blocked or recommended for closing, are on hold and not your own, or have a head commit that K9 has not accepted (your own count as accepted unless `self_pr_mode` is `auto`) only get their base changed: K9 does not check them out, rebase or push them, also not from Ship Stack or Cascade Restack. The same applies to a child whose worktree has a K9 run queued or in progress, uncommitted changes, or commits that are not on GitHub, and to a child from a fork |
 
 **`[risk]`**: `high_paths` (glob list; defaults cover `.github/**`, `scripts/**`, `Makefile`, `project.yml`, `**/Package.swift`, entitlements, and similar), `medium_changed_lines` (`400`), and `high_changed_lines` (`1500`).
 
