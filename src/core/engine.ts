@@ -320,6 +320,10 @@ function assertIdFormAllowsNewTasks(config: RepoScopedConfig, db: K9Database): v
   }
 }
 
+function prCrossRepositoryFlag(pr: Pick<GitHubPR, "isCrossRepository">): number | null {
+  return typeof pr.isCrossRepository === "boolean" ? Number(pr.isCrossRepository) : null;
+}
+
 function upsertRepoTask(
   config: RepoScopedConfig,
   db: K9Database,
@@ -1185,9 +1189,13 @@ async function syncPRWatchMetadata(
   const reviewDecision = pr.reviewDecision ?? existing.review_decision ?? null;
   const threadsJson = JSON.stringify(threads);
 
-  const patch: Partial<TaskRecord> = baseChangePatch(config, db, latest, baseBranch, options.log || (() => {}));
+  const patch: Partial<TaskRecord> = await baseChangePatch(config, db, latest, baseBranch, options.log || (() => {}));
   if (existing.head_ref_name !== headRefName) {
     patch.head_ref_name = headRefName;
+  }
+  const crossRepository = prCrossRepositoryFlag(pr);
+  if (crossRepository !== null && existing.is_cross_repository !== crossRepository) {
+    patch.is_cross_repository = crossRepository;
   }
   if (existing.review_decision !== reviewDecision) {
     patch.review_decision = reviewDecision;
@@ -1224,6 +1232,7 @@ function syncAllPRStacks(cfg: K9Config, db: K9Database): void {
         headRefName: t.head_ref_name!,
         baseRefName: t.base_branch || config.base_branch,
         state: "OPEN",
+        isCrossRepository: t.is_cross_repository === 1,
       })),
       config.base_branch
     );
@@ -1409,6 +1418,7 @@ async function enqueuePRAtHead(
         url: pr.url,
         author: pr.author?.login || "unknown",
         head_sha: pr.headRefOid,
+        is_cross_repository: prCrossRepositoryFlag(pr),
         status: "tracking",
         summary: trackingSummary,
       },
@@ -1537,6 +1547,7 @@ async function enqueuePRAtHead(
         url: pr.url,
         author: pr.author?.login || "unknown",
         head_sha: pr.headRefOid,
+        is_cross_repository: prCrossRepositoryFlag(pr),
         status: "on_hold",
         summary: reason,
       },
@@ -1595,6 +1606,7 @@ async function enqueuePRAtHead(
           url: pr.url,
           author: pr.author?.login || "unknown",
           head_sha: pr.headRefOid,
+          is_cross_repository: prCrossRepositoryFlag(pr),
           status: mappedStatus,
           summary: detailText,
         },
@@ -1667,6 +1679,7 @@ async function enqueuePRAtHead(
           url: pr.url,
           author: pr.author?.login || "unknown",
           head_sha: pr.headRefOid,
+          is_cross_repository: prCrossRepositoryFlag(pr),
           status: "security_blocked",
           summary: `Blocked: touches build/script files and API pre-screen failed (${screenError.slice(0, 90)})`,
         },
@@ -1692,6 +1705,7 @@ async function enqueuePRAtHead(
       url: pr.url,
       author: pr.author?.login || "unknown",
       head_sha: pr.headRefOid,
+      is_cross_repository: prCrossRepositoryFlag(pr),
       status: "queued",
       engine: options.preferredEngine || existing?.engine || null,
       summary: screenSummary,
@@ -6924,6 +6938,7 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
               url: prUrl,
               author: pr.author?.login || "unknown",
               head_sha: pr.headRefOid,
+              is_cross_repository: prCrossRepositoryFlag(pr),
               status: "tracking",
               summary: trackingSummary,
             },
@@ -7630,6 +7645,7 @@ export async function createPRFromIssueAction(
       status: handoffStatus,
       engine,
       summary,
+      is_cross_repository: 0,
     },
     baseBranch
   );
@@ -11515,11 +11531,36 @@ function linkedMergedParent(
     parent.archive_reason === null ||
     !MERGED_ARCHIVE_REASONS.has(parent.archive_reason) ||
     parent.head_ref_name !== base ||
+    parent.is_cross_repository === 1 ||
     otherPRsMergedInto(db, parent.repo_key, base, parent)
   ) {
     return null;
   }
   return parent;
+}
+
+function recordForkFlag(db: K9Database, taskId: string, isCrossRepository: boolean): void {
+  const flag = isCrossRepository ? 1 : 0;
+  const task = db.getTask(taskId);
+  if (task && task.is_cross_repository !== flag) {
+    db.updateTask(taskId, { is_cross_repository: flag });
+  }
+}
+
+async function prIsFork(config: RepoScopedConfig, db: K9Database, pr: TaskRecord): Promise<boolean> {
+  const known = db.getTask(pr.id)?.is_cross_repository ?? pr.is_cross_repository;
+  if (known === 0 || known === 1) {
+    return known === 1;
+  }
+  let live: PRBaseState;
+  try {
+    live = await readPRBaseState(config.repo, pr.number);
+  } catch (err) {
+    const detail = compactDetail(err instanceof Error ? err.message : String(err));
+    throw new Error(`could not check whether PR #${pr.number} comes from a fork (${detail})`);
+  }
+  recordForkFlag(db, pr.id, live.isCrossRepository);
+  return live.isCrossRepository;
 }
 
 function storedRestackOnto(task: TaskRecord, target: string): string | null {
@@ -11533,17 +11574,76 @@ function restackOntoPatch(task: TaskRecord, sha: string | null, target: string):
     : { restack_onto_sha: sha, restack_onto_base: base };
 }
 
-function mergedParentHeadBehindRetarget(
+type OldBasePR = { pr: TaskRecord; live: PRBaseState | null; error: string | null };
+
+function oldBasePRCandidate(config: RepoScopedConfig, db: K9Database, task: TaskRecord): TaskRecord | null {
+  const oldBase = task.base_branch;
+  if (!oldBase || oldBase === config.base_branch || !task.repo_key) {
+    return null;
+  }
+  const matches = (t: TaskRecord | null): t is TaskRecord =>
+    t !== null &&
+    t.id !== task.id &&
+    t.kind === "pr" &&
+    t.repo_key === task.repo_key &&
+    t.head_ref_name === oldBase &&
+    t.is_cross_repository !== 1;
+  const linked = task.parent_task_id ? db.getTask(task.parent_task_id) : null;
+  if (matches(linked)) {
+    return linked;
+  }
+  return db.listTasksForRepo(task.repo_key).find((t) => matches(t)) ?? null;
+}
+
+async function readOldBasePR(
   config: RepoScopedConfig,
   db: K9Database,
   task: TaskRecord,
   newBase: string,
   log: LogFn
+): Promise<OldBasePR | null> {
+  if (!task.base_branch || task.base_branch === newBase) {
+    return null;
+  }
+  const pr = oldBasePRCandidate(config, db, task);
+  if (!pr || pr.status === "archived") {
+    return null;
+  }
+  let live: PRBaseState;
+  try {
+    live = await readLinkedPRState(config, pr);
+  } catch (err) {
+    return { pr, live: null, error: err instanceof Error ? err.message : String(err) };
+  }
+  recordForkFlag(db, pr.id, live.isCrossRepository);
+  if (live.state === "MERGED") {
+    await archivePRFinishedOnGitHub(config, db, pr, "MERGED", live, log);
+    syncAllPRStacks(config, db);
+  }
+  return { pr: db.getTask(pr.id) || pr, live, error: null };
+}
+
+function mergedOldBasePR(db: K9Database, oldBase: string, pr: TaskRecord, live: PRBaseState): TaskRecord | null {
+  if (live.state !== "MERGED" || live.isCrossRepository || otherPRsMergedInto(db, pr.repo_key, oldBase, pr)) {
+    return null;
+  }
+  return { ...pr, base_branch: live.baseRefName || pr.base_branch, head_sha: live.headRefOid || pr.head_sha };
+}
+
+function mergedParentHeadBehindRetarget(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  newBase: string,
+  oldBase: OldBasePR | null,
+  log: LogFn
 ): string | null {
   if (!task.base_branch || task.base_branch === newBase) {
     return null;
   }
-  const parent = linkedMergedParent(config, db, task, task.base_branch);
+  const parent = oldBase?.live
+    ? mergedOldBasePR(db, task.base_branch, oldBase.pr, oldBase.live)
+    : linkedMergedParent(config, db, task, task.base_branch);
   if (!parent?.head_sha || (parent.base_branch || config.base_branch) !== newBase) {
     return null;
   }
@@ -11555,23 +11655,36 @@ function mergedParentHeadBehindRetarget(
   return parent.head_sha;
 }
 
-function baseChangePatch(
+async function baseChangePatch(
   config: RepoScopedConfig,
   db: K9Database,
   task: TaskRecord,
   newBase: string,
   log: LogFn
-): Partial<TaskRecord> {
+): Promise<Partial<TaskRecord>> {
   if (task.base_branch === newBase) {
     return {};
   }
-  const ontoSha = mergedParentHeadBehindRetarget(config, db, task, newBase, log);
-  if (!ontoSha && task.restack_onto_sha) {
+  const oldBase = await readOldBasePR(config, db, task, newBase, log);
+  const current = db.getTask(task.id) || task;
+  if (current.base_branch === newBase) {
+    return {};
+  }
+  if (oldBase && !oldBase.live) {
+    if (current.restack_onto_sha) {
+      log(
+        `${current.id} moved from ${current.base_branch || "none"} to ${newBase}, but K9 ${oldBase.error}, so it kept the restack point ${shortSha(current.restack_onto_sha)} it stored for ${current.restack_onto_base}`
+      );
+    }
+    return { base_branch: newBase };
+  }
+  const ontoSha = mergedParentHeadBehindRetarget(config, db, current, newBase, oldBase, log);
+  if (!ontoSha && current.restack_onto_sha) {
     log(
-      `${task.id} moved from ${task.base_branch || "none"} to ${newBase}, which no merged parent explains, so its next restack no longer leaves out commits up to ${shortSha(task.restack_onto_sha)}`
+      `${current.id} moved from ${current.base_branch || "none"} to ${newBase}, which no merged parent explains, so its next restack no longer leaves out commits up to ${shortSha(current.restack_onto_sha)}`
     );
   }
-  return { base_branch: newBase, ...restackOntoPatch(task, ontoSha, newBase) };
+  return { base_branch: newBase, ...restackOntoPatch(current, ontoSha, newBase) };
 }
 
 async function commitIsIn(config: RepoScopedConfig, commit: string, tip: string): Promise<boolean> {
@@ -11591,12 +11704,6 @@ async function commitIsIn(config: RepoScopedConfig, commit: string, tip: string)
     throw new Error(`git could not compare ${shortSha(commit)} with ${shortSha(tip)}`);
   }
   return contained;
-}
-
-function mergedBefore(earlier: PRBaseState, later: PRBaseState): boolean {
-  const earlierAt = earlier.mergedAt ? Date.parse(earlier.mergedAt) : Number.NaN;
-  const laterAt = later.mergedAt ? Date.parse(later.mergedAt) : Number.NaN;
-  return Number.isFinite(earlierAt) && Number.isFinite(laterAt) && earlierAt < laterAt;
 }
 
 async function changesAlreadyIn(config: RepoScopedConfig, head: string, tip: string): Promise<boolean> {
@@ -11645,6 +11752,20 @@ async function findStrandedMerge(
     live.set(node.id, read);
     return read;
   };
+  const headOf = async (node: TaskRecord): Promise<string> => {
+    const head = (await liveOf(node)).headRefOid || node.head_sha;
+    if (!head) {
+      throw new Error(`GitHub reported no head commit for PR #${node.number}`);
+    }
+    return head;
+  };
+  let onTip: boolean | null = null;
+  const reachedTip = async (): Promise<boolean> => {
+    if (onTip === null) {
+      onTip = await changesAlreadyIn(config, await headOf(chain[0]), tip.sha);
+    }
+    return onTip;
+  };
   for (let i = 0; i + 1 < chain.length; i++) {
     const node = chain[i];
     const next = chain[i + 1];
@@ -11655,18 +11776,23 @@ async function findStrandedMerge(
     if (await commitIsIn(config, nodeLive.mergeCommit, tip.sha)) {
       return null;
     }
-    if (next.head_sha && (await commitIsIn(config, nodeLive.mergeCommit, next.head_sha))) {
+    const nextHead = await headOf(next);
+    if (await commitIsIn(config, nodeLive.mergeCommit, nextHead)) {
       continue;
     }
-    if (mergedBefore(nodeLive, await liveOf(next))) {
-      continue;
+    let segmentError: unknown = null;
+    try {
+      if (await changesAlreadyIn(config, await headOf(node), nextHead)) {
+        continue;
+      }
+    } catch (err) {
+      segmentError = err;
     }
-    const head = (await liveOf(chain[0])).headRefOid || chain[0].head_sha;
-    if (!head) {
-      throw new Error(`GitHub reported no head commit for PR #${chain[0].number}`);
-    }
-    if (await changesAlreadyIn(config, head, tip.sha)) {
+    if (await reachedTip()) {
       return null;
+    }
+    if (segmentError) {
+      throw segmentError;
     }
     return { pr: node, branch: next.head_ref_name || node.base_branch || target, branchPR: next };
   }
@@ -11706,10 +11832,12 @@ async function nextMergedLink(
     linked.head_ref_name !== target ||
     linked.status === "archived"
   ) {
-    return linkedMergedParent(config, db, node, target);
+    const parent = linkedMergedParent(config, db, node, target);
+    return parent && !(await prIsFork(config, db, parent)) ? parent : null;
   }
   const state = await readLinkedPRState(config, linked);
-  if (state.state === "OPEN") {
+  recordForkFlag(db, linked.id, state.isCrossRepository);
+  if (state.isCrossRepository || state.state === "OPEN") {
     return null;
   }
   await archivePRFinishedOnGitHub(config, db, linked, state.state === "MERGED" ? "MERGED" : "CLOSED", state, log);
@@ -11721,9 +11849,6 @@ async function nextMergedLink(
   const latest = db.getTask(linked.id) || linked;
   if (latest.status === "archived") {
     return linkedMergedParent(config, db, node, target);
-  }
-  if (otherPRsMergedInto(db, target, latest)) {
-    return null;
   }
   return {
     ...latest,
@@ -11839,10 +11964,11 @@ async function checkMergedBase(
     return none;
   }
   const live = await readLinkedPRState(config, linked);
+  recordForkFlag(db, linked.id, live.isCrossRepository);
   const state = live.state;
   if (active) {
     if (state === "OPEN") {
-      return { merged: null, openParent: linked };
+      return live.isCrossRepository ? none : { merged: null, openParent: linked };
     }
     await archivePRFinishedOnGitHub(config, db, linked, state === "MERGED" ? "MERGED" : "CLOSED", live, log);
     syncAllPRStacks(config, db);
@@ -11938,7 +12064,7 @@ async function settleStackRoots(
     }
     const base = live.baseRefName || root.base_branch || config.base_branch;
     if (base !== root.base_branch) {
-      db.updateTask(root.id, baseChangePatch(config, db, db.getTask(root.id) || root, base, log));
+      db.updateTask(root.id, await baseChangePatch(config, db, db.getTask(root.id) || root, base, log));
       syncAllPRStacks(config, db);
     }
     try {
@@ -11975,6 +12101,17 @@ async function planChildRestack(
   };
   try {
     const head = parent.head_ref_name;
+    if (head && (await prIsFork(config, db, parent))) {
+      return {
+        ...plan,
+        block: {
+          decision: "skipped:fork-parent",
+          result: "skipped",
+          why: `PR #${parent.number} comes from a fork, so ${head} is not its branch`,
+          evidence: `parent=#${parent.number} head=${head}`,
+        },
+      };
+    }
     const keepWhy = head ? await longLivedBranchReason(config, db, head, parent) : null;
     if (head && keepWhy) {
       return { ...plan, keep: { branch: head, why: keepWhy } };
@@ -12185,7 +12322,7 @@ function shipRestackStop(mergedNumber: number, childNumber: number, res: Restack
     return `Merged PR #${mergedNumber}, but restack of PR #${childNumber} failed: ${res.error}`;
   }
   if (!res.verdictRetained) {
-    return `Merged PR #${mergedNumber} and restacked PR #${childNumber}; stopping for fresh CI/verification after patch-id changed`;
+    return `Merged PR #${mergedNumber} and restacked PR #${childNumber}; stopping for fresh CI/verification because no independent verification covers its new head`;
   }
   return null;
 }

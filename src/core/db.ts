@@ -259,6 +259,7 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN accepted_head_sha TEXT",
       "ALTER TABLE tasks ADD COLUMN restack_onto_sha TEXT",
       "ALTER TABLE tasks ADD COLUMN restack_onto_base TEXT",
+      "ALTER TABLE tasks ADD COLUMN is_cross_repository INTEGER",
       "ALTER TABLE workbench_sessions ADD COLUMN project_id TEXT",
       "CREATE INDEX IF NOT EXISTS tasks_repo_key_number ON tasks (repo_key, number)",
     ];
@@ -272,6 +273,7 @@ export class K9Database {
     this.assertColumn("tasks", "accepted_head_sha");
     this.assertColumn("tasks", "restack_onto_sha");
     this.assertColumn("tasks", "restack_onto_base");
+    this.assertColumn("tasks", "is_cross_repository");
     this.assertColumn("workbench_sessions", "project_id");
 
     this.db.exec(`
@@ -681,6 +683,7 @@ export class K9Database {
     status: TaskStatus;
     engine?: string | null;
     summary?: string | null;
+    is_cross_repository?: number | null;
   }): TaskRecord {
     if (typeof input.repo_key !== "string" || !input.repo_key) {
       throw new Error(`upsertTask requires repo_key (task ${input.id})`);
@@ -699,8 +702,8 @@ export class K9Database {
       this.db
         .query(
           `INSERT INTO tasks (
-            id, repo_key, kind, number, title, url, author, head_sha, status, engine, summary, base_branch, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            id, repo_key, kind, number, title, url, author, head_sha, status, engine, summary, base_branch, is_cross_repository, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           input.id,
@@ -715,6 +718,7 @@ export class K9Database {
           input.engine ?? null,
           input.summary ?? null,
           input.base_branch,
+          input.is_cross_repository ?? null,
           now,
           now
         );
@@ -724,6 +728,7 @@ export class K9Database {
           `UPDATE tasks
            SET kind = ?, title = ?, url = ?, author = ?, head_sha = COALESCE(?, head_sha),
                status = ?, engine = COALESCE(?, engine), summary = COALESCE(?, summary),
+               is_cross_repository = COALESCE(?, is_cross_repository),
                repo_key = COALESCE(repo_key, ?), updated_at = ?
            WHERE id = ?`
         )
@@ -736,6 +741,7 @@ export class K9Database {
           input.status,
           input.engine ?? null,
           input.summary ?? null,
+          input.is_cross_repository ?? null,
           input.repo_key,
           now,
           input.id

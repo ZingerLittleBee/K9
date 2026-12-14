@@ -58,6 +58,7 @@ export interface StackPRInput {
   headRefName: string;
   baseRefName: string;
   state?: string;
+  isCrossRepository?: boolean;
 }
 
 export interface StackNode {
@@ -497,7 +498,7 @@ export function orderStack(
   for (const pr of sorted) {
     byNumber.set(pr.number, pr);
     const head = pr.headRefName.trim();
-    if (!head) {
+    if (!head || pr.isCrossRepository) {
       continue;
     }
     const existing = byHeadRef.get(head) ?? [];

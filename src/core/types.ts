@@ -477,6 +477,7 @@ export interface TaskRecord {
   accepted_head_sha: string | null;
   restack_onto_sha: string | null;
   restack_onto_base: string | null;
+  is_cross_repository: number | null;
   risk_floor: DecisionRiskLevel | null;
   verifier_verdict: VerifierVerdict | null;
   verifier_engine: string | null;
