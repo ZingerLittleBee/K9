@@ -1022,14 +1022,19 @@ struct SettingsView: View {
             poolState: simulatorPoolState,
             concurrency: intValue("max_concurrency", values.maxConcurrency),
             stallTimeout: intValue("stall_timeout_minutes", values.stallTimeoutMinutes),
+            tabClose: intValue("finished_tab_close_minutes", values.finishedTabCloseMinutes ?? 30),
             concurrencyError: rowErrors["maxConcurrency"],
             stallTimeoutError: rowErrors["stallTimeout"],
+            tabCloseError: rowErrors["tabClose"],
             canWrite: canWrite,
             onApplyConcurrency: { newValue in
                 apply(["max_concurrency": .int(newValue)], row: "maxConcurrency")
             },
             onApplyStallTimeout: { newValue in
                 apply(["stall_timeout_minutes": .int(newValue)], row: "stallTimeout")
+            },
+            onApplyTabClose: { newValue in
+                apply(["finished_tab_close_minutes": .int(newValue)], row: "tabClose")
             }
         )
     }
@@ -2147,6 +2152,11 @@ struct SettingsView: View {
             "stallTimeout", .scheduling, String(localized: "Stall Timeout"),
             String(localized: "A running task with no activity for this long is retried automatically. From the 2nd retry it switches to the fallback engine, and after 3 retries it's marked stalled."),
             ["stall_timeout_minutes"]
+        )
+        add(
+            "tabClose", .scheduling, String(localized: "Close Finished Tabs"),
+            String(localized: "After a task finishes, its agent's Rex tab closes once nothing in it has changed for this long. Opening the task in Rex later resumes the recorded agent session, or starts a new one if that record is gone."),
+            ["finished_tab_close_minutes", "rex", "resume"]
         )
         add(
             "reportLanguage", .language, String(localized: "Report Language"),
@@ -3723,16 +3733,20 @@ private struct SettingsSchedulingCardView: View {
     let poolState: SettingsSimulatorPoolState
     let concurrency: Int
     let stallTimeout: Int
+    let tabClose: Int
     let concurrencyError: String?
     let stallTimeoutError: String?
+    let tabCloseError: String?
     let canWrite: Bool
     let onApplyConcurrency: (Int) -> Void
     let onApplyStallTimeout: (Int) -> Void
+    let onApplyTabClose: (Int) -> Void
 
     var body: some View {
         let iPhones = settings.simulators.filter { poolState.isOn($0) && $0.family == "iphone" }.count
         let showConcurrency = filter.row("maxConcurrency")
         let showStall = filter.row("stallTimeout")
+        let showTabClose = filter.row("tabClose")
         SettingsCard(kind: .scheduling) {
             if showConcurrency {
                 SettingsRow(
@@ -3768,6 +3782,26 @@ private struct SettingsSchedulingCardView: View {
                         unit: String(localized: "min"),
                         isDisabled: !canWrite,
                         onCommit: onApplyStallTimeout
+                    )
+                }
+            }
+            if showTabClose {
+                if showConcurrency || showStall {
+                    SettingsRowDivider()
+                }
+                SettingsRow(
+                    title: filter.title("tabClose"),
+                    detail: filter.detail("tabClose"),
+                    error: tabCloseError
+                ) {
+                    SettingsStepperField(
+                        label: filter.title("tabClose"),
+                        value: tabClose,
+                        range: 5...1440,
+                        step: 5,
+                        unit: String(localized: "min"),
+                        isDisabled: !canWrite,
+                        onCommit: onApplyTabClose
                     )
                 }
             }

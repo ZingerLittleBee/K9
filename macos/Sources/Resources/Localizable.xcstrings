@@ -17304,6 +17304,40 @@
         }
       }
     },
+    "Close Finished Tabs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Finished Tabs"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭已完成的标签页"
+          }
+        }
+      }
+    },
+    "After a task finishes, its agent's Rex tab closes once nothing in it has changed for this long. Opening the task in Rex later resumes the recorded agent session, or starts a new one if that record is gone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After a task finishes, its agent's Rex tab closes once nothing in it has changed for this long. Opening the task in Rex later resumes the recorded agent session, or starts a new one if that record is gone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务结束后，agent 所在的 Rex 标签页超过这个时间没有任何变化就自动关闭。之后在 Rex 中再打开该任务时，会接着记录的 agent 会话继续；记录已不存在时则新建会话。"
+          }
+        }
+      }
+    },
     "Stalled": {
       "extractionState": "manual",
       "localizations": {

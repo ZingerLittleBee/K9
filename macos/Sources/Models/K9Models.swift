@@ -3962,6 +3962,7 @@ public struct SettingsValues: Codable, Hashable, Sendable {
     public var maxConcurrency: Int
     public var pollIntervalSeconds: Int
     public var stallTimeoutMinutes: Int
+    public var finishedTabCloseMinutes: Int?
     public var draftOnly: Bool
     public var autoPollGithub: Bool
     public var reportLanguage: String
@@ -3992,6 +3993,7 @@ public struct SettingsValues: Codable, Hashable, Sendable {
         case maxConcurrency = "max_concurrency"
         case pollIntervalSeconds = "poll_interval_seconds"
         case stallTimeoutMinutes = "stall_timeout_minutes"
+        case finishedTabCloseMinutes = "finished_tab_close_minutes"
         case draftOnly = "draft_only"
         case autoPollGithub = "auto_poll_github"
         case reportLanguage = "report_language"
