@@ -23,7 +23,7 @@ Projects and their repositories are tables in the same file, described in [Proje
 | Key | Default | Effect |
 |---|---|---|
 | `default_level` | `"babysit"` | `manual`, `babysit`, or `autopilot`; tasks can override it |
-| `auto_fix_ci_and_conflicts` | `true` | Fix failing checks and merge conflicts while babysitting. A PR whose conflicts K9 has nothing it may merge for (its open parent PR has no accepted commit, is blocked or not tracked by K9, or has no accepted commit the PR does not already contain, or its base is neither the default branch, a parent PR's branch, nor a long-lived branch) gets no automatic fix round until that changes; K9 records why in its decision log |
+| `auto_fix_ci_and_conflicts` | `true` | Fix failing checks and merge conflicts while babysitting. K9 merges only a base it trusts into a PR: the default branch, a branch protected on GitHub, the branch of your own open parent PR, or the accepted commit of someone else's open parent PR (see [How K9 works](how-it-works.md)). A PR whose conflicts K9 has nothing it may merge for (its open parent PR has no accepted commit, is blocked or not tracked by K9, or has no accepted commit the PR does not already contain, or its base is some other branch, such as an unprotected `develop`) gets no automatic fix round until that changes; K9 records why in its decision log |
 | `auto_triage_review_threads` | `true` | Triage review threads while babysitting |
 | `auto_advance_reproduced_issue` | `false` | Start the fix as soon as a bug is reproduced (always on in autopilot) |
 | `auto_verify_after_qa` | `true` | Run the independent verifier after QA (skipped for docs-only diffs) |

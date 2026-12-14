@@ -7774,7 +7774,7 @@ export async function createPRFromIssueAction(
   };
 }
 
-type ConflictMergeTarget =
+type BaseSource =
   | { kind: "branch"; base: string }
   | { kind: "commit"; base: string; sha: string; parentNumber: number }
   | { kind: "none"; base: string; reason: string };
@@ -7820,25 +7820,38 @@ async function openBaseParent(
     return null;
   }
   const known = db.getTask(prTaskId(config, found.number));
-  if (!known || known.kind !== "pr" || known.repo_key !== config.repo_key) {
+  if (
+    !known ||
+    known.kind !== "pr" ||
+    known.repo_key !== config.repo_key ||
+    !taskMatchesRepo(known, config.current_repo)
+  ) {
     return { number: found.number, author: found.author, tracked: null };
   }
   if (known.head_ref_name !== base || known.is_cross_repository !== 0) {
     db.updateTask(known.id, { head_ref_name: base, is_cross_repository: 0 });
   }
-  return { number: found.number, author: known.author || found.author, tracked: db.getTask(known.id) || known };
+  return { number: found.number, author: found.author, tracked: db.getTask(known.id) || known };
 }
 
-async function resolveConflictMergeTarget(
+async function resolveBaseSource(
   config: RepoScopedConfig,
   db: K9Database,
   task: TaskRecord,
   base = resolveBaseRef(task).slice("origin/".length)
-): Promise<ConflictMergeTarget> {
+): Promise<BaseSource> {
   if (base === config.base_branch) {
     return { kind: "branch", base };
   }
-  const none = (reason: string): ConflictMergeTarget => ({ kind: "none", base, reason });
+  const none = (reason: string): BaseSource => ({ kind: "none", base, reason });
+  try {
+    if (await isProtectedBranchCached(config.repo, base)) {
+      return { kind: "branch", base };
+    }
+  } catch (err) {
+    const detail = compactDetail(err instanceof Error ? err.message : String(err));
+    return none(`K9 could not check whether ${base} is protected on GitHub (${detail})`);
+  }
   let parent: BaseParent | null;
   try {
     parent = await openBaseParent(config, db, task, base);
@@ -7846,17 +7859,9 @@ async function resolveConflictMergeTarget(
     return none(err instanceof Error ? err.message : String(err));
   }
   if (!parent) {
-    let longLived: string | null;
-    try {
-      longLived = await longLivedBranchReason(config, db, base, null);
-    } catch (err) {
-      return none(`K9 ${err instanceof Error ? err.message : String(err)}`);
-    }
-    return longLived
-      ? { kind: "branch", base }
-      : none(
-          `\`${base}\` is not the default branch, not a long-lived branch (protected on GitHub, or one K9 has merged other PRs into that were not stacked on a PR from it), and not the branch of an open pull request from this repository`
-        );
+    return none(
+      `\`${base}\` is not the default branch, not protected on GitHub, and not the branch of an open pull request from this repository, so K9 has not accepted its commits to run on this Mac`
+    );
   }
   if (isSelfBypassedPR(config, parent.author)) {
     return { kind: "branch", base };
@@ -7893,8 +7898,8 @@ async function resolveConflictRoundTarget(
   config: RepoScopedConfig,
   db: K9Database,
   task: TaskRecord
-): Promise<ConflictMergeTarget> {
-  const target = await resolveConflictMergeTarget(config, db, task);
+): Promise<BaseSource> {
+  const target = await resolveBaseSource(config, db, task);
   const head = task.head_sha;
   if (target.kind !== "commit" || !head) {
     return target;
@@ -7912,13 +7917,13 @@ async function resolveConflictRoundTarget(
   };
 }
 
-function conflictMergeLabel(target: ConflictMergeTarget): string {
+function conflictMergeLabel(target: BaseSource): string {
   return target.kind === "commit"
     ? `commit ${shortSha(target.sha)} of ${target.base} that K9 accepted`
     : `origin/${target.base}`;
 }
 
-function conflictMergeInstruction(target: ConflictMergeTarget): string {
+function conflictMergeInstruction(target: BaseSource): string {
   if (target.kind === "branch") {
     return `Run \`git fetch origin ${target.base} && git merge origin/${target.base}\`.`;
   }
@@ -7950,7 +7955,7 @@ function noMergeTargetMessage(task: TaskRecord, target: { base: string; reason: 
 
 function conflictRoundRefusal(
   task: TaskRecord,
-  target: ConflictMergeTarget,
+  target: BaseSource,
   attempt: number,
   ciFailing: boolean
 ): string | null {
@@ -7964,7 +7969,7 @@ class ConflictRoundRefused extends Error {}
 
 function fixCIRoundPrompt(
   task: TaskRecord,
-  target: ConflictMergeTarget,
+  target: BaseSource,
   attempt: number,
   maxAttempts: number
 ): { step: string; conflictSummary: string; roundNote: string } {
@@ -9687,7 +9692,7 @@ async function checkBranchUpdateMerge(
   if (!selfBypassed && !acceptedSha) {
     return { ok: false, why: "K9 had not accepted the PR's previous head" };
   }
-  const target = await resolveConflictMergeTarget(config, db, task, baseBranch);
+  const target = await resolveBaseSource(config, db, task, baseBranch);
   if (target.kind === "none") {
     return { ok: false, why: `K9 may not merge ${baseBranch} into this PR: ${target.reason}` };
   }
@@ -11532,31 +11537,25 @@ async function isProtectedBranchCached(repo: string, branch: string): Promise<bo
   return value;
 }
 
-function otherPRsMergedInto(
-  db: K9Database,
-  repoKey: string | null,
-  branch: string,
-  branchPR: TaskRecord | null
-): boolean {
-  const stackedOnBranch = (t: TaskRecord): boolean => {
-    if (branchPR) {
-      return t.id === branchPR.id || t.parent_task_id === branchPR.id;
-    }
-    const parent = t.parent_task_id ? db.getTask(t.parent_task_id) : null;
-    return parent !== null && parent.kind === "pr" && parent.head_ref_name === branch;
-  };
+function otherPRsMergedInto(db: K9Database, branch: string, branchPR: TaskRecord): boolean {
   return db
-    .listArchivedPRsIntoBranch(repoKey, branch)
-    .some((t) => !stackedOnBranch(t) && t.archive_reason !== null && MERGED_ARCHIVE_REASONS.has(t.archive_reason));
+    .listArchivedPRsIntoBranch(branchPR.repo_key, branch)
+    .some(
+      (t) =>
+        t.id !== branchPR.id &&
+        t.parent_task_id !== branchPR.id &&
+        t.archive_reason !== null &&
+        MERGED_ARCHIVE_REASONS.has(t.archive_reason)
+    );
 }
 
 async function longLivedBranchReason(
   config: RepoScopedConfig,
   db: K9Database,
   branch: string,
-  branchPR: TaskRecord | null
+  branchPR: TaskRecord
 ): Promise<string | null> {
-  if (otherPRsMergedInto(db, branchPR ? branchPR.repo_key : config.repo_key, branch, branchPR)) {
+  if (otherPRsMergedInto(db, branch, branchPR)) {
     return `K9 has merged other PRs into ${branch}`;
   }
   let isProtected: boolean;
@@ -11588,7 +11587,7 @@ function linkedMergedParent(
     !MERGED_ARCHIVE_REASONS.has(parent.archive_reason) ||
     parent.head_ref_name !== base ||
     parent.is_cross_repository === 1 ||
-    otherPRsMergedInto(db, parent.repo_key, base, parent)
+    otherPRsMergedInto(db, base, parent)
   ) {
     return null;
   }
@@ -11680,7 +11679,7 @@ async function readOldBasePR(
 }
 
 function mergedOldBasePR(db: K9Database, oldBase: string, pr: TaskRecord, live: PRBaseState): TaskRecord | null {
-  if (live.state !== "MERGED" || live.isCrossRepository || otherPRsMergedInto(db, pr.repo_key, oldBase, pr)) {
+  if (live.state !== "MERGED" || live.isCrossRepository || otherPRsMergedInto(db, oldBase, pr)) {
     return null;
   }
   return { ...pr, base_branch: live.baseRefName || pr.base_branch, head_sha: live.headRefOid || pr.head_sha };

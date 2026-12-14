@@ -150,7 +150,6 @@ export async function listOpenPRs(repo: string, limit = 50): Promise<GitHubPR[]>
 export interface OpenPRHead {
   number: number;
   isCrossRepository: boolean;
-  headRefOid: string | null;
   author: string;
 }
 
@@ -166,8 +165,10 @@ export async function listOpenPRsWithHead(repo: string, branch: string): Promise
       branch,
       "--state",
       "open",
+      "--limit",
+      "100",
       "--json",
-      "number,isCrossRepository,headRefOid,author",
+      "number,isCrossRepository,author",
     ],
     { timeoutMs: 20000 }
   );
@@ -177,7 +178,6 @@ export async function listOpenPRsWithHead(repo: string, branch: string): Promise
   const items = JSON.parse(res.stdout || "[]") as Array<{
     number?: number;
     isCrossRepository?: boolean | null;
-    headRefOid?: string | null;
     author?: { login?: string } | null;
   }>;
   return items
@@ -185,7 +185,6 @@ export async function listOpenPRsWithHead(repo: string, branch: string): Promise
     .map((item) => ({
       number: item.number as number,
       isCrossRepository: Boolean(item.isCrossRepository),
-      headRefOid: item.headRefOid || null,
       author: item.author?.login || "",
     }));
 }
