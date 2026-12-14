@@ -472,18 +472,51 @@ function shortSha(sha: string | null | undefined): string {
   return (sha || "").slice(0, 7);
 }
 
+async function screenDiffBase(
+  config: RepoScopedConfig,
+  db: K9Database,
+  pr: GitHubPR
+): Promise<{ ref: string; refspec: string | null }> {
+  const onBranch = (branch: string) => ({
+    ref: `refs/remotes/origin/${branch}`,
+    refspec: `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+  });
+  const base = (pr.baseRefName || "").trim();
+  if (!base || base === config.base_branch) {
+    return onBranch(config.base_branch);
+  }
+  if (isSelfBypassedPR(config, pr.author?.login)) {
+    return onBranch(base);
+  }
+  const id = prTaskId(config, pr.number);
+  let source: BaseSource;
+  try {
+    source = await resolveBaseSource(
+      config,
+      db,
+      { id, number: pr.number, parent_task_id: db.getTask(id)?.parent_task_id ?? null, base_branch: base },
+      base
+    );
+  } catch {
+    return onBranch(config.base_branch);
+  }
+  if (source.kind === "branch") {
+    return onBranch(base);
+  }
+  return source.kind === "commit" ? { ref: source.sha, refspec: null } : onBranch(config.base_branch);
+}
+
 async function fetchPRChanges(
   config: RepoScopedConfig,
+  db: K9Database,
   pr: GitHubPR
 ): Promise<{ files: string[]; diff: string; error: string | null; tooLarge: boolean }> {
   const headSha = (pr.headRefOid || "").trim();
   if (!isCommitSha(headSha)) {
     return { files: [], diff: "", error: `PR #${pr.number} has no head commit to screen`, tooLarge: false };
   }
-  const baseBranch =
-    isSelfBypassedPR(config, pr.author?.login) && pr.baseRefName ? pr.baseRefName : config.base_branch;
-  const baseRef = `refs/remotes/origin/${baseBranch}`;
-  const range = `${baseRef}...${headSha}`;
+  const base = await screenDiffBase(config, db, pr);
+  const range = `${base.ref}...${headSha}`;
   const diffCommand = ["git", "-C", config.repo_path, ...PR_DIFF_GIT_ARGS];
   let error = "";
   for (const delay of PR_DIFF_FETCH_DELAYS_MS) {
@@ -499,7 +532,7 @@ async function fetchPRChanges(
         "--no-tags",
         "--no-write-fetch-head",
         "origin",
-        `+refs/heads/${baseBranch}:${baseRef}`,
+        ...(base.refspec ? [base.refspec] : []),
         headSha,
       ],
       { timeoutMs: 60000 }
@@ -1466,7 +1499,7 @@ async function enqueuePRAtHead(
   let screened: DispatchOutcome<PRScreenDecision> | null = null;
   let screenError = "";
   if (!options.force && !pr.isDraft) {
-    const changes = await fetchPRChanges(config, pr);
+    const changes = await fetchPRChanges(config, db, pr);
     files = changes.files;
     if (changes.error) {
       const selfBypassed = isSelfBypassedPR(config, pr.author?.login);
@@ -7779,12 +7812,14 @@ type BaseSource =
   | { kind: "commit"; base: string; sha: string; parentNumber: number }
   | { kind: "none"; base: string; reason: string; failed: boolean };
 
+type BaseTask = Pick<TaskRecord, "id" | "number" | "parent_task_id" | "base_branch">;
+
 type BaseParent = { number: number; author: string; tracked: TaskRecord | null };
 
 async function openBaseParent(
   config: RepoScopedConfig,
   db: K9Database,
-  task: TaskRecord,
+  task: BaseTask,
   base: string
 ): Promise<BaseParent | null> {
   const owns = (t: TaskRecord | null): t is TaskRecord =>
@@ -7837,7 +7872,7 @@ async function openBaseParent(
 async function resolveBaseSource(
   config: RepoScopedConfig,
   db: K9Database,
-  task: TaskRecord,
+  task: BaseTask,
   base = resolveBaseRef(task).slice("origin/".length)
 ): Promise<BaseSource> {
   if (base === config.base_branch) {
