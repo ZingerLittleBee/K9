@@ -54,6 +54,7 @@ targets:
         INFOPLIST_FILE: Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: K9
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+        INFOPLIST_KEY_NSHumanReadableCopyright: "Copyright © 2026 ZingerLittleBee. MIT License."
         INFOPLIST_KEY_NSHighResolutionCapable: YES
         INFOPLIST_KEY_NSPrincipalClass: NSApplication
         INFOPLIST_KEY_NSAppleEventsUsageDescription: A program running within K9 would like to use AppleScript.

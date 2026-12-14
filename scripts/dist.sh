@@ -13,8 +13,10 @@ ARCHIVE="$BUILD_DIR/K9.xcarchive"
 EXPORT_DIR="$BUILD_DIR/export"
 EXPORT_OPTIONS="$BUILD_DIR/ExportOptions.plist"
 HELPER_BUILD="$BUILD_DIR/k9"
+NOTICES_BUILD="$BUILD_DIR/ThirdPartyNotices.txt"
 APP="$EXPORT_DIR/K9.app"
 HELPER="$APP/Contents/Helpers/k9"
+NOTICES="$APP/Contents/Resources/ThirdPartyNotices.txt"
 INFO_PLIST="$ROOT/macos/Info.plist"
 HELPER_IDENTIFIER="dev.bybee.k9.helper"
 DMG_IDENTIFIER="dev.bybee.k9.dmg"
@@ -92,7 +94,7 @@ preflight() {
   fi
   [ -d "$ROOT/node_modules" ] || die "node_modules is missing; run bun install"
   local file
-  for file in scripts/build-k9.ts macos/project.yml macos/ExportOptions.plist macos/K9Helper.entitlements prompts; do
+  for file in scripts/build-k9.ts scripts/third-party-notices.ts third-party/notices.json LICENSE macos/project.yml macos/ExportOptions.plist macos/K9Helper.entitlements prompts; do
     [ -e "$ROOT/$file" ] || die "$file is missing"
   done
   select_release_notes
@@ -105,6 +107,7 @@ preflight() {
     [ -r "$SPARKLE_ED_KEY_FILE" ] || die "SPARKLE_ED_KEY_FILE '$SPARKLE_ED_KEY_FILE' is not readable"
   fi
   resolve_packages
+  generate_notices
   check_sparkle_key
   printf 'version %s, team %s, identity %s, notarize %s, notes from [%s]\n' \
     "$VERSION" "$TEAM_ID" "$IDENTITY" "$([ "$NOTARIZE" = 1 ] && printf 'yes (%s)' "$NOTARY_PROFILE" || printf no)" "$NOTES_SECTION"
@@ -121,6 +124,14 @@ resolve_packages() {
     -derivedDataPath "$DERIVED_DATA" \
     -clonedSourcePackagesDirPath "$SOURCE_PACKAGES"
   [ -x "$SPARKLE_BIN/sign_update" ] || die "Sparkle's sign_update is missing at $SPARKLE_BIN; check the Sparkle package in $PROJECT_YML"
+}
+
+generate_notices() {
+  printf 'writing the third-party notices to %s\n' "${NOTICES_BUILD#"$ROOT/"}"
+  rm -f "$NOTICES_BUILD"
+  bun "$ROOT/scripts/third-party-notices.ts" --version "$VERSION" --out "$NOTICES_BUILD" --swift-packages "$SOURCE_PACKAGES" ||
+    die "the third-party notices are incomplete; fix the problems above in third-party/notices.json"
+  [ -s "$NOTICES_BUILD" ] || die "scripts/third-party-notices.ts did not write $NOTICES_BUILD"
 }
 
 sparkle_key_source() {
@@ -205,12 +216,13 @@ export_app() {
 }
 
 embed_and_sign() {
-  step "Embedding the k9 helper and prompts"
+  step "Embedding the k9 helper, prompts and third-party notices"
   mkdir -p "$APP/Contents/Helpers"
   ditto --norsrc --noextattr --noacl "$HELPER_BUILD" "$HELPER"
   rm -rf "$APP/Contents/Resources/prompts"
   ditto --norsrc --noextattr --noacl "$ROOT/prompts" "$APP/Contents/Resources/prompts"
   find "$APP/Contents/Resources/prompts" -name .DS_Store -delete
+  ditto --norsrc --noextattr --noacl "$NOTICES_BUILD" "$NOTICES"
   step "Signing the helper, then the app"
   codesign -f -s "$IDENTITY" --timestamp -o runtime -i "$HELPER_IDENTIFIER" \
     --entitlements "$ROOT/macos/K9Helper.entitlements" "$HELPER"
@@ -279,8 +291,12 @@ verify_app() {
     [ "$archs" = arm64 ] || die "$binary has architectures '$archs', expected arm64 only"
   done
 
+  [ -s "$NOTICES" ] || die "K9.app has no third-party notices at ${NOTICES#"$APP/"}"
+  grep -Fqx "K9 $VERSION THIRD-PARTY NOTICES" "$NOTICES" || die "${NOTICES#"$APP/"} does not describe K9 $VERSION"
+  [ -s "$APP/Contents/Resources/en.lproj/Credits.rtf" ] || die "K9.app has no Credits.rtf for the About panel"
+
   check_helper_version "$HELPER"
-  printf 'signatures, entitlements, Sparkle components, version %s and arm64 checks passed\n' "$VERSION"
+  printf 'signatures, entitlements, Sparkle components, notices, version %s and arm64 checks passed\n' "$VERSION"
 }
 
 notarize() {
@@ -429,7 +445,7 @@ print_summary() {
 main() {
   case "${1:-}" in
     "" | --check) ;;
-    *) die "usage: scripts/dist.sh [--check]  (--check runs the preflight only; it generates the Xcode project and resolves Swift packages into dist/build)" ;;
+    *) die "usage: scripts/dist.sh [--check]  (--check runs the preflight only; it generates the Xcode project, resolves Swift packages and writes the third-party notices into dist/build)" ;;
   esac
   cd "$ROOT"
   resolve_settings

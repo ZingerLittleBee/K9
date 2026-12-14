@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import type { BunPlugin } from "bun";
+import { k9BundleOptions, repoRoot } from "./k9-bundle.ts";
 
 const MINIMUM_BUN_VERSION = "1.4.1";
 
@@ -30,28 +30,11 @@ if (Bun.semver.order(Bun.version, MINIMUM_BUN_VERSION) < 0) {
 }
 
 const outfile = resolve(values.outfile);
-const repoRoot = resolve(import.meta.dir, "..");
 process.chdir(repoRoot);
 mkdirSync(dirname(outfile), { recursive: true });
 
-const stubReactDevtools: BunPlugin = {
-  name: "stub-react-devtools-core",
-  setup(build) {
-    build.onResolve({ filter: /^react-devtools-core$/ }, () => ({
-      path: "react-devtools-core",
-      namespace: "k9-stub",
-    }));
-    build.onLoad({ filter: /.*/, namespace: "k9-stub" }, () => ({
-      contents: "export default { connectToDevTools() {} };",
-      loader: "js",
-    }));
-  },
-};
-
 const result = await Bun.build({
-  entrypoints: ["./src/cli.ts"],
-  format: "esm",
-  minify: true,
+  ...k9BundleOptions(values.version),
   bytecode: true,
   sourcemap: "linked",
   compile: {
@@ -60,11 +43,6 @@ const result = await Bun.build({
     autoloadDotenv: false,
     autoloadBunfig: false,
   },
-  define: {
-    "process.env.NODE_ENV": JSON.stringify("production"),
-    K9_BUILD_VERSION: JSON.stringify(values.version),
-  },
-  plugins: [stubReactDevtools],
   throw: false,
 });
 

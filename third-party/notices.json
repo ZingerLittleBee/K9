@@ -1,0 +1,551 @@
+{
+  "pins": {
+    "bun": "1.4.5",
+    "swiftPackages": {
+      "sparkle": "2.10.1",
+      "libghostty-spm": "54ceb7386c124b215b90793d21d7157bfac7e797",
+      "displaylink": "3.0.1"
+    },
+    "swiftArtifacts": {
+      "Sparkle": "https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-for-Swift-Package-Manager.zip",
+      "libghostty": "https://github.com/Lakr233/libghostty-spm/releases/download/upstream.e92100b9874c/GhosttyKit.xcframework.zip"
+    }
+  },
+  "sections": [
+    {
+      "title": "K9.app",
+      "intro": [
+        "K9.app links the Swift packages below. Sparkle ships as Sparkle.framework in Contents/Frameworks. GhosttyKit, its static libghostty library and DisplayLink are linked into Contents/MacOS/K9, and their resources (shell integration scripts, terminfo, translations, terminal color themes) are copied into the app's Resources."
+      ],
+      "components": [
+        {
+          "name": "Sparkle",
+          "version": "2.10.1",
+          "source": "https://github.com/sparkle-project/Sparkle/tree/2.10.1",
+          "license": "MIT; bundled bsdiff and SUSignatureVerifier under BSD-2-Clause, sais-lite under MIT, ed25519 under Zlib",
+          "files": ["sparkle/LICENSE"]
+        },
+        {
+          "name": "libghostty-spm (GhosttyKit, GhosttyTerminal, GhosttyTheme)",
+          "version": "commit 54ceb7386c124b215b90793d21d7157bfac7e797",
+          "source": "https://github.com/Lakr233/libghostty-spm/tree/54ceb7386c124b215b90793d21d7157bfac7e797",
+          "license": "MIT",
+          "notes": [
+            "The libghostty binary target is the release asset upstream.e92100b9874c (GhosttyKit.xcframework.zip, SHA-256 a80aeef0fe520f19d394a0cb692ec02070e7a63987d6fc3305d7bb1ca6dc97aa). libghostty-spm built it at commit 3f02c82c5b99ec9a558358d14f0e48cf6a95578f from Ghostty commit e92100b9874c33aa8a1d6b27304a19758ca42e04 with its patch stack (Patches/ghostty), using Zig 0.17.1 and the options -Dapp-runtime=none -Dsentry=false -Dcustom-shaders=false -Dinspector=false -Di18n=false. The libraries that archive statically links are listed after Ghostty below."
+          ],
+          "files": ["libghostty-spm/LICENSE"]
+        },
+        {
+          "name": "Ghostty",
+          "version": "1.4.1-dev, commit e92100b9874c33aa8a1d6b27304a19758ca42e04",
+          "source": "https://github.com/ghostty-org/ghostty/tree/e92100b9874c33aa8a1d6b27304a19758ca42e04",
+          "license": "MIT",
+          "files": ["ghostty/LICENSE"]
+        },
+        {
+          "name": "DisplayLink",
+          "version": "3.0.1",
+          "source": "https://github.com/Lakr233/DisplayLink/tree/41bea2661e04bebcb1c4f15fc0b6197850100fdd",
+          "license": "MIT",
+          "files": ["displaylink/LICENSE"]
+        },
+        {
+          "name": "bash-preexec (shell integration in GhosttyTerminal)",
+          "version": "as vendored by libghostty-spm 54ceb73",
+          "source": "https://github.com/rcaloras/bash-preexec",
+          "license": "MIT",
+          "files": ["bash-preexec/LICENSE-bash-preexec.md"]
+        },
+        {
+          "name": "iTerm2-Color-Schemes (theme data in GhosttyTheme)",
+          "version": "as vendored by libghostty-spm 54ceb73",
+          "source": "https://github.com/mbadolato/iTerm2-Color-Schemes",
+          "license": "MIT",
+          "files": ["iterm2-color-schemes/LICENSE"]
+        },
+        {
+          "name": "FreeType",
+          "version": "2.13.2",
+          "source": "https://github.com/freetype/freetype/tree/VER-2-13-2",
+          "license": "FTL (chosen from FTL or GPL-2.0-or-later); BDF and PCF drivers under MIT-style licenses; gzip module under Zlib",
+          "notes": [
+            "Statically linked into libghostty.",
+            "Portions of this software are copyright © 2023 The FreeType Project (https://freetype.org). All rights reserved."
+          ],
+          "files": ["freetype/LICENSE.TXT", "freetype/FTL.TXT", "freetype/BDF-LICENSE", "freetype/PCF-LICENSE"]
+        },
+        {
+          "name": "libpng",
+          "version": "1.6.43",
+          "source": "https://github.com/pnggroup/libpng/tree/v1.6.43",
+          "license": "libpng-2.0",
+          "notes": ["Statically linked into libghostty."],
+          "files": ["libpng/LICENSE"]
+        },
+        {
+          "name": "zlib",
+          "version": "1.3.1",
+          "source": "https://github.com/madler/zlib/tree/v1.3.1",
+          "license": "Zlib",
+          "notes": ["Statically linked into libghostty."],
+          "files": ["zlib/LICENSE"]
+        },
+        {
+          "name": "Oniguruma",
+          "version": "6.9.9",
+          "source": "https://github.com/kkos/oniguruma/tree/v6.9.9",
+          "license": "BSD-2-Clause",
+          "notes": ["Statically linked into libghostty."],
+          "files": ["oniguruma/COPYING"]
+        },
+        {
+          "name": "Highway (in libghostty)",
+          "version": "1.2.0, commit 66486a10623fa0d72fe91260f96c892e41aceb06",
+          "source": "https://github.com/google/highway/tree/66486a10623fa0d72fe91260f96c892e41aceb06",
+          "license": "Apache-2.0 OR BSD-3-Clause",
+          "notes": ["Statically linked into libghostty."],
+          "files": ["highway-ghostty/LICENSE", "highway-ghostty/LICENSE-BSD3"]
+        },
+        {
+          "name": "simdutf (in libghostty)",
+          "version": "9.0.0",
+          "source": "https://github.com/ghostty-org/ghostty/tree/e92100b9874c33aa8a1d6b27304a19758ca42e04/pkg/simdutf/vendor",
+          "license": "Apache-2.0 OR MIT",
+          "notes": ["Vendored in Ghostty and statically linked into libghostty."],
+          "files": ["simdutf-ghostty/LICENSE-MIT", "simdutf-ghostty/LICENSE-APACHE"]
+        },
+        {
+          "name": "Wuffs",
+          "version": "0.4.0-alpha.10",
+          "source": "https://github.com/google/wuffs/tree/v0.4.0-alpha.10",
+          "license": "Apache-2.0 OR MIT",
+          "notes": ["Statically linked into libghostty."],
+          "files": ["wuffs/LICENSE"]
+        },
+        {
+          "name": "stb_image and stb_image_resize",
+          "version": "as vendored in Ghostty e92100b",
+          "source": "https://github.com/ghostty-org/ghostty/tree/e92100b9874c33aa8a1d6b27304a19758ca42e04/src/stb",
+          "license": "MIT OR Unlicense",
+          "notes": ["Statically linked into libghostty."],
+          "files": ["stb/LICENSE"]
+        },
+        {
+          "name": "libxev",
+          "version": "commit 819ffa180ca20e31c7eded74e2e1aceb1eab557f",
+          "source": "https://github.com/mitchellh/libxev/tree/819ffa180ca20e31c7eded74e2e1aceb1eab557f",
+          "license": "MIT",
+          "notes": ["Zig package compiled into libghostty."],
+          "files": ["libxev/LICENSE"]
+        },
+        {
+          "name": "libvaxis",
+          "version": "0.6.0, commit 0620b34e091deaa6f64608922be3814147128dfb",
+          "source": "https://github.com/rockorager/libvaxis/tree/0620b34e091deaa6f64608922be3814147128dfb",
+          "license": "MIT",
+          "notes": ["Zig package compiled into libghostty."],
+          "files": ["libvaxis/LICENSE"]
+        },
+        {
+          "name": "zigimg",
+          "version": "commit 734fa919fb15b7917d4eb124f53600348f4ffa30",
+          "source": "https://github.com/zigimg/zigimg/tree/734fa919fb15b7917d4eb124f53600348f4ffa30",
+          "license": "MIT",
+          "notes": ["Zig package compiled into libghostty through libvaxis."],
+          "files": ["zigimg/LICENSE"]
+        },
+        {
+          "name": "uucode",
+          "version": "0.2.0, commit 1fb73433bba5d93366c57f23ff2e9d7939746500",
+          "source": "https://github.com/jacobsandlund/uucode/tree/1fb73433bba5d93366c57f23ff2e9d7939746500",
+          "license": "MIT AND Unicode-3.0",
+          "notes": ["Zig package compiled into libghostty."],
+          "files": ["uucode/LICENSE.md", "uucode/LICENSE_unicode", "uucode/LICENSE_Bjoern_Hoehrmann"]
+        },
+        {
+          "name": "z2d",
+          "version": "0.13.2, commit 8787d71bac42d9aab00428ccb37a4fd453418761",
+          "source": "https://github.com/vancluever/z2d/tree/8787d71bac42d9aab00428ccb37a4fd453418761",
+          "license": "MPL-2.0",
+          "notes": [
+            "Zig package compiled into libghostty, as fetched by Ghostty's build. Its Source Code Form is available at https://github.com/vancluever/z2d/tree/8787d71bac42d9aab00428ccb37a4fd453418761 and as https://deps.files.ghostty.org/z2d-8787d71bac42d9aab00428ccb37a4fd453418761.tar.gz."
+          ],
+          "files": ["z2d/LICENSE", "z2d/COPYING"]
+        },
+        {
+          "name": "zig-objc",
+          "version": "commit 3352c12a868f8787ab71bf2ca6eab9fcfb635c52",
+          "source": "https://github.com/mitchellh/zig-objc/tree/3352c12a868f8787ab71bf2ca6eab9fcfb635c52",
+          "license": "MIT",
+          "notes": ["Zig package compiled into libghostty."],
+          "files": ["zig-objc/LICENSE"]
+        },
+        {
+          "name": "zf",
+          "version": "0.11.0, commit 87153bb86b75d21fbac897b738f316d449f5d0c9",
+          "source": "https://github.com/natecraddock/zf/tree/87153bb86b75d21fbac897b738f316d449f5d0c9",
+          "license": "MIT",
+          "notes": ["Zig package compiled into libghostty."],
+          "files": ["zf/LICENSE"]
+        },
+        {
+          "name": "translate-c",
+          "version": "commit 02ff0c523fb92a38939b04d0145c4a9602a74d56",
+          "source": "https://github.com/ziglang/translate-c/tree/02ff0c523fb92a38939b04d0145c4a9602a74d56",
+          "license": "MIT",
+          "notes": ["Zig package used by Ghostty's build; parts of its output are compiled into libghostty."],
+          "files": ["translate-c/LICENSE"]
+        },
+        {
+          "name": "Zig standard library and compiler-rt",
+          "version": "0.17.1",
+          "source": "https://codeberg.org/ziglang/zig/src/tag/0.17.1",
+          "license": "MIT",
+          "notes": ["Compiled into libghostty by the Zig toolchain."],
+          "files": ["zig/LICENSE"]
+        },
+        {
+          "name": "JetBrains Mono",
+          "version": "2.304",
+          "source": "https://github.com/JetBrains/JetBrainsMono/tree/v2.304",
+          "license": "OFL-1.1",
+          "notes": ["Font embedded in libghostty as the default terminal font."],
+          "files": ["jetbrains-mono/OFL.txt"]
+        },
+        {
+          "name": "Symbols Nerd Font",
+          "version": "3.4.0",
+          "source": "https://github.com/ryanoasis/nerd-fonts/tree/v3.4.0/patched-fonts/NerdFontsSymbolsOnly",
+          "license": "MIT; its glyphs come from the icon sets listed in the license audit, each under its own license (MIT, OFL-1.1, Apache-2.0, CC-BY-4.0 and others)",
+          "notes": ["Font embedded in libghostty as a symbol fallback."],
+          "files": ["nerd-fonts/LICENSE", "nerd-fonts/license-audit.md"]
+        },
+        {
+          "name": "Inconsolata",
+          "version": "3.001",
+          "source": "https://github.com/google/fonts/tree/97b86ff6f36da243cc5de16185f9e82eebec2970/ofl/inconsolata",
+          "license": "OFL-1.1",
+          "notes": ["Font embedded in libghostty."],
+          "files": ["inconsolata/OFL.txt"]
+        },
+        {
+          "name": "Kawkab Mono",
+          "version": "0.501",
+          "source": "https://github.com/aiaf/kawkab-mono/tree/45630ed78bfdbc5c7cf1dc8aab15f6385a396aed",
+          "license": "OFL-1.1",
+          "notes": ["Font embedded in libghostty."],
+          "files": ["kawkab-mono/OFL.txt"]
+        }
+      ]
+    },
+    {
+      "title": "The k9 helper (K9.app/Contents/Helpers/k9)",
+      "intro": [
+        "The k9 helper is a single executable that `bun build --compile` produced with Bun 1.4.5 (https://github.com/oven-sh/bun/tree/bun-v1.4.5, commit a7733435cf40429e3b35c36072769df2052b80f1). It contains the Bun runtime together with K9's own JavaScript and the npm packages listed in the next part of this file.",
+        "The Bun runtime statically links JavaScriptCore and other parts of WebKit, which are licensed under the GNU Lesser General Public License version 2 and version 2.1 (LGPL), and TinyCC, which is licensed under the LGPL version 2.1. The full LGPL texts follow in the WebKit and TinyCC entries below. The exact corresponding source code of these libraries is:",
+        "  - WebKit: https://github.com/oven-sh/WebKit/tree/d6375c72affe0f70222cdcb45012b10f0bf3a9d5 (the commit pinned by WEBKIT_VERSION in scripts/build/deps/webkit.ts of Bun 1.4.5)",
+        "  - TinyCC: https://github.com/oven-sh/tinycc/tree/05f0fafaa3be31e31d7b4b5c17dc60f62c991171, with patches/tinycc/tcc.h.patch from https://github.com/oven-sh/bun/tree/bun-v1.4.5",
+        "  - Bun, the program that links them: https://github.com/oven-sh/bun/tree/bun-v1.4.5",
+        "K9 itself is open source under the MIT License (https://github.com/ZingerLittleBee/K9), so you can relink the helper with modified versions of these libraries:",
+        "  1. Build Bun 1.4.5 from source with your modified WebKit or TinyCC, as described in Bun's LICENSE.md below: clone https://github.com/oven-sh/WebKit to vendor/WebKit, run `bun sync-webkit-source`, change the sources, and run `bun run build:release:local`. This release build writes the new runtime to build/release-local/bun in the Bun checkout. (`bun run build:local` makes a debug build named build/debug-local/bun-debug instead.) TinyCC is fetched by scripts/build/deps/tinycc.ts in the Bun repository.",
+        "  2. Check out the K9 source code at the tag of this release (v{version}) and run `bun install`.",
+        "  3. Run the build script with your Bun executable itself, not the `bun` on PATH: `/path/to/bun-checkout/build/release-local/bun scripts/build-k9.ts --outfile k9 --version {version}`. `bun build --compile` copies the Bun executable that runs it into the output, so the new helper contains your modified libraries.",
+        "  4. Replace K9.app/Contents/Helpers/k9 with the new file and sign the app again, for example with `codesign --force --deep --sign - K9.app` for use on your own Mac."
+      ],
+      "components": [
+        {
+          "name": "Bun",
+          "version": "1.4.5",
+          "source": "https://github.com/oven-sh/bun/tree/bun-v1.4.5",
+          "license": "MIT; LICENSE.md lists the libraries Bun links or embeds and their licenses",
+          "notes": [
+            "Bun is partly written in Rust. The Rust crates it compiles in are recorded in https://github.com/oven-sh/bun/blob/bun-v1.4.5/Cargo.lock. lol-html brings in cssparser, selectors and dtoa-short, which are licensed under the Mozilla Public License 2.0, and encoding_rs, which includes BSD-3-Clause data. These four, and arrayref and subtle (BSD), are listed separately below. The other crates are distributed under permissive licenses (mostly MIT and/or Apache-2.0, some Zlib)."
+          ],
+          "files": ["bun/MIT-LICENSE", "bun/LICENSE.md"]
+        },
+        {
+          "name": "WebKit (JavaScriptCore, WTF, bmalloc)",
+          "version": "oven-sh/WebKit commit d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+          "source": "https://github.com/oven-sh/WebKit/tree/d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+          "license": "LGPL-2.0-or-later and LGPL-2.1-or-later; BSD-2-Clause and other permissive licenses for individual files",
+          "notes": [
+            "Statically linked into the Bun runtime in the k9 helper. Each WebKit source file states its own license in its header; the license files below are those of JavaScriptCore, WebCore, WTF and bmalloc at this commit. See the relinking instructions at the start of this part."
+          ],
+          "files": [
+            "webkit/JavaScriptCore-COPYING.LIB",
+            "webkit/WebCore-LICENSE-LGPL-2",
+            "webkit/WebCore-LICENSE-LGPL-2.1",
+            "webkit/WebCore-LICENSE-APPLE",
+            "webkit/WTF-LICENSE-LLVM.txt",
+            "webkit/WTF-LICENSE-libc++.txt",
+            "webkit/WTF-LICENSE-dragonbox.txt",
+            "webkit/WTF-LICENSE-simde.txt",
+            "webkit/WTF-icu-LICENSE",
+            "webkit/WTF-dtoa-COPYING",
+            "webkit/WTF-fast_float-LICENSE",
+            "webkit/WTF-simdutf-LICENSE-simdutf.txt",
+            "webkit/JavaScriptCore-LICENSE-binja.txt",
+            "webkit/JavaScriptCore-LICENSE-zycore.txt",
+            "webkit/JavaScriptCore-LICENSE-zydis.txt",
+            "webkit/JavaScriptCore-LICENSE-icu4x.txt",
+            "webkit/JavaScriptCore-LICENSE-temporal_rs.txt",
+            "webkit/bmalloc-mimalloc-LICENSE"
+          ]
+        },
+        {
+          "name": "TinyCC",
+          "version": "oven-sh/tinycc commit 05f0fafaa3be31e31d7b4b5c17dc60f62c991171",
+          "source": "https://github.com/oven-sh/tinycc/tree/05f0fafaa3be31e31d7b4b5c17dc60f62c991171",
+          "license": "LGPL-2.1-or-later",
+          "notes": [
+            "Statically linked into the Bun runtime in the k9 helper, where it backs bun:ffi. See the relinking instructions at the start of this part."
+          ],
+          "files": ["tinycc/COPYING"]
+        },
+        {
+          "name": "BoringSSL",
+          "version": "oven-sh/boringssl commit fe703e9faa3bfd22b04eb192066856557b7e015c",
+          "source": "https://github.com/oven-sh/boringssl/tree/fe703e9faa3bfd22b04eb192066856557b7e015c",
+          "license": "Apache-2.0, with OpenSSL, SSLeay, ISC and other licenses for parts",
+          "files": ["boringssl/LICENSE"]
+        },
+        {
+          "name": "Brotli",
+          "version": "1.2.1",
+          "source": "https://github.com/google/brotli/tree/db24a98aed38a16de78cc05ca15cdd8dc2a0d92d",
+          "license": "MIT",
+          "files": ["brotli/LICENSE"]
+        },
+        {
+          "name": "c-ares",
+          "version": "commit 0b88066f79ac9745d6819899f1794df91b73c873",
+          "source": "https://github.com/c-ares/c-ares/tree/0b88066f79ac9745d6819899f1794df91b73c873",
+          "license": "MIT",
+          "files": ["c-ares/LICENSE.md"]
+        },
+        {
+          "name": "HdrHistogram_c",
+          "version": "commit 18c7a324383dded1451d15621cd018b0048057d0",
+          "source": "https://github.com/HdrHistogram/HdrHistogram_c/tree/18c7a324383dded1451d15621cd018b0048057d0",
+          "license": "CC0-1.0 OR BSD-2-Clause",
+          "files": ["hdrhistogram/LICENSE.txt", "hdrhistogram/COPYING.txt"]
+        },
+        {
+          "name": "Highway (in Bun)",
+          "version": "commit 2607d3b5b0113992fe84d3848859eae13b3b52c1",
+          "source": "https://github.com/google/highway/tree/2607d3b5b0113992fe84d3848859eae13b3b52c1",
+          "license": "Apache-2.0 OR BSD-3-Clause",
+          "files": ["highway-bun/LICENSE"]
+        },
+        {
+          "name": "libarchive",
+          "version": "commit 27cbc7827172698143e440801fc0ba39ccb4f1f5",
+          "source": "https://github.com/libarchive/libarchive/tree/27cbc7827172698143e440801fc0ba39ccb4f1f5",
+          "license": "BSD-2-Clause, with other permissive licenses for some files",
+          "files": ["libarchive/COPYING"]
+        },
+        {
+          "name": "libdeflate",
+          "version": "commit 92e6a0db9fa848d742f9eb286c92afc60f2c3dda",
+          "source": "https://github.com/ebiggers/libdeflate/tree/92e6a0db9fa848d742f9eb286c92afc60f2c3dda",
+          "license": "MIT",
+          "files": ["libdeflate/COPYING"]
+        },
+        {
+          "name": "libjpeg-turbo",
+          "version": "3.2.0",
+          "source": "https://github.com/libjpeg-turbo/libjpeg-turbo/tree/c85e6b905bf237038faa936dab160ebfc5da0344",
+          "license": "BSD-3-Clause AND IJG AND Zlib",
+          "notes": ["This software is based in part on the work of the Independent JPEG Group."],
+          "files": ["libjpeg-turbo/LICENSE.md", "libjpeg-turbo/README.ijg"]
+        },
+        {
+          "name": "libspng",
+          "version": "0.7.4",
+          "source": "https://github.com/randy408/libspng/tree/fb768002d4288590083a476af628e51c3f1d47cd",
+          "license": "BSD-2-Clause",
+          "files": ["libspng/LICENSE"]
+        },
+        {
+          "name": "libwebp",
+          "version": "1.6.0",
+          "source": "https://github.com/webmproject/libwebp/tree/b7e29b9d75bd31422b00c2a446d49d7af06c328d",
+          "license": "BSD-3-Clause, with an additional patent grant",
+          "files": ["libwebp/COPYING", "libwebp/PATENTS"]
+        },
+        {
+          "name": "lol-html",
+          "version": "oven-sh/lol-html commit 725ce499aa9b71e38b7a2d0a9fbb6d7294a4079e",
+          "source": "https://github.com/oven-sh/lol-html/tree/725ce499aa9b71e38b7a2d0a9fbb6d7294a4079e",
+          "license": "BSD-3-Clause",
+          "files": ["lol-html/LICENSE"]
+        },
+        {
+          "name": "cssparser",
+          "version": "0.36.0",
+          "source": "https://github.com/servo/rust-cssparser/tree/9339ddd71443463dfb85d1185ad50cd98b34bc8f",
+          "license": "MPL-2.0",
+          "notes": [
+            "Rust crate compiled into the Bun runtime as a dependency of lol-html, together with code generated by its procedural macros (cssparser-macros 0.6.1, MPL-2.0, in the macros directory of the same source). Its Source Code Form is available at https://github.com/servo/rust-cssparser/tree/9339ddd71443463dfb85d1185ad50cd98b34bc8f and as https://static.crates.io/crates/cssparser/cssparser-0.36.0.crate and https://static.crates.io/crates/cssparser-macros/cssparser-macros-0.6.1.crate."
+          ],
+          "files": ["cssparser/LICENSE"]
+        },
+        {
+          "name": "selectors",
+          "version": "0.33.0",
+          "source": "https://github.com/servo/stylo/tree/f319793c6989dba83994fbd10d560b21ad4a0c85/selectors",
+          "license": "MPL-2.0",
+          "notes": [
+            "Rust crate compiled into the Bun runtime as a dependency of lol-html. Its Source Code Form is available at https://github.com/servo/stylo/tree/f319793c6989dba83994fbd10d560b21ad4a0c85/selectors and as https://static.crates.io/crates/selectors/selectors-0.33.0.crate. The crate ships no license file; its source files state that they are subject to the MPL-2.0."
+          ],
+          "files": ["cssparser/LICENSE"]
+        },
+        {
+          "name": "dtoa-short",
+          "version": "0.3.5",
+          "source": "https://github.com/upsuper/dtoa-short/tree/2d905cdb8b2e08163dc0d015f529877fe657b4ef",
+          "license": "MPL-2.0",
+          "notes": [
+            "Rust crate compiled into the Bun runtime as a dependency of cssparser. Its Source Code Form is available at https://github.com/upsuper/dtoa-short/tree/2d905cdb8b2e08163dc0d015f529877fe657b4ef and as https://static.crates.io/crates/dtoa-short/dtoa-short-0.3.5.crate."
+          ],
+          "files": ["dtoa-short/LICENSE"]
+        },
+        {
+          "name": "encoding_rs",
+          "version": "0.8.35",
+          "source": "https://github.com/hsivonen/encoding_rs/tree/2fa58aecf537cc76ff52c0eb3d5e9f8fda466844",
+          "license": "MIT (chosen from Apache-2.0 or MIT) AND BSD-3-Clause for data derived from the WHATWG Encoding Standard",
+          "notes": ["Rust crate compiled into the Bun runtime as a dependency of lol-html."],
+          "files": ["encoding_rs/COPYRIGHT", "encoding_rs/LICENSE-MIT", "encoding_rs/LICENSE-WHATWG"]
+        },
+        {
+          "name": "ls-hpack",
+          "version": "commit cf0f70dd10b352194c97448eb5d00b4aa484f531",
+          "source": "https://github.com/litespeedtech/ls-hpack/tree/cf0f70dd10b352194c97448eb5d00b4aa484f531",
+          "license": "MIT",
+          "files": ["ls-hpack/LICENSE"]
+        },
+        {
+          "name": "ls-qpack",
+          "version": "commit 91567706c41c0d97ab8dc576873ecd472d7869fa",
+          "source": "https://github.com/litespeedtech/ls-qpack/tree/91567706c41c0d97ab8dc576873ecd472d7869fa",
+          "license": "MIT",
+          "files": ["ls-qpack/LICENSE"]
+        },
+        {
+          "name": "lsquic",
+          "version": "commit f52c00172e04f9b889ab9e28d21e5d1805133cfb",
+          "source": "https://github.com/litespeedtech/lsquic/tree/f52c00172e04f9b889ab9e28d21e5d1805133cfb",
+          "license": "MIT; portions derived from Chromium under BSD-3-Clause",
+          "files": ["lsquic/LICENSE", "lsquic/LICENSE.chrome"]
+        },
+        {
+          "name": "mimalloc",
+          "version": "oven-sh/mimalloc commit 92ef6587c57b262f6e6abf513f7776a2f8d12aeb",
+          "source": "https://github.com/oven-sh/mimalloc/tree/92ef6587c57b262f6e6abf513f7776a2f8d12aeb",
+          "license": "MIT",
+          "files": ["mimalloc/LICENSE"]
+        },
+        {
+          "name": "picohttpparser",
+          "version": "commit f4d94b48b31e0abae029ebeafcfd9ca0680ede58",
+          "source": "https://github.com/h2o/picohttpparser/tree/f4d94b48b31e0abae029ebeafcfd9ca0680ede58",
+          "license": "MIT (chosen from MIT or the Perl license)",
+          "files": ["picohttpparser/LICENSE"]
+        },
+        {
+          "name": "rust-argon2",
+          "version": "3.0.0",
+          "source": "https://github.com/sru-systems/rust-argon2/tree/ed81866f163f0c7026aa6fd8388adf37242eb32a",
+          "license": "MIT OR Apache-2.0",
+          "files": ["rust-argon2/LICENSE-MIT", "rust-argon2/LICENSE-APACHE"]
+        },
+        {
+          "name": "arrayref",
+          "version": "0.3.9",
+          "source": "https://github.com/droundy/arrayref/tree/f8d0299d863922db6c409d08098941e833b70d69",
+          "license": "BSD-2-Clause",
+          "notes": ["Rust crate compiled into the Bun runtime through rust-argon2 (blake2b_simd)."],
+          "files": ["arrayref/LICENSE"]
+        },
+        {
+          "name": "subtle",
+          "version": "2.6.1",
+          "source": "https://github.com/dalek-cryptography/subtle/tree/5457b5448b021d1da101ababbb854e6657233943",
+          "license": "BSD-3-Clause",
+          "notes": ["Rust crate compiled into the Bun runtime through bcrypt and digest."],
+          "files": ["subtle/LICENSE"]
+        },
+        {
+          "name": "zlib-ng",
+          "version": "2.3.3",
+          "source": "https://github.com/zlib-ng/zlib-ng/tree/12731092979c6d07f42da27da673a9f6c7b13586",
+          "license": "Zlib",
+          "files": ["zlib-ng/LICENSE.md"]
+        },
+        {
+          "name": "Zstandard",
+          "version": "commit f8745da6ff1ad1e7bab384bd1f9d742439278e99",
+          "source": "https://github.com/facebook/zstd/tree/f8745da6ff1ad1e7bab384bd1f9d742439278e99",
+          "license": "BSD-3-Clause (chosen from BSD-3-Clause or GPL-2.0-only)",
+          "files": ["zstd/LICENSE"]
+        },
+        {
+          "name": "uSockets and uWebSockets (forks vendored in Bun)",
+          "version": "as vendored in Bun 1.4.5",
+          "source": "https://github.com/oven-sh/bun/tree/bun-v1.4.5/packages",
+          "license": "Apache-2.0",
+          "files": ["usockets/LICENSE", "uwebsockets/LICENSE"]
+        },
+        {
+          "name": "zig-clap (ported in Bun)",
+          "version": "as ported in Bun 1.4.5",
+          "source": "https://github.com/oven-sh/bun/tree/bun-v1.4.5/src/clap",
+          "license": "Unlicense",
+          "files": ["zig-clap/LICENSE"]
+        }
+      ]
+    },
+    {
+      "title": "Artwork",
+      "components": [
+        {
+          "name": "Agent logos (lobe-icons)",
+          "version": "commit c71762f85b4eb965f369de91a1063cd5cebbd623",
+          "source": "https://github.com/lobehub/lobe-icons/tree/c71762f85b4eb965f369de91a1063cd5cebbd623",
+          "license": "MIT",
+          "notes": [
+            "The agent logos in K9.app's asset catalog (the AgentMark and AgentArt image sets) are based on LobeHub's lobe-icons. Product names and logos are trademarks of their respective owners. K9 shows them only to identify the matching command-line agent, and their use implies no affiliation or endorsement."
+          ],
+          "files": ["lobe-icons/LICENSE"]
+        }
+      ]
+    }
+  ],
+  "npm": {
+    "@alcalzone/ansi-tokenize": {
+      "source": "https://github.com/AlCalzone/ansi-tokenize/blob/5da59bc5ac94972bdc92ba8fea34ff6ea1653a0c/LICENSE",
+      "files": ["npm-ansi-tokenize/LICENSE"]
+    },
+    "@earendil-works/pi-agent-core": {
+      "source": "https://github.com/earendil-works/pi/blob/v1.10.0/LICENSE",
+      "files": ["npm-pi/LICENSE"]
+    },
+    "@earendil-works/pi-ai": {
+      "source": "https://github.com/earendil-works/pi/blob/v1.10.0/LICENSE",
+      "files": ["npm-pi/LICENSE"]
+    },
+    "@earendil-works/pi-schema": {
+      "source": "https://github.com/earendil-works/pi/blob/v1.10.0/LICENSE",
+      "files": ["npm-pi/LICENSE"]
+    },
+    "@earendil-works/pi-telemetry": {
+      "source": "https://github.com/earendil-works/pi/blob/v1.10.0/LICENSE",
+      "files": ["npm-pi/LICENSE"]
+    },
+    "yoga-layout": {
+      "source": "https://github.com/facebook/yoga/blob/v3.2.1/LICENSE",
+      "files": ["npm-yoga-layout/LICENSE"]
+    }
+  }
+}
