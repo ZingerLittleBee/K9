@@ -601,40 +601,6 @@ export function hasSensitiveBuildFiles(files: string[], platform: RepoPlatform):
   return files.some((file) => patterns.some((re) => re.test(file)));
 }
 
-function prioritizeDiffForScreening(diff: string, platform: RepoPlatform, maxChars = 24000): string {
-  if (diff.length <= maxChars) {
-    return diff;
-  }
-  const patterns = sensitivePatterns(platform);
-  const chunks = diff.split(/(?=^diff --git )/m).filter(Boolean);
-  const sensitive: string[] = [];
-  const regular: string[] = [];
-
-  for (const chunk of chunks) {
-    const header = chunk.split("\n", 1)[0] || "";
-    const match = header.match(/ b\/(.+)$/);
-    const path = match ? match[1] : "";
-    if (path && patterns.some((re) => re.test(path))) {
-      sensitive.push(chunk);
-    } else {
-      regular.push(chunk);
-    }
-  }
-
-  let output = "";
-  for (const chunk of [...sensitive, ...regular]) {
-    if (output.length + chunk.length > maxChars) {
-      const remain = maxChars - output.length;
-      if (remain > 200) {
-        output += `${chunk.slice(0, remain)}\n...[truncated]`;
-      }
-      break;
-    }
-    output += chunk;
-  }
-  return output;
-}
-
 const PR_SCREEN_RULES: Record<RepoPlatform, string> = {
   ios: `Do NOT blindly send every PR to the local worktree and Simulator execution layer. Screen the public PR diff across four gates:
 
@@ -709,7 +675,6 @@ export async function screenPRDiff(
       "draft_comment"
     ),
   ].join("\n");
-  const prioritized = prioritizeDiffForScreening(diff, scoped.platform);
   const patterns = sensitivePatterns(scoped.platform);
   const isSensitive = (file: string) => patterns.some((re) => re.test(file));
   const listedFiles = [...files.filter(isSensitive), ...files.filter((file) => !isSensitive(file))].slice(
@@ -729,7 +694,7 @@ export async function screenPRDiff(
     (pr.body || "(empty)").slice(0, 2000),
     "",
     "Diff:",
-    prioritized || "(empty diff)",
+    diff || "(empty diff)",
   ].join("\n");
 
   return dispatchStructured<PRScreenDecision>(

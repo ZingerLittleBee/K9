@@ -38,8 +38,8 @@ Example milestones: `15` (analyzing failing CI logs), `45` (fixing root cause & 
 
 1. Work cleanly inside `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}`, preserving all existing commits on this branch.
 2. **If `Merge Conflicts with {{BASE_REF}}` above indicates conflicts**, resolve them FIRST before debugging CI:
-   - Run `git fetch origin {{BASE_BRANCH}} && git merge {{BASE_REF}}`.
-   - Resolve every conflicting file cleanly while preserving both the PR's intent and the latest changes from `{{BASE_REF}}`. Follow the repository's own instructions, and regenerate generated files or lockfiles with the repository's documented command instead of merging them by hand. {{CODE_COMMENT_RULE}}
+   - {{CONFLICT_MERGE_STEP}}
+   - Resolve every conflicting file cleanly while preserving both the PR's intent and the changes you merged. Follow the repository's own instructions, and regenerate generated files or lockfiles with the repository's documented command instead of merging them by hand. {{CODE_COMMENT_RULE}}
    - Ensure there are no remaining conflict markers before proceeding.
 3. Read the failing GitHub CI job names and logs above carefully, and inspect the corresponding workflow step in `.github/workflows/` if needed so you reproduce the EXACT failing CI command locally on top of the updated branch.
 4. Implement the minimal, clean fix for the failing CI check(s):

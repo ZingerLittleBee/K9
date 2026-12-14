@@ -54,8 +54,8 @@ Example milestones: `15` (analyzing failing CI logs), `45` (fixing root cause & 
 
 1. Work cleanly inside `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}`, preserving all existing commits on this branch.
 2. **If `Merge Conflicts with {{BASE_REF}}` above indicates conflicts**, resolve them FIRST before debugging CI:
-   - Run `git fetch origin {{BASE_BRANCH}} && git merge {{BASE_REF}}`.
-   - Resolve every conflicting file cleanly while preserving both the PR's intent and the latest changes from `{{BASE_REF}}`, following the repository's own instructions and the code comment rule in step 4. Regenerate generated files (a generated Xcode project, `Package.resolved`) with the repository's documented command instead of merging them by hand.
+   - {{CONFLICT_MERGE_STEP}}
+   - Resolve every conflicting file cleanly while preserving both the PR's intent and the changes you merged, following the repository's own instructions and the code comment rule in step 4. Regenerate generated files (a generated Xcode project, `Package.resolved`) with the repository's documented command instead of merging them by hand.
    - Ensure there are no remaining conflict markers before proceeding.
 3. Read the failing GitHub CI job names and logs above carefully, and inspect the corresponding workflow step in `.github/workflows/` (or the repository's other CI configuration) if needed so you reproduce the EXACT failing CI command locally on top of the updated branch. When the workflow targets a simulator by name or OS version, run the same command against `platform=iOS Simulator,id={{SIMULATOR_UDID}}` instead.
 4. Implement the minimal, clean fix for the failing CI check(s):

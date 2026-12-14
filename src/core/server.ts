@@ -13,6 +13,7 @@ import {
   archiveTaskAction,
   auditDiskAction,
   babysitPRAction,
+  backfillAcceptedPRHeads,
   cancelAutoMergeAction,
   cancelFixCILoopAction,
   checkActiveCIFixLoops,
@@ -370,10 +371,22 @@ export async function runServerDaemon(): Promise<void> {
     }
   };
 
+  const backfillAcceptedHeads = (cfg: K9Config) => {
+    try {
+      const accepted = backfillAcceptedPRHeads(cfg, db);
+      if (accepted > 0) {
+        log(`Accepted the recorded head of ${accepted} existing PR task(s) by your self_authors`);
+      }
+    } catch (err) {
+      log(`Accepted head backfill error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
   const runPendingBackfill = (cfg: K9Config) => {
     if (!backfillPending) return;
     backfillPending = false;
     backfillLegacyRepo(cfg);
+    backfillAcceptedHeads(cfg);
   };
 
   if (!DEMO_MODE) {
