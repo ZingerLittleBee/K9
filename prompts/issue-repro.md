@@ -40,8 +40,9 @@ Example milestones: `20` (reading code), `50` (building & launching simulator), 
 
 1. Read the issue and locate the relevant code. Read the repository's own instructions and any verification playbook as described above first, so environment issues fail fast.
 2. **Verify-Existing-Fix Mode**: If `Existing Fix Detected` above is NOT `(none)` (an open PR or recent `{{BASE_BRANCH}}` commit already addresses this issue):
+   - {{EXISTING_FIX_RUN_RULE}}
    - Verify whether that existing fix actually resolves the bug instead of proposing a competing implementation.
-   - Confirm baseline failure (if practical) vs patched behavior with the same reproduction (on the leased simulator for a visual bug), set `"existing_fix_verified": true` if confirmed, and record the exact ref (`{{EXISTING_FIX_REF}}`) in `summary` and `decision_card.solution_summary`.
+   - When the fix is already on `{{BASE_BRANCH}}` or the rule above lets you run it, confirm baseline failure (if practical) vs patched behavior with the same reproduction (on the leased simulator for a visual bug) and set `"existing_fix_verified": true` if confirmed. For an open PR that you may not run, judge it from its diff only, leave `"existing_fix_verified": false`, and say so. Record the exact ref (`{{EXISTING_FIX_REF}}`) in `summary` and `decision_card.solution_summary`.
 3. First evaluate whether this bug has an **observable UI / visual symptom** (`visual_change: true | false`):
    - **Non-visual bugs (`visual_change: false`)** (networking, persistence, background work, concurrency, data or protocol handling, or build or script bugs with zero visible UI difference):
      - **DO NOT launch the Simulator just to take token screenshots and DO NOT fabricate visual evidence.**

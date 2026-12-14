@@ -24,7 +24,7 @@ Example milestones: `10` (diff review), `35` (setup, build & checks), `65` (beha
 ## Workflow
 
 ### Step 1: Diff Review, Value Assessment, and Build Safety Audit (Before Installing or Running Anything)
-1. Inspect the PR diff via `gh pr diff {{NUMBER}} --repo {{REPO}}` and `git diff {{BASE_REF}}...HEAD --stat`.
+1. Inspect the PR diff with `git diff {{BASE_REF}}...HEAD --stat` and `git diff {{BASE_REF}}...HEAD` in the worktree. K9 checked out the exact commit it accepted, so do not read the live diff with `gh pr diff`: it can hold newer commits that K9 has not screened.
 2. Read the repository's own instructions (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, whichever exist) and evaluate whether the PR is valuable and aligned with the architecture and conventions they describe.
    - If the PR is spam, off-scope, or low value, do NOT install or run anything. Write `status: "close_recommended"` with a polite `draft_github_comment` explaining why, and finish.
 3. Audit every change to files that execute during install, build, test, or CI: task and build files (`Makefile`, `justfile`, `Taskfile.yml`, `Dockerfile`), package manifests and their script hooks (`package.json` scripts, `setup.py`, `build.rs`, Gradle files), shell scripts, git hooks, and `.github/**`. Check new or changed dependencies and registry URLs as well.

@@ -686,6 +686,8 @@ Return a single JSON object with exact keys:
 Keep summary under 140 characters and decision_reason / hold_reason under 180 characters.`,
 };
 
+const SCREEN_PROMPT_FILE_LIMIT = 100;
+
 export async function screenPRDiff(
   config: RepoScopedConfig,
   taskId: string,
@@ -708,11 +710,19 @@ export async function screenPRDiff(
     ),
   ].join("\n");
   const prioritized = prioritizeDiffForScreening(diff, scoped.platform);
+  const patterns = sensitivePatterns(scoped.platform);
+  const isSensitive = (file: string) => patterns.some((re) => re.test(file));
+  const listedFiles = [...files.filter(isSensitive), ...files.filter((file) => !isSensitive(file))].slice(
+    0,
+    SCREEN_PROMPT_FILE_LIMIT
+  );
+  const unlistedCount = files.length - listedFiles.length;
   const userPrompt = [
     `PR #${pr.number} in ${scoped.repo}`,
     `Title: ${pr.title}`,
     `Author: ${pr.author?.login || "unknown"}`,
-    `Changed files (${files.length}): ${files.join(", ") || "unknown"}`,
+    `Changed files (${files.length}): ${listedFiles.join(", ") || "unknown"}`,
+    ...(unlistedCount > 0 ? [`and ${unlistedCount} more`] : []),
     `Report language for maintainer fields: ${reportLanguage}`,
     "",
     "Description:",

@@ -16,7 +16,7 @@ Projects and their repositories are tables in the same file, described in [Proje
 | `report_language` | `"en"` | Language of agent reports, decision briefs, and K9 Agent replies: `en`, or `zh-CN` for Simplified Chinese (any `zh` value works). GitHub comments and PR text are always English. |
 | `[notifications] macos_popup` | `true` | macOS notifications for screening results, decisions, failures, and budget alerts |
 | `[pr_policy] self_authors` | repository owners | GitHub logins whose PRs count as your own |
-| `[pr_policy] self_pr_mode` | `"track_only"` | `track_only` shows your own PRs without running them, `ignore` skips them, `auto` treats them like any other PR, except that when the screening call fails, one that touches no build or script files is queued instead of waiting for your decision |
+| `[pr_policy] self_pr_mode` | `"track_only"` | `track_only` shows your own PRs without running them, `ignore` skips them, `auto` treats them like any other PR, except that when the screening call fails, one that touches no build or script files is queued instead of waiting for your decision. With `track_only` or `ignore`, a run you start on your own PR checks out its current head without screening; with `auto`, K9 screens new commits on your PRs before it checks them out, as it does for anyone else's |
 
 **`[autonomy]`**
 

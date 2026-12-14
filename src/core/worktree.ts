@@ -30,22 +30,46 @@ export function isPathInsideWorktreeRoot(worktreeRoot: string, targetPath: strin
   return resolved.startsWith(`${root}${sep}`);
 }
 
-export async function preparePRWorktree(config: RepoScopedConfig, prNumber: number): Promise<WorktreeInfo> {
+export function isCommitSha(value: string): boolean {
+  return /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(value);
+}
+
+export async function fetchOriginCommit(
+  repoPath: string,
+  sha: string,
+  timeoutMs = 60000
+): Promise<{ ok: boolean; error: string }> {
+  if (!isCommitSha(sha)) {
+    return { ok: false, error: `"${sha}" is not a full commit SHA` };
+  }
+  const res = await runCommand(
+    ["git", "-C", repoPath, "fetch", "--no-tags", "--no-write-fetch-head", "origin", sha],
+    { timeoutMs }
+  );
+  return { ok: res.exitCode === 0, error: res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}` };
+}
+
+export async function preparePRWorktree(
+  config: RepoScopedConfig,
+  prNumber: number,
+  headSha: string
+): Promise<WorktreeInfo> {
+  const sha = headSha.trim();
+  if (!isCommitSha(sha)) {
+    throw new Error(`PR #${prNumber} needs an exact commit to check out, got "${headSha}"`);
+  }
   mkdirSync(config.worktree_root, { recursive: true });
   const branchName = `k9/pr-${prNumber}`;
   const worktreePath = join(config.worktree_root, `pr-${prNumber}`);
 
-  const fetchRes = await runCommand(
-    ["git", "-C", config.repo_path, "fetch", "origin", `pull/${prNumber}/head`],
-    { timeoutMs: 60000 }
-  );
-  if (fetchRes.exitCode !== 0) {
-    throw new Error(`Failed to fetch PR #${prNumber}: ${fetchRes.stderr.trim()}`);
+  const fetched = await fetchOriginCommit(config.repo_path, sha);
+  if (!fetched.ok) {
+    throw new Error(`Failed to fetch commit ${sha.slice(0, 7)} of PR #${prNumber}: ${fetched.error}`);
   }
 
   if (existsSync(worktreePath) && existsSync(join(worktreePath, ".git"))) {
     const resetRes = await runCommand(
-      ["git", "-C", worktreePath, "checkout", "-B", branchName, "FETCH_HEAD"],
+      ["git", "-C", worktreePath, "checkout", "-B", branchName, sha],
       { timeoutMs: 20000 }
     );
     if (resetRes.exitCode === 0) {
@@ -58,7 +82,7 @@ export async function preparePRWorktree(config: RepoScopedConfig, prNumber: numb
   }
 
   const addRes = await runCommand(
-    ["git", "-C", config.repo_path, "worktree", "add", "--force", "-B", branchName, worktreePath, "FETCH_HEAD"],
+    ["git", "-C", config.repo_path, "worktree", "add", "--force", "-B", branchName, worktreePath, sha],
     { timeoutMs: 30000 }
   );
   if (addRes.exitCode !== 0) {
@@ -257,10 +281,19 @@ export async function rebaseWorktreeOnto(
 
 export async function pushWorktreeWithLease(
   worktreePath: string,
-  remoteBranch: string
+  remoteBranch: string,
+  expectedSha: string
 ): Promise<{ ok: boolean; headSha: string | null; error?: string }> {
   const pushRes = await runCommand(
-    ["git", "-C", worktreePath, "push", "--force-with-lease", "origin", `HEAD:${remoteBranch}`],
+    [
+      "git",
+      "-C",
+      worktreePath,
+      "push",
+      `--force-with-lease=refs/heads/${remoteBranch}:${expectedSha}`,
+      "origin",
+      `HEAD:refs/heads/${remoteBranch}`,
+    ],
     { timeoutMs: 45000 }
   );
   if (pushRes.exitCode !== 0) {

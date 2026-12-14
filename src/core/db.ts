@@ -256,6 +256,7 @@ export class K9Database {
       "ALTER TABLE simulator_leases ADD COLUMN family TEXT",
       "ALTER TABLE tasks ADD COLUMN repo_key TEXT",
       "ALTER TABLE tasks ADD COLUMN related_prs_json TEXT",
+      "ALTER TABLE tasks ADD COLUMN accepted_head_sha TEXT",
       "ALTER TABLE workbench_sessions ADD COLUMN project_id TEXT",
       "CREATE INDEX IF NOT EXISTS tasks_repo_key_number ON tasks (repo_key, number)",
     ];
@@ -266,6 +267,7 @@ export class K9Database {
     }
     this.assertColumn("tasks", "repo_key");
     this.assertColumn("tasks", "related_prs_json");
+    this.assertColumn("tasks", "accepted_head_sha");
     this.assertColumn("workbench_sessions", "project_id");
 
     this.db.exec(`

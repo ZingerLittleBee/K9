@@ -59,7 +59,6 @@ import {
   getIssue,
   getItemState,
   getPR,
-  getPRDiff,
   getPRFiles,
   getPRMergeInfo,
   getPRPushTarget,
@@ -200,7 +199,9 @@ import {
 import {
   checkWorktreeMergeability,
   fetchOriginBranch,
+  fetchOriginCommit,
   inspectLocalBranch,
+  isCommitSha,
   isPathInsideWorktreeRoot,
   prepareIssueWorktree,
   preparePRWorktree,
@@ -209,6 +210,7 @@ import {
   rebaseWorktreeOnto,
   removeWorktree,
   slugifyBranchName,
+  type WorktreeInfo,
 } from "./worktree";
 
 export type LogFn = (message: string) => void;
@@ -424,29 +426,109 @@ function draftPRHoldReason(config: K9Config): string {
 }
 
 const PR_DIFF_FETCH_DELAYS_MS = [0, 2000, 6000];
+const PR_SCREEN_MAX_FILES = 300;
+const PR_SCREEN_MAX_DIFF_LINES = 20000;
+const PR_DIFF_GIT_ARGS = [
+  "-c",
+  "diff.noprefix=false",
+  "-c",
+  "diff.mnemonicPrefix=false",
+  "-c",
+  "core.quotePath=false",
+  "diff",
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--src-prefix=a/",
+  "--dst-prefix=b/",
+  "--no-relative",
+];
+
+function shortSha(sha: string | null | undefined): string {
+  return (sha || "").slice(0, 7);
+}
 
 async function fetchPRChanges(
-  repo: string,
-  prNumber: number
-): Promise<{ files: string[]; diff: string; error: string | null }> {
+  config: RepoScopedConfig,
+  pr: GitHubPR
+): Promise<{ files: string[]; diff: string; error: string | null; tooLarge: boolean }> {
+  const headSha = (pr.headRefOid || "").trim();
+  if (!isCommitSha(headSha)) {
+    return { files: [], diff: "", error: `PR #${pr.number} has no head commit to screen`, tooLarge: false };
+  }
+  const baseRef = `refs/remotes/origin/${config.base_branch}`;
+  const range = `${baseRef}...${headSha}`;
+  const diffCommand = ["git", "-C", config.repo_path, ...PR_DIFF_GIT_ARGS];
   let error = "";
   for (const delay of PR_DIFF_FETCH_DELAYS_MS) {
     if (delay > 0) {
       await Bun.sleep(delay);
     }
-    try {
-      const [files, diff] = await Promise.all([getPRFiles(repo, prNumber), getPRDiff(repo, prNumber)]);
-      return { files, diff, error: null };
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+    const fetchRes = await runCommand(
+      [
+        "git",
+        "-C",
+        config.repo_path,
+        "fetch",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "origin",
+        `+refs/heads/${config.base_branch}:${baseRef}`,
+        headSha,
+      ],
+      { timeoutMs: 60000 }
+    );
+    if (fetchRes.exitCode !== 0) {
+      error = `git fetch of ${shortSha(headSha)} failed: ${fetchRes.stderr.trim() || `exit ${fetchRes.exitCode}`}`;
+      continue;
     }
+    const filesRes = await runCommand([...diffCommand, "--name-only", "-z", range, "--"], { timeoutMs: 30000 });
+    if (filesRes.exitCode !== 0) {
+      error = `git diff of ${shortSha(headSha)} failed: ${filesRes.stderr.trim() || `exit ${filesRes.exitCode}`}`;
+      continue;
+    }
+    const files = filesRes.stdout.split("\0").filter(Boolean);
+    if (files.length > PR_SCREEN_MAX_FILES) {
+      return {
+        files: [],
+        diff: "",
+        error: `${files.length} changed files, more than the ${PR_SCREEN_MAX_FILES} K9 screens`,
+        tooLarge: true,
+      };
+    }
+    const statRes = await runCommand([...diffCommand, "--shortstat", range, "--"], { timeoutMs: 30000 });
+    const statCounts: string[] = statRes.stdout.match(/\d+(?= (?:insertion|deletion))/g) || [];
+    const changedLines = statCounts.reduce((sum, count) => sum + Number(count), 0);
+    if (changedLines > PR_SCREEN_MAX_DIFF_LINES) {
+      return {
+        files: [],
+        diff: "",
+        error: `${changedLines} changed lines, more than the ${PR_SCREEN_MAX_DIFF_LINES} diff lines K9 screens`,
+        tooLarge: true,
+      };
+    }
+    const diffRes = await runCommand([...diffCommand, range, "--"], { timeoutMs: 60000 });
+    if (diffRes.exitCode !== 0) {
+      error = `git diff of ${shortSha(headSha)} failed: ${diffRes.stderr.trim() || `exit ${diffRes.exitCode}`}`;
+      continue;
+    }
+    const diffLines = diffRes.stdout ? diffRes.stdout.replace(/\n$/, "").split("\n").length : 0;
+    if (diffLines > PR_SCREEN_MAX_DIFF_LINES) {
+      return {
+        files: [],
+        diff: "",
+        error: `${diffLines} diff lines, more than the ${PR_SCREEN_MAX_DIFF_LINES} K9 screens`,
+        tooLarge: true,
+      };
+    }
+    return { files, diff: diffRes.stdout, error: null, tooLarge: false };
   }
-  return { files: [], diff: "", error };
+  return { files: [], diff: "", error, tooLarge: false };
 }
 
 function unscreenedPRDecision(
   config: K9Config,
-  cause: { kind: "diff_fetch" | "screen"; error: string }
+  cause: { kind: "diff_fetch" | "diff_too_large" | "screen"; error: string }
 ): PRScreenDecision {
   const detail = cause.error.replace(/\s+/g, " ").slice(0, 160);
   const chinese = isChineseReportLanguage(config.report_language);
@@ -455,9 +537,13 @@ function unscreenedPRDecision(
       ? chinese
         ? `K9 连续 ${PR_DIFF_FETCH_DELAYS_MS.length} 次没能从 GitHub 拉到这个 PR 的 diff（${detail}），所以没有做预筛，也无法确认是否改动了构建脚本。PR 本身未被判定有问题，批准后会照常在本地 worktree 验证。`
         : `K9 could not fetch this PR's diff from GitHub in ${PR_DIFF_FETCH_DELAYS_MS.length} attempts (${detail}), so it was not pre-screened and build-script changes could not be ruled out. Nothing was found wrong with the PR itself; approving runs the usual local verification.`
-      : chinese
-        ? `K9 没能用 API 通道预筛这个 PR（${detail}），所以不会自动在这台 Mac 上检出运行它，先等你决定。请检查“设置 > API 通道”里的通道和 API key，修好后重新入队这个 PR 即可预筛。PR 本身未被判定有问题，直接批准会跳过预筛，照常在本地 worktree 验证。`
-        : `K9 could not pre-screen this PR through an API provider (${detail}), so it will not check out and run it on this Mac until you decide. Check the provider and its API key in Settings > API Providers, then enqueue the PR again to screen it. Nothing was found wrong with the PR itself; approving runs the usual local verification without screening.`;
+      : cause.kind === "diff_too_large"
+        ? chinese
+          ? `这个 PR 相对默认分支的 diff 太大（${detail}），K9 没有做预筛，也无法确认是否改动了构建脚本，所以不会自动在这台 Mac 上检出运行它，先等你决定。PR 本身未被判定有问题，批准后会照常在本地 worktree 验证。`
+          : `This PR's diff against the default branch is too large to pre-screen (${detail}), so build-script changes could not be ruled out and K9 will not check out and run it on this Mac until you decide. Nothing was found wrong with the PR itself; approving runs the usual local verification.`
+        : chinese
+          ? `K9 没能用 API 通道预筛这个 PR（${detail}），所以不会自动在这台 Mac 上检出运行它，先等你决定。请检查“设置 > API 通道”里的通道和 API key，修好后重新入队这个 PR 即可预筛。PR 本身未被判定有问题，直接批准会跳过预筛，照常在本地 worktree 验证。`
+          : `K9 could not pre-screen this PR through an API provider (${detail}), so it will not check out and run it on this Mac until you decide. Check the provider and its API key in Settings > API Providers, then enqueue the PR again to screen it. Nothing was found wrong with the PR itself; approving runs the usual local verification without screening.`;
   return {
     decision: "needs_decision",
     touches_build_scripts: false,
@@ -476,6 +562,110 @@ function isSelfAuthoredPR(config: K9Config, author?: string | null): boolean {
   }
   const list = config.pr_policy?.self_authors || [];
   return list.some((entry) => entry.trim().toLowerCase() === normalizedAuthor);
+}
+
+function isSelfBypassedPR(config: K9Config, author?: string | null): boolean {
+  return config.pr_policy?.self_pr_mode !== "auto" && isSelfAuthoredPR(config, author);
+}
+
+function hasAcceptedHead(task: Pick<TaskRecord, "accepted_head_sha" | "head_sha">): boolean {
+  return Boolean(task.accepted_head_sha) && task.accepted_head_sha === task.head_sha;
+}
+
+const UNACCEPTED_DECISION_STATUSES = new Set<TaskStatus>([
+  "needs_decision",
+  "close_recommended",
+  "security_blocked",
+  "on_hold",
+]);
+
+const UNACCEPTED_STATUS_PHRASES: Partial<Record<TaskStatus, string>> = {
+  needs_decision: "waits for your decision",
+  close_recommended: "is recommended for closing",
+  security_blocked: "is blocked",
+  on_hold: "is on hold",
+};
+
+function unacceptedPRRunRefusal(config: K9Config, task: TaskRecord): string | null {
+  if (
+    task.kind !== "pr" ||
+    !UNACCEPTED_DECISION_STATUSES.has(task.status) ||
+    isSelfBypassedPR(config, task.author) ||
+    hasAcceptedHead(task)
+  ) {
+    return null;
+  }
+  const head = task.head_sha ? ` (${shortSha(task.head_sha)})` : "";
+  return `PR #${task.number} ${UNACCEPTED_STATUS_PHRASES[task.status]}, and K9 has not accepted its current head${head} to run on this Mac. Approve it first to run it.`;
+}
+
+function assertPRRunAccepted(config: K9Config, task: TaskRecord): void {
+  const refusal = unacceptedPRRunRefusal(config, task);
+  if (refusal) {
+    throw new Error(refusal);
+  }
+}
+
+class UnacceptedPRHeadError extends Error {
+  liveSha: string;
+  acceptedSha: string | null;
+
+  constructor(message: string, liveSha: string, acceptedSha: string | null) {
+    super(message);
+    this.liveSha = liveSha;
+    this.acceptedSha = acceptedSha;
+  }
+}
+
+function unacceptedHeadReason(config: K9Config, prNumber: number, liveSha: string, acceptedSha: string | null): string {
+  const live = shortSha(liveSha);
+  const chinese = isChineseReportLanguage(config.report_language);
+  if (acceptedSha) {
+    const accepted = shortSha(acceptedSha);
+    return chinese
+      ? `PR #${prNumber} 在 K9 接受 ${accepted} 之后有了新提交（${live}），K9 预筛之前不会在这台 Mac 上检出运行它们。K9 正在重新预筛这个 PR；如果没能完成，重新入队这个 PR 即可预筛。`
+      : `PR #${prNumber} has new commits (${live}) since K9 accepted ${accepted}, so K9 will not check them out and run them on this Mac until it screens them. K9 is screening the PR again now; if that does not finish, enqueue the PR again to screen it.`;
+  }
+  return chinese
+    ? `K9 还没有接受在这台 Mac 上运行 PR #${prNumber}（${live}），预筛放行或你批准之前不会检出运行它。K9 正在重新预筛这个 PR；如果没能完成，重新入队这个 PR 即可预筛。`
+    : `K9 has not accepted PR #${prNumber} at ${live} to run on this Mac, so it will not check it out and run it until a screening lets it proceed or you approve it. K9 is screening the PR again now; if that does not finish, enqueue the PR again to screen it.`;
+}
+
+async function checkoutAcceptedPRHead(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  livePR: GitHubPR | null,
+  log: LogFn
+): Promise<WorktreeInfo> {
+  const pr = livePR || (await getPR(config.repo, task.number));
+  const liveSha = (pr.headRefOid || "").trim();
+  if (!liveSha) {
+    throw new Error(`PR #${task.number} has no head commit on GitHub`);
+  }
+  const current = db.getTask(task.id) || task;
+  if (isSelfBypassedPR(config, current.author)) {
+    if (current.accepted_head_sha !== liveSha || current.head_sha !== liveSha) {
+      db.updateTask(task.id, { head_sha: liveSha, accepted_head_sha: liveSha });
+      recordTaskDecision(task.id, {
+        phase: "start",
+        decision: "accepted-head:self-authored",
+        why: "Self-authored PR; K9 checks out its current head",
+        evidence: `previous=${shortSha(current.accepted_head_sha) || "none"} live=${shortSha(liveSha)}`,
+        result: "accepted",
+      });
+      log(`Accepted head ${shortSha(liveSha)} of self-authored ${task.id}`);
+    }
+    return preparePRWorktree(config, task.number, liveSha);
+  }
+  if (current.accepted_head_sha !== liveSha) {
+    throw new UnacceptedPRHeadError(
+      unacceptedHeadReason(config, task.number, liveSha, current.accepted_head_sha),
+      liveSha,
+      current.accepted_head_sha
+    );
+  }
+  return preparePRWorktree(config, task.number, liveSha);
 }
 
 function selfPRTrackingSummary(config: K9Config, isDraft: boolean): string {
@@ -1063,22 +1253,49 @@ async function syncPRMergeState(
   }
 }
 
+interface EnqueuePROptions {
+  preferredEngine?: string | null;
+  force?: boolean;
+  fromPoll?: boolean;
+  requestedBy?: RunRequester;
+  log?: LogFn;
+}
+
+const prScreensInFlight = new Map<string, Promise<TaskRecord>>();
+
 export async function enqueuePR(
   cfg: RepoScopedConfig,
   db: K9Database,
   prNumber: number,
-  options: {
-    preferredEngine?: string | null;
-    force?: boolean;
-    fromPoll?: boolean;
-    requestedBy?: RunRequester;
-    log?: LogFn;
-  } = {}
+  options: EnqueuePROptions = {}
 ): Promise<TaskRecord> {
   const config = requireRepoScope(cfg, "enqueuePR");
   assertIdFormAllowsNewTasks(config, db);
   const log = options.log || (() => {});
   const pr = await getPR(config.repo, prNumber);
+  if (options.force) {
+    return enqueuePRAtHead(config, db, pr, options);
+  }
+  const key = `${prTaskId(config, pr.number)}@${pr.headRefOid}`;
+  const inFlight = prScreensInFlight.get(key);
+  if (inFlight) {
+    log(`Waiting for the screening of PR #${pr.number} at ${shortSha(pr.headRefOid)} that is already running`);
+    return inFlight;
+  }
+  const work = enqueuePRAtHead(config, db, pr, options).finally(() => {
+    prScreensInFlight.delete(key);
+  });
+  prScreensInFlight.set(key, work);
+  return work;
+}
+
+async function enqueuePRAtHead(
+  config: RepoScopedConfig,
+  db: K9Database,
+  pr: GitHubPR,
+  options: EnqueuePROptions
+): Promise<TaskRecord> {
+  const log = options.log || (() => {});
   pr.url = await itemUrlInRepo(config, `PR #${pr.number}`, pr.url);
   const taskId = prTaskId(config, pr.number);
   const ci = await resolvePRCIStatus(config.repo, pr);
@@ -1109,6 +1326,7 @@ export async function enqueuePR(
       },
       pr.baseRefName
     );
+    db.updateTask(taskId, { accepted_head_sha: null });
     db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
     await syncPRMergeState(config, db, taskId, pr);
     log(`Tracking self-authored ${taskId} (display only)`);
@@ -1141,11 +1359,21 @@ export async function enqueuePR(
   let screened: DispatchOutcome<PRScreenDecision> | null = null;
   let screenError = "";
   if (!options.force && !pr.isDraft) {
-    const changes = await fetchPRChanges(config.repo, pr.number);
+    const changes = await fetchPRChanges(config, pr);
     files = changes.files;
     if (changes.error) {
-      log(`Could not fetch diff for ${taskId}: ${changes.error}`);
-      screened = { provider: "k9", result: unscreenedPRDecision(config, { kind: "diff_fetch", error: changes.error }) };
+      log(
+        changes.tooLarge
+          ? `Diff of ${taskId} at ${shortSha(pr.headRefOid)} is too large to screen: ${changes.error}`
+          : `Could not fetch diff for ${taskId}: ${changes.error}`
+      );
+      screened = {
+        provider: "k9",
+        result: unscreenedPRDecision(config, {
+          kind: changes.tooLarge ? "diff_too_large" : "diff_fetch",
+          error: changes.error,
+        }),
+      };
     } else {
       try {
         screened = await screenPRDiff(config, taskId, pr, files, changes.diff);
@@ -1184,6 +1412,7 @@ export async function enqueuePR(
 
   if (existing) {
     db.closeOpenRuns(taskId);
+    db.updateTask(taskId, { accepted_head_sha: null });
     if (existing.head_sha !== pr.headRefOid) {
       db.updateTask(taskId, {
         verifier_verdict: null,
@@ -1376,6 +1605,7 @@ export async function enqueuePR(
     },
     pr.baseRefName
   );
+  db.updateTask(taskId, { accepted_head_sha: pr.headRefOid });
   db.createRun({
     task_id: taskId,
     kind: "default",
@@ -1438,6 +1668,37 @@ function deriveExistingFixRefFromRelatedPRs(prs: RelatedPRRecord[]): string | nu
   }
   const stateTag = primary.state === "OPEN" && primary.is_draft ? "DRAFT" : primary.state;
   return `PR #${primary.number} (${stateTag}: ${primary.title.slice(0, 80)})`;
+}
+
+function openPRReadOnlyRule(config: RepoScopedConfig): string {
+  return `Never check out, build or run an open pull request's branch or commits: read its diff with \`gh pr diff <number> --repo ${config.repo}\` instead.`;
+}
+
+async function existingFixRunRule(
+  config: RepoScopedConfig,
+  db: K9Database,
+  existingFixRef: string,
+  branchName: string
+): Promise<string> {
+  const match = existingFixRef.match(/^PR #(\d+)\b/);
+  if (!match) {
+    return openPRReadOnlyRule(config);
+  }
+  const number = Number(match[1]);
+  const pr = await getPR(config.repo, number).catch(() => null);
+  if (!pr || pr.state !== "OPEN") {
+    return openPRReadOnlyRule(config);
+  }
+  const liveSha = (pr.headRefOid || "").trim();
+  let acceptedSha: string | null = null;
+  try {
+    acceptedSha = getRepoTask(config, db, prTaskId(config, number))?.accepted_head_sha || null;
+  } catch {}
+  const accepted = isCommitSha(liveSha) && (isSelfBypassedPR(config, pr.author?.login) || acceptedSha === liveSha);
+  if (!accepted) {
+    return `K9 has not accepted the current head of PR #${number} to run on this Mac: read its diff with \`gh pr diff ${number} --repo ${config.repo}\`, and do not check out, build or run it or any other open pull request.`;
+  }
+  return `K9 accepted commit \`${liveSha}\` of PR #${number} to run on this Mac. To run that fix, check out exactly this commit with \`git fetch origin ${liveSha}\` and \`git switch --detach ${liveSha}\`, never the PR branch, and switch back to \`${branchName}\` before you change any file. Never check out, build or run any other open pull request: read its diff with \`gh pr diff <number> --repo ${config.repo}\` instead.`;
 }
 
 async function refreshTaskRelatedPRs(
@@ -1826,8 +2087,18 @@ export async function approveTaskForExecution(
     retry_count: 0,
     last_retry_at: null,
     last_error: null,
+    ...(task.kind === "pr" ? { accepted_head_sha: task.head_sha } : {}),
     summary: "Approved by maintainer, queued for Rex execution",
   });
+  if (task.kind === "pr") {
+    recordTaskDecision(taskId, {
+      phase: "triage",
+      decision: "approved",
+      why: "Maintainer approved running this commit",
+      evidence: `sha=${shortSha(task.head_sha) || "none"}`,
+      result: "queued",
+    });
+  }
   log(`Approved ${taskId} for Rex execution`);
   if (task.kind === "pr") {
     await tryBestEffortAutoApprovePRWorkflows(config, db, db.getTask(taskId) || task, {
@@ -2412,6 +2683,7 @@ export async function rerunTaskAction(
     throw new Error(`Task ${taskId} not found`);
   }
   const config = scopeConfigForTask(cfg, task);
+  assertPRRunAccepted(config, task);
   await stopTaskRexUntilSettled(db, task);
   db.releaseSimulator(taskId);
   notifiedInputForTask.delete(taskId);
@@ -2700,7 +2972,7 @@ async function dispatchQueuedTasksOnce(
           worktreePath = inspected.worktreePath;
           branchName = inspected.branchName;
         } else if (task.kind === "pr") {
-          const wt = await preparePRWorktree(config, task.number);
+          const wt = await checkoutAcceptedPRHead(config, db, task, null, log);
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         } else if (task.kind === "feature_eval" && task.number <= 0) {
@@ -2768,7 +3040,7 @@ async function dispatchQueuedTasksOnce(
           worktreePath = task.worktree_path;
           branchName = task.branch_name || `k9/pr-${task.number}`;
         } else {
-          const wt = await preparePRWorktree(config, task.number);
+          const wt = await checkoutAcceptedPRHead(config, db, task, null, log);
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         }
@@ -2777,7 +3049,7 @@ async function dispatchQueuedTasksOnce(
           worktreePath = task.worktree_path;
           branchName = task.branch_name || (task.kind === "pr" ? `k9/pr-${task.number}` : evalDefaultBranchName(task));
         } else if (task.kind === "pr") {
-          const wt = await preparePRWorktree(config, task.number);
+          const wt = await checkoutAcceptedPRHead(config, db, task, null, log);
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         }
@@ -2786,7 +3058,7 @@ async function dispatchQueuedTasksOnce(
           worktreePath = task.worktree_path;
           branchName = task.branch_name || `k9/pr-${task.number}`;
         } else {
-          const wt = await preparePRWorktree(config, task.number);
+          const wt = await checkoutAcceptedPRHead(config, db, task, null, log);
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         }
@@ -2810,7 +3082,7 @@ async function dispatchQueuedTasksOnce(
           worktreePath = task.worktree_path;
           branchName = task.branch_name || `k9/pr-${task.number}`;
         } else {
-          const wt = await preparePRWorktree(config, task.number);
+          const wt = await checkoutAcceptedPRHead(config, db, task, pr, log);
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         }
@@ -2887,11 +3159,15 @@ async function dispatchQueuedTasksOnce(
 
       let agentWorktreePath = worktreePath;
       if (isInterrogateMode) {
-        const target = await resolveTaskChange({ ...task, worktree_path: worktreePath });
-        if (!target.headSha) {
-          throw new Error(`No commit to interrogate for ${task.id}`);
+        const targetRes = await runCommand(
+          ["git", "-C", worktreePath, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+          { timeoutMs: 10000 }
+        );
+        const targetSha = targetRes.exitCode === 0 ? targetRes.stdout.trim() : "";
+        if (!targetSha) {
+          throw new Error(`No commit to interrogate for ${task.id} in ${worktreePath}`);
         }
-        agentWorktreePath = await prepareScratchWorktree(config, scratchWorktreeName(run.id), target.headSha);
+        agentWorktreePath = await prepareScratchWorktree(config, scratchWorktreeName(run.id), targetSha);
         request.scratch_worktree = agentWorktreePath;
         db.updateRun(run.id, { request_json: JSON.stringify(request) });
       }
@@ -2945,6 +3221,10 @@ async function dispatchQueuedTasksOnce(
             : baseTabLabel;
       const effectiveBranchName =
         branchName || (task.kind === "pr" ? `k9/pr-${task.number}` : evalDefaultBranchName(task));
+      const existingFixRule =
+        (templateName === "issue-repro.md" || templateName === "issue-fix.md") && effectiveExistingFixRef !== "(none)"
+          ? await existingFixRunRule(config, db, effectiveExistingFixRef, effectiveBranchName)
+          : openPRReadOnlyRule(config);
       const iosPaths = iosPromptPaths(config, simUdid);
       const labelSuffix = rexLabelSuffix(config);
       const rawTargetLabel =
@@ -2984,6 +3264,7 @@ async function dispatchQueuedTasksOnce(
               BASE_REF: baseRef,
               BASE_BRANCH: baseRef.replace(/^origin\//, ""),
               EXISTING_FIX_REF: effectiveExistingFixRef,
+              EXISTING_FIX_RUN_RULE: existingFixRule,
               RELATED_PRS: formatRelatedPRs(taskRelatedPRs),
               ...(iosPaths
                 ? {
@@ -3183,6 +3464,10 @@ async function dispatchQueuedTasksOnce(
         log(`Failed to launch ${task.id} run ${run.id} after the task changed: ${message}`);
         continue;
       }
+      if (err instanceof UnacceptedPRHeadError) {
+        holdUnacceptedPRHead(config, db, task, run, err, log);
+        continue;
+      }
       db.updateRun(run.id, { status: "failed", finished_at: new Date().toISOString() });
       db.closeOpenRuns(task.id);
       const failedFollowupJson = failPendingFollowupMessages(task.id, `Launch failed: ${message.slice(0, 180)}`);
@@ -3205,6 +3490,46 @@ async function dispatchQueuedTasksOnce(
       log(`Failed to launch ${task.id}: ${message}`);
     }
   }
+}
+
+function holdUnacceptedPRHead(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  run: RunRecord,
+  err: UnacceptedPRHeadError,
+  log: LogFn
+): void {
+  const nowIso = new Date().toISOString();
+  const live = shortSha(err.liveSha);
+  const accepted = shortSha(err.acceptedSha) || "none";
+  db.updateRun(run.id, { status: "cancelled", finished_at: nowIso });
+  db.closeOpenRuns(task.id);
+  const failedFollowupJson = failPendingFollowupMessages(task.id, err.message);
+  if (db.getTask(task.id)?.ci_fix_loop_active === 1) {
+    db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+  }
+  db.updateTask(task.id, {
+    status: "needs_decision",
+    summary: err.message,
+    progress_step: null,
+    finished_at: nowIso,
+    ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
+  });
+  recordTaskDecision(task.id, {
+    phase: "start",
+    decision: "not-launched:head-not-accepted",
+    why: `PR head ${live} is not the commit K9 accepted (${accepted}); screening it before any checkout`,
+    evidence: `accepted=${accepted} live=${live} run=${run.id}:${run.kind}`,
+    result: "rescreen",
+  });
+  refreshTaskDecisionBrief(config, db, task.id);
+  log(`Did not launch ${task.id}: PR #${task.number} head ${live} is not the commit K9 accepted (${accepted}); screening it again`);
+  void enqueuePR(config, db, task.number, { fromPoll: true, log }).catch((rescreenErr) => {
+    log(
+      `Could not screen the new head of ${task.id}: ${rescreenErr instanceof Error ? rescreenErr.message : String(rescreenErr)}`
+    );
+  });
 }
 
 const INPUT_PROMPT_PATTERNS: Array<{ re: RegExp; label: string; explicitPermission?: boolean }> = [
@@ -3664,6 +3989,7 @@ async function requestRun(
     log: LogFn;
   }
 ): Promise<TaskRecord> {
+  assertPRRunAccepted(config, task);
   const busy = task.status === "running" || task.status === "awaiting_input";
   const pending = db.findPendingRun(task.id, spec.kind);
   if (pending) {
@@ -3738,6 +4064,16 @@ async function advanceRunQueue(
       db.updateTask(taskId, { followup_messages_json: failedFollowupJson });
     }
     log(`Cancelled queued runs for ${taskId}: task is security blocked`);
+    return;
+  }
+  const refusal = unacceptedPRRunRefusal(config, task);
+  if (refusal) {
+    db.closeOpenRuns(taskId);
+    const failedFollowupJson = failPendingFollowupMessages(taskId, `Cancelled: ${refusal}`);
+    if (failedFollowupJson !== undefined) {
+      db.updateTask(taskId, { followup_messages_json: failedFollowupJson });
+    }
+    log(`Cancelled queued runs for ${taskId}: ${refusal}`);
     return;
   }
   log(`Continuing ${taskId} with queued ${next.kind} run`);
@@ -7000,6 +7336,7 @@ export async function createPRFromIssueAction(
   const prScreenshotCount = countRunScreenshots(prTaskId);
 
   db.updateTask(prTaskId, {
+    accepted_head_sha: localHeadSha,
     worktree_path: worktreePath,
     branch_name: branchName,
     head_ref_name: branchName,
@@ -7079,6 +7416,7 @@ export async function fixPRCIAction(
   if (task.status === "running" || task.status === "awaiting_input") {
     throw new Error("Task is already running in Rex; wait for it to finish or open Rex directly");
   }
+  assertPRRunAccepted(config, task);
 
   const maxAttempts = Math.max(1, Math.min(10, options.maxAttempts ?? task.ci_fix_max_attempts ?? 5));
   const attempt = Math.max(1, options.attempt ?? 1);
@@ -7264,6 +7602,7 @@ export async function followupTaskAction(
     throw new Error(`Task ${taskId} not found`);
   }
   const config = scopeConfigForTask(cfg, task);
+  assertPRRunAccepted(config, task);
 
   const explicitEngine =
     typeof options.preferredEngine === "string" && options.preferredEngine.trim()
@@ -7754,7 +8093,7 @@ async function pushPRWorktreeFixes(
   });
   const pushedSha = revRes.exitCode === 0 ? revRes.stdout.trim() : null;
   if (pushedSha) {
-    db.updateTask(task.id, { head_sha: pushedSha });
+    db.updateTask(task.id, { head_sha: pushedSha, accepted_head_sha: pushedSha });
   }
   db.updateTaskCI(task.id, "pending", "[]");
   let localClean = 1;
@@ -8385,7 +8724,7 @@ interface AutoApproveWorkflowsOptions {
 interface AutoApproveWorkflowsResult {
   approvedCount: number;
   runIds: number[];
-  skippedReason?: "ineligible" | "grace_window" | "cooldown" | "cap_exceeded" | "no_awaiting_runs";
+  skippedReason?: "ineligible" | "grace_window" | "cooldown" | "cap_exceeded" | "no_awaiting_runs" | "unaccepted_head";
   error?: string;
 }
 
@@ -8432,6 +8771,15 @@ async function autoApproveAwaitingPRWorkflows(
   const trimmedSha = (headSha || task.head_sha || "").trim();
   if (!trimmedSha) {
     return { approvedCount: 0, runIds: [], skippedReason: "ineligible" };
+  }
+  const current = db.getTask(task.id) || task;
+  if (!isSelfBypassedPR(config, current.author) && current.accepted_head_sha !== trimmedSha) {
+    return {
+      approvedCount: 0,
+      runIds: [],
+      skippedReason: "unaccepted_head",
+      error: `K9 has not accepted commit ${shortSha(trimmedSha)} of PR #${task.number} to run, so it does not approve its GitHub Actions workflow runs automatically`,
+    };
   }
 
   if (!options.bypassGrace && isWithinWorkflowApprovalGrace(task.id, trimmedSha, "action_required")) {
@@ -8596,9 +8944,6 @@ export async function approvePRWorkflowsAction(
   if (!headSha) {
     throw new Error(`Cannot approve workflows for PR #${task.number}: missing head commit SHA`);
   }
-  if (livePR.headRefOid && livePR.headRefOid !== task.head_sha) {
-    db.updateTask(taskId, { head_sha: livePR.headRefOid });
-  }
 
   const awaitingRuns = await getAwaitingApprovalWorkflowRuns(config.repo, headSha);
   if (awaitingRuns.length === 0) {
@@ -8734,11 +9079,8 @@ async function updateBehindPRBranchAndArm(
   if (task.worktree_path && existsSync(task.worktree_path) && newHeadSha) {
     try {
       const fetchedBase = await fetchOriginBranch(config.repo_path, baseBranch);
-      const fetchRes = await runCommand(
-        ["git", "-C", config.repo_path, "fetch", "origin", `pull/${task.number}/head`],
-        { timeoutMs: 20000 }
-      );
-      if (fetchedBase && fetchRes.exitCode === 0) {
+      const fetchedHead = await fetchOriginCommit(config.repo_path, newHeadSha, 20000);
+      if (fetchedBase && fetchedHead.ok) {
         await syncVerdictCache(db, task.id, newHeadSha);
       }
     } catch {}
@@ -9737,6 +10079,7 @@ export async function triageReviewThreadsAction(
     throw new Error(`PR task ${taskId} not found`);
   }
   const config = scopeConfigForTask(cfg, task);
+  assertPRRunAccepted(config, task);
 
   const livePR = await getPR(config.repo, task.number);
   await syncPRWatchMetadata(config, db, taskId, livePR, { fetchThreads: true, log });
@@ -9876,6 +10219,7 @@ async function requestReviewRun(
     throw new Error(`Task ${taskId} not found`);
   }
   const config = scopeConfigForTask(cfg, task);
+  assertPRRunAccepted(config, task);
   const reviewEngine = options.preferredEngine || resolveVerifierHarness(config, task.engine);
   const requestedBy = options.requestedBy || "operator";
   const label = kind === "verify" ? "independent verification" : "adversarial interrogation";
@@ -9938,15 +10282,32 @@ async function restackSingleChildPR(
     }
   }
 
+  const expectedSha = child.head_sha;
+  if (!expectedSha) {
+    return { taskId: child.id, ok: false, verdictRetained: false, error: `PR #${child.number} has no recorded head commit` };
+  }
   let worktreePath = child.worktree_path;
   if (!worktreePath || !existsSync(worktreePath)) {
     try {
-      const wt = await preparePRWorktree(config, child.number);
+      const wt = await preparePRWorktree(config, child.number, expectedSha);
       worktreePath = wt.worktreePath;
       db.updateTask(child.id, { worktree_path: wt.worktreePath, branch_name: wt.branchName });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { taskId: child.id, ok: false, verdictRetained: false, error: msg };
+    }
+  } else {
+    const containsRes = await runCommand(
+      ["git", "-C", worktreePath, "merge-base", "--is-ancestor", expectedSha, "HEAD"],
+      { timeoutMs: 15000 }
+    );
+    if (containsRes.exitCode !== 0) {
+      return {
+        taskId: child.id,
+        ok: false,
+        verdictRetained: false,
+        error: `The worktree of PR #${child.number} does not contain its head ${shortSha(expectedSha)}, so K9 does not rebase and push it; rerun the PR to refresh its worktree`,
+      };
     }
   }
 
@@ -9970,7 +10331,7 @@ async function restackSingleChildPR(
   }
 
   const remoteBranch = child.head_ref_name || child.branch_name || `k9/pr-${child.number}`;
-  const pushRes = await pushWorktreeWithLease(worktreePath, remoteBranch);
+  const pushRes = await pushWorktreeWithLease(worktreePath, remoteBranch, expectedSha);
   if (!pushRes.ok) {
     return {
       taskId: child.id,
@@ -9980,10 +10341,11 @@ async function restackSingleChildPR(
     };
   }
 
-  const newHeadSha = pushRes.headSha || rebaseRes.headSha || child.head_sha;
+  const newHeadSha = pushRes.headSha || rebaseRes.headSha || expectedSha;
   db.updateTask(child.id, {
     base_branch: newBaseBranch,
     head_sha: newHeadSha,
+    accepted_head_sha: newHeadSha,
     rebase_attempts: nextAttempts,
   });
   await tryBestEffortAutoApprovePRWorkflows(config, db, db.getTask(child.id) || child, {
@@ -10010,7 +10372,15 @@ function isUnacceptedPR(config: K9Config, task: TaskRecord): boolean {
   if (task.status === "needs_decision" || task.status === "close_recommended" || task.status === "security_blocked") {
     return true;
   }
-  return task.status === "on_hold" && !isSelfAuthoredPR(config, task.author);
+  if (task.status === "on_hold" && !isSelfAuthoredPR(config, task.author)) {
+    return true;
+  }
+  return !isSelfBypassedPR(config, task.author) && !hasAcceptedHead(task);
+}
+
+function unacceptedHeadRestackClause(child: TaskRecord): string {
+  const head = child.head_sha ? ` (${shortSha(child.head_sha)})` : "";
+  return `K9 has not accepted the current head of PR #${child.number}${head} to run on this Mac`;
 }
 
 async function retargetUnacceptedChildPR(
@@ -10032,7 +10402,9 @@ async function retargetUnacceptedChildPR(
   recordTaskDecision(child.id, {
     phase: "restack",
     decision: "retargeted-only",
-    why: `It is ${child.status}, so K9 changed its base without checking it out, rebasing or pushing it`,
+    why: UNACCEPTED_DECISION_STATUSES.has(child.status)
+      ? `It is ${child.status}, so K9 changed its base without checking it out, rebasing or pushing it`
+      : `${unacceptedHeadRestackClause(child)}, so K9 changed its base without checking it out, rebasing or pushing it; enqueue the PR again to screen it`,
     evidence: `base=${newBaseBranch}`,
     result: "ok",
   });
@@ -10040,7 +10412,9 @@ async function retargetUnacceptedChildPR(
 }
 
 function unacceptedRestackNote(child: TaskRecord, newBaseBranch: string | null, retarget: { ok: boolean; error?: string }): string {
-  const head = `PR #${child.number} is ${child.status}, so K9 does not check it out, restack or push it until you decide on it`;
+  const head = UNACCEPTED_DECISION_STATUSES.has(child.status)
+    ? `PR #${child.number} is ${child.status}, so K9 does not check it out, restack or push it until you decide on it`
+    : `${unacceptedHeadRestackClause(child)}, so it does not check it out, restack or push it until you enqueue the PR again to screen it`;
   if (!newBaseBranch) {
     return head;
   }
