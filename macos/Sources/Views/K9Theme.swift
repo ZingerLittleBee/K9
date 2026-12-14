@@ -208,25 +208,39 @@ struct K9FramelessWindowConfigurator: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         guard let view = nsView as? TrackingView else { return }
-        view.colorScheme = colorScheme
-        view.applyStyle()
+        view.update(colorScheme: colorScheme)
     }
 
     private final class TrackingView: NSView {
         var colorScheme: ColorScheme = .dark
+        private var appliedColorScheme: ColorScheme?
+        private weak var appliedWindow: NSWindow?
         private var observedButtons: [NSButton] = []
         private var observedWindow: NSWindow?
         private var isAlignmentScheduled = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            if window == nil {
+                appliedWindow = nil
+            }
             applyStyle()
             observeWindow()
             observeTrafficLights()
         }
 
+        func update(colorScheme: ColorScheme) {
+            let schemeChanged = self.colorScheme != colorScheme || appliedColorScheme != colorScheme
+            let windowChanged = appliedWindow !== window
+            self.colorScheme = colorScheme
+            guard schemeChanged || windowChanged else { return }
+            applyStyle()
+        }
+
         func applyStyle() {
             guard let window else { return }
+            appliedWindow = window
+            appliedColorScheme = colorScheme
             if !window.styleMask.contains(.fullSizeContentView) {
                 window.styleMask.insert(.fullSizeContentView)
             }
@@ -847,7 +861,16 @@ struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(K9Surface.cardHeaderFill(colorScheme))
+            .background(
+                UnevenRoundedRectangle(
+                    topLeadingRadius: K9Radius.card,
+                    bottomLeadingRadius: 0,
+                    bottomTrailingRadius: 0,
+                    topTrailingRadius: K9Radius.card,
+                    style: .continuous
+                )
+                .fill(K9Surface.cardHeaderFill(colorScheme))
+            )
 
             Divider()
                 .opacity(colorScheme == .dark ? 0.55 : 0.75)
@@ -859,8 +882,10 @@ struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: expandVertically ? .infinity : nil, alignment: .topLeading)
-        .background(K9Surface.cardFill(colorScheme))
-        .clipShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .fill(K9Surface.cardFill(colorScheme))
+        )
         .overlay(
             RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
                 .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
@@ -1202,8 +1227,6 @@ struct K9Checkbox: View {
     var isDisabled: Bool = false
     var accessibilityTitle: String = ""
 
-    @State private var isHovered: Bool = false
-
     var body: some View {
         Button {
             guard !isDisabled else { return }
@@ -1217,7 +1240,7 @@ struct K9Checkbox: View {
                     .strokeBorder(
                         isOn
                             ? Color.white.opacity(0.18)
-                            : (isHovered ? Color.primary.opacity(0.45) : Color(nsColor: .separatorColor).opacity(0.95)),
+                            : Color(nsColor: .separatorColor).opacity(0.95),
                         lineWidth: isOn ? 0.5 : 1
                     )
                     .frame(width: 15, height: 15)
@@ -1233,9 +1256,6 @@ struct K9Checkbox: View {
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
-        .onHover { hovering in
-            isHovered = hovering
-        }
         .accessibilityLabel(Text(accessibilityTitle))
         .accessibilityValue(Text(isOn ? "On" : "Off"))
         .accessibilityAddTraits(.isButton)
@@ -1381,14 +1401,28 @@ struct K9FlowLayout: Layout {
     var spacing: CGFloat = 6
     var lineSpacing: CGFloat = 6
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    struct Cache {
+        var sizes: [CGSize] = []
+    }
+
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache(sizes: subviews.map { $0.sizeThatFits(.unspecified) })
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache.sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        if cache.sizes.count != subviews.count {
+            cache.sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        }
         let maxWidth = proposal.width ?? .infinity
         var x: CGFloat = 0
         var y: CGFloat = 0
         var lineHeight: CGFloat = 0
         var widest: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+        for size in cache.sizes {
             if x > 0, x + size.width > maxWidth {
                 y += lineHeight + lineSpacing
                 x = 0
@@ -1401,12 +1435,14 @@ struct K9FlowLayout: Layout {
         return CGSize(width: proposal.width ?? widest, height: y + lineHeight)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        if cache.sizes.count != subviews.count {
+            cache.sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        }
         var x = bounds.minX
         var y = bounds.minY
         var lineHeight: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+        for (subview, size) in zip(subviews, cache.sizes) {
             if x > bounds.minX, x + size.width > bounds.maxX {
                 y += lineHeight + lineSpacing
                 x = bounds.minX

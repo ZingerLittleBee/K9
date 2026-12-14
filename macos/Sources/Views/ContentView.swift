@@ -66,10 +66,10 @@ struct ContentView: View {
     }
 
     private var shortRepoName: String {
-        guard let repo = store.snapshot?.repo, !repo.isEmpty else {
+        guard !store.repoName.isEmpty else {
             return "K9"
         }
-        return repo.split(separator: "/").last.map(String.init) ?? repo
+        return store.repoName.split(separator: "/").last.map(String.init) ?? store.repoName
     }
 
     private var headerSubtitleText: String {
@@ -82,7 +82,7 @@ struct ContentView: View {
         var parts: [String] = [store.scopeTitle ?? shortRepoName]
         if isServerStopped {
             parts.append(String(localized: "Server Stopped"))
-        } else if store.snapshot?.paused == true {
+        } else if store.serverPaused == true {
             parts.append(String(localized: "Paused"))
         } else if let count = currentListCount {
             parts.append(
@@ -96,7 +96,8 @@ struct ContentView: View {
         if store.awaitingInputCount > 0 {
             parts.append(String(localized: "\(String(store.awaitingInputCount)) Input Needed"))
         }
-        if let problemCount = store.snapshot?.configProblems.count, problemCount > 0 {
+        let problemCount = store.configProblemCount
+        if problemCount > 0 {
             parts.append(
                 problemCount == 1
                     ? String(localized: "1 configuration problem")
@@ -407,10 +408,13 @@ struct ContentView: View {
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
 
-                ProgressView()
-                    .controlSize(.mini)
-                    .frame(width: 14, height: 14, alignment: .center)
-                    .opacity(store.isPerformingAction ? 1 : 0)
+                Group {
+                    if store.isPerformingAction {
+                        ProgressView()
+                            .controlSize(.mini)
+                    }
+                }
+                .frame(width: 14, height: 14, alignment: .center)
             }
             .padding(.leading, store.isSidebarCollapsed ? Self.collapsedTitleLeading : 14)
 
@@ -447,13 +451,13 @@ struct ContentView: View {
 
                 topHarnessMenu(
                     id: "provider",
-                    activeValue: store.snapshot?.activeProvider,
+                    activeValue: store.activeProvider,
                     sectionTitle: String(localized: "Choose API Provider"),
-                    options: store.snapshot?.availableProviders ?? [],
-                    chainLabel: store.snapshot?.providerChainLabel,
-                    effort: store.snapshot?.providerEffort,
+                    options: store.availableProviders,
+                    chainLabel: store.providerChainLabel,
+                    effort: store.providerEffort,
                     fallbackSymbol: "cpu",
-                    tooltip: String(localized: "API Provider: \(store.snapshot?.providerChainLabel ?? "-") (Click to choose)"),
+                    tooltip: String(localized: "API Provider: \(store.providerChainLabel ?? "-") (Click to choose)"),
                     onSelect: { provider in
                         Task { await store.setProvider(provider) }
                     }
@@ -461,13 +465,13 @@ struct ContentView: View {
 
                 topHarnessMenu(
                     id: "engine",
-                    activeValue: store.snapshot?.activeEngine,
+                    activeValue: store.activeEngine,
                     sectionTitle: String(localized: "Choose Rex Engine"),
-                    options: store.snapshot?.availableEngines ?? [],
-                    chainLabel: store.snapshot?.engineChainLabel,
-                    effort: store.snapshot?.engineEffort,
+                    options: store.availableEngines,
+                    chainLabel: store.engineChainLabel,
+                    effort: store.engineEffort,
                     fallbackSymbol: "bolt.horizontal.circle",
-                    tooltip: String(localized: "Rex Engine: \(store.snapshot?.engineChainLabel ?? "-") (Click to choose)"),
+                    tooltip: String(localized: "Rex Engine: \(store.engineChainLabel ?? "-") (Click to choose)"),
                     onSelect: { engine in
                         Task { await store.setEngine(engine) }
                     }
@@ -536,12 +540,12 @@ struct ContentView: View {
 
                 topIconButton(
                     id: "pause",
-                    symbol: store.snapshot?.paused == true ? "play.fill" : "pause.fill",
+                    symbol: store.serverPaused == true ? "play.fill" : "pause.fill",
                     disabled: !store.connectionState.isConnected || store.isPerformingAction,
-                    label: store.snapshot?.paused == true
+                    label: store.serverPaused == true
                         ? String(localized: "Resume Polling")
                         : String(localized: "Pause Polling"),
-                    help: store.snapshot?.paused == true
+                    help: store.serverPaused == true
                         ? String(localized: "Resume Polling (⌘P)")
                         : String(localized: "Pause Polling (⌘P)")
                 ) {

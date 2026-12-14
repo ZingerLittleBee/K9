@@ -3,7 +3,7 @@ import Foundation
 
 @MainActor
 final class K9CommandLineTool: ObservableObject {
-    enum Status: Equatable {
+    enum Status: Equatable, Sendable {
         case unavailable
         case temporaryLocation
         case notInstalled
@@ -12,9 +12,10 @@ final class K9CommandLineTool: ObservableObject {
         case otherFile
     }
 
-    static let linkPath = "/usr/local/bin/k9"
+    nonisolated static let linkPath = "/usr/local/bin/k9"
 
     @Published private(set) var status: Status = .notInstalled
+    private var refreshTask: Task<Void, Never>?
 
     init() {
         refresh()
@@ -30,6 +31,21 @@ final class K9CommandLineTool: ObservableObject {
     }
 
     func refresh() {
+        refreshTask?.cancel()
+        refreshTask = Task { [weak self] in
+            let current = await Task.detached(priority: .utility) {
+                Self.currentStatus()
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            if current != self.status {
+                self.status = current
+            }
+        }
+    }
+
+    private func refreshSync() {
+        refreshTask?.cancel()
+        refreshTask = nil
         let current = Self.currentStatus()
         if current != status {
             status = current
@@ -37,7 +53,7 @@ final class K9CommandLineTool: ObservableObject {
     }
 
     func install() {
-        refresh()
+        refreshSync()
         guard let helper = K9SocketClient.bundledK9Executable else { return }
         switch status {
         case .unavailable, .temporaryLocation:
@@ -66,7 +82,7 @@ final class K9CommandLineTool: ObservableObject {
 
         var errorInfo: NSDictionary?
         _ = NSAppleScript(source: source)?.executeAndReturnError(&errorInfo)
-        refresh()
+        refreshSync()
 
         if let errorInfo {
             let code = errorInfo[NSAppleScript.errorNumber] as? Int
@@ -85,7 +101,7 @@ final class K9CommandLineTool: ObservableObject {
         }
     }
 
-    static func currentStatus() -> Status {
+    nonisolated static func currentStatus() -> Status {
         guard let helper = K9SocketClient.bundledK9Executable else {
             return .unavailable
         }

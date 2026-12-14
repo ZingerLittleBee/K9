@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import Foundation
 import GhosttyTerminal
 import GhosttyTheme
@@ -157,12 +158,36 @@ public struct K9TerminalAppearance: Codable, Equatable, Sendable {
     }
 
     public static func monospaceFontFamilies() -> [String] {
-        let names = NSFontManager.shared.availableFontNames(with: .fixedPitchFontMask) ?? []
+        queryMonospaceFontFamilies()
+    }
+
+    public static func loadMonospaceFontFamilies(forceRefresh: Bool = false) async -> [String] {
+        await K9TerminalAppearanceCache.shared.loadMonospaceFontFamilies(forceRefresh: forceRefresh)
+    }
+
+    public static func loadRexDefaults() async -> K9TerminalAppearance {
+        await Task.detached(priority: .userInitiated) {
+            K9TerminalAppearance.rexDefaults()
+        }.value
+    }
+
+    fileprivate static func queryMonospaceFontFamilies() -> [String] {
+        let collection = CTFontCollectionCreateFromAvailableFonts(nil)
+        guard let descriptors = CTFontCollectionCreateMatchingFontDescriptors(collection) as? [CTFontDescriptor] else {
+            return []
+        }
+        let symbolicTraitKey = kCTFontSymbolicTrait as String
         var families = Set<String>()
-        for name in names {
-            if let family = NSFont(name: name, size: 12)?.familyName {
-                families.insert(family)
+        for descriptor in descriptors {
+            guard let traits = CTFontDescriptorCopyAttribute(descriptor, kCTFontTraitsAttribute) as? [String: Any],
+                  let symbolic = (traits[symbolicTraitKey] as? NSNumber)?.uint32Value,
+                  CTFontSymbolicTraits(rawValue: symbolic).contains(.traitMonoSpace),
+                  let family = CTFontDescriptorCopyAttribute(descriptor, kCTFontFamilyNameAttribute) as? String,
+                  !family.isEmpty
+            else {
+                continue
             }
+            families.insert(family)
         }
         return families.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
@@ -215,11 +240,17 @@ public struct K9TerminalAppearance: Codable, Equatable, Sendable {
     private static func installedFamily(matching name: String) -> String? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let families = NSFontManager.shared.availableFontFamilies
-        if families.contains(trimmed) {
+        let families = (CTFontManagerCopyAvailableFontFamilyNames() as? [String]) ?? []
+        let familySet = Set(families)
+        if familySet.contains(trimmed) {
             return trimmed
         }
-        if let family = NSFont(name: trimmed, size: 12)?.familyName, families.contains(family) {
+        let descriptor = CTFontDescriptorCreateWithNameAndSize(trimmed as CFString, 12)
+        let mandatory = NSSet(object: kCTFontNameAttribute) as CFSet
+        if let matched = CTFontDescriptorCreateMatchingFontDescriptor(descriptor, mandatory),
+           let family = CTFontDescriptorCopyAttribute(matched, kCTFontFamilyNameAttribute) as? String,
+           familySet.contains(family)
+        {
             return family
         }
         return nil
@@ -249,12 +280,6 @@ enum K9TerminalHex {
         )
     }
 
-    static func isDark(_ value: String?) -> Bool {
-        guard let color = color(value) else { return true }
-        let luminance = 0.299 * Double(color.red) + 0.587 * Double(color.green) + 0.114 * Double(color.blue)
-        return luminance < 128
-    }
-
     static func palette(_ entries: [Int: String]) -> [Int: String] {
         var result: [Int: String] = [:]
         for (index, value) in entries where (0 ... 255).contains(index) {
@@ -271,13 +296,17 @@ enum K9TerminalHex {
 }
 
 public struct K9TerminalColors: Equatable, Sendable {
-    public var background: String
-    public var foreground: String
-    public var cursor: String?
-    public var cursorText: String?
-    public var selectionBackground: String?
-    public var selectionForeground: String?
-    public var palette: [Int: String]
+    public let background: String
+    public let foreground: String
+    public let cursor: String?
+    public let cursorText: String?
+    public let selectionBackground: String?
+    public let selectionForeground: String?
+    public let palette: [Int: String]
+    public let isDark: Bool
+    public let backgroundColor: TerminalColor
+    public let foregroundColor: TerminalColor
+    public let swatchColors: [TerminalColor]
 
     public init(
         background: String,
@@ -288,13 +317,26 @@ public struct K9TerminalColors: Equatable, Sendable {
         selectionForeground: String? = nil,
         palette: [Int: String] = [:]
     ) {
-        self.background = K9TerminalHex.normalize(background) ?? "000000"
-        self.foreground = K9TerminalHex.normalize(foreground) ?? "FFFFFF"
+        let normalizedBackground = K9TerminalHex.normalize(background) ?? "000000"
+        let normalizedForeground = K9TerminalHex.normalize(foreground) ?? "FFFFFF"
+        let normalizedPalette = K9TerminalHex.palette(palette)
+        let bgColor = K9TerminalHex.color(normalizedBackground) ?? TerminalColor(red: 0, green: 0, blue: 0)
+        let fgColor = K9TerminalHex.color(normalizedForeground) ?? TerminalColor(red: 255, green: 255, blue: 255)
+        let luminance = 0.299 * Double(bgColor.red) + 0.587 * Double(bgColor.green) + 0.114 * Double(bgColor.blue)
+
+        self.background = normalizedBackground
+        self.foreground = normalizedForeground
         self.cursor = K9TerminalHex.normalize(cursor)
         self.cursorText = K9TerminalHex.normalize(cursorText)
         self.selectionBackground = K9TerminalHex.normalize(selectionBackground)
         self.selectionForeground = K9TerminalHex.normalize(selectionForeground)
-        self.palette = K9TerminalHex.palette(palette)
+        self.palette = normalizedPalette
+        self.isDark = luminance < 128
+        self.backgroundColor = bgColor
+        self.foregroundColor = fgColor
+        self.swatchColors = (1 ... 6).map { index in
+            K9TerminalHex.color(normalizedPalette[index]) ?? fgColor
+        }
     }
 
     init(definition: GhosttyThemeDefinition) {
@@ -307,24 +349,6 @@ public struct K9TerminalColors: Equatable, Sendable {
             selectionForeground: definition.selectionForeground,
             palette: definition.palette
         )
-    }
-
-    public var isDark: Bool {
-        K9TerminalHex.isDark(background)
-    }
-
-    public var backgroundColor: TerminalColor {
-        K9TerminalHex.color(background) ?? TerminalColor(red: 0, green: 0, blue: 0)
-    }
-
-    public var foregroundColor: TerminalColor {
-        K9TerminalHex.color(foreground) ?? TerminalColor(red: 255, green: 255, blue: 255)
-    }
-
-    public var swatchColors: [TerminalColor] {
-        (1 ... 6).map { index in
-            K9TerminalHex.color(palette[index]) ?? foregroundColor
-        }
     }
 
     public func terminalConfiguration() -> TerminalConfiguration {
@@ -414,29 +438,50 @@ public enum K9TerminalThemes {
         TerminalTheme(light: k9Light.terminalConfiguration(), dark: k9Dark.terminalConfiguration())
     }
 
-    private static let builtInChoices = [
+    fileprivate struct ThemeCatalog: Sendable {
+        let all: [K9TerminalThemeChoice]
+        let light: [K9TerminalThemeChoice]
+        let dark: [K9TerminalThemeChoice]
+        let byName: [String: K9TerminalThemeChoice]
+    }
+
+    private static let defaultChoices = [
         K9TerminalThemeChoice(name: k9LightName, colors: k9Light, isBuiltIn: true),
         K9TerminalThemeChoice(name: k9DarkName, colors: k9Dark, isBuiltIn: true),
     ]
 
-    private static let catalogChoices: [K9TerminalThemeChoice] = {
-        let builtInNames = Set(builtInChoices.map(\.name))
-        return GhosttyThemeCatalog.allThemes
+    private static let builtInLightChoices = defaultChoices.filter { !$0.isDark }
+    private static let builtInDarkChoices = defaultChoices.filter { $0.isDark }
+
+    fileprivate static let catalog: ThemeCatalog = {
+        let builtInNames = Set(defaultChoices.map(\.name))
+        let all = GhosttyThemeCatalog.allThemes
             .filter { !builtInNames.contains($0.name) }
             .map { K9TerminalThemeChoice(name: $0.name, colors: K9TerminalColors(definition: $0), isBuiltIn: false) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        var light = builtInLightChoices
+        var dark = builtInDarkChoices
+        light.reserveCapacity(light.count + all.count / 2)
+        dark.reserveCapacity(dark.count + all.count / 2)
+        for item in all {
+            if item.isDark {
+                dark.append(item)
+            } else {
+                light.append(item)
+            }
+        }
+        let byName = Dictionary(
+            all.map { ($0.name, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return ThemeCatalog(all: all, light: light, dark: dark, byName: byName)
     }()
 
-    private static let catalogByName: [String: K9TerminalThemeChoice] = Dictionary(
-        catalogChoices.map { ($0.name, $0) },
-        uniquingKeysWith: { first, _ in first }
-    )
-
     public static func choice(named name: String) -> K9TerminalThemeChoice? {
-        if let builtIn = builtInChoices.first(where: { $0.name == name }) {
+        if let builtIn = defaultChoices.first(where: { $0.name == name }) {
             return builtIn
         }
-        return catalogByName[name]
+        return catalog.byName[name]
     }
 
     public static func colors(named name: String) -> K9TerminalColors? {
@@ -447,8 +492,26 @@ public enum K9TerminalThemes {
         colors(named: name) ?? (dark ? k9Dark : k9Light)
     }
 
+    public static func builtInChoices(dark: Bool) -> [K9TerminalThemeChoice] {
+        dark ? builtInDarkChoices : builtInLightChoices
+    }
+
     public static func choices(dark: Bool) -> [K9TerminalThemeChoice] {
-        builtInChoices.filter { $0.isDark == dark } + catalogChoices.filter { $0.isDark == dark }
+        dark ? catalog.dark : catalog.light
+    }
+
+    public static func preloadCatalog() async {
+        await K9TerminalThemeCatalogLoader.shared.ensureLoaded()
+    }
+
+    public static func loadCatalogChoices() async -> [K9TerminalThemeChoice] {
+        await K9TerminalThemeCatalogLoader.shared.ensureLoaded()
+        return catalog.all
+    }
+
+    public static func loadChoices(dark: Bool) async -> [K9TerminalThemeChoice] {
+        await K9TerminalThemeCatalogLoader.shared.ensureLoaded()
+        return dark ? catalog.dark : catalog.light
     }
 
     public static func customTheme(for appearance: K9TerminalAppearance) -> TerminalTheme {
@@ -456,6 +519,54 @@ public enum K9TerminalThemes {
             light: resolvedColors(named: appearance.lightTheme, dark: false).terminalConfiguration(),
             dark: resolvedColors(named: appearance.darkTheme, dark: true).terminalConfiguration()
         )
+    }
+}
+
+private actor K9TerminalAppearanceCache {
+    static let shared = K9TerminalAppearanceCache()
+
+    private var monospaceFamilies: [String]?
+    private var loadingTask: Task<[String], Never>?
+
+    func loadMonospaceFontFamilies(forceRefresh: Bool) async -> [String] {
+        if !forceRefresh, let monospaceFamilies {
+            return monospaceFamilies
+        }
+        if !forceRefresh, let loadingTask {
+            return await loadingTask.value
+        }
+        let task = Task.detached(priority: .userInitiated) {
+            K9TerminalAppearance.queryMonospaceFontFamilies()
+        }
+        loadingTask = task
+        let result = await task.value
+        monospaceFamilies = result
+        loadingTask = nil
+        return result
+    }
+}
+
+private actor K9TerminalThemeCatalogLoader {
+    static let shared = K9TerminalThemeCatalogLoader()
+
+    private var isLoaded = false
+    private var loadingTask: Task<Void, Never>?
+
+    func ensureLoaded() async {
+        if isLoaded {
+            return
+        }
+        if let loadingTask {
+            await loadingTask.value
+            return
+        }
+        let task = Task.detached(priority: .userInitiated) {
+            _ = K9TerminalThemes.catalog
+        }
+        loadingTask = task
+        await task.value
+        isLoaded = true
+        loadingTask = nil
     }
 }
 

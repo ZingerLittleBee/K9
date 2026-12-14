@@ -191,7 +191,7 @@ struct K9App: App {
                 .keyboardShortcut("r", modifiers: [.command])
                 .disabled(!store.connectionState.isConnected)
 
-                Button(store.snapshot?.paused == true ? String(localized: "Resume Polling") : String(localized: "Pause Polling")) {
+                Button(store.serverPaused == true ? String(localized: "Resume Polling") : String(localized: "Pause Polling")) {
                     Task { await store.togglePausePolling() }
                 }
                 .keyboardShortcut("p", modifiers: [.command])

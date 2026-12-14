@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyTerminal
+import QuartzCore
 import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
@@ -275,12 +276,14 @@ struct SettingsOption: Identifiable {
 }
 
 enum SettingsPath {
+    private static let home = NSHomeDirectory()
+    private static let homePrefix = home + "/"
+
     static func collapsed(_ path: String) -> String {
-        let home = NSHomeDirectory()
         if path == home {
             return "~"
         }
-        if path.hasPrefix(home + "/") {
+        if path.hasPrefix(homePrefix) {
             return "~" + String(path.dropFirst(home.count))
         }
         return path
@@ -288,6 +291,130 @@ enum SettingsPath {
 
     static func expanded(_ path: String) -> String {
         (path as NSString).expandingTildeInPath
+    }
+}
+
+@MainActor
+enum SettingsStaticMetadata {
+    static let noticesURL: URL? = K9Acknowledgements.noticesURL
+
+    static let thirdPartyNoticesDetail: String = {
+        if noticesURL == nil {
+            return String(localized: "This build of K9 doesn't include the third-party notices. Release builds do.")
+        }
+        return String(localized: "Licenses and notices for Ghostty, Sparkle, Bun and the other open source software K9 includes.")
+    }()
+
+    static let appVersionDetail: String = {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return String(localized: "K9 \(version) (build \(build))")
+    }()
+
+    static let relativeDateFormatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        return formatter
+    }()
+
+    static let effortLevels = ["low", "medium", "high", "xhigh", "max"]
+    static let effortOptions: [SettingsOption] = effortLevels.map { SettingsOption(value: $0, title: $0) }
+    static let reportLanguageOptions: [SettingsOption] = [
+        SettingsOption(value: "en", title: "English"),
+        SettingsOption(value: "zh-CN", title: "简体中文")
+    ]
+    static let selfPrModeOptions: [SettingsOption] = [
+        SettingsOption(value: "track_only", title: String(localized: "Tracking Only")),
+        SettingsOption(value: "ignore", title: String(localized: "Ignore")),
+        SettingsOption(value: "auto", title: String(localized: "Handle Normally"))
+    ]
+    static let autonomyOptions: [SettingsOption] = AutonomyLevel.allCases.map {
+        SettingsOption(value: $0.rawValue, title: $0.displayLabel, symbolName: $0.symbolName)
+    }
+}
+
+@MainActor
+final class SettingsFilterCache {
+    private var hasCachedEntries = false
+    private var lastSettings: SettingsPayload?
+    private var lastPending: [String: JSONValue] = [:]
+    private var lastTerminalTerms: [String] = []
+    private var cachedEntries: [SettingsSearchEntry] = []
+    private var lastQuery: String = ""
+    private var cachedFilter: SettingsFilter?
+
+    func filter(
+        settings: SettingsPayload?,
+        query: String,
+        pending: [String: JSONValue],
+        terminalTerms: [String],
+        buildEntries: () -> [SettingsSearchEntry]
+    ) -> SettingsFilter {
+        let entriesValid = hasCachedEntries
+            && lastSettings == settings
+            && lastPending == pending
+            && lastTerminalTerms == terminalTerms
+        if !entriesValid {
+            cachedEntries = buildEntries()
+            lastSettings = settings
+            lastPending = pending
+            lastTerminalTerms = terminalTerms
+            hasCachedEntries = true
+            cachedFilter = nil
+        }
+        if let cachedFilter, lastQuery == query {
+            return cachedFilter
+        }
+        let next = SettingsFilter(entries: cachedEntries, query: query)
+        lastQuery = query
+        cachedFilter = next
+        return next
+    }
+}
+
+enum SettingsScrollTarget: Hashable {
+    case top
+    case section(SettingsSection)
+}
+
+@MainActor
+final class SettingsScrollController {
+    var onScroll: ((SettingsScrollTarget, Bool) -> Void)?
+
+    func scroll(to target: SettingsScrollTarget, animated: Bool = false) {
+        onScroll?(target, animated)
+    }
+}
+
+@MainActor
+@Observable
+final class SettingsSimulatorPoolState {
+    var simulatorDraft: [String: Bool] = [:]
+    var stickySimulators: Set<String> = []
+    var showsAllSimulators = false
+
+    func isOn(_ simulator: SettingsSimulator) -> Bool {
+        simulatorDraft[simulator.udid] ?? simulator.inPool
+    }
+}
+
+@MainActor
+@Observable
+final class SettingsTerminalFontState {
+    var families: [String] = []
+    var rexDefaults: K9TerminalAppearance?
+
+    func choices(including current: String) -> [String] {
+        guard !families.contains(current) else { return families }
+        return (families + [current]).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+}
+
+private struct SettingsRowDivider: View {
+    var body: some View {
+        Divider()
+            .padding(.leading, 14)
     }
 }
 
@@ -343,30 +470,24 @@ extension EnvironmentValues {
 
 struct SettingsView: View {
     @Bindable var store: K9Store
-    @EnvironmentObject private var appUpdater: K9AppUpdater
-    @EnvironmentObject private var commandLineTool: K9CommandLineTool
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isSearchFocused: Bool
     @State private var query: String = ""
     @State private var spy = SettingsScrollSpy()
-    @State private var scrollPosition = ScrollPosition(idType: SettingsContentItem.ID.self)
+    @State private var scrollController = SettingsScrollController()
+    @State private var filterCache = SettingsFilterCache()
+    @State private var simulatorPoolState = SettingsSimulatorPoolState()
+    @State private var terminalFontState = SettingsTerminalFontState()
+    @State private var projectModals = ProjectSettingsModalState()
     @State private var pending: [String: JSONValue] = [:]
     @State private var rowErrors: [String: String] = [:]
     @State private var riskDraft: [String: Int] = [:]
-    @State private var simulatorDraft: [String: Bool] = [:]
-    @State private var stickySimulators: Set<String> = []
-    @State private var showsAllSimulators = false
     @State private var providerEditor: ProviderEditorContext?
     @State private var engineEditor: EngineEditorContext?
     @State private var showsNewSimulator = false
     @State private var lastRemoval: SettingsRemoval?
-    @State private var terminalFontFamilies: [String] = []
-    @State private var rexTerminalDefaults: K9TerminalAppearance?
 
-    private static let scrollSpace = "settingsScroll"
-    private static let effortLevels = ["low", "medium", "high", "xhigh", "max"]
     private static let mediumRiskKey = "risk.medium_changed_lines"
     private static let highRiskKey = "risk.high_changed_lines"
     private static let defaultRiskPaths = [
@@ -392,12 +513,21 @@ struct SettingsView: View {
         isConnected && store.settings != nil
     }
 
-    private var showsStoppedBanner: Bool {
-        !isConnected && store.connectionState != .connecting
-    }
-
     var body: some View {
-        let filter = SettingsFilter(entries: searchEntries(store.settings), query: trimmedQuery)
+        let queryText = trimmedQuery
+        let terminalTerms: [String] = queryText.isEmpty ? [] : {
+            let appearance = store.terminalManager.appearance
+            return [appearance.fontFamily, appearance.lightTheme, appearance.darkTheme, appearance.colorSource.rawValue]
+        }()
+        let filter = filterCache.filter(
+            settings: store.settings,
+            query: queryText,
+            pending: pending,
+            terminalTerms: terminalTerms,
+            buildEntries: {
+                searchEntries(store.settings, terminalTerms: terminalTerms)
+            }
+        )
         HStack(spacing: 0) {
             categoryColumn(filter)
                 .frame(width: 212)
@@ -407,20 +537,27 @@ struct SettingsView: View {
             contentColumn(filter)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .bottomTrailing) {
-                    removalToast
+                    SettingsRemovalToastOverlay(
+                        lastRemoval: lastRemoval,
+                        canWrite: canWrite,
+                        onUndo: undoRemoval
+                    )
                 }
-                .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: lastRemoval)
         }
         .background(K9Surface.canvasBackground(colorScheme))
-        .environment(\.settingsSearchQuery, trimmedQuery)
+        .background(SettingsCommandLineToolRefresher())
+        .environment(\.settingsSearchQuery, queryText)
+        .modifier(ProjectSettingsModalHost(store: store, state: projectModals))
         .task {
             await refreshLoop()
         }
-        .onAppear {
-            refreshTerminalFontState()
+        .task {
+            await refreshTerminalFontState(forceRefresh: false)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            refreshTerminalFontState()
+            Task {
+                await refreshTerminalFontState(forceRefresh: true)
+            }
         }
         .task(id: lastRemoval?.id) {
             guard lastRemoval != nil else { return }
@@ -458,44 +595,6 @@ struct SettingsView: View {
             if store.connectionState.isConnected {
                 await store.loadSettings()
             }
-        }
-    }
-
-    @ViewBuilder
-    private var removalToast: some View {
-        if let removal = lastRemoval {
-            HStack(alignment: .center, spacing: 8) {
-                K9LineAlignedIcon(
-                    symbolName: "checkmark.circle.fill",
-                    color: K9Hue.green.symbolColor,
-                    iconSize: K9IconSize.standard,
-                    boxWidth: 15,
-                    lineHeight: 16
-                )
-                Text(String(localized: "Removed \(removal.item)."))
-                    .font(K9Type.subhead)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: 260, alignment: .leading)
-                Button(String(localized: "Undo")) {
-                    undoRemoval(removal)
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-                .disabled(!canWrite)
-            }
-            .fixedSize()
-            .padding(.horizontal, 13)
-            .padding(.vertical, 8)
-            .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-            )
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.10), radius: 10, y: 4)
-            .padding(18)
-            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
         }
     }
 
@@ -612,59 +711,74 @@ struct SettingsView: View {
 
     private func jump(to section: SettingsSection) {
         spy.activeSection = section
-        spy.lockedUntil = Date().addingTimeInterval(0.6)
-        scrollPosition.scrollTo(id: SettingsContentItem.ID(section: section, card: nil), anchor: .top)
+        spy.lockedUntil = Date().addingTimeInterval(0.45)
+        scrollController.scroll(to: .section(section), animated: true)
     }
 
     private func contentColumn(_ filter: SettingsFilter) -> some View {
         let visibleSections = SettingsSection.allCases.filter { filter.section($0) }
         let items = contentItems(visibleSections, filter)
-        let itemIDs = items.map(\.id)
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if showsStoppedBanner {
-                    stoppedBanner
-                        .padding(.bottom, 22)
-                }
-
-                statusBlock
-
-                ForEach(items) { item in
-                    contentItem(item, filter)
-                        .onGeometryChange(for: CGFloat.self) { geometry in
-                            geometry.frame(in: .named(Self.scrollSpace)).minY
-                        } action: { top in
-                            spy.track(item.id, top: top, items: itemIDs, visible: visibleSections)
+        let itemsByID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var entries: [SettingsSlotEntry] = [
+            SettingsSlotEntry(id: .banner, section: nil, isHeader: false, estimatedHeight: 0)
+        ]
+        entries.reserveCapacity(items.count + 2)
+        for item in items {
+            entries.append(SettingsSlotEntry(
+                id: .item(item.id),
+                section: item.section,
+                isHeader: item.card == nil,
+                estimatedHeight: estimatedHeight(for: item)
+            ))
+        }
+        if filter.isEmpty, !trimmedQuery.isEmpty {
+            entries.append(SettingsSlotEntry(id: .emptySearch, section: nil, isHeader: false, estimatedHeight: 140))
+        }
+        return SettingsNativeScrollBridge(
+            spy: spy,
+            controller: scrollController,
+            query: trimmedQuery,
+            visibleSections: visibleSections,
+            entries: entries,
+            buildView: { slotID in
+                switch slotID {
+                case .banner:
+                    return AnyView(
+                        VStack(alignment: .leading, spacing: 0) {
+                            SettingsStoppedBannerView(store: store)
+                            SettingsStatusBlockView(store: store)
                         }
-                        .onDisappear {
-                            spy.track(item.id, top: nil, items: itemIDs, visible: visibleSections)
-                        }
-                }
-
-                if filter.isEmpty, !trimmedQuery.isEmpty {
-                    emptySearchState
+                    )
+                case .item(let id):
+                    guard let item = itemsByID[id] else {
+                        return AnyView(EmptyView())
+                    }
+                    return AnyView(contentItem(item, filter))
+                case .emptySearch:
+                    return AnyView(emptySearchState)
                 }
             }
-            .scrollTargetLayout()
-            .padding(.top, 18)
-            .padding(.horizontal, 28)
-            .padding(.bottom, 64)
-            .frame(maxWidth: 780, alignment: .leading)
-            .frame(maxWidth: .infinity)
-        }
-        .scrollPosition($scrollPosition, anchor: .top)
-        .coordinateSpace(.named(Self.scrollSpace))
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentOffset.y > 1
-                && geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 4
-        } action: { _, atBottom in
-            spy.isScrolledToBottom = atBottom
-            spy.refresh(items: itemIDs, visible: visibleSections)
-        }
+        )
         .onChange(of: trimmedQuery) { _, _ in
-            scrollPosition.scrollTo(edge: .top)
+            scrollController.scroll(to: .top, animated: false)
             spy.lockedUntil = .distantPast
             spy.activeSection = visibleSections.first
+        }
+    }
+
+    private func estimatedHeight(for item: SettingsContentItem) -> CGFloat {
+        guard let kind = item.card else {
+            return item.endsSection ? 72 : 56
+        }
+        switch kind {
+        case .providerUsage:
+            return 380
+        case .projects, .gates, .risk, .providers, .engines:
+            return 280
+        case .advance, .location, .buildCache, .terminalFont, .terminalColors, .simulatorPool:
+            return 230
+        default:
+            return 160
         }
     }
 
@@ -740,27 +854,41 @@ struct SettingsView: View {
     private func card(_ kind: SettingsCardKind, _ filter: SettingsFilter) -> some View {
         switch kind {
         case .server:
-            SettingsCard(kind: .server) {
-                if filter.row("server") {
-                    serverRow
-                }
-            }
+            SettingsServerCardView(
+                store: store,
+                showsRow: filter.row("server"),
+                pendingPollInterval: pending["poll_interval_seconds"]?.intValue,
+                rowError: rowErrors["server"]
+            )
         case .language:
             languageCard(filter)
         case .projects:
-            ProjectSettingsView(store: store)
+            ProjectSettingsView(store: store, modalState: projectModals)
         case .terminalFont:
-            terminalFontCard(store.terminalManager.appearance, filter)
+            SettingsTerminalFontCardView(
+                terminalManager: store.terminalManager,
+                fontState: terminalFontState,
+                filter: filter
+            )
         case .terminalCursor:
-            terminalCursorCard(store.terminalManager.appearance, filter)
+            SettingsTerminalCursorCardView(
+                terminalManager: store.terminalManager,
+                filter: filter
+            )
         case .terminalColors:
-            terminalColorsCard(store.terminalManager.appearance, filter)
+            SettingsTerminalColorsCardView(
+                terminalManager: store.terminalManager,
+                filter: filter
+            )
         case .terminalPadding:
-            terminalPaddingCard(store.terminalManager.appearance, filter)
+            SettingsTerminalPaddingCardView(
+                terminalManager: store.terminalManager,
+                filter: filter
+            )
         case .updates:
-            updatesCard(filter)
+            SettingsUpdatesCardView(filter: filter)
         case .commandLineTool:
-            commandLineToolCard(filter)
+            SettingsCommandLineToolCardView(filter: filter)
         case .acknowledgements:
             acknowledgementsCard(filter)
         default:
@@ -823,77 +951,6 @@ struct SettingsView: View {
         }
     }
 
-    private func noticeBanner<Action: View>(
-        symbolName: String,
-        hue: K9Hue,
-        title: String,
-        message: String,
-        @ViewBuilder action: () -> Action
-    ) -> some View {
-        HStack(alignment: .center, spacing: 11) {
-            K9SheetHeaderIcon(symbolName: symbolName, color: hue.symbolColor, size: 30)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
-                Text(message)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            action()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 11)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .fill(hue.baseColor.opacity(0.11))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .strokeBorder(hue.baseColor.opacity(0.32), lineWidth: 0.75)
-        )
-    }
-
-    private var stoppedBanner: some View {
-        noticeBanner(
-            symbolName: "server.rack",
-            hue: .amber,
-            title: String(localized: "K9 server is stopped"),
-            message: String(localized: "Settings can't be saved right now. Start the server to edit them.")
-        ) {
-            SettingsActionButton(title: String(localized: "Start K9 Server"), symbolName: "play.circle", isEnabled: !store.isPerformingAction) {
-                Task { await store.startServer() }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var statusBlock: some View {
-        if isConnected, let error = store.settingsLoadError {
-            noticeBanner(
-                symbolName: "exclamationmark.triangle",
-                hue: .red,
-                title: String(localized: "Couldn't load settings"),
-                message: error
-            ) {
-                SettingsActionButton(title: String(localized: "Retry"), symbolName: "arrow.clockwise", isEnabled: !store.isLoadingSettings) {
-                    Task { await store.loadSettings() }
-                }
-            }
-            .padding(.bottom, 22)
-        } else if store.settings == nil, store.isLoadingSettings {
-            HStack(alignment: .center, spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Loading settings…")
-                    .font(.system(size: 12))
-                    .foregroundStyle(K9TextColor.secondary)
-            }
-            .padding(.bottom, 22)
-        }
-    }
-
     private var emptySearchState: some View {
         VStack(alignment: .center, spacing: 12) {
             Text(String(localized: "No settings match “\(trimmedQuery)”"))
@@ -908,200 +965,87 @@ struct SettingsView: View {
         .padding(.vertical, 40)
     }
 
-    private var serverRow: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            SettingsRow(
-                title: store.connectionState.label,
-                detail: serverDetail(at: context.date),
-                chips: pollIntervalPendingRestart ? [SettingsChip.pendingRestart] : [],
-                error: rowErrors["server"]
-            ) {
-                serverControls
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var serverControls: some View {
-        if isConnected {
-            SettingsActionButton(title: String(localized: "Restart"), symbolName: "arrow.clockwise", isEnabled: !store.isPerformingAction) {
-                Task { await store.restartServer() }
-            }
-            SettingsActionButton(title: String(localized: "Stop"), symbolName: "stop", isEnabled: !store.isPerformingAction) {
-                Task { await store.stopServer() }
-            }
-        } else {
-            SettingsActionButton(title: String(localized: "Start Server"), symbolName: "play.circle", isEnabled: !store.isPerformingAction) {
-                Task { await store.startServer() }
-            }
-        }
-    }
-
-    private func serverDetail(at date: Date) -> String {
-        guard isConnected else {
-            return String(localized: "The app starts the server when it launches. You can also start it manually.")
-        }
-        guard let pid = store.snapshot?.pid ?? store.settings?.server.pid else {
-            return String(localized: "The app starts the server automatically when it launches.")
-        }
-        let startedAt = K9Formatter.parseISO(store.snapshot?.startedAt ?? store.settings?.server.startedAt) ?? date
-        let elapsed = max(0, Int(date.timeIntervalSince(startedAt)))
-        let uptime = Duration.seconds(elapsed).formatted(
-            .units(allowed: [.days, .hours, .minutes, .seconds], width: .wide, maximumUnitCount: 1)
-        )
-        return String(localized: "pid \(String(pid)) · up \(uptime) · The app starts the server automatically when it launches.")
-    }
-
-    private func effectivePollInterval(_ settings: SettingsPayload) -> Int {
-        store.snapshot?.pollIntervalEffectiveSeconds ?? settings.server.pollIntervalEffectiveSeconds
-    }
-
-    private var pollIntervalPendingRestart: Bool {
-        guard isConnected, let settings = store.settings else { return false }
-        return intValue("poll_interval_seconds", settings.values.pollIntervalSeconds) != effectivePollInterval(settings)
-    }
-
-    private func pollingDetail(_ settings: SettingsPayload, paused: Bool, now: Date) -> String {
-        if paused {
-            return String(localized: "Paused · resumes automatically when the server restarts")
-        }
-        let interval = String(effectivePollInterval(settings))
-        guard let lastTick = K9Formatter.parseISO(store.snapshot?.lastTickAt ?? settings.server.lastTickAt) else {
-            return String(localized: "every \(interval)s · not synced yet")
-        }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        let last = formatter.localizedString(fromTimeInterval: -max(1, now.timeIntervalSince(lastTick)))
-        return String(localized: "every \(interval)s · last \(last)")
-    }
-
     private func syncCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
         let values = settings.values
+        let showPolling = filter.row("polling")
+        let showAutoPoll = filter.row("autoPoll")
+        let showPollInterval = filter.row("pollInterval")
         return SettingsCard(kind: .sync) {
-            if filter.row("polling") {
-                pollingRow(settings)
+            if showPolling {
+                SettingsPollingRowView(
+                    store: store,
+                    settings: settings,
+                    rowError: rowErrors["polling"]
+                )
             }
-            if filter.row("autoPoll") {
+            if showAutoPoll {
+                if showPolling {
+                    SettingsRowDivider()
+                }
                 row("autoPoll", filter) {
                     toggle("auto_poll_github", values.autoPollGithub, row: "autoPoll", in: filter)
                 }
             }
-            if filter.row("pollInterval") {
-                pollIntervalRow(values, filter)
+            if showPollInterval {
+                if showPolling || showAutoPoll {
+                    SettingsRowDivider()
+                }
+                SettingsPollIntervalRowView(
+                    store: store,
+                    settings: settings,
+                    filter: filter,
+                    value: intValue("poll_interval_seconds", values.pollIntervalSeconds),
+                    rowError: rowErrors["pollInterval"],
+                    canWrite: canWrite
+                ) { newValue in
+                    apply(["poll_interval_seconds": .int(newValue)], row: "pollInterval")
+                }
             }
         } note: {
             Text("Pausing only stops scheduled syncs and scheduled dispatch, and polling resumes automatically when the server restarts. Automatic verification, review and fixes after a task finishes, CI fix loops in progress and auto-merge are not affected.")
         }
     }
 
-    private func pollingRow(_ settings: SettingsPayload) -> some View {
-        let paused = store.snapshot?.paused ?? settings.server.paused
-        return TimelineView(.periodic(from: .now, by: 5)) { context in
-            SettingsRow(
-                title: String(localized: "GitHub Polling"),
-                detail: pollingDetail(settings, paused: paused, now: context.date),
-                chips: paused ? [SettingsChip(text: String(localized: "Paused"), tone: .amber, style: .badge)] : [],
-                error: rowErrors["polling"]
-            ) {
-                SettingsActionButton(
-                    title: paused ? String(localized: "Resume Polling") : String(localized: "Pause Polling"),
-                    symbolName: paused ? "play.circle" : "pause.fill",
-                    isEnabled: isConnected && !store.isPerformingAction
-                ) {
-                    Task { await store.togglePausePolling() }
-                }
-            }
-        }
-    }
-
-    private func pollIntervalRow(_ values: SettingsValues, _ filter: SettingsFilter) -> some View {
-        let pendingRestart = pollIntervalPendingRestart
-        return row("pollInterval", filter, chips: pendingRestart ? [SettingsChip.pendingRestart] : []) {
-            if pendingRestart {
-                SettingsActionButton(title: String(localized: "Restart Server"), symbolName: "arrow.clockwise", isEnabled: !store.isPerformingAction) {
-                    Task { await store.restartServer() }
-                }
-            }
-            SettingsStepperField(
-                label: filter.title("pollInterval"),
-                value: intValue("poll_interval_seconds", values.pollIntervalSeconds),
-                range: 15...86400,
-                step: 15,
-                unit: String(localized: "sec"),
-                isDisabled: !canWrite
-            ) { newValue in
-                apply(["poll_interval_seconds": .int(newValue)], row: "pollInterval")
-            }
-        }
-    }
-
     private func schedulingCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
         let values = settings.values
-        let concurrency = intValue("max_concurrency", values.maxConcurrency)
-        let iPhones = settings.simulators.filter { simulatorIsOn($0) && $0.family == "iphone" }.count
-        return SettingsCard(kind: .scheduling) {
-            if filter.row("maxConcurrency") {
-                row("maxConcurrency", filter, chips: [concurrencyChip(concurrency: concurrency, iPhones: iPhones)]) {
-                    SettingsStepperField(
-                        label: filter.title("maxConcurrency"),
-                        value: concurrency,
-                        range: 1...32,
-                        unit: String(localized: "tasks"),
-                        isDisabled: !canWrite
-                    ) { newValue in
-                        apply(["max_concurrency": .int(newValue)], row: "maxConcurrency")
-                    }
-                }
+        return SettingsSchedulingCardView(
+            settings: settings,
+            filter: filter,
+            poolState: simulatorPoolState,
+            concurrency: intValue("max_concurrency", values.maxConcurrency),
+            stallTimeout: intValue("stall_timeout_minutes", values.stallTimeoutMinutes),
+            concurrencyError: rowErrors["maxConcurrency"],
+            stallTimeoutError: rowErrors["stallTimeout"],
+            canWrite: canWrite,
+            onApplyConcurrency: { newValue in
+                apply(["max_concurrency": .int(newValue)], row: "maxConcurrency")
+            },
+            onApplyStallTimeout: { newValue in
+                apply(["stall_timeout_minutes": .int(newValue)], row: "stallTimeout")
             }
-            if filter.row("stallTimeout") {
-                row("stallTimeout", filter) {
-                    SettingsStepperField(
-                        label: filter.title("stallTimeout"),
-                        value: intValue("stall_timeout_minutes", values.stallTimeoutMinutes),
-                        range: 5...1440,
-                        step: 5,
-                        unit: String(localized: "min"),
-                        isDisabled: !canWrite
-                    ) { newValue in
-                        apply(["stall_timeout_minutes": .int(newValue)], row: "stallTimeout")
-                    }
-                }
-            }
-        }
-    }
-
-    private func concurrencyChip(concurrency: Int, iPhones: Int) -> SettingsChip {
-        if concurrency > iPhones {
-            return SettingsChip(
-                text: String(localized: "\(String(concurrency - iPhones)) more than the simulator pool, extra tasks wait in the queue"),
-                tone: .amber
-            )
-        }
-        return SettingsChip(
-            text: iPhones == 1
-                ? String(localized: "Simulator pool: 1 iPhone")
-                : String(localized: "Simulator pool: \(String(iPhones)) iPhones"),
-            tone: .gray
         )
     }
 
     private func languageCard(_ filter: SettingsFilter) -> some View {
-        SettingsCard(kind: .language) {
-            if let settings = store.settings, filter.row("reportLanguage") {
+        let showReport = store.settings != nil && filter.row("reportLanguage")
+        let showInterface = filter.row("interfaceLanguage")
+        let showNotifications = store.settings != nil && filter.row("notifications")
+        return SettingsCard(kind: .language) {
+            if let settings = store.settings, showReport {
                 row("reportLanguage", filter) {
                     segmented(
                         "report_language",
                         settings.values.reportLanguage.lowercased().hasPrefix("zh") ? "zh-CN" : "en",
-                        options: [
-                            SettingsOption(value: "en", title: "English"),
-                            SettingsOption(value: "zh-CN", title: "简体中文")
-                        ],
+                        options: SettingsStaticMetadata.reportLanguageOptions,
                         row: "reportLanguage",
                         in: filter
                     )
                 }
             }
-            if filter.row("interfaceLanguage") {
+            if showInterface {
+                if showReport {
+                    SettingsRowDivider()
+                }
                 row("interfaceLanguage", filter) {
                     Text(String(localized: "Follows System (\(interfaceLanguageName))"))
                         .font(.system(size: 11.5))
@@ -1112,7 +1056,10 @@ struct SettingsView: View {
                     }
                 }
             }
-            if let settings = store.settings, filter.row("notifications") {
+            if let settings = store.settings, showNotifications {
+                if showReport || showInterface {
+                    SettingsRowDivider()
+                }
                 row("notifications", filter) {
                     toggle("notifications.macos_popup", settings.values.macosPopup, row: "notifications", in: filter)
                 }
@@ -1132,13 +1079,11 @@ struct SettingsView: View {
 
     @ViewBuilder
     private func githubLoginRow(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
-        if filter.row("githubLogin") {
-            row("githubLogin", filter) {
-                if let login = settings.githubLogin, !login.isEmpty {
-                    K9StatusBadge(text: login, tone: .green)
-                } else {
-                    K9StatusBadge(text: String(localized: "Not Signed In"), tone: .amber)
-                }
+        row("githubLogin", filter) {
+            if let login = settings.githubLogin, !login.isEmpty {
+                K9StatusBadge(text: login, tone: .green)
+            } else {
+                K9StatusBadge(text: String(localized: "Not Signed In"), tone: .amber)
             }
         }
     }
@@ -1147,14 +1092,26 @@ struct SettingsView: View {
         let values = settings.values
         let repoPath = stringValue("repo_path", values.repoPath)
         let worktreeRoot = stringValue("worktree_root", values.worktreeRoot)
+        let showRepo = filter.row("repo")
+        let showLogin = filter.row("githubLogin")
+        let showRepoPath = filter.row("repoPath")
+        let showWorktree = filter.row("worktreeRoot")
         return SettingsCard(kind: .location) {
-            if filter.row("repo") {
+            if showRepo {
                 row("repo", filter) {
                     SettingsPathText(text: values.repo)
                 }
             }
-            githubLoginRow(settings, filter)
-            if filter.row("repoPath") {
+            if showLogin {
+                if showRepo {
+                    SettingsRowDivider()
+                }
+                githubLoginRow(settings, filter)
+            }
+            if showRepoPath {
+                if showRepo || showLogin {
+                    SettingsRowDivider()
+                }
                 row("repoPath", filter) {
                     SettingsPathText(text: repoPath)
                     revealButton(repoPath)
@@ -1167,7 +1124,10 @@ struct SettingsView: View {
                     )
                 }
             }
-            if filter.row("worktreeRoot") {
+            if showWorktree {
+                if showRepo || showLogin || showRepoPath {
+                    SettingsRowDivider()
+                }
                 row("worktreeRoot", filter) {
                     SettingsPathText(text: worktreeRoot)
                     revealButton(worktreeRoot)
@@ -1186,11 +1146,17 @@ struct SettingsView: View {
     private func myPRsCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
         let authors = stringsValue("pr_policy.self_authors", settings.values.selfAuthors)
         let mode = stringValue("pr_policy.self_pr_mode", settings.values.selfPrMode)
+        let showLogin = settings.projects != nil && filter.row("githubLogin")
+        let showAuthors = filter.row("selfAuthors")
+        let showMode = filter.row("selfPrMode")
         return SettingsCard(kind: .myPRs) {
-            if settings.projects != nil {
+            if showLogin {
                 githubLoginRow(settings, filter)
             }
-            if filter.row("selfAuthors") {
+            if showAuthors {
+                if showLogin {
+                    SettingsRowDivider()
+                }
                 listRow("selfAuthors", filter) {
                     EmptyView()
                 } footer: {
@@ -1212,16 +1178,15 @@ struct SettingsView: View {
                     )
                 }
             }
-            if filter.row("selfPrMode") {
+            if showMode {
+                if showLogin || showAuthors {
+                    SettingsRowDivider()
+                }
                 row("selfPrMode", filter, detail: selfPrModeDescription(mode)) {
                     segmented(
                         "pr_policy.self_pr_mode",
                         settings.values.selfPrMode,
-                        options: [
-                            SettingsOption(value: "track_only", title: String(localized: "Tracking Only")),
-                            SettingsOption(value: "ignore", title: String(localized: "Ignore")),
-                            SettingsOption(value: "auto", title: String(localized: "Handle Normally"))
-                        ],
+                        options: SettingsStaticMetadata.selfPrModeOptions,
                         row: "selfPrMode",
                         in: filter
                     )
@@ -1309,9 +1274,7 @@ struct SettingsView: View {
                     segmented(
                         "autonomy.default_level",
                         base,
-                        options: AutonomyLevel.allCases.map {
-                            SettingsOption(value: $0.rawValue, title: $0.displayLabel, symbolName: $0.symbolName)
-                        },
+                        options: SettingsStaticMetadata.autonomyOptions,
                         row: "defaultLevel",
                         in: filter
                     )
@@ -1324,23 +1287,36 @@ struct SettingsView: View {
 
     private func advanceCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
         let autonomy = settings.values.autonomy
+        let showCI = filter.row("autoFixCI")
+        let showTriage = filter.row("autoTriage")
+        let showReplies = filter.row("publishReplies")
+        let showAdvance = filter.row("autoAdvance")
         return SettingsCard(kind: .advance) {
-            if filter.row("autoFixCI") {
+            if showCI {
                 row("autoFixCI", filter) {
                     toggle("autonomy.auto_fix_ci_and_conflicts", autonomy.autoFixCiAndConflicts, row: "autoFixCI", in: filter)
                 }
             }
-            if filter.row("autoTriage") {
+            if showTriage {
+                if showCI {
+                    SettingsRowDivider()
+                }
                 row("autoTriage", filter) {
                     toggle("autonomy.auto_triage_review_threads", autonomy.autoTriageReviewThreads, row: "autoTriage", in: filter)
                 }
             }
-            if filter.row("publishReplies") {
+            if showReplies {
+                if showCI || showTriage {
+                    SettingsRowDivider()
+                }
                 row("publishReplies", filter) {
                     toggle("draft_only", settings.values.draftOnly, row: "publishReplies", in: filter, inverted: true)
                 }
             }
-            if filter.row("autoAdvance") {
+            if showAdvance {
+                if showCI || showTriage || showReplies {
+                    SettingsRowDivider()
+                }
                 row("autoAdvance", filter) {
                     toggle("autonomy.auto_advance_reproduced_issue", autonomy.autoAdvanceReproducedIssue, row: "autoAdvance", in: filter)
                 }
@@ -1352,28 +1328,45 @@ struct SettingsView: View {
 
     private func gatesCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
         let autonomy = settings.values.autonomy
+        let showVerify = filter.row("verifyAfterQA")
+        let showInterrogate = filter.row("interrogate")
+        let showComment = filter.row("commentGate")
+        let showFix = filter.row("fixGate")
+        let showShip = filter.row("ship")
         return SettingsCard(kind: .gates) {
-            if filter.row("verifyAfterQA") {
+            if showVerify {
                 row("verifyAfterQA", filter) {
                     toggle("autonomy.auto_verify_after_qa", autonomy.autoVerifyAfterQA, row: "verifyAfterQA", in: filter)
                 }
             }
-            if filter.row("interrogate") {
+            if showInterrogate {
+                if showVerify {
+                    SettingsRowDivider()
+                }
                 row("interrogate", filter) {
                     toggle("autonomy.auto_interrogate_high_risk", autonomy.autoInterrogateHighRisk, row: "interrogate", in: filter)
                 }
             }
-            if filter.row("commentGate") {
+            if showComment {
+                if showVerify || showInterrogate {
+                    SettingsRowDivider()
+                }
                 row("commentGate", filter) {
                     toggle("autonomy.comment_gate", autonomy.commentGate, row: "commentGate", in: filter)
                 }
             }
-            if filter.row("fixGate") {
+            if showFix {
+                if showVerify || showInterrogate || showComment {
+                    SettingsRowDivider()
+                }
                 row("fixGate", filter) {
                     toggle("autonomy.auto_fix_gate_findings", autonomy.autoFixGateFindings, row: "fixGate", in: filter)
                 }
             }
-            if filter.row("ship") {
+            if showShip {
+                if showVerify || showInterrogate || showComment || showFix {
+                    SettingsRowDivider()
+                }
                 row("ship", filter) {
                     toggle("autonomy.auto_ship_after_gates", autonomy.autoShipAfterGates, row: "ship", in: filter)
                 }
@@ -1385,13 +1378,18 @@ struct SettingsView: View {
 
     private func verificationCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
         let autonomy = settings.values.autonomy
+        let showRequire = filter.row("requireVerifier")
+        let showHarness = filter.row("verifierHarness")
         return SettingsCard(kind: .verification) {
-            if filter.row("requireVerifier") {
+            if showRequire {
                 row("requireVerifier", filter) {
                     toggle("autonomy.require_independent_verifier", autonomy.requireIndependentVerifier, row: "requireVerifier", in: filter)
                 }
             }
-            if filter.row("verifierHarness") {
+            if showHarness {
+                if showRequire {
+                    SettingsRowDivider()
+                }
                 row("verifierHarness", filter) {
                     verifierMenu(settings)
                 }
@@ -1422,13 +1420,18 @@ struct SettingsView: View {
 
     private func afterMergeCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
         let autonomy = settings.values.autonomy
+        let showRestack = filter.row("restack")
+        let showUpdateBranch = filter.row("updateBranch")
         return SettingsCard(kind: .afterMerge) {
-            if filter.row("restack") {
+            if showRestack {
                 row("restack", filter) {
                     toggle("autonomy.auto_restack_children", autonomy.autoRestackChildren, row: "restack", in: filter)
                 }
             }
-            if filter.row("updateBranch") {
+            if showUpdateBranch {
+                if showRestack {
+                    SettingsRowDivider()
+                }
                 row("updateBranch", filter) {
                     SettingsChipView(chip: SettingsChip(text: String(localized: "Always On"), tone: .gray))
                 }
@@ -1446,8 +1449,11 @@ struct SettingsView: View {
         let mediumError = medium >= high
             ? String(localized: "Must be less than the high-risk line count (\(String(high))).")
             : nil
+        let showMedium = filter.row("riskMedium")
+        let showHigh = filter.row("riskHigh")
+        let showPaths = filter.row("riskPaths")
         return SettingsCard(kind: .risk) {
-            if filter.row("riskMedium") {
+            if showMedium {
                 row("riskMedium", filter, error: mediumError) {
                     SettingsStepperField(
                         label: filter.title("riskMedium"),
@@ -1461,7 +1467,10 @@ struct SettingsView: View {
                     }
                 }
             }
-            if filter.row("riskHigh") {
+            if showHigh {
+                if showMedium {
+                    SettingsRowDivider()
+                }
                 row("riskHigh", filter) {
                     SettingsStepperField(
                         label: filter.title("riskHigh"),
@@ -1475,7 +1484,10 @@ struct SettingsView: View {
                     }
                 }
             }
-            if filter.row("riskPaths") {
+            if showPaths {
+                if showMedium || showHigh {
+                    SettingsRowDivider()
+                }
                 listRow("riskPaths", filter) {
                     SettingsActionButton(
                         title: String(localized: "Restore Defaults"),
@@ -1532,38 +1544,41 @@ struct SettingsView: View {
 
     private func providersCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
         let active = stringValue("dispatcher.active_provider", settings.values.activeProvider)
+        let visibleProviders = settings.providers.filter { filter.row(providerRowID($0.name)) }
+        let showEmpty = settings.providers.isEmpty && filter.row("providersEmpty")
         return SettingsCard(kind: .providers) {
             SettingsActionButton(title: String(localized: "Add Provider"), symbolName: "plus", isEnabled: canWrite) {
                 providerEditor = ProviderEditorContext(provider: nil)
             }
         } rows: {
-            if settings.providers.isEmpty, filter.row("providersEmpty") {
+            if showEmpty {
                 settingsEmptyRow(String(localized: "No API providers are configured yet."))
             }
-            ForEach(settings.providers) { provider in
-                if filter.row(providerRowID(provider.name)) {
-                    SettingsOptionRow(
-                        isSelected: provider.name == active,
-                        markName: providerMarkName(provider),
-                        title: K9HarnessMark.displayTitle(for: provider.name),
-                        rawName: rawNameLabel(provider.name),
-                        subtitle: "\(provider.type) · \(provider.model)",
-                        error: rowErrors[providerRowID(provider.name)],
-                        isEnabled: canWrite,
-                        onSelect: { selectProvider(provider.name, settings) },
-                        onEdit: { providerEditor = ProviderEditorContext(provider: provider) }
-                    ) {
-                        HStack(alignment: .center, spacing: 6) {
-                            if let channel = settings.apiUsage?.channel(named: provider.name) {
-                                providerSpendBadges(channel)
-                            }
-                            K9StatusBadge(
-                                text: provider.keyConfigured
-                                    ? String(localized: "\(provider.apiKeyEnv) Configured")
-                                    : String(localized: "\(provider.apiKeyEnv) Not Configured"),
-                                tone: provider.keyConfigured ? .green : .amber
-                            )
+            ForEach(Array(visibleProviders.enumerated()), id: \.element.id) { index, provider in
+                if index > 0 || showEmpty {
+                    SettingsRowDivider()
+                }
+                SettingsOptionRow(
+                    isSelected: provider.name == active,
+                    markName: providerMarkName(provider),
+                    title: K9HarnessMark.displayTitle(for: provider.name),
+                    rawName: rawNameLabel(provider.name),
+                    subtitle: "\(provider.type) · \(provider.model)",
+                    error: rowErrors[providerRowID(provider.name)],
+                    isEnabled: canWrite,
+                    onSelect: { selectProvider(provider.name, settings) },
+                    onEdit: { providerEditor = ProviderEditorContext(provider: provider) }
+                ) {
+                    HStack(alignment: .center, spacing: 6) {
+                        if let channel = settings.apiUsage?.channel(named: provider.name) {
+                            providerSpendBadges(channel)
                         }
+                        K9StatusBadge(
+                            text: provider.keyConfigured
+                                ? String(localized: "\(provider.apiKeyEnv) Configured")
+                                : String(localized: "\(provider.apiKeyEnv) Not Configured"),
+                            tone: provider.keyConfigured ? .green : .amber
+                        )
                     }
                 }
             }
@@ -1607,8 +1622,11 @@ struct SettingsView: View {
                 settingsEmptyRow(String(localized: "No API calls recorded yet."))
             } else {
                 ApiUsageSummaryTiles(report: report)
+                SettingsRowDivider()
                 ApiUsageDailyChart(report: report)
+                    .equatable()
                 if !report.purposes.isEmpty {
+                    SettingsRowDivider()
                     ApiUsagePurposeList(purposes: report.purposes)
                 }
             }
@@ -1627,8 +1645,11 @@ struct SettingsView: View {
         let candidates = settings.providers.map(\.name).filter { $0 != active && !fallback.contains($0) }
         let keyless = Set(settings.providers.filter { !$0.keyConfigured }.map(\.name))
         let marks = Dictionary(settings.providers.map { ($0.name, providerMarkName($0)) }, uniquingKeysWith: { first, _ in first })
+        let showFallback = filter.row("providerFallback")
+        let showEffort = filter.row("providerEffort")
+        let showAgentModel = filter.row("agentModel")
         return SettingsCard(kind: .providerFallback) {
-            if filter.row("providerFallback") {
+            if showFallback {
                 listRow("providerFallback", filter) {
                     EmptyView()
                 } footer: {
@@ -1644,12 +1665,18 @@ struct SettingsView: View {
                     )
                 }
             }
-            if filter.row("providerEffort") {
+            if showEffort {
+                if showFallback {
+                    SettingsRowDivider()
+                }
                 row("providerEffort", filter) {
-                    segmented("dispatcher.effort", values.providerEffort, options: effortOptions, row: "providerEffort", in: filter)
+                    segmented("dispatcher.effort", values.providerEffort, options: SettingsStaticMetadata.effortOptions, row: "providerEffort", in: filter)
                 }
             }
-            if filter.row("agentModel") {
+            if showAgentModel {
+                if showFallback || showEffort {
+                    SettingsRowDivider()
+                }
                 row("agentModel", filter) {
                     agentModelValue(settings)
                 }
@@ -1664,7 +1691,6 @@ struct SettingsView: View {
                 .font(.system(size: 11.5, design: .monospaced))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
-                .textSelection(.enabled)
         } else if settings.agentModelBudgetBlocked == true {
             K9StatusBadge(text: String(localized: "Monthly Budget Reached"), tone: .red)
         } else {
@@ -1694,38 +1720,41 @@ struct SettingsView: View {
     private func enginesCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
         let active = stringValue("executor.active_engine", settings.values.activeEngine)
         let effort = stringValue("executor.effort", settings.values.engineEffort)
+        let visibleEngines = settings.engines.filter { filter.row(engineRowID($0.name)) }
+        let showEmpty = settings.engines.isEmpty && filter.row("enginesEmpty")
         return SettingsCard(kind: .engines) {
             SettingsActionButton(title: String(localized: "Add Engine"), symbolName: "plus", isEnabled: canWrite) {
                 engineEditor = EngineEditorContext(engine: nil)
             }
         } rows: {
-            if settings.engines.isEmpty, filter.row("enginesEmpty") {
+            if showEmpty {
                 settingsEmptyRow(String(localized: "No Rex engines are configured yet."))
             }
-            ForEach(settings.engines) { engine in
-                if filter.row(engineRowID(engine.name)) {
-                    SettingsOptionRow(
-                        isSelected: engine.name == active,
-                        markName: engineMarkName(engine),
-                        title: K9HarnessMark.displayTitle(for: engine.name),
-                        rawName: rawNameLabel(engine.name),
-                        subtitle: SettingsCommandPreview.line(
-                            command: engine.command,
-                            args: engine.args,
-                            promptMode: engine.promptMode,
-                            effort: effort
-                        ),
-                        error: rowErrors[engineRowID(engine.name)],
-                        isEnabled: canWrite,
-                        onSelect: { selectEngine(engine.name, settings) },
-                        onEdit: { engineEditor = EngineEditorContext(engine: engine) }
-                    ) {
-                        K9StatusBadge(
-                            text: engine.installed ? String(localized: "Installed") : String(localized: "Not Installed"),
-                            tone: engine.installed ? .green : .amber
-                        )
-                        .help(engine.commandPath ?? String(localized: "\(engine.command) wasn't found on the server's PATH."))
-                    }
+            ForEach(Array(visibleEngines.enumerated()), id: \.element.id) { index, engine in
+                if index > 0 || showEmpty {
+                    SettingsRowDivider()
+                }
+                SettingsOptionRow(
+                    isSelected: engine.name == active,
+                    markName: engineMarkName(engine),
+                    title: K9HarnessMark.displayTitle(for: engine.name),
+                    rawName: rawNameLabel(engine.name),
+                    subtitle: SettingsCommandPreview.line(
+                        command: engine.command,
+                        args: engine.args,
+                        promptMode: engine.promptMode,
+                        effort: effort
+                    ),
+                    error: rowErrors[engineRowID(engine.name)],
+                    isEnabled: canWrite,
+                    onSelect: { selectEngine(engine.name, settings) },
+                    onEdit: { engineEditor = EngineEditorContext(engine: engine) }
+                ) {
+                    K9StatusBadge(
+                        text: engine.installed ? String(localized: "Installed") : String(localized: "Not Installed"),
+                        tone: engine.installed ? .green : .amber
+                    )
+                    .help(engine.commandPath ?? String(localized: "\(engine.command) wasn't found on the server's PATH."))
                 }
             }
         } note: {
@@ -1739,8 +1768,10 @@ struct SettingsView: View {
         let fallback = stringsValue("executor.fallback_engines", values.fallbackEngines)
         let candidates = settings.engines.map(\.name).filter { $0 != active && !fallback.contains($0) }
         let marks = Dictionary(settings.engines.map { ($0.name, engineMarkName($0)) }, uniquingKeysWith: { first, _ in first })
+        let showFallback = filter.row("engineFallback")
+        let showEffort = filter.row("engineEffort")
         return SettingsCard(kind: .engineFallback) {
-            if filter.row("engineFallback") {
+            if showFallback {
                 listRow("engineFallback", filter) {
                     EmptyView()
                 } footer: {
@@ -1755,9 +1786,12 @@ struct SettingsView: View {
                     )
                 }
             }
-            if filter.row("engineEffort") {
+            if showEffort {
+                if showFallback {
+                    SettingsRowDivider()
+                }
                 row("engineEffort", filter) {
-                    segmented("executor.effort", values.engineEffort, options: effortOptions, row: "engineEffort", in: filter)
+                    segmented("executor.effort", values.engineEffort, options: SettingsStaticMetadata.effortOptions, row: "engineEffort", in: filter)
                 }
             }
         }
@@ -1777,47 +1811,22 @@ struct SettingsView: View {
     }
 
     private func simulatorPoolCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
-        let simulators = settings.simulators
-        let primary = simulators.filter { $0.inPool || stickySimulators.contains($0.udid) }
-        let others = simulators.filter { !$0.inPool && !stickySimulators.contains($0.udid) }
-        let pooled = simulators.filter { simulatorIsOn($0) }
-        let leased = pooled.filter { leasedTaskId(for: $0) != nil }.count
-        let isSearching = !filter.query.isEmpty
-        return SettingsCard(kind: .simulatorPool) {
-            HStack(alignment: .center, spacing: 8) {
-                Text(String(localized: "\(String(leased))/\(String(pooled.count)) in use"))
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(K9TextColor.secondary)
-                SettingsActionButton(title: String(localized: "New Simulator…"), symbolName: "plus", isEnabled: canWrite) {
-                    showsNewSimulator = true
-                }
+        SettingsSimulatorPoolCardView(
+            store: store,
+            settings: settings,
+            filter: filter,
+            poolState: simulatorPoolState,
+            simulatorNames: stringsValue("simulators.names", settings.values.simulatorNames),
+            simulatorUdids: stringsValue("simulators.udids", settings.values.simulatorUdids),
+            rowErrors: rowErrors,
+            canWrite: canWrite,
+            onApply: { changes, row, completion in
+                apply(changes, row: row, completion: completion)
+            },
+            onNewSimulator: {
+                showsNewSimulator = true
             }
-        } rows: {
-            if simulators.isEmpty, filter.row("simulatorsEmpty") {
-                settingsEmptyRow(String(localized: "No available iOS simulators were found on this Mac."))
-            }
-            ForEach(primary) { simulator in
-                if filter.row(simulatorRowID(simulator)) {
-                    simulatorRow(simulator, settings)
-                }
-            }
-            if isSearching {
-                ForEach(others) { simulator in
-                    if filter.row(simulatorRowID(simulator)) {
-                        simulatorRow(simulator, settings)
-                    }
-                }
-            } else if !others.isEmpty {
-                moreSimulatorsButton(count: others.count)
-                if showsAllSimulators {
-                    ForEach(others) { simulator in
-                        simulatorRow(simulator, settings)
-                    }
-                }
-            }
-        } note: {
-            Text("Checked simulators are assigned to tasks. When max concurrency is higher than the number of iPhones, extra tasks wait for a simulator. If none are checked or none of the checked ones can be found, K9 uses simulators with iPhone in the name, up to max concurrency (at least 2).")
-        }
+        )
     }
 
     private func settingsEmptyRow(_ message: String) -> some View {
@@ -1828,137 +1837,33 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func moreSimulatorsButton(count: Int) -> some View {
-        Button {
-            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                showsAllSimulators.toggle()
-            }
-        } label: {
-            HStack(alignment: .center, spacing: 6) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .rotationEffect(.degrees(showsAllSimulators ? 90 : 0))
-                    .frame(width: 12, alignment: .center)
-                Text(
-                    showsAllSimulators
-                        ? String(localized: "Hide Other Simulators")
-                        : (count == 1
-                            ? String(localized: "Show 1 more available simulator")
-                            : String(localized: "Show \(String(count)) more available simulators"))
-                )
-                .font(.system(size: 11.5, weight: .medium))
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(K9TextColor.secondary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func simulatorRow(_ simulator: SettingsSimulator, _ settings: SettingsPayload) -> some View {
-        let isAuto = simulator.inPool && simulator.poolReason == "auto"
-        let isAutoTablet = isAuto && simulator.family == "ipad"
-        var subtitle = "\(simulator.model) · \(simulator.runtime)"
-        if isAutoTablet {
-            subtitle += " · " + String(localized: "Added automatically when the pool has no iPad")
-        } else if isAuto {
-            subtitle += " · " + String(localized: "Picked automatically")
-        }
-        return SettingsSimulatorRow(
-            simulator: simulator,
-            subtitle: subtitle,
-            isOn: simulatorIsOn(simulator),
-            lockHelp: isAutoTablet ? String(localized: "Added automatically when no iPad is checked in the pool") : nil,
-            leasedTaskId: leasedTaskId(for: simulator),
-            isEnabled: canWrite,
-            error: rowErrors[simulatorRowID(simulator)],
-            onToggle: { isOn in
-                toggleSimulator(simulator, isOn: isOn, settings: settings)
-            },
-            onOpenTask: { taskId in
-                if let task = store.task(for: taskId) {
-                    store.jumpToTaskDetail(task)
-                }
-            }
-        )
-    }
-
-    private func simulatorIsOn(_ simulator: SettingsSimulator) -> Bool {
-        simulatorDraft[simulator.udid] ?? simulator.inPool
-    }
-
-    private func leasedTaskId(for simulator: SettingsSimulator) -> String? {
-        if let lease = store.snapshot?.simulators.first(where: { $0.udid == simulator.udid }) {
-            return lease.taskId
-        }
-        return simulator.leasedTaskId
-    }
-
-    private func toggleSimulator(_ simulator: SettingsSimulator, isOn: Bool, settings: SettingsPayload) {
-        guard canWrite else { return }
-        let namesKey = "simulators.names"
-        let udidsKey = "simulators.udids"
-        let all = settings.simulators
-        var names = stringsValue(namesKey, settings.values.simulatorNames)
-        var udids = stringsValue(udidsKey, settings.values.simulatorUdids)
-
-        func isUniqueName(_ candidate: SettingsSimulator) -> Bool {
-            all.filter { $0.name == candidate.name }.count == 1
-        }
-
-        func include(_ candidate: SettingsSimulator) {
-            if isUniqueName(candidate) {
-                if !names.contains(candidate.name) {
-                    names.append(candidate.name)
-                }
-            } else if !udids.contains(candidate.udid) {
-                udids.append(candidate.udid)
-            }
-        }
-
-        let hasExplicitPool = all.contains { $0.inPool && ($0.poolReason == "name" || $0.poolReason == "udid") }
-        if !hasExplicitPool {
-            for candidate in all where candidate.inPool && candidate.poolReason == "auto" && candidate.family != "ipad" {
-                include(candidate)
-            }
-        }
-
-        if isOn {
-            include(simulator)
-        } else {
-            udids.removeAll { $0 == simulator.udid }
-            if isUniqueName(simulator) || simulator.poolReason == "name" {
-                names.removeAll { $0 == simulator.name }
-            }
-        }
-
-        let udid = simulator.udid
-        simulatorDraft[udid] = isOn
-        stickySimulators.insert(udid)
-        apply([namesKey: jsonArray(names), udidsKey: jsonArray(udids)], row: simulatorRowID(simulator)) { _ in
-            simulatorDraft[udid] = nil
-        }
-    }
-
     private func buildCacheCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
         let values = settings.values
         let isCacheOn = boolValue("build_cache.enabled", values.buildCacheEnabled)
         let root = stringValue("build_cache.root", values.buildCacheRoot)
         let derived = stringValue("build_cache.device_derived_path", values.deviceDerivedPath)
+        let showEnabled = filter.row("cacheEnabled")
+        let showCas = filter.row("cas")
+        let showRoot = filter.row("cacheRoot")
+        let showDerived = filter.row("deviceDerived")
         return SettingsCard(kind: .buildCache) {
-            if filter.row("cacheEnabled") {
+            if showEnabled {
                 row("cacheEnabled", filter) {
                     toggle("build_cache.enabled", values.buildCacheEnabled, row: "cacheEnabled", in: filter)
                 }
             }
-            if filter.row("cas") {
+            if showCas {
+                if showEnabled {
+                    SettingsRowDivider()
+                }
                 row("cas", filter, isDimmed: !isCacheOn, indent: 20) {
                     toggle("build_cache.enable_cas", values.enableCas, row: "cas", in: filter, isEnabled: isCacheOn)
                 }
             }
-            if filter.row("cacheRoot") {
+            if showRoot {
+                if showEnabled || showCas {
+                    SettingsRowDivider()
+                }
                 row("cacheRoot", filter, isDimmed: !isCacheOn) {
                     SettingsPathText(text: root)
                     revealButton(root)
@@ -1972,7 +1877,10 @@ struct SettingsView: View {
                     )
                 }
             }
-            if filter.row("deviceDerived") {
+            if showDerived {
+                if showEnabled || showCas || showRoot {
+                    SettingsRowDivider()
+                }
                 row("deviceDerived", filter, isDimmed: !isCacheOn) {
                     if derived.isEmpty {
                         Text("Default")
@@ -2000,260 +1908,39 @@ struct SettingsView: View {
         }
     }
 
-    private func terminalFontCard(_ appearance: K9TerminalAppearance, _ filter: SettingsFilter) -> some View {
-        SettingsCard(kind: .terminalFont) {
-            SettingsActionButton(
-                title: String(localized: "Match Rex.app"),
-                isEnabled: rexTerminalDefaults.map { $0 != appearance } ?? true
-            ) {
-                store.terminalManager.matchRexApp()
-                rexTerminalDefaults = store.terminalManager.appearance
-            }
-            .help(String(localized: "Use Rex.app's font, size, stroke and cursor style, and reset the other terminal settings to their defaults."))
-        } rows: {
-            if filter.row("terminalFontFamily") {
-                row("terminalFontFamily", filter) {
-                    SettingsTerminalFontPicker(
-                        title: filter.title("terminalFontFamily"),
-                        families: terminalFontChoices(including: appearance.fontFamily),
-                        selection: appearance.fontFamily
-                    ) { family in
-                        store.terminalManager.appearance.fontFamily = family
-                    }
-                    .fixedSize()
-                }
-            }
-            if filter.row("terminalFontSize") {
-                row("terminalFontSize", filter) {
-                    SettingsStepperField(
-                        label: filter.title("terminalFontSize"),
-                        value: appearance.fontSize,
-                        range: K9TerminalAppearance.fontSizeRange,
-                        unit: String(localized: "pt")
-                    ) { newValue in
-                        store.terminalManager.appearance.fontSize = newValue
-                    }
-                }
-            }
-            if filter.row("terminalLineHeight") {
-                row("terminalLineHeight", filter) {
-                    SettingsStepperField(
-                        label: filter.title("terminalLineHeight"),
-                        value: appearance.lineHeight,
-                        range: K9TerminalAppearance.lineHeightRange,
-                        step: K9TerminalAppearance.lineHeightStep,
-                        unit: "%"
-                    ) { newValue in
-                        store.terminalManager.appearance.lineHeight = newValue
-                    }
-                }
-            }
-            if filter.row("terminalThicken") {
-                row("terminalThicken", filter) {
-                    terminalToggle("terminalThicken", filter, \.fontThicken)
-                }
-            }
+    private func refreshTerminalFontState(forceRefresh: Bool) async {
+        async let familiesTask = K9TerminalAppearance.loadMonospaceFontFamilies(forceRefresh: forceRefresh)
+        async let defaultsTask = K9TerminalAppearance.loadRexDefaults()
+        async let preloadThemes: Void = K9TerminalThemes.preloadCatalog()
+        let (families, defaults, _) = await (familiesTask, defaultsTask, preloadThemes)
+        guard !Task.isCancelled else { return }
+        if terminalFontState.families != families {
+            terminalFontState.families = families
         }
-    }
-
-    private func terminalCursorCard(_ appearance: K9TerminalAppearance, _ filter: SettingsFilter) -> some View {
-        SettingsCard(kind: .terminalCursor) {
-            if filter.row("terminalCursorStyle") {
-                row("terminalCursorStyle", filter) {
-                    Picker(filter.title("terminalCursorStyle"), selection: terminalBinding(\.cursorStyle)) {
-                        ForEach(K9TerminalCursorStyle.allCases, id: \.self) { style in
-                            Text(style.settingsTitle)
-                                .tag(style)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .fixedSize()
-                }
-            }
-            if filter.row("terminalCursorBlink") {
-                row("terminalCursorBlink", filter) {
-                    terminalToggle("terminalCursorBlink", filter, \.cursorBlink)
-                }
-            }
-        }
-    }
-
-    private func terminalColorsCard(_ appearance: K9TerminalAppearance, _ filter: SettingsFilter) -> some View {
-        let isCustom = appearance.colorSource == .custom
-        return SettingsCard(kind: .terminalColors) {
-            if filter.row("terminalColorSource") {
-                row("terminalColorSource", filter, detail: terminalColorSourceDescription(appearance.colorSource)) {
-                    Picker(filter.title("terminalColorSource"), selection: terminalBinding(\.colorSource)) {
-                        ForEach(K9TerminalColorSource.allCases, id: \.self) { source in
-                            Text(source.settingsTitle)
-                                .tag(source)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .fixedSize()
-                }
-            }
-            if filter.row("terminalLightTheme") {
-                row("terminalLightTheme", filter, isDimmed: !isCustom) {
-                    SettingsTerminalThemePicker(
-                        title: filter.title("terminalLightTheme"),
-                        dark: false,
-                        selection: appearance.lightTheme,
-                        isEnabled: isCustom
-                    ) { name in
-                        store.terminalManager.appearance.lightTheme = name
-                    }
-                }
-            }
-            if filter.row("terminalDarkTheme") {
-                row("terminalDarkTheme", filter, isDimmed: !isCustom) {
-                    SettingsTerminalThemePicker(
-                        title: filter.title("terminalDarkTheme"),
-                        dark: true,
-                        selection: appearance.darkTheme,
-                        isEnabled: isCustom
-                    ) { name in
-                        store.terminalManager.appearance.darkTheme = name
-                    }
-                }
-            }
-        }
-    }
-
-    private func terminalPaddingCard(_ appearance: K9TerminalAppearance, _ filter: SettingsFilter) -> some View {
-        SettingsCard(kind: .terminalPadding) {
-            if filter.row("terminalPaddingX") {
-                row("terminalPaddingX", filter) {
-                    SettingsStepperField(
-                        label: filter.title("terminalPaddingX"),
-                        value: appearance.paddingX,
-                        range: K9TerminalAppearance.paddingRange,
-                        unit: String(localized: "pt")
-                    ) { newValue in
-                        store.terminalManager.appearance.paddingX = newValue
-                    }
-                }
-            }
-            if filter.row("terminalPaddingY") {
-                row("terminalPaddingY", filter) {
-                    SettingsStepperField(
-                        label: filter.title("terminalPaddingY"),
-                        value: appearance.paddingY,
-                        range: K9TerminalAppearance.paddingRange,
-                        unit: String(localized: "pt")
-                    ) { newValue in
-                        store.terminalManager.appearance.paddingY = newValue
-                    }
-                }
-            }
-        }
-    }
-
-    private func terminalColorSourceDescription(_ source: K9TerminalColorSource) -> String {
-        switch source {
-        case .rex:
-            return String(localized: "Live Rex tabs use the colors each Rex terminal reports, the same ones Rex.app shows. Local shells use the most recent Rex colors.")
-        case .custom:
-            return String(localized: "K9 also sends these colors to the Rex server while it controls a terminal, so programs see the same colors.")
-        }
-    }
-
-    private func terminalBinding<Value>(_ keyPath: WritableKeyPath<K9TerminalAppearance, Value>) -> Binding<Value> {
-        let manager = store.terminalManager
-        return Binding(
-            get: { manager.appearance[keyPath: keyPath] },
-            set: { manager.appearance[keyPath: keyPath] = $0 }
-        )
-    }
-
-    private func terminalToggle(_ row: String, _ filter: SettingsFilter, _ keyPath: WritableKeyPath<K9TerminalAppearance, Bool>) -> some View {
-        Toggle(filter.title(row), isOn: terminalBinding(keyPath))
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .controlSize(.small)
-    }
-
-    private func terminalFontChoices(including current: String) -> [String] {
-        guard !terminalFontFamilies.contains(current) else { return terminalFontFamilies }
-        return (terminalFontFamilies + [current]).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-    }
-
-    private func refreshTerminalFontState() {
-        terminalFontFamilies = K9TerminalAppearance.monospaceFontFamilies()
-        rexTerminalDefaults = K9TerminalAppearance.rexDefaults()
-    }
-
-    private func updatesCard(_ filter: SettingsFilter) -> some View {
-        SettingsCard(kind: .updates) {
-            if filter.row("appVersion") {
-                row("appVersion", filter) {
-                    SettingsActionButton(
-                        title: String(localized: "Check Now"),
-                        symbolName: "arrow.clockwise",
-                        isEnabled: K9AppUpdater.isEnabled && appUpdater.canCheckForUpdates
-                    ) {
-                        appUpdater.checkForUpdates()
-                    }
-                }
-            }
-            if filter.row("automaticUpdates") {
-                row("automaticUpdates", filter, isDimmed: !K9AppUpdater.isEnabled) {
-                    Toggle(filter.title("automaticUpdates"), isOn: Binding(
-                        get: { appUpdater.automaticallyChecksForUpdates },
-                        set: { appUpdater.setAutomaticallyChecksForUpdates($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .disabled(!K9AppUpdater.isEnabled)
-                }
-            }
-        } note: {
-            if !K9AppUpdater.isEnabled {
-                Text("Development builds don't check for updates.")
-            }
-        }
-    }
-
-    private func commandLineToolCard(_ filter: SettingsFilter) -> some View {
-        SettingsCard(kind: .commandLineTool) {
-            if filter.row("commandLineTool") {
-                row("commandLineTool", filter, detail: commandLineToolDetail, chips: [commandLineToolChip]) {
-                    SettingsActionButton(
-                        title: String(localized: "Install Command Line Tool…"),
-                        symbolName: "arrow.down.to.line",
-                        isEnabled: commandLineTool.canInstall && commandLineTool.status != .installed
-                    ) {
-                        commandLineTool.install()
-                    }
-                }
-            }
-        } note: {
-            Text("Agents call the k9 tool inside K9 directly, so they don't need this link.")
-        }
-        .onAppear {
-            commandLineTool.refresh()
+        if terminalFontState.rexDefaults != defaults {
+            terminalFontState.rexDefaults = defaults
         }
     }
 
     private func acknowledgementsCard(_ filter: SettingsFilter) -> some View {
-        SettingsCard(kind: .acknowledgements) {
-            if filter.row("thirdPartyNotices") {
+        let showNotices = filter.row("thirdPartyNotices")
+        let showSource = filter.row("sourceCode")
+        return SettingsCard(kind: .acknowledgements) {
+            if showNotices {
                 row("thirdPartyNotices", filter) {
                     SettingsActionButton(
                         title: String(localized: "Show Notices"),
                         symbolName: "doc.text",
-                        isEnabled: K9Acknowledgements.noticesURL != nil
+                        isEnabled: SettingsStaticMetadata.noticesURL != nil
                     ) {
                         K9Acknowledgements.openNotices()
                     }
                 }
             }
-            if filter.row("sourceCode") {
+            if showSource {
+                if showNotices {
+                    SettingsRowDivider()
+                }
                 row("sourceCode", filter) {
                     SettingsActionButton(
                         title: String(localized: "Open on GitHub"),
@@ -2266,52 +1953,7 @@ struct SettingsView: View {
         }
     }
 
-    private var thirdPartyNoticesDetail: String {
-        if K9Acknowledgements.noticesURL == nil {
-            return String(localized: "This build of K9 doesn't include the third-party notices. Release builds do.")
-        }
-        return String(localized: "Licenses and notices for Ghostty, Sparkle, Bun and the other open source software K9 includes.")
-    }
-
-    private var appVersionDetail: String {
-        let info = Bundle.main.infoDictionary
-        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
-        let build = info?["CFBundleVersion"] as? String ?? "?"
-        return String(localized: "K9 \(version) (build \(build))")
-    }
-
-    private var commandLineToolChip: SettingsChip {
-        switch commandLineTool.status {
-        case .installed:
-            return SettingsChip(text: String(localized: "Installed"), tone: .green, style: .badge)
-        case .notInstalled:
-            return SettingsChip(text: String(localized: "Not Installed"), tone: .gray, style: .badge)
-        case .linkedElsewhere, .otherFile:
-            return SettingsChip(text: String(localized: "Points Elsewhere"), tone: .amber, style: .badge)
-        case .unavailable, .temporaryLocation:
-            return SettingsChip(text: String(localized: "Unavailable"), tone: .gray, style: .badge)
-        }
-    }
-
-    private var commandLineToolDetail: String {
-        let path = K9CommandLineTool.linkPath
-        switch commandLineTool.status {
-        case .installed:
-            return String(localized: "\(path) runs the k9 tool inside this copy of K9.")
-        case .notInstalled:
-            return String(localized: "Adds a link at \(path) so you can run k9 in any terminal. Asks for an administrator password.")
-        case .linkedElsewhere(let destination):
-            return String(localized: "\(path) points to \(destination). Installing replaces it after you confirm.")
-        case .otherFile:
-            return String(localized: "\(path) is a file that wasn't installed by K9. Installing replaces it after you confirm.")
-        case .unavailable:
-            return String(localized: "This build of K9 doesn't include the k9 tool. Release builds do.")
-        case .temporaryLocation:
-            return String(localized: "Move K9 to the Applications folder before installing the k9 command.")
-        }
-    }
-
-    private func searchEntries(_ settings: SettingsPayload?) -> [SettingsSearchEntry] {
+    private func searchEntries(_ settings: SettingsPayload?, terminalTerms: [String]) -> [SettingsSearchEntry] {
         let projectAware = settings?.projects != nil
         var entries: [SettingsSearchEntry] = []
 
@@ -2326,21 +1968,24 @@ struct SettingsView: View {
             ))
         }
 
+        let fontFamilyTerm = terminalTerms.count > 0 ? [terminalTerms[0]] : []
+        let lightThemeTerm = terminalTerms.count > 1 ? [terminalTerms[1]] : []
+        let darkThemeTerm = terminalTerms.count > 2 ? [terminalTerms[2]] : []
+
         add(
-            "server", .server, store.connectionState.label,
+            "server", .server, String(localized: "K9 Server"),
             String(localized: "The app starts the server automatically when it launches."),
-            ["server", "pid", String(localized: "Restart"), String(localized: "Stop"), String(localized: "Start Server")]
+            ["server", "pid", "running", "stopped", "connected", String(localized: "Restart"), String(localized: "Stop"), String(localized: "Start Server")]
         )
         add(
             "interfaceLanguage", .language, String(localized: "Interface Language"),
             String(localized: "The app follows your macOS language settings."),
             ["language", "locale", interfaceLanguageName]
         )
-        let terminal = store.terminalManager.appearance
         add(
             "terminalFontFamily", .terminalFont, String(localized: "Font"),
             String(localized: "Monospaced fonts installed on this Mac."),
-            ["font-family", "monospace", "k9.terminal.appearance", terminal.fontFamily, String(localized: "Match Rex.app")]
+            ["font-family", "monospace", "k9.terminal.appearance", String(localized: "Match Rex.app")] + fontFamilyTerm
         )
         add(
             "terminalFontSize", .terminalFont, String(localized: "Font Size"),
@@ -2369,18 +2014,18 @@ struct SettingsView: View {
         )
         add(
             "terminalColorSource", .terminalColors, String(localized: "Colors"),
-            terminalColorSourceDescription(terminal.colorSource),
+            nil,
             ["theme", "palette", "rex"] + K9TerminalColorSource.allCases.map(\.settingsTitle)
         )
         add(
             "terminalLightTheme", .terminalColors, String(localized: "Light Mode Theme"),
             nil,
-            ["theme", "palette", "light", terminal.lightTheme]
+            ["theme", "palette", "light"] + lightThemeTerm
         )
         add(
             "terminalDarkTheme", .terminalColors, String(localized: "Dark Mode Theme"),
             nil,
-            ["theme", "palette", "dark", terminal.darkTheme]
+            ["theme", "palette", "dark"] + darkThemeTerm
         )
         add(
             "terminalPaddingX", .terminalPadding, String(localized: "Horizontal"),
@@ -2394,7 +2039,7 @@ struct SettingsView: View {
         )
         add(
             "appVersion", .updates, String(localized: "Version"),
-            appVersionDetail,
+            SettingsStaticMetadata.appVersionDetail,
             ["version", "build", "update", "sparkle", String(localized: "Check Now"), String(localized: "Check for Updates…")]
         )
         add(
@@ -2404,12 +2049,12 @@ struct SettingsView: View {
         )
         add(
             "commandLineTool", .commandLineTool, String(localized: "k9 Command"),
-            commandLineToolDetail,
+            nil,
             ["cli", "terminal", "PATH", K9CommandLineTool.linkPath, String(localized: "Install Command Line Tool…")]
         )
         add(
             "thirdPartyNotices", .acknowledgements, String(localized: "Third-Party Notices"),
-            thirdPartyNoticesDetail,
+            SettingsStaticMetadata.thirdPartyNoticesDetail,
             ["license", "licenses", "notices", "credits", "acknowledgements", "open source", "LGPL", "Ghostty", "Sparkle", "Bun", String(localized: "Show Notices")]
         )
         add(
@@ -2424,8 +2069,8 @@ struct SettingsView: View {
 
         add(
             "polling", .sync, String(localized: "GitHub Polling"),
-            pollingDetail(settings, paused: store.snapshot?.paused ?? settings.server.paused, now: Date()),
-            ["paused", "pause", String(localized: "Pause Polling"), String(localized: "Resume Polling")]
+            nil,
+            ["paused", "pause", "poll", "sync", "github", String(localized: "Pause Polling"), String(localized: "Resume Polling")]
         )
         add(
             "autoPoll", .sync, String(localized: "Sync PRs and Issues from GitHub"),
@@ -2622,7 +2267,7 @@ struct SettingsView: View {
         add(
             "providerEffort", .providerFallback, String(localized: "Reasoning Effort"),
             String(localized: "Reasoning effort for API calls and the K9 Agent. Gemini treats xhigh and max as high."),
-            ["dispatcher.effort"] + Self.effortLevels
+            ["dispatcher.effort"] + SettingsStaticMetadata.effortLevels
         )
         add(
             "agentModel", .providerFallback, String(localized: "K9 Agent Model"),
@@ -2653,7 +2298,7 @@ struct SettingsView: View {
         add(
             "engineEffort", .engineFallback, String(localized: "Reasoning Effort"),
             String(localized: "Passed to the engine command as `--effort`. Not overridden when the engine arguments already include `--effort`."),
-            ["executor.effort"] + Self.effortLevels
+            ["executor.effort"] + SettingsStaticMetadata.effortLevels
         )
 
         if settings.simulators.isEmpty {
@@ -2749,10 +2394,6 @@ struct SettingsView: View {
         return result
     }
 
-    private var effortOptions: [SettingsOption] {
-        Self.effortLevels.map { SettingsOption(value: $0, title: $0) }
-    }
-
     private func providerRowID(_ name: String) -> String {
         "provider:\(name)"
     }
@@ -2822,8 +2463,7 @@ struct SettingsView: View {
             }
         ))
         .labelsHidden()
-        .toggleStyle(.switch)
-        .controlSize(.small)
+        .toggleStyle(SettingsSwitchToggleStyle())
         .disabled(!canWrite || !isEnabled)
     }
 
@@ -2896,37 +2536,1712 @@ struct SettingsContentItem: Identifiable {
     }
 }
 
+enum SettingsSlotID: Hashable {
+    case banner
+    case item(SettingsContentItem.ID)
+    case emptySearch
+}
+
+struct SettingsSlotEntry {
+    let id: SettingsSlotID
+    let section: SettingsSection?
+    let isHeader: Bool
+    let estimatedHeight: CGFloat
+}
+
 @MainActor
 @Observable
 final class SettingsScrollSpy {
-    static let threshold: CGFloat = 120
+    nonisolated static let threshold: CGFloat = 120
 
     var activeSection: SettingsSection? = .general
-    @ObservationIgnored var isScrolledToBottom = false
     @ObservationIgnored var lockedUntil: Date = .distantPast
-    @ObservationIgnored private var itemTops: [SettingsContentItem.ID: CGFloat] = [:]
+    @ObservationIgnored private var sectionOffsets: [SettingsSection: CGFloat] = [:]
+    @ObservationIgnored private var visibleSections: [SettingsSection] = []
+    @ObservationIgnored private var lastScrollOffset: CGFloat = 0
+    @ObservationIgnored private var lastAtBottom: Bool = false
 
-    func track(_ id: SettingsContentItem.ID, top: CGFloat?, items: [SettingsContentItem.ID], visible: [SettingsSection]) {
-        let wasPastTop = itemTops[id].map { $0 < Self.threshold }
-        itemTops[id] = top
-        if wasPastTop != top.map({ $0 < Self.threshold }) {
-            refresh(items: items, visible: visible)
-        }
+    func updateLayout(sectionOffsets: [SettingsSection: CGFloat], visible: [SettingsSection]) {
+        self.sectionOffsets = sectionOffsets
+        self.visibleSections = visible
+        refresh()
     }
 
-    func refresh(items: [SettingsContentItem.ID], visible: [SettingsSection]) {
+    func handleScroll(offsetY: CGFloat, viewportHeight: CGFloat, contentHeight: CGFloat) {
+        lastScrollOffset = offsetY
+        lastAtBottom = offsetY > 1 && offsetY + viewportHeight >= contentHeight - 4
+        refresh()
+    }
+
+    func refresh() {
         guard Date() >= lockedUntil else { return }
-        var current = visible.first
-        for id in items {
-            if let top = itemTops[id], top < Self.threshold {
-                current = id.section
+        var current = visibleSections.first
+        let cutoff = lastScrollOffset + Self.threshold
+        for section in visibleSections {
+            if let minY = sectionOffsets[section], minY <= cutoff {
+                current = section
             }
         }
-        if isScrolledToBottom, let last = visible.last {
+        if lastAtBottom, let last = visibleSections.last {
             current = last
         }
         if activeSection != current {
             activeSection = current
+        }
+    }
+}
+
+private final class SettingsNSScrollView: NSScrollView {
+    var onActiveScrollChanged: ((Bool) -> Void)?
+    private(set) var isActivelyScrolling = false
+    private var endScrollWorkItem: DispatchWorkItem?
+    private var isInLiveScroll = false
+
+    override var isOpaque: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleWillStartLiveScroll(_:)),
+            name: NSScrollView.willStartLiveScrollNotification,
+            object: self
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDidEndLiveScroll(_:)),
+            name: NSScrollView.didEndLiveScrollNotification,
+            object: self
+        )
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        endScrollWorkItem?.cancel()
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        markScrollingActive()
+        super.scrollWheel(with: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        endScrollingImmediately()
+        super.mouseDown(with: event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        endScrollingImmediately()
+        super.rightMouseDown(with: event)
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        endScrollingImmediately()
+        super.otherMouseDown(with: event)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let localPoint = superview.map { convert(point, from: $0) } ?? point
+        guard bounds.contains(localPoint) else { return nil }
+        if isActivelyScrolling {
+            if let eventType = NSApp.currentEvent?.type,
+               eventType == .leftMouseDown || eventType == .rightMouseDown || eventType == .otherMouseDown {
+                endScrollingImmediately()
+                return super.hitTest(point)
+            }
+            if let scroller = verticalScroller, !scroller.isHidden, scroller.frame.contains(localPoint) {
+                return super.hitTest(point)
+            }
+            return self
+        }
+        return super.hitTest(point)
+    }
+
+    private func markScrollingActive() {
+        endScrollWorkItem?.cancel()
+        if !isActivelyScrolling {
+            isActivelyScrolling = true
+            onActiveScrollChanged?(true)
+        }
+        scheduleEndScroll()
+    }
+
+    private func scheduleEndScroll() {
+        endScrollWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, !self.isInLiveScroll else { return }
+            self.finishScrolling()
+        }
+        endScrollWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: item)
+    }
+
+    func endScrollingImmediately() {
+        endScrollWorkItem?.cancel()
+        endScrollWorkItem = nil
+        isInLiveScroll = false
+        finishScrolling()
+    }
+
+    private func finishScrolling() {
+        guard isActivelyScrolling else { return }
+        isActivelyScrolling = false
+        onActiveScrollChanged?(false)
+    }
+
+    @objc private func handleWillStartLiveScroll(_ notification: Notification) {
+        isInLiveScroll = true
+        markScrollingActive()
+    }
+
+    @objc private func handleDidEndLiveScroll(_ notification: Notification) {
+        isInLiveScroll = false
+        scheduleEndScroll()
+    }
+}
+
+private final class FlippedClipView: NSClipView {
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+}
+
+private final class FlippedDocumentView: NSView {
+    var fillColor: NSColor = .windowBackgroundColor {
+        didSet {
+            if oldValue != fillColor {
+                needsDisplay = true
+            }
+        }
+    }
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.backgroundColor = fillColor.cgColor
+    }
+}
+
+private struct SettingsCardHostContainer: View {
+    let width: CGFloat
+    let content: AnyView
+    let onHeightChange: (CGFloat) -> Void
+
+    var body: some View {
+        content
+            .frame(width: max(width, 1), alignment: .topLeading)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { geometry in
+                geometry.size.height
+            } action: { height in
+                onHeightChange(height)
+            }
+    }
+}
+
+private final class SettingsCardHostingView: NSHostingView<SettingsCardHostContainer> {
+    weak var scrollView: SettingsNSScrollView?
+    private var needsTrackingAreaFlush = false
+    private var needsCursorRectFlush = false
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func updateTrackingAreas() {
+        if scrollView?.isActivelyScrolling == true {
+            needsTrackingAreaFlush = true
+            return
+        }
+        needsTrackingAreaFlush = false
+        super.updateTrackingAreas()
+    }
+
+    override func resetCursorRects() {
+        if scrollView?.isActivelyScrolling == true {
+            needsCursorRectFlush = true
+            return
+        }
+        needsCursorRectFlush = false
+        super.resetCursorRects()
+    }
+
+    func flushDeferredTrackingIfNeeded() {
+        if needsTrackingAreaFlush {
+            needsTrackingAreaFlush = false
+            super.updateTrackingAreas()
+        }
+        if needsCursorRectFlush {
+            needsCursorRectFlush = false
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+}
+
+private struct SettingsNativeScrollBridge: View {
+    let spy: SettingsScrollSpy
+    let controller: SettingsScrollController
+    let query: String
+    let visibleSections: [SettingsSection]
+    let entries: [SettingsSlotEntry]
+    let buildView: (SettingsSlotID) -> AnyView
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
+    @EnvironmentObject private var appUpdater: K9AppUpdater
+    @EnvironmentObject private var commandLineTool: K9CommandLineTool
+
+    var body: some View {
+        SettingsNativeScrollView(
+            spy: spy,
+            controller: controller,
+            colorScheme: colorScheme,
+            reduceMotion: reduceMotion,
+            visibleSections: visibleSections,
+            entries: entries,
+            buildView: { slotID in
+                AnyView(
+                    buildView(slotID)
+                        .environment(\.colorScheme, colorScheme)
+                        .environment(\.locale, locale)
+                        .environment(\.settingsSearchQuery, query)
+                        .environmentObject(appUpdater)
+                        .environmentObject(commandLineTool)
+                )
+            }
+        )
+    }
+}
+
+private struct SettingsNativeScrollView: NSViewRepresentable {
+    let spy: SettingsScrollSpy
+    let controller: SettingsScrollController
+    let colorScheme: ColorScheme
+    let reduceMotion: Bool
+    let visibleSections: [SettingsSection]
+    let entries: [SettingsSlotEntry]
+    let buildView: (SettingsSlotID) -> AnyView
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(spy: spy, colorScheme: colorScheme, reduceMotion: reduceMotion)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = SettingsNSScrollView(frame: .zero)
+        let clipView = FlippedClipView(frame: .zero)
+        let bg = Self.canvasNSColor(for: colorScheme)
+        clipView.drawsBackground = true
+        clipView.backgroundColor = bg
+        clipView.wantsLayer = true
+        clipView.postsBoundsChangedNotifications = true
+        clipView.postsFrameChangedNotifications = true
+        scrollView.contentView = clipView
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = bg
+        scrollView.borderType = .noBorder
+        scrollView.scrollerStyle = .overlay
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentInsets = NSEdgeInsetsZero
+        scrollView.usesPredominantAxisScrolling = true
+        scrollView.wantsLayer = true
+
+        let documentView = FlippedDocumentView(frame: NSRect(x: 0, y: 0, width: 780, height: 1000))
+        documentView.wantsLayer = true
+        documentView.fillColor = bg
+        scrollView.documentView = documentView
+
+        let coordinator = context.coordinator
+        coordinator.attach(scrollView: scrollView, documentView: documentView)
+        coordinator.update(
+            entries: entries,
+            visibleSections: visibleSections,
+            buildView: buildView,
+            colorScheme: colorScheme,
+            reduceMotion: reduceMotion,
+            spy: spy,
+            controller: controller
+        )
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.update(
+            entries: entries,
+            visibleSections: visibleSections,
+            buildView: buildView,
+            colorScheme: colorScheme,
+            reduceMotion: reduceMotion,
+            spy: spy,
+            controller: controller
+        )
+    }
+
+    static func canvasNSColor(for colorScheme: ColorScheme) -> NSColor {
+        colorScheme == .dark
+            ? NSColor(srgbRed: 23 / 255, green: 23 / 255, blue: 24 / 255, alpha: 1)
+            : NSColor.white
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        private static let topPadding: CGFloat = 18
+        private static let bottomPadding: CGFloat = 64
+        private static let horizontalPadding: CGFloat = 28
+        private static let maxPaddedWidth: CGFloat = 780
+        private static let cullBuffer: CGFloat = 240
+
+        private struct LayoutRow {
+            let id: SettingsSlotID
+            let section: SettingsSection?
+            let isHeader: Bool
+            let estimatedHeight: CGFloat
+            var y: CGFloat
+            var height: CGFloat
+        }
+
+        private final class CardSlot {
+            let id: SettingsSlotID
+            let hostingView: SettingsCardHostingView
+            var width: CGFloat
+            var measuredHeight: CGFloat?
+            var lastAppliedGeneration: Int = -1
+            var isAttached: Bool = false
+
+            init(id: SettingsSlotID, hostingView: SettingsCardHostingView, width: CGFloat) {
+                self.id = id
+                self.hostingView = hostingView
+                self.width = width
+            }
+        }
+
+        var spy: SettingsScrollSpy
+        var colorScheme: ColorScheme
+        var reduceMotion: Bool
+        weak var scrollView: SettingsNSScrollView?
+        weak var documentView: FlippedDocumentView?
+
+        private var buildView: (SettingsSlotID) -> AnyView = { _ in AnyView(EmptyView()) }
+        private var visibleSections: [SettingsSection] = []
+        private var rows: [LayoutRow] = []
+        private var rowIndexByID: [SettingsSlotID: Int] = [:]
+        private var slots: [SettingsSlotID: CardSlot] = [:]
+        private var attachedIDs: Set<SettingsSlotID> = []
+        private var contentGeneration: Int = 0
+        private var viewportWidth: CGFloat = 780
+        private var contentWidth: CGFloat = 724
+        private var contentX: CGFloat = 28
+        private var totalContentHeight: CGFloat = 1000
+        private var prewarmWorkItem: DispatchWorkItem?
+
+        init(spy: SettingsScrollSpy, colorScheme: ColorScheme, reduceMotion: Bool) {
+            self.spy = spy
+            self.colorScheme = colorScheme
+            self.reduceMotion = reduceMotion
+        }
+
+        deinit {
+            prewarmWorkItem?.cancel()
+            NotificationCenter.default.removeObserver(self)
+        }
+
+        func attach(scrollView: SettingsNSScrollView, documentView: FlippedDocumentView) {
+            self.scrollView = scrollView
+            self.documentView = documentView
+            let clipView = scrollView.contentView
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(clipViewBoundsDidChange(_:)),
+                name: NSView.boundsDidChangeNotification,
+                object: clipView
+            )
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(clipViewFrameDidChange(_:)),
+                name: NSView.frameDidChangeNotification,
+                object: clipView
+            )
+            scrollView.onActiveScrollChanged = { [weak self] isScrolling in
+                self?.handleActiveScrollChanged(isScrolling)
+            }
+        }
+
+        func update(
+            entries: [SettingsSlotEntry],
+            visibleSections: [SettingsSection],
+            buildView: @escaping (SettingsSlotID) -> AnyView,
+            colorScheme: ColorScheme,
+            reduceMotion: Bool,
+            spy: SettingsScrollSpy,
+            controller: SettingsScrollController
+        ) {
+            self.spy = spy
+            self.reduceMotion = reduceMotion
+            self.buildView = buildView
+            self.visibleSections = visibleSections
+            contentGeneration &+= 1
+
+            if self.colorScheme != colorScheme {
+                self.colorScheme = colorScheme
+                applyBackgroundColor(colorScheme)
+            }
+
+            controller.onScroll = { [weak self] target, animated in
+                self?.scroll(to: target, animated: animated)
+            }
+
+            syncViewportGeometry()
+
+            var nextRows: [LayoutRow] = []
+            nextRows.reserveCapacity(entries.count)
+            var nextIndex: [SettingsSlotID: Int] = [:]
+            nextIndex.reserveCapacity(entries.count)
+            var cursorY = Self.topPadding
+            for (idx, entry) in entries.enumerated() {
+                let height = slots[entry.id]?.measuredHeight ?? entry.estimatedHeight
+                nextRows.append(LayoutRow(
+                    id: entry.id,
+                    section: entry.section,
+                    isHeader: entry.isHeader,
+                    estimatedHeight: entry.estimatedHeight,
+                    y: cursorY,
+                    height: height
+                ))
+                nextIndex[entry.id] = idx
+                cursorY += height
+            }
+            rows = nextRows
+            rowIndexByID = nextIndex
+            totalContentHeight = cursorY + Self.bottomPadding
+
+            let activeIDs = Set(entries.map(\.id))
+            for id in Array(attachedIDs) where !activeIDs.contains(id) {
+                if let slot = slots[id] {
+                    slot.hostingView.removeFromSuperviewWithoutNeedingDisplay()
+                    slot.isAttached = false
+                }
+                attachedIDs.remove(id)
+            }
+
+            updateDocumentFrame(clampScroll: true)
+            updateVisibleSlots(refreshAttachedRoots: true)
+            pushSectionOffsetsToSpy()
+            notifyScroll()
+            schedulePrewarmIfNeeded()
+        }
+
+        private func applyBackgroundColor(_ scheme: ColorScheme) {
+            let bg = SettingsNativeScrollView.canvasNSColor(for: scheme)
+            scrollView?.backgroundColor = bg
+            (scrollView?.contentView as? FlippedClipView)?.backgroundColor = bg
+            documentView?.fillColor = bg
+        }
+
+        private func syncViewportGeometry() {
+            guard let scrollView else { return }
+            let width = scrollView.contentView.bounds.width
+            guard width > 0 else { return }
+            let oldContentWidth = contentWidth
+            viewportWidth = width
+            let paddedWidth = min(width, Self.maxPaddedWidth)
+            contentWidth = max(1, paddedWidth - Self.horizontalPadding * 2)
+            contentX = floor((width - contentWidth) / 2)
+
+            if abs(contentWidth - oldContentWidth) >= 0.5 {
+                for (id, slot) in slots where !attachedIDs.contains(id) {
+                    slot.measuredHeight = nil
+                }
+            }
+        }
+
+        private func updateDocumentFrame(clampScroll: Bool) {
+            guard let scrollView, let documentView else { return }
+            let clipView = scrollView.contentView
+            let viewportSize = clipView.bounds.size
+            let width = max(viewportSize.width, 1)
+            let documentHeight = max(totalContentHeight, viewportSize.height)
+            let targetDocFrame = NSRect(x: 0, y: 0, width: width, height: documentHeight)
+            if documentView.frame != targetDocFrame {
+                documentView.frame = targetDocFrame
+                scrollView.reflectScrolledClipView(clipView)
+            }
+            if clampScroll {
+                let maxOffsetY = max(0, documentHeight - viewportSize.height)
+                if clipView.bounds.origin.y > maxOffsetY {
+                    clipView.scroll(to: NSPoint(x: 0, y: maxOffsetY))
+                    scrollView.reflectScrolledClipView(clipView)
+                }
+            }
+        }
+
+        private func makeContainer(for id: SettingsSlotID, width: CGFloat) -> SettingsCardHostContainer {
+            SettingsCardHostContainer(
+                width: width,
+                content: buildView(id),
+                onHeightChange: { [weak self] height in
+                    self?.applyMeasuredHeight(for: id, height: height)
+                }
+            )
+        }
+
+        private func measureFittingHeight(_ hostingView: SettingsCardHostingView) -> CGFloat {
+            hostingView.sizingOptions = .intrinsicContentSize
+            let height = hostingView.fittingSize.height
+            hostingView.sizingOptions = []
+            return height
+        }
+
+        private func ensureSlot(for id: SettingsSlotID, refreshIfStale: Bool) -> CardSlot {
+            if let existing = slots[id] {
+                if refreshIfStale && (existing.lastAppliedGeneration != contentGeneration || abs(existing.width - contentWidth) >= 0.5) {
+                    existing.width = contentWidth
+                    existing.lastAppliedGeneration = contentGeneration
+                    existing.hostingView.rootView = makeContainer(for: id, width: contentWidth)
+                    let fit = ceil(measureFittingHeight(existing.hostingView))
+                    if fit.isFinite && (fit > 0 || id == .banner) {
+                        applyMeasuredHeight(for: id, height: fit)
+                    }
+                }
+                return existing
+            }
+            let container = makeContainer(for: id, width: contentWidth)
+            let hostingView = SettingsCardHostingView(rootView: container)
+            hostingView.scrollView = scrollView
+            hostingView.wantsLayer = true
+            hostingView.sizingOptions = []
+            hostingView.translatesAutoresizingMaskIntoConstraints = true
+            let slot = CardSlot(id: id, hostingView: hostingView, width: contentWidth)
+            slot.lastAppliedGeneration = contentGeneration
+            slots[id] = slot
+            let fit = ceil(measureFittingHeight(hostingView))
+            if fit.isFinite && (fit > 0 || id == .banner) {
+                applyMeasuredHeight(for: id, height: fit)
+            }
+            return slot
+        }
+
+        private func updateVisibleSlots(refreshAttachedRoots: Bool) {
+            guard let scrollView, let documentView else { return }
+            let clipBounds = scrollView.contentView.bounds
+            let cullMinY = clipBounds.minY - Self.cullBuffer
+            let cullMaxY = clipBounds.maxY + Self.cullBuffer
+
+            var desiredIDs: Set<SettingsSlotID> = []
+            desiredIDs.reserveCapacity(10)
+            var desiredIndices: [Int] = []
+            desiredIndices.reserveCapacity(10)
+            for idx in rows.indices {
+                let row = rows[idx]
+                let bottom = row.y + row.height
+                if bottom >= cullMinY && row.y <= cullMaxY {
+                    desiredIDs.insert(row.id)
+                    desiredIndices.append(idx)
+                } else if row.y > cullMaxY {
+                    break
+                }
+            }
+
+            for id in Array(attachedIDs) where !desiredIDs.contains(id) {
+                if let slot = slots[id] {
+                    slot.hostingView.removeFromSuperviewWithoutNeedingDisplay()
+                    slot.isAttached = false
+                }
+                attachedIDs.remove(id)
+            }
+
+            for idx in desiredIndices {
+                guard idx < rows.count else { continue }
+                let rowID = rows[idx].id
+                let slot = ensureSlot(for: rowID, refreshIfStale: refreshAttachedRoots || !attachedIDs.contains(rowID))
+                let currentRow = rows[idx]
+                let frameHeight = currentRow.height > 0 ? currentRow.height : 1
+                let targetFrame = NSRect(x: contentX, y: currentRow.y, width: contentWidth, height: frameHeight)
+                if slot.hostingView.frame != targetFrame {
+                    slot.hostingView.frame = targetFrame
+                }
+                if !slot.isAttached {
+                    documentView.addSubview(slot.hostingView)
+                    slot.isAttached = true
+                    attachedIDs.insert(rowID)
+                }
+            }
+        }
+
+        private func applyMeasuredHeight(for id: SettingsSlotID, height: CGFloat) {
+            guard height.isFinite, height > 0 || id == .banner, let index = rowIndexByID[id] else { return }
+            let rounded = ceil(height)
+            slots[id]?.measuredHeight = rounded
+            let oldHeight = rows[index].height
+            let delta = rounded - oldHeight
+            guard abs(delta) >= 0.5 else { return }
+
+            let wasAboveViewport: Bool
+            if let clipBounds = scrollView?.contentView.bounds {
+                wasAboveViewport = rows[index].y + oldHeight <= clipBounds.minY + 1
+            } else {
+                wasAboveViewport = false
+            }
+
+            rows[index].height = rounded
+            for i in (index + 1)..<rows.count {
+                rows[i].y += delta
+            }
+            totalContentHeight += delta
+
+            for i in index..<rows.count {
+                let row = rows[i]
+                guard let slot = slots[row.id], slot.isAttached else { continue }
+                let frameHeight = row.height > 0 ? row.height : 1
+                let targetFrame = NSRect(x: contentX, y: row.y, width: contentWidth, height: frameHeight)
+                if slot.hostingView.frame != targetFrame {
+                    slot.hostingView.frame = targetFrame
+                }
+            }
+
+            if wasAboveViewport, let scrollView {
+                let clipView = scrollView.contentView
+                let adjustedY = max(0, clipView.bounds.origin.y + delta)
+                clipView.scroll(to: NSPoint(x: 0, y: adjustedY))
+            }
+
+            updateDocumentFrame(clampScroll: false)
+            pushSectionOffsetsToSpy()
+            notifyScroll()
+        }
+
+        private func pushSectionOffsetsToSpy() {
+            var offsets: [SettingsSection: CGFloat] = [:]
+            offsets.reserveCapacity(visibleSections.count)
+            for row in rows where row.isHeader {
+                if let section = row.section {
+                    offsets[section] = row.y
+                }
+            }
+            spy.updateLayout(sectionOffsets: offsets, visible: visibleSections)
+        }
+
+        private func schedulePrewarmIfNeeded() {
+            prewarmWorkItem?.cancel()
+            prewarmWorkItem = nil
+            guard scrollView?.isActivelyScrolling == false else { return }
+            guard hasUnwarmedRow() else { return }
+            let item = DispatchWorkItem { [weak self] in
+                self?.runPrewarmStep()
+            }
+            prewarmWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: item)
+        }
+
+        private func hasUnwarmedRow() -> Bool {
+            rows.contains { row in
+                guard let slot = slots[row.id] else { return true }
+                return slot.measuredHeight == nil
+                    || slot.lastAppliedGeneration != contentGeneration
+                    || abs(slot.width - contentWidth) >= 0.5
+            }
+        }
+
+        private func runPrewarmStep() {
+            prewarmWorkItem = nil
+            guard scrollView?.isActivelyScrolling == false else { return }
+            var warmed = 0
+            for idx in rows.indices {
+                let row = rows[idx]
+                let needsWarm: Bool
+                if let slot = slots[row.id] {
+                    needsWarm = slot.measuredHeight == nil
+                        || slot.lastAppliedGeneration != contentGeneration
+                        || abs(slot.width - contentWidth) >= 0.5
+                } else {
+                    needsWarm = true
+                }
+                if needsWarm {
+                    _ = ensureSlot(for: row.id, refreshIfStale: true)
+                    warmed += 1
+                    if warmed >= 2 {
+                        break
+                    }
+                }
+            }
+            if warmed > 0 && hasUnwarmedRow() {
+                schedulePrewarmIfNeeded()
+            }
+        }
+
+        private func handleActiveScrollChanged(_ isScrolling: Bool) {
+            if isScrolling {
+                prewarmWorkItem?.cancel()
+                prewarmWorkItem = nil
+                return
+            }
+            for id in attachedIDs {
+                slots[id]?.hostingView.flushDeferredTrackingIfNeeded()
+            }
+            schedulePrewarmIfNeeded()
+        }
+
+        func scroll(to target: SettingsScrollTarget, animated: Bool) {
+            guard let scrollView else { return }
+            let clipView = scrollView.contentView
+            let rawY: CGFloat
+            switch target {
+            case .top:
+                rawY = 0
+            case .section(let section):
+                guard let headerIdx = rows.firstIndex(where: { $0.isHeader && $0.section == section }) else { return }
+                for idx in 0...headerIdx {
+                    let row = rows[idx]
+                    let needsWarm: Bool
+                    if let slot = slots[row.id] {
+                        needsWarm = slot.measuredHeight == nil
+                            || slot.lastAppliedGeneration != contentGeneration
+                            || abs(slot.width - contentWidth) >= 0.5
+                    } else {
+                        needsWarm = true
+                    }
+                    if needsWarm {
+                        _ = ensureSlot(for: row.id, refreshIfStale: true)
+                    }
+                }
+                rawY = rows[headerIdx].y - Self.topPadding
+            }
+            let viewportHeight = clipView.bounds.height
+            let documentHeight = max(totalContentHeight, scrollView.documentView?.frame.height ?? 0)
+            let maxOffsetY = max(0, documentHeight - viewportHeight)
+            let targetY = min(maxOffsetY, max(0, rawY))
+            let point = NSPoint(x: 0, y: targetY)
+            if animated && !reduceMotion {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.22
+                    context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    context.allowsImplicitAnimation = true
+                    clipView.animator().setBoundsOrigin(point)
+                } completionHandler: { [weak self, weak scrollView, weak clipView] in
+                    DispatchQueue.main.async {
+                        if let scrollView, let clipView {
+                            scrollView.reflectScrolledClipView(clipView)
+                        }
+                        self?.updateVisibleSlots(refreshAttachedRoots: false)
+                    }
+                }
+            } else {
+                clipView.scroll(to: point)
+                scrollView.reflectScrolledClipView(clipView)
+                updateVisibleSlots(refreshAttachedRoots: false)
+                notifyScroll()
+            }
+        }
+
+        @objc private func clipViewFrameDidChange(_ notification: Notification) {
+            let oldContentWidth = contentWidth
+            syncViewportGeometry()
+            let contentWidthChanged = abs(contentWidth - oldContentWidth) >= 0.5
+            updateDocumentFrame(clampScroll: true)
+            updateVisibleSlots(refreshAttachedRoots: contentWidthChanged)
+            notifyScroll()
+            if contentWidthChanged {
+                schedulePrewarmIfNeeded()
+            }
+        }
+
+        @objc private func clipViewBoundsDidChange(_ notification: Notification) {
+            updateVisibleSlots(refreshAttachedRoots: false)
+            notifyScroll()
+        }
+
+        private func notifyScroll() {
+            guard let scrollView else { return }
+            let clipView = scrollView.contentView
+            let offsetY = clipView.bounds.origin.y
+            let viewportHeight = clipView.bounds.height
+            let contentHeight = max(totalContentHeight, scrollView.documentView?.frame.height ?? 0)
+            spy.handleScroll(offsetY: offsetY, viewportHeight: viewportHeight, contentHeight: contentHeight)
+        }
+    }
+}
+
+private struct SettingsCommandLineToolRefresher: View {
+    @EnvironmentObject private var commandLineTool: K9CommandLineTool
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .onAppear {
+                commandLineTool.refresh()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                commandLineTool.refresh()
+            }
+    }
+}
+
+private struct SettingsNoticeBanner<Action: View>: View {
+    let symbolName: String
+    let hue: K9Hue
+    let title: String
+    let message: String
+    @ViewBuilder let action: () -> Action
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 11) {
+            K9SheetHeaderIcon(symbolName: symbolName, color: hue.symbolColor, size: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(message)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            action()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .background(
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .fill(hue.baseColor.opacity(0.11))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .strokeBorder(hue.baseColor.opacity(0.32), lineWidth: 0.75)
+        )
+    }
+}
+
+private struct SettingsStoppedBannerView: View {
+    let store: K9Store
+
+    var body: some View {
+        if !store.connectionState.isConnected && store.connectionState != .connecting {
+            SettingsNoticeBanner(
+                symbolName: "server.rack",
+                hue: .amber,
+                title: String(localized: "K9 server is stopped"),
+                message: String(localized: "Settings can't be saved right now. Start the server to edit them.")
+            ) {
+                SettingsActionButton(title: String(localized: "Start K9 Server"), symbolName: "play.circle", isEnabled: !store.isPerformingAction) {
+                    Task { await store.startServer() }
+                }
+            }
+            .padding(.bottom, 22)
+        }
+    }
+}
+
+private struct SettingsStatusBlockView: View {
+    let store: K9Store
+
+    var body: some View {
+        if store.connectionState.isConnected, let error = store.settingsLoadError {
+            SettingsNoticeBanner(
+                symbolName: "exclamationmark.triangle",
+                hue: .red,
+                title: String(localized: "Couldn't load settings"),
+                message: error
+            ) {
+                SettingsActionButton(title: String(localized: "Retry"), symbolName: "arrow.clockwise", isEnabled: !store.isLoadingSettings) {
+                    Task { await store.loadSettings(force: true) }
+                }
+            }
+            .padding(.bottom, 22)
+        } else if store.settings == nil, store.isLoadingSettings {
+            HStack(alignment: .center, spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Loading settings…")
+                    .font(.system(size: 12))
+                    .foregroundStyle(K9TextColor.secondary)
+            }
+            .padding(.bottom, 22)
+        }
+    }
+}
+
+private struct SettingsRemovalToastOverlay: View {
+    let lastRemoval: SettingsRemoval?
+    let canWrite: Bool
+    let onUndo: (SettingsRemoval) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            if let removal = lastRemoval {
+                HStack(alignment: .center, spacing: 8) {
+                    K9LineAlignedIcon(
+                        symbolName: "checkmark.circle.fill",
+                        color: K9Hue.green.symbolColor,
+                        iconSize: K9IconSize.standard,
+                        boxWidth: 15,
+                        lineHeight: 16
+                    )
+                    Text(String(localized: "Removed \(removal.item)."))
+                        .font(K9Type.subhead)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 260, alignment: .leading)
+                    Button(String(localized: "Undo")) {
+                        onUndo(removal)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .disabled(!canWrite)
+                }
+                .fixedSize()
+                .padding(.horizontal, 13)
+                .padding(.vertical, 8)
+                .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                )
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.10), radius: 10, y: 4)
+                .padding(18)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: lastRemoval)
+    }
+}
+
+private struct SettingsServerCardView: View {
+    let store: K9Store
+    let showsRow: Bool
+    let pendingPollInterval: Int?
+    let rowError: String?
+
+    @State private var timelineOrigin = Date()
+
+    private var isConnected: Bool {
+        store.connectionState.isConnected
+    }
+
+    private var pollIntervalPendingRestart: Bool {
+        guard isConnected, let settings = store.settings else { return false }
+        let configured = pendingPollInterval ?? settings.values.pollIntervalSeconds
+        let effective = store.effectivePollIntervalSeconds ?? settings.server.pollIntervalEffectiveSeconds
+        return configured != effective
+    }
+
+    var body: some View {
+        SettingsCard(kind: .server) {
+            if showsRow {
+                TimelineView(.periodic(from: timelineOrigin, by: 30)) { context in
+                    SettingsRow(
+                        title: store.connectionState.label,
+                        detail: serverDetail(at: context.date),
+                        chips: pollIntervalPendingRestart ? [SettingsChip.pendingRestart] : [],
+                        error: rowError
+                    ) {
+                        if isConnected {
+                            SettingsActionButton(title: String(localized: "Restart"), symbolName: "arrow.clockwise", isEnabled: !store.isPerformingAction) {
+                                Task { await store.restartServer() }
+                            }
+                            SettingsActionButton(title: String(localized: "Stop"), symbolName: "stop", isEnabled: !store.isPerformingAction) {
+                                Task { await store.stopServer() }
+                            }
+                        } else {
+                            SettingsActionButton(title: String(localized: "Start Server"), symbolName: "play.circle", isEnabled: !store.isPerformingAction) {
+                                Task { await store.startServer() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func serverDetail(at date: Date) -> String {
+        guard isConnected else {
+            return String(localized: "The app starts the server when it launches. You can also start it manually.")
+        }
+        guard let pid = store.serverPid ?? store.settings?.server.pid else {
+            return String(localized: "The app starts the server automatically when it launches.")
+        }
+        let startedAt = K9Formatter.parseISO(store.serverStartedAt ?? store.settings?.server.startedAt) ?? date
+        let elapsed = max(0, Int(date.timeIntervalSince(startedAt)))
+        let uptime = Duration.seconds(elapsed).formatted(
+            .units(allowed: [.days, .hours, .minutes, .seconds], width: .wide, maximumUnitCount: 1)
+        )
+        return String(localized: "pid \(String(pid)) · up \(uptime) · The app starts the server automatically when it launches.")
+    }
+}
+
+private struct SettingsPollingRowView: View {
+    let store: K9Store
+    let settings: SettingsPayload
+    let rowError: String?
+
+    @State private var timelineOrigin = Date()
+
+    var body: some View {
+        let paused = store.serverPaused ?? settings.server.paused
+        TimelineView(.periodic(from: timelineOrigin, by: 5)) { context in
+            SettingsRow(
+                title: String(localized: "GitHub Polling"),
+                detail: pollingDetail(paused: paused, now: context.date),
+                chips: paused ? [SettingsChip(text: String(localized: "Paused"), tone: .amber, style: .badge)] : [],
+                error: rowError
+            ) {
+                SettingsActionButton(
+                    title: paused ? String(localized: "Resume Polling") : String(localized: "Pause Polling"),
+                    symbolName: paused ? "play.circle" : "pause.fill",
+                    isEnabled: store.connectionState.isConnected && !store.isPerformingAction
+                ) {
+                    Task { await store.togglePausePolling() }
+                }
+            }
+        }
+    }
+
+    private func pollingDetail(paused: Bool, now: Date) -> String {
+        if paused {
+            return String(localized: "Paused · resumes automatically when the server restarts")
+        }
+        let effective = store.effectivePollIntervalSeconds ?? settings.server.pollIntervalEffectiveSeconds
+        let interval = String(effective)
+        guard let lastTick = K9Formatter.parseISO(store.serverLastTickAt ?? settings.server.lastTickAt) else {
+            return String(localized: "every \(interval)s · not synced yet")
+        }
+        let last = SettingsStaticMetadata.relativeDateFormatter.localizedString(fromTimeInterval: -max(1, now.timeIntervalSince(lastTick)))
+        return String(localized: "every \(interval)s · last \(last)")
+    }
+}
+
+private struct SettingsPollIntervalRowView: View {
+    let store: K9Store
+    let settings: SettingsPayload
+    let filter: SettingsFilter
+    let value: Int
+    let rowError: String?
+    let canWrite: Bool
+    let onCommit: (Int) -> Void
+
+    var body: some View {
+        let effective = store.effectivePollIntervalSeconds ?? settings.server.pollIntervalEffectiveSeconds
+        let pendingRestart = store.connectionState.isConnected && value != effective
+        SettingsRow(
+            title: filter.title("pollInterval"),
+            detail: filter.detail("pollInterval"),
+            chips: pendingRestart ? [SettingsChip.pendingRestart] : [],
+            error: rowError
+        ) {
+            if pendingRestart {
+                SettingsActionButton(title: String(localized: "Restart Server"), symbolName: "arrow.clockwise", isEnabled: !store.isPerformingAction) {
+                    Task { await store.restartServer() }
+                }
+            }
+            SettingsStepperField(
+                label: filter.title("pollInterval"),
+                value: value,
+                range: 15...86400,
+                step: 15,
+                unit: String(localized: "sec"),
+                isDisabled: !canWrite,
+                onCommit: onCommit
+            )
+        }
+    }
+}
+
+private struct SettingsSchedulingCardView: View {
+    let settings: SettingsPayload
+    let filter: SettingsFilter
+    let poolState: SettingsSimulatorPoolState
+    let concurrency: Int
+    let stallTimeout: Int
+    let concurrencyError: String?
+    let stallTimeoutError: String?
+    let canWrite: Bool
+    let onApplyConcurrency: (Int) -> Void
+    let onApplyStallTimeout: (Int) -> Void
+
+    var body: some View {
+        let iPhones = settings.simulators.filter { poolState.isOn($0) && $0.family == "iphone" }.count
+        let showConcurrency = filter.row("maxConcurrency")
+        let showStall = filter.row("stallTimeout")
+        SettingsCard(kind: .scheduling) {
+            if showConcurrency {
+                SettingsRow(
+                    title: filter.title("maxConcurrency"),
+                    detail: filter.detail("maxConcurrency"),
+                    chips: [concurrencyChip(concurrency: concurrency, iPhones: iPhones)],
+                    error: concurrencyError
+                ) {
+                    SettingsStepperField(
+                        label: filter.title("maxConcurrency"),
+                        value: concurrency,
+                        range: 1...32,
+                        unit: String(localized: "tasks"),
+                        isDisabled: !canWrite,
+                        onCommit: onApplyConcurrency
+                    )
+                }
+            }
+            if showStall {
+                if showConcurrency {
+                    SettingsRowDivider()
+                }
+                SettingsRow(
+                    title: filter.title("stallTimeout"),
+                    detail: filter.detail("stallTimeout"),
+                    error: stallTimeoutError
+                ) {
+                    SettingsStepperField(
+                        label: filter.title("stallTimeout"),
+                        value: stallTimeout,
+                        range: 5...1440,
+                        step: 5,
+                        unit: String(localized: "min"),
+                        isDisabled: !canWrite,
+                        onCommit: onApplyStallTimeout
+                    )
+                }
+            }
+        }
+    }
+
+    private func concurrencyChip(concurrency: Int, iPhones: Int) -> SettingsChip {
+        if concurrency > iPhones {
+            return SettingsChip(
+                text: String(localized: "\(String(concurrency - iPhones)) more than the simulator pool, extra tasks wait in the queue"),
+                tone: .amber
+            )
+        }
+        return SettingsChip(
+            text: iPhones == 1
+                ? String(localized: "Simulator pool: 1 iPhone")
+                : String(localized: "Simulator pool: \(String(iPhones)) iPhones"),
+            tone: .gray
+        )
+    }
+}
+
+private struct SettingsSimulatorPoolCardView: View {
+    let store: K9Store
+    let settings: SettingsPayload
+    let filter: SettingsFilter
+    let poolState: SettingsSimulatorPoolState
+    let simulatorNames: [String]
+    let simulatorUdids: [String]
+    let rowErrors: [String: String]
+    let canWrite: Bool
+    let onApply: ([String: JSONValue], String, ((Bool) -> Void)?) -> Void
+    let onNewSimulator: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let simulators = settings.simulators
+        let leasesByUdid = store.simulatorLeaseByUdid
+        let primary = simulators.filter { $0.inPool || poolState.stickySimulators.contains($0.udid) }
+        let others = simulators.filter { !$0.inPool && !poolState.stickySimulators.contains($0.udid) }
+        let visiblePrimary = primary.filter { filter.row(rowID($0)) }
+        let isSearching = !filter.query.isEmpty
+        let visibleOthers = isSearching ? others.filter { filter.row(rowID($0)) } : others
+        let pooled = simulators.filter { poolState.isOn($0) }
+        let leased = pooled.filter { (leasesByUdid[$0.udid]?.taskId ?? $0.leasedTaskId) != nil }.count
+        let showEmpty = simulators.isEmpty && filter.row("simulatorsEmpty")
+        let hasPrimaryOrEmpty = showEmpty || !visiblePrimary.isEmpty
+        SettingsCard(kind: .simulatorPool) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(String(localized: "\(String(leased))/\(String(pooled.count)) in use"))
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(K9TextColor.secondary)
+                SettingsActionButton(title: String(localized: "New Simulator…"), symbolName: "plus", isEnabled: canWrite, action: onNewSimulator)
+            }
+        } rows: {
+            if showEmpty {
+                Text(String(localized: "No available iOS simulators were found on this Mac."))
+                    .font(.system(size: 12))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            ForEach(Array(visiblePrimary.enumerated()), id: \.element.id) { index, simulator in
+                if index > 0 || showEmpty {
+                    SettingsRowDivider()
+                }
+                simulatorRow(simulator, leasesByUdid: leasesByUdid)
+            }
+            if isSearching {
+                ForEach(Array(visibleOthers.enumerated()), id: \.element.id) { index, simulator in
+                    if index > 0 || hasPrimaryOrEmpty {
+                        SettingsRowDivider()
+                    }
+                    simulatorRow(simulator, leasesByUdid: leasesByUdid)
+                }
+            } else if !others.isEmpty {
+                if hasPrimaryOrEmpty {
+                    SettingsRowDivider()
+                }
+                moreSimulatorsButton(count: others.count)
+                if poolState.showsAllSimulators {
+                    ForEach(others) { simulator in
+                        SettingsRowDivider()
+                        simulatorRow(simulator, leasesByUdid: leasesByUdid)
+                    }
+                }
+            }
+        } note: {
+            Text("Checked simulators are assigned to tasks. When max concurrency is higher than the number of iPhones, extra tasks wait for a simulator. If none are checked or none of the checked ones can be found, K9 uses simulators with iPhone in the name, up to max concurrency (at least 2).")
+        }
+    }
+
+    private func rowID(_ simulator: SettingsSimulator) -> String {
+        "simulator:\(simulator.udid)"
+    }
+
+    private func moreSimulatorsButton(count: Int) -> some View {
+        Button {
+            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                poolState.showsAllSimulators.toggle()
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .rotationEffect(.degrees(poolState.showsAllSimulators ? 90 : 0))
+                    .frame(width: 12, alignment: .center)
+                Text(
+                    poolState.showsAllSimulators
+                        ? String(localized: "Hide Other Simulators")
+                        : (count == 1
+                            ? String(localized: "Show 1 more available simulator")
+                            : String(localized: "Show \(String(count)) more available simulators"))
+                )
+                .font(.system(size: 11.5, weight: .medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(K9TextColor.secondary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func simulatorRow(_ simulator: SettingsSimulator, leasesByUdid: [String: SimulatorLease]) -> some View {
+        let isAuto = simulator.inPool && simulator.poolReason == "auto"
+        let isAutoTablet = isAuto && simulator.family == "ipad"
+        var subtitle = "\(simulator.model) · \(simulator.runtime)"
+        if isAutoTablet {
+            subtitle += " · " + String(localized: "Added automatically when the pool has no iPad")
+        } else if isAuto {
+            subtitle += " · " + String(localized: "Picked automatically")
+        }
+        return SettingsSimulatorRow(
+            simulator: simulator,
+            subtitle: subtitle,
+            isOn: poolState.isOn(simulator),
+            lockHelp: isAutoTablet ? String(localized: "Added automatically when no iPad is checked in the pool") : nil,
+            leasedTaskId: leasesByUdid[simulator.udid]?.taskId ?? simulator.leasedTaskId,
+            isEnabled: canWrite,
+            error: rowErrors[rowID(simulator)],
+            onToggle: { isOn in
+                toggleSimulator(simulator, isOn: isOn)
+            },
+            onOpenTask: { taskId in
+                if let task = store.task(for: taskId) {
+                    store.jumpToTaskDetail(task)
+                }
+            }
+        )
+    }
+
+    private func toggleSimulator(_ simulator: SettingsSimulator, isOn: Bool) {
+        guard canWrite else { return }
+        let namesKey = "simulators.names"
+        let udidsKey = "simulators.udids"
+        let all = settings.simulators
+        var names = simulatorNames
+        var udids = simulatorUdids
+
+        func isUniqueName(_ candidate: SettingsSimulator) -> Bool {
+            all.filter { $0.name == candidate.name }.count == 1
+        }
+
+        func include(_ candidate: SettingsSimulator) {
+            if isUniqueName(candidate) {
+                if !names.contains(candidate.name) {
+                    names.append(candidate.name)
+                }
+            } else if !udids.contains(candidate.udid) {
+                udids.append(candidate.udid)
+            }
+        }
+
+        let hasExplicitPool = all.contains { $0.inPool && ($0.poolReason == "name" || $0.poolReason == "udid") }
+        if !hasExplicitPool {
+            for candidate in all where candidate.inPool && candidate.poolReason == "auto" && candidate.family != "ipad" {
+                include(candidate)
+            }
+        }
+
+        if isOn {
+            include(simulator)
+        } else {
+            udids.removeAll { $0 == simulator.udid }
+            if isUniqueName(simulator) || simulator.poolReason == "name" {
+                names.removeAll { $0 == simulator.name }
+            }
+        }
+
+        let udid = simulator.udid
+        poolState.simulatorDraft[udid] = isOn
+        poolState.stickySimulators.insert(udid)
+        let changes: [String: JSONValue] = [
+            namesKey: .array(names.map { .string($0) }),
+            udidsKey: .array(udids.map { .string($0) })
+        ]
+        onApply(changes, rowID(simulator)) { _ in
+            poolState.simulatorDraft[udid] = nil
+        }
+    }
+}
+
+private struct SettingsTerminalFontCardView: View {
+    let terminalManager: K9TerminalManager
+    let fontState: SettingsTerminalFontState
+    let filter: SettingsFilter
+
+    var body: some View {
+        let appearance = terminalManager.appearance
+        let showFamily = filter.row("terminalFontFamily")
+        let showSize = filter.row("terminalFontSize")
+        let showLineHeight = filter.row("terminalLineHeight")
+        let showThicken = filter.row("terminalThicken")
+        SettingsCard(kind: .terminalFont) {
+            SettingsActionButton(
+                title: String(localized: "Match Rex.app"),
+                isEnabled: fontState.rexDefaults.map { $0 != appearance } ?? true
+            ) {
+                terminalManager.matchRexApp()
+                fontState.rexDefaults = terminalManager.appearance
+            }
+            .help(String(localized: "Use Rex.app's font, size, stroke and cursor style, and reset the other terminal settings to their defaults."))
+        } rows: {
+            if showFamily {
+                SettingsRow(title: filter.title("terminalFontFamily"), detail: filter.detail("terminalFontFamily")) {
+                    SettingsTerminalFontPicker(
+                        title: filter.title("terminalFontFamily"),
+                        families: fontState.choices(including: appearance.fontFamily),
+                        selection: appearance.fontFamily
+                    ) { family in
+                        terminalManager.appearance.fontFamily = family
+                    }
+                    .fixedSize()
+                }
+            }
+            if showSize {
+                if showFamily {
+                    SettingsRowDivider()
+                }
+                SettingsRow(title: filter.title("terminalFontSize"), detail: filter.detail("terminalFontSize")) {
+                    SettingsStepperField(
+                        label: filter.title("terminalFontSize"),
+                        value: appearance.fontSize,
+                        range: K9TerminalAppearance.fontSizeRange,
+                        unit: String(localized: "pt")
+                    ) { newValue in
+                        terminalManager.appearance.fontSize = newValue
+                    }
+                }
+            }
+            if showLineHeight {
+                if showFamily || showSize {
+                    SettingsRowDivider()
+                }
+                SettingsRow(title: filter.title("terminalLineHeight"), detail: filter.detail("terminalLineHeight")) {
+                    SettingsStepperField(
+                        label: filter.title("terminalLineHeight"),
+                        value: appearance.lineHeight,
+                        range: K9TerminalAppearance.lineHeightRange,
+                        step: K9TerminalAppearance.lineHeightStep,
+                        unit: "%"
+                    ) { newValue in
+                        terminalManager.appearance.lineHeight = newValue
+                    }
+                }
+            }
+            if showThicken {
+                if showFamily || showSize || showLineHeight {
+                    SettingsRowDivider()
+                }
+                SettingsRow(title: filter.title("terminalThicken"), detail: filter.detail("terminalThicken")) {
+                    Toggle(filter.title("terminalThicken"), isOn: Binding(
+                        get: { terminalManager.appearance.fontThicken },
+                        set: { terminalManager.appearance.fontThicken = $0 }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(SettingsSwitchToggleStyle())
+                }
+            }
+        }
+    }
+}
+
+private struct SettingsTerminalCursorCardView: View {
+    let terminalManager: K9TerminalManager
+    let filter: SettingsFilter
+
+    var body: some View {
+        let showStyle = filter.row("terminalCursorStyle")
+        let showBlink = filter.row("terminalCursorBlink")
+        SettingsCard(kind: .terminalCursor) {
+            if showStyle {
+                SettingsRow(title: filter.title("terminalCursorStyle"), detail: filter.detail("terminalCursorStyle")) {
+                    Picker(filter.title("terminalCursorStyle"), selection: Binding(
+                        get: { terminalManager.appearance.cursorStyle },
+                        set: { terminalManager.appearance.cursorStyle = $0 }
+                    )) {
+                        ForEach(K9TerminalCursorStyle.allCases, id: \.self) { style in
+                            Text(style.settingsTitle)
+                                .tag(style)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+            }
+            if showBlink {
+                if showStyle {
+                    SettingsRowDivider()
+                }
+                SettingsRow(title: filter.title("terminalCursorBlink"), detail: filter.detail("terminalCursorBlink")) {
+                    Toggle(filter.title("terminalCursorBlink"), isOn: Binding(
+                        get: { terminalManager.appearance.cursorBlink },
+                        set: { terminalManager.appearance.cursorBlink = $0 }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(SettingsSwitchToggleStyle())
+                }
+            }
+        }
+    }
+}
+
+private struct SettingsTerminalColorsCardView: View {
+    let terminalManager: K9TerminalManager
+    let filter: SettingsFilter
+
+    var body: some View {
+        let appearance = terminalManager.appearance
+        let isCustom = appearance.colorSource == .custom
+        let showSource = filter.row("terminalColorSource")
+        let showLight = filter.row("terminalLightTheme")
+        let showDark = filter.row("terminalDarkTheme")
+        SettingsCard(kind: .terminalColors) {
+            if showSource {
+                SettingsRow(
+                    title: filter.title("terminalColorSource"),
+                    detail: colorSourceDescription(appearance.colorSource)
+                ) {
+                    Picker(filter.title("terminalColorSource"), selection: Binding(
+                        get: { terminalManager.appearance.colorSource },
+                        set: { terminalManager.appearance.colorSource = $0 }
+                    )) {
+                        ForEach(K9TerminalColorSource.allCases, id: \.self) { source in
+                            Text(source.settingsTitle)
+                                .tag(source)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+            }
+            if showLight {
+                if showSource {
+                    SettingsRowDivider()
+                }
+                SettingsRow(title: filter.title("terminalLightTheme"), detail: filter.detail("terminalLightTheme"), isDimmed: !isCustom) {
+                    SettingsTerminalThemePicker(
+                        title: filter.title("terminalLightTheme"),
+                        dark: false,
+                        selection: appearance.lightTheme,
+                        isEnabled: isCustom
+                    ) { name in
+                        terminalManager.appearance.lightTheme = name
+                    }
+                }
+            }
+            if showDark {
+                if showSource || showLight {
+                    SettingsRowDivider()
+                }
+                SettingsRow(title: filter.title("terminalDarkTheme"), detail: filter.detail("terminalDarkTheme"), isDimmed: !isCustom) {
+                    SettingsTerminalThemePicker(
+                        title: filter.title("terminalDarkTheme"),
+                        dark: true,
+                        selection: appearance.darkTheme,
+                        isEnabled: isCustom
+                    ) { name in
+                        terminalManager.appearance.darkTheme = name
+                    }
+                }
+            }
+        }
+    }
+
+    private func colorSourceDescription(_ source: K9TerminalColorSource) -> String {
+        switch source {
+        case .rex:
+            return String(localized: "Live Rex tabs use the colors each Rex terminal reports, the same ones Rex.app shows. Local shells use the most recent Rex colors.")
+        case .custom:
+            return String(localized: "K9 also sends these colors to the Rex server while it controls a terminal, so programs see the same colors.")
+        }
+    }
+}
+
+private struct SettingsTerminalPaddingCardView: View {
+    let terminalManager: K9TerminalManager
+    let filter: SettingsFilter
+
+    var body: some View {
+        let appearance = terminalManager.appearance
+        let showX = filter.row("terminalPaddingX")
+        let showY = filter.row("terminalPaddingY")
+        SettingsCard(kind: .terminalPadding) {
+            if showX {
+                SettingsRow(title: filter.title("terminalPaddingX"), detail: filter.detail("terminalPaddingX")) {
+                    SettingsStepperField(
+                        label: filter.title("terminalPaddingX"),
+                        value: appearance.paddingX,
+                        range: K9TerminalAppearance.paddingRange,
+                        unit: String(localized: "pt")
+                    ) { newValue in
+                        terminalManager.appearance.paddingX = newValue
+                    }
+                }
+            }
+            if showY {
+                if showX {
+                    SettingsRowDivider()
+                }
+                SettingsRow(title: filter.title("terminalPaddingY"), detail: filter.detail("terminalPaddingY")) {
+                    SettingsStepperField(
+                        label: filter.title("terminalPaddingY"),
+                        value: appearance.paddingY,
+                        range: K9TerminalAppearance.paddingRange,
+                        unit: String(localized: "pt")
+                    ) { newValue in
+                        terminalManager.appearance.paddingY = newValue
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct SettingsUpdatesCardView: View {
+    let filter: SettingsFilter
+    @EnvironmentObject private var appUpdater: K9AppUpdater
+
+    var body: some View {
+        let showVersion = filter.row("appVersion")
+        let showAuto = filter.row("automaticUpdates")
+        SettingsCard(kind: .updates, hasNote: !K9AppUpdater.isEnabled) {
+            if showVersion {
+                SettingsRow(title: filter.title("appVersion"), detail: filter.detail("appVersion")) {
+                    SettingsActionButton(
+                        title: String(localized: "Check Now"),
+                        symbolName: "arrow.clockwise",
+                        isEnabled: K9AppUpdater.isEnabled && appUpdater.canCheckForUpdates
+                    ) {
+                        appUpdater.checkForUpdates()
+                    }
+                }
+            }
+            if showAuto {
+                if showVersion {
+                    SettingsRowDivider()
+                }
+                SettingsRow(title: filter.title("automaticUpdates"), detail: filter.detail("automaticUpdates"), isDimmed: !K9AppUpdater.isEnabled) {
+                    Toggle(filter.title("automaticUpdates"), isOn: Binding(
+                        get: { appUpdater.automaticallyChecksForUpdates },
+                        set: { appUpdater.setAutomaticallyChecksForUpdates($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(SettingsSwitchToggleStyle())
+                    .disabled(!K9AppUpdater.isEnabled)
+                }
+            }
+        } note: {
+            Text("Development builds don't check for updates.")
+        }
+    }
+}
+
+private struct SettingsCommandLineToolCardView: View {
+    let filter: SettingsFilter
+    @EnvironmentObject private var commandLineTool: K9CommandLineTool
+
+    var body: some View {
+        SettingsCard(kind: .commandLineTool) {
+            if filter.row("commandLineTool") {
+                SettingsRow(
+                    title: filter.title("commandLineTool"),
+                    detail: commandLineToolDetail,
+                    chips: [commandLineToolChip]
+                ) {
+                    SettingsActionButton(
+                        title: String(localized: "Install Command Line Tool…"),
+                        symbolName: "arrow.down.to.line",
+                        isEnabled: commandLineTool.canInstall && commandLineTool.status != .installed
+                    ) {
+                        commandLineTool.install()
+                    }
+                }
+            }
+        } note: {
+            Text("Agents call the k9 tool inside K9 directly, so they don't need this link.")
+        }
+    }
+
+    private var commandLineToolChip: SettingsChip {
+        switch commandLineTool.status {
+        case .installed:
+            return SettingsChip(text: String(localized: "Installed"), tone: .green, style: .badge)
+        case .notInstalled:
+            return SettingsChip(text: String(localized: "Not Installed"), tone: .gray, style: .badge)
+        case .linkedElsewhere, .otherFile:
+            return SettingsChip(text: String(localized: "Points Elsewhere"), tone: .amber, style: .badge)
+        case .unavailable, .temporaryLocation:
+            return SettingsChip(text: String(localized: "Unavailable"), tone: .gray, style: .badge)
+        }
+    }
+
+    private var commandLineToolDetail: String {
+        let path = K9CommandLineTool.linkPath
+        switch commandLineTool.status {
+        case .installed:
+            return String(localized: "\(path) runs the k9 tool inside this copy of K9.")
+        case .notInstalled:
+            return String(localized: "Adds a link at \(path) so you can run k9 in any terminal. Asks for an administrator password.")
+        case .linkedElsewhere(let destination):
+            return String(localized: "\(path) points to \(destination). Installing replaces it after you confirm.")
+        case .otherFile:
+            return String(localized: "\(path) is a file that wasn't installed by K9. Installing replaces it after you confirm.")
+        case .unavailable:
+            return String(localized: "This build of K9 doesn't include the k9 tool. Release builds do.")
+        case .temporaryLocation:
+            return String(localized: "Move K9 to the Applications folder before installing the k9 command.")
         }
     }
 }
@@ -3008,17 +4323,20 @@ struct SettingsCategoryList: View {
 
 struct SettingsCard<Trailing: View, Rows: View, Note: View>: View {
     let kind: SettingsCardKind
+    let hasNote: Bool
     let trailing: Trailing
     let rows: Rows
     let note: Note
 
     init(
         kind: SettingsCardKind,
+        hasNote: Bool = true,
         @ViewBuilder trailing: () -> Trailing,
         @ViewBuilder rows: () -> Rows,
         @ViewBuilder note: () -> Note
     ) {
         self.kind = kind
+        self.hasNote = hasNote && Note.self != EmptyView.self
         self.trailing = trailing()
         self.rows = rows()
         self.note = note()
@@ -3029,31 +4347,19 @@ struct SettingsCard<Trailing: View, Rows: View, Note: View>: View {
             trailing
         } content: {
             VStack(alignment: .leading, spacing: 0) {
-                Group(subviews: rows) { subviews in
-                    ForEach(subviews) { subview in
-                        if subview.id != subviews.first?.id {
-                            Divider()
-                                .padding(.leading, 14)
-                        }
-                        subview
+                rows
+                if hasNote {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 4) {
+                        note
                     }
-                }
-                Group(subviews: note) { subviews in
-                    if !subviews.isEmpty {
-                        Divider()
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(subviews) { subview in
-                                subview
-                            }
-                        }
-                        .font(.system(size: 11))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 14)
-                        .padding(.top, 9)
-                        .padding(.bottom, 11)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 9)
+                    .padding(.bottom, 11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
@@ -3062,19 +4368,19 @@ struct SettingsCard<Trailing: View, Rows: View, Note: View>: View {
 
 extension SettingsCard where Trailing == EmptyView, Note == EmptyView {
     init(kind: SettingsCardKind, @ViewBuilder rows: () -> Rows) {
-        self.init(kind: kind, trailing: { EmptyView() }, rows: rows, note: { EmptyView() })
+        self.init(kind: kind, hasNote: false, trailing: { EmptyView() }, rows: rows, note: { EmptyView() })
     }
 }
 
 extension SettingsCard where Trailing == EmptyView {
-    init(kind: SettingsCardKind, @ViewBuilder rows: () -> Rows, @ViewBuilder note: () -> Note) {
-        self.init(kind: kind, trailing: { EmptyView() }, rows: rows, note: note)
+    init(kind: SettingsCardKind, hasNote: Bool = true, @ViewBuilder rows: () -> Rows, @ViewBuilder note: () -> Note) {
+        self.init(kind: kind, hasNote: hasNote, trailing: { EmptyView() }, rows: rows, note: note)
     }
 }
 
 extension SettingsCard where Note == EmptyView {
     init(kind: SettingsCardKind, @ViewBuilder trailing: () -> Trailing, @ViewBuilder rows: () -> Rows) {
-        self.init(kind: kind, trailing: trailing, rows: rows, note: { EmptyView() })
+        self.init(kind: kind, hasNote: false, trailing: trailing, rows: rows, note: { EmptyView() })
     }
 }
 
@@ -3112,19 +4418,25 @@ struct SettingsRow<Control: View, Footer: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .center, spacing: 6) {
+                    Group {
+                        if chips.isEmpty {
                             titleText
-                            ForEach(chips, id: \.self) { chip in
-                                SettingsChipView(chip: chip)
-                                    .fixedSize()
-                            }
-                        }
-                        VStack(alignment: .leading, spacing: 4) {
-                            titleText
-                            ForEach(chips, id: \.self) { chip in
-                                SettingsChipView(chip: chip, wraps: true)
-                                    .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(alignment: .center, spacing: 6) {
+                                    titleText
+                                    ForEach(chips, id: \.self) { chip in
+                                        SettingsChipView(chip: chip)
+                                            .fixedSize()
+                                    }
+                                }
+                                VStack(alignment: .leading, spacing: 4) {
+                                    titleText
+                                    ForEach(chips, id: \.self) { chip in
+                                        SettingsChipView(chip: chip, wraps: true)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
                             }
                         }
                     }
@@ -3190,14 +4502,16 @@ struct SettingsHighlightedText: View {
     @Environment(\.settingsSearchQuery) private var query
 
     var body: some View {
-        Text(highlighted)
+        if query.isEmpty {
+            Text(verbatim: text)
+        } else {
+            Text(highlighted)
+        }
     }
 
     private var highlighted: AttributedString {
         var attributed = AttributedString(text)
-        guard !query.isEmpty,
-              let range = attributed.range(of: query, options: [.caseInsensitive, .diacriticInsensitive])
-        else {
+        guard let range = attributed.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) else {
             return attributed
         }
         attributed[range][AttributeScopes.SwiftUIAttributes.BackgroundColorAttribute.self] = K9Hue.yellow.baseColor.opacity(0.35)
@@ -3205,25 +4519,41 @@ struct SettingsHighlightedText: View {
     }
 }
 
+@MainActor
+private enum SettingsMarkdownCache {
+    private static var storage: [String: AttributedString] = [:]
+
+    static func attributed(for text: String) -> AttributedString? {
+        if let cached = storage[text] {
+            return cached
+        }
+        guard let parsed = try? AttributedString(
+            markdown: text,
+            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) else {
+            return nil
+        }
+        if storage.count < 128 {
+            storage[text] = parsed
+        }
+        return parsed
+    }
+}
+
 struct SettingsDetailText: View {
     let text: String
 
     var body: some View {
-        Text(attributed)
-            .font(.system(size: 11))
-            .foregroundStyle(K9TextColor.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var attributed: AttributedString {
-        if text.contains("`"),
-           let parsed = try? AttributedString(
-               markdown: text,
-               options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-           ) {
-            return parsed
+        Group {
+            if text.contains("`"), let parsed = SettingsMarkdownCache.attributed(for: text) {
+                Text(parsed)
+            } else {
+                Text(verbatim: text)
+            }
         }
-        return AttributedString(text)
+        .font(.system(size: 11))
+        .foregroundStyle(K9TextColor.secondary)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -3251,26 +4581,90 @@ struct SettingsChipView: View {
     }
 }
 
+struct SettingsSwitchToggleStyle: ToggleStyle {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                Capsule(style: .continuous)
+                    .fill(
+                        configuration.isOn
+                            ? Color.accentColor
+                            : (colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.14))
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(
+                                configuration.isOn
+                                    ? Color.clear
+                                    : (colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)),
+                                lineWidth: 0.5
+                            )
+                    )
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 12, height: 12)
+                    .padding(2)
+            }
+            .frame(width: 28, height: 16)
+            .contentShape(Capsule(style: .continuous))
+            .opacity(isEnabled ? 1 : 0.45)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isOn)
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) {
+                configuration.label
+            }
+            .toggleStyle(.automatic)
+        }
+    }
+}
+
 struct SettingsActionButton: View {
     let title: String
     var symbolName: String? = nil
     var isEnabled: Bool = true
     let action: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         Button(action: action) {
-            if let symbolName {
-                K9ActionButtonLabel(title: title, symbolName: symbolName, iconSize: 10.5, fontSize: 11.5, weight: .medium)
-            } else {
-                Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .lineLimit(1)
+            Group {
+                if let symbolName {
+                    K9ActionButtonLabel(title: title, symbolName: symbolName, iconSize: 10.5, fontSize: 11.5, weight: .medium)
+                } else {
+                    Text(title)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
+                }
             }
+            .foregroundStyle(Color.primary)
+            .padding(.horizontal, 9)
+            .frame(height: 22)
+            .background(
+                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.085) : Color.white)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                    .strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.14),
+                        lineWidth: 0.5
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .buttonStyle(K9PressableStyle())
         .fixedSize()
         .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.45)
     }
 }
 
@@ -3278,7 +4672,6 @@ struct SettingsLinkButton: View {
     let title: String
     let symbolName: String
     let action: () -> Void
-    @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
@@ -3287,15 +4680,11 @@ struct SettingsLinkButton: View {
                     .font(.system(size: 10.5, weight: .medium))
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
-                    .underline(isHovered)
             }
             .foregroundStyle(Color.accentColor)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering in
-            isHovered = hovering
-        }
     }
 }
 
@@ -3310,7 +4699,6 @@ struct SettingsPathText: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .textSelection(.enabled)
         .help(text)
     }
 }
@@ -3477,7 +4865,6 @@ struct SettingsOptionRow<Status: View>: View {
     let status: Status
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
 
     init(
         isSelected: Bool,
@@ -3552,12 +4939,6 @@ struct SettingsOptionRow<Status: View>: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-        .background(isHovered && isEnabled && !isSelected ? Color.primary.opacity(0.03) : Color.clear)
-        .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                isHovered = hovering
-            }
-        }
     }
 }
 
@@ -3635,10 +5016,25 @@ struct SettingsTagList: View {
     @State private var draft = ""
     @FocusState private var isFieldFocused: Bool
 
+    private struct TaggedItem: Identifiable {
+        let id: String
+        let index: Int
+        let value: String
+    }
+
+    private var taggedItems: [TaggedItem] {
+        var counts: [String: Int] = [:]
+        return items.enumerated().map { index, value in
+            let count = counts[value, default: 0]
+            counts[value] = count + 1
+            return TaggedItem(id: count == 0 ? value : "\(value)#\(count)", index: index, value: value)
+        }
+    }
+
     var body: some View {
         K9FlowLayout(spacing: 6, lineSpacing: 6) {
-            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                tag(item, index: index)
+            ForEach(taggedItems) { entry in
+                tag(entry.value, index: entry.index)
             }
             if isAdding {
                 addField
@@ -3941,6 +5337,7 @@ struct SettingsTerminalFontPicker: NSViewRepresentable {
         button.target = context.coordinator
         button.action = #selector(Coordinator.select(_:))
         button.setContentHuggingPriority(.required, for: .horizontal)
+        button.menu?.delegate = context.coordinator
         return button
     }
 
@@ -3948,31 +5345,47 @@ struct SettingsTerminalFontPicker: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.onSelect = onSelect
         button.setAccessibilityLabel(title)
-        guard coordinator.families != families || coordinator.selection != selection else { return }
+        let selectionChanged = coordinator.selection != selection
+        let familiesChanged = coordinator.families != families
+        guard selectionChanged || familiesChanged else { return }
         coordinator.families = families
         coordinator.selection = selection
+        coordinator.needsMenuRebuild = true
         guard let menu = button.menu else { return }
-        menu.removeAllItems()
-        menu.addItem(NSMenuItem(title: selection, action: nil, keyEquivalent: ""))
-        for family in families {
-            let item = NSMenuItem(title: family, action: nil, keyEquivalent: "")
-            item.representedObject = family
-            item.state = family == selection ? .on : .off
-            if let font = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: NSFont.systemFontSize) {
-                item.attributedTitle = NSAttributedString(string: family, attributes: [.font: font])
-            }
-            menu.addItem(item)
+        if menu.numberOfItems == 0 {
+            menu.addItem(NSMenuItem(title: selection, action: nil, keyEquivalent: ""))
         }
-        button.invalidateIntrinsicContentSize()
+        button.setTitle(selection)
+        if selectionChanged {
+            button.invalidateIntrinsicContentSize()
+        }
     }
 
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, NSMenuDelegate {
         var onSelect: (String) -> Void
         var families: [String] = []
         var selection: String?
+        var needsMenuRebuild = true
 
         init(onSelect: @escaping (String) -> Void) {
             self.onSelect = onSelect
+        }
+
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            guard needsMenuRebuild || menu.numberOfItems <= 1 else { return }
+            needsMenuRebuild = false
+            let current = selection ?? ""
+            menu.removeAllItems()
+            menu.addItem(NSMenuItem(title: current, action: nil, keyEquivalent: ""))
+            for family in families {
+                let item = NSMenuItem(title: family, action: nil, keyEquivalent: "")
+                item.representedObject = family
+                item.state = family == current ? .on : .off
+                if let font = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: NSFont.systemFontSize) {
+                    item.attributedTitle = NSAttributedString(string: family, attributes: [.font: font])
+                }
+                menu.addItem(item)
+            }
         }
 
         @objc func select(_ sender: NSPopUpButton) {
@@ -4021,6 +5434,7 @@ struct SettingsTerminalThemePicker: View {
     let isEnabled: Bool
     let onSelect: (String) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isPresented = false
 
     var body: some View {
@@ -4041,12 +5455,26 @@ struct SettingsTerminalThemePicker: View {
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(K9TextColor.tertiary)
             }
+            .foregroundStyle(Color.primary)
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(
+                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.085) : Color.white)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                    .strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.14),
+                        lineWidth: 0.5
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .buttonStyle(K9PressableStyle())
         .fixedSize()
         .disabled(!isEnabled)
-        .opacity(isEnabled ? 1 : 0.55)
+        .opacity(isEnabled ? 1 : 0.45)
         .accessibilityLabel(title)
         .accessibilityValue(selection)
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
@@ -4068,17 +5496,22 @@ struct SettingsTerminalThemeList: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var query = ""
-    @State private var hoveredTheme: String?
+    @State private var baseChoices: [K9TerminalThemeChoice]
+    @State private var hasScrolledToSelection = false
     @FocusState private var isSearchFocused: Bool
 
+    init(title: String, dark: Bool, selection: String, onSelect: @escaping (String) -> Void) {
+        self.title = title
+        self.dark = dark
+        self.selection = selection
+        self.onSelect = onSelect
+        _baseChoices = State(initialValue: K9TerminalThemes.builtInChoices(dark: dark))
+    }
+
     private var choices: [K9TerminalThemeChoice] {
-        var list = K9TerminalThemes.choices(dark: dark)
-        if !list.contains(where: { $0.name == selection }), let current = K9TerminalThemes.choice(named: selection) {
-            list.insert(current, at: 0)
-        }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return list }
-        return list.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+        guard !trimmed.isEmpty else { return baseChoices }
+        return baseChoices.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
     }
 
     var body: some View {
@@ -4093,7 +5526,11 @@ struct SettingsTerminalThemeList: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(visible) { choice in
-                            themeRow(choice)
+                            SettingsTerminalThemeRow(
+                                choice: choice,
+                                isSelected: choice.name == selection,
+                                onSelect: onSelect
+                            )
                         }
                     }
                 }
@@ -4105,9 +5542,18 @@ struct SettingsTerminalThemeList: View {
                             .foregroundStyle(K9TextColor.tertiary)
                     }
                 }
-                .onAppear {
-                    DispatchQueue.main.async {
-                        proxy.scrollTo(selection, anchor: .center)
+                .task(id: dark) {
+                    var list = await K9TerminalThemes.loadChoices(dark: dark)
+                    if !list.contains(where: { $0.name == selection }), let current = K9TerminalThemes.choice(named: selection) {
+                        list.insert(current, at: 0)
+                    }
+                    guard !Task.isCancelled else { return }
+                    baseChoices = list
+                    if !hasScrolledToSelection {
+                        hasScrolledToSelection = true
+                        DispatchQueue.main.async {
+                            proxy.scrollTo(selection, anchor: .center)
+                        }
                     }
                 }
             }
@@ -4165,11 +5611,17 @@ struct SettingsTerminalThemeList: View {
                 )
         )
     }
+}
 
-    private func themeRow(_ choice: K9TerminalThemeChoice) -> some View {
-        let isSelected = choice.name == selection
-        let isHovered = hoveredTheme == choice.name
-        return Button {
+private struct SettingsTerminalThemeRow: View {
+    let choice: K9TerminalThemeChoice
+    let isSelected: Bool
+    let onSelect: (String) -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
             onSelect(choice.name)
         } label: {
             HStack(alignment: .center, spacing: 9) {
@@ -4201,7 +5653,9 @@ struct SettingsTerminalThemeList: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .onHover { hovering in
-            hoveredTheme = hovering ? choice.name : (hoveredTheme == choice.name ? nil : hoveredTheme)
+            if isHovered != hovering {
+                isHovered = hovering
+            }
         }
     }
 }

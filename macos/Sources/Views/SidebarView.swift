@@ -67,7 +67,7 @@ struct SidebarView: View {
                 scopeTitleText
             }
             Spacer(minLength: 4)
-            if store.snapshot?.paused == true {
+            if store.serverPaused == true {
                 Text("Paused")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(K9Hue.amber.textColor)
@@ -430,10 +430,10 @@ struct SidebarView: View {
     }
 
     private var shortRepoName: String {
-        guard let repo = store.snapshot?.repo, !repo.isEmpty else {
+        guard !store.repoName.isEmpty else {
             return "k9"
         }
-        return repo.split(separator: "/").last.map(String.init) ?? repo
+        return store.repoName.split(separator: "/").last.map(String.init) ?? store.repoName
     }
 
     private var serverStatusColor: Color {
@@ -450,7 +450,7 @@ struct SidebarView: View {
     private var serverSubtitle: String {
         switch store.connectionState {
         case .connected:
-            if let pid = store.snapshot?.pid {
+            if let pid = store.serverPid {
                 return "pid \(String(pid))"
             }
             return String(localized: "connected")
@@ -465,7 +465,7 @@ struct SidebarView: View {
 
     private var serverTooltip: String {
         if store.connectionState.isConnected {
-            let pidText = store.snapshot.map { "pid \(String($0.pid))" } ?? String(localized: "running")
+            let pidText = store.serverPid.map { "pid \(String($0))" } ?? String(localized: "running")
             return String(localized: "k9 server: Running (\(pidText)). Click to stop.")
         }
         return String(localized: "k9 server: \(store.connectionState.label). Click to start.")
@@ -518,7 +518,7 @@ struct SidebarView: View {
         case .runtime:
             return store.allAwaitingInputCount > 0 ? K9Hue.amber.symbolColor : nil
         case .settings:
-            return store.snapshot?.configProblems.isEmpty == false ? K9Hue.amber.symbolColor : nil
+            return store.configProblemCount > 0 ? K9Hue.amber.symbolColor : nil
         case .evaluations:
             return store.evaluationPendingReviewCount > 0 ? K9Hue.purple.symbolColor : nil
         case .prs, .issues, .local:

@@ -1,23 +1,142 @@
+import Observation
 import SwiftUI
+
+@MainActor
+@Observable
+final class ProjectSettingsModalState {
+    var projectEditor: ProjectEditorContext?
+    var repoEditor: RepoEditorContext?
+    var repoRemoval: RepoSummary?
+    var showsRepoRemoval: Bool = false
+    var projectRemoval: ProjectSummary?
+    var showsProjectRemoval: Bool = false
+    var rowErrors: [String: String] = [:]
+    var isRemoving: Bool = false
+
+    func repoRowID(_ key: String) -> String {
+        "repo:\(key)"
+    }
+
+    func projectRowID(_ id: String) -> String {
+        "project:\(id)"
+    }
+
+    func openTaskCount(_ project: ProjectSummary) -> Int {
+        project.repos.reduce(0) { $0 + ($1.openTaskCount ?? 0) }
+    }
+
+    private func archiveLine(_ count: Int) -> String {
+        count == 1
+            ? String(localized: "1 open task will be archived.")
+            : String(localized: "\(String(count)) open tasks will be archived.")
+    }
+
+    func repoRemovalMessage(_ repo: RepoSummary) -> String {
+        let target = repo.repo.isEmpty ? repo.key : repo.repo
+        let message = String(localized: "K9 stops watching \(target). The local clone, worktrees and task history stay on disk.")
+        let count = repo.openTaskCount ?? 0
+        return count > 0 ? "\(message)\n\(archiveLine(count))" : message
+    }
+
+    func projectRemovalMessage(_ project: ProjectSummary) -> String {
+        let message = String(localized: "K9 stops watching \(project.name) and all of its repositories. The shared document and all local clones stay on disk.")
+        let count = openTaskCount(project)
+        return count > 0 ? "\(message)\n\(archiveLine(count))" : message
+    }
+
+    func removeRepo(_ repo: RepoSummary, archiveOpenTasks: Bool, store: K9Store) {
+        guard !isRemoving else { return }
+        let rowID = repoRowID(repo.key)
+        rowErrors[rowID] = nil
+        isRemoving = true
+        Task {
+            let ok = await store.removeRepo(key: repo.key, archiveOpenTasks: archiveOpenTasks)
+            isRemoving = false
+            if !ok {
+                rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Failed to remove repository"))
+                await store.loadSettings()
+            }
+        }
+    }
+
+    func removeProject(_ project: ProjectSummary, archiveOpenTasks: Bool, store: K9Store) {
+        guard !isRemoving else { return }
+        let rowID = projectRowID(project.id)
+        rowErrors[rowID] = nil
+        isRemoving = true
+        Task {
+            let ok = await store.removeProject(id: project.id, archiveOpenTasks: archiveOpenTasks)
+            isRemoving = false
+            if !ok {
+                rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Failed to remove project"))
+                await store.loadSettings()
+            }
+        }
+    }
+}
+
+struct ProjectSettingsModalHost: ViewModifier {
+    @Bindable var store: K9Store
+    @Bindable var state: ProjectSettingsModalState
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $state.projectEditor) { context in
+                ProjectEditorSheet(store: store, project: context.project)
+            }
+            .sheet(item: $state.repoEditor) { context in
+                RepoEditorSheet(store: store, project: context.project, repo: context.repo)
+            }
+            .confirmationDialog(
+                String(localized: "Remove \(state.repoRemoval?.key ?? "")?"),
+                isPresented: $state.showsRepoRemoval,
+                presenting: state.repoRemoval
+            ) { repo in
+                if (repo.openTaskCount ?? 0) > 0 {
+                    Button(String(localized: "Archive Tasks and Remove"), role: .destructive) {
+                        state.removeRepo(repo, archiveOpenTasks: true, store: store)
+                    }
+                    Button(String(localized: "Show Tasks")) {
+                        store.showTasks(forRepoKey: repo.key)
+                    }
+                } else {
+                    Button(String(localized: "Remove"), role: .destructive) {
+                        state.removeRepo(repo, archiveOpenTasks: false, store: store)
+                    }
+                }
+            } message: { repo in
+                Text(state.repoRemovalMessage(repo))
+            }
+            .confirmationDialog(
+                String(localized: "Remove \(state.projectRemoval?.name ?? "")?"),
+                isPresented: $state.showsProjectRemoval,
+                presenting: state.projectRemoval
+            ) { project in
+                if state.openTaskCount(project) > 0 {
+                    Button(String(localized: "Archive Tasks and Remove"), role: .destructive) {
+                        state.removeProject(project, archiveOpenTasks: true, store: store)
+                    }
+                } else {
+                    Button(String(localized: "Remove"), role: .destructive) {
+                        state.removeProject(project, archiveOpenTasks: false, store: store)
+                    }
+                }
+            } message: { project in
+                Text(state.projectRemovalMessage(project))
+            }
+    }
+}
 
 struct ProjectSettingsView: View {
     @Bindable var store: K9Store
-
-    @State private var projectEditor: ProjectEditorContext?
-    @State private var repoEditor: RepoEditorContext?
-    @State private var repoRemoval: RepoSummary?
-    @State private var showsRepoRemoval: Bool = false
-    @State private var projectRemoval: ProjectSummary?
-    @State private var showsProjectRemoval: Bool = false
-    @State private var rowErrors: [String: String] = [:]
-    @State private var isRemoving: Bool = false
+    let modalState: ProjectSettingsModalState
 
     private var isConnected: Bool {
         store.connectionState.isConnected
     }
 
     private var canWrite: Bool {
-        isConnected && !isRemoving
+        isConnected && !modalState.isRemoving
     }
 
     var body: some View {
@@ -33,56 +152,13 @@ struct ProjectSettingsView: View {
                     projectCard(project)
                 }
                 SettingsActionButton(title: String(localized: "Add Project"), symbolName: "plus", isEnabled: canWrite) {
-                    projectEditor = ProjectEditorContext(project: nil)
+                    modalState.projectEditor = ProjectEditorContext(project: nil)
                 }
             } else {
                 messageCard(String(localized: "Restart the K9 server to manage projects."))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(item: $projectEditor) { context in
-            ProjectEditorSheet(store: store, project: context.project)
-        }
-        .sheet(item: $repoEditor) { context in
-            RepoEditorSheet(store: store, project: context.project, repo: context.repo)
-        }
-        .confirmationDialog(
-            String(localized: "Remove \(repoRemoval?.key ?? "")?"),
-            isPresented: $showsRepoRemoval,
-            presenting: repoRemoval
-        ) { repo in
-            if (repo.openTaskCount ?? 0) > 0 {
-                Button(String(localized: "Archive Tasks and Remove"), role: .destructive) {
-                    removeRepo(repo, archiveOpenTasks: true)
-                }
-                Button(String(localized: "Show Tasks")) {
-                    store.showTasks(forRepoKey: repo.key)
-                }
-            } else {
-                Button(String(localized: "Remove"), role: .destructive) {
-                    removeRepo(repo, archiveOpenTasks: false)
-                }
-            }
-        } message: { repo in
-            Text(repoRemovalMessage(repo))
-        }
-        .confirmationDialog(
-            String(localized: "Remove \(projectRemoval?.name ?? "")?"),
-            isPresented: $showsProjectRemoval,
-            presenting: projectRemoval
-        ) { project in
-            if openTaskCount(project) > 0 {
-                Button(String(localized: "Archive Tasks and Remove"), role: .destructive) {
-                    removeProject(project, archiveOpenTasks: true)
-                }
-            } else {
-                Button(String(localized: "Remove"), role: .destructive) {
-                    removeProject(project, archiveOpenTasks: false)
-                }
-            }
-        } message: { project in
-            Text(projectRemovalMessage(project))
-        }
     }
 
     private func messageCard(_ message: String) -> some View {
@@ -118,7 +194,6 @@ struct ProjectSettingsView: View {
                         )
                         Text(verbatim: problem)
                             .font(.system(size: 11.5))
-                            .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -137,7 +212,12 @@ struct ProjectSettingsView: View {
                 descriptionRow(project)
                 Divider()
                     .padding(.leading, 14)
-                documentRow(project)
+                ProjectDocumentRow(
+                    store: store,
+                    project: project,
+                    isConnected: isConnected,
+                    canWrite: canWrite
+                )
                 ForEach(project.repos) { repo in
                     Divider()
                         .padding(.leading, 14)
@@ -157,72 +237,10 @@ struct ProjectSettingsView: View {
         )
         .font(.system(size: 12))
         .foregroundStyle(project.description.isEmpty ? K9TextColor.tertiary : Color.primary)
-        .textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func documentRow(_ project: ProjectSummary) -> some View {
-        let warning = project.instructionsError ?? ""
-        let draft = store.projectDraft(for: project.id)
-        return SettingsRow(
-            title: String(localized: "Shared Document"),
-            detail: warning.isEmpty ? documentDetail(project) : nil,
-            chips: documentChips(draft)
-        ) {
-            if draft == nil, (project.instructionsChars ?? 0) == 0 {
-                SettingsActionButton(title: String(localized: "Draft with Agent"), symbolName: "sparkles", isEnabled: canWrite) {
-                    store.projectDraftCenter.openPanelRequest = project.id
-                    store.editingDocumentProject = project
-                }
-            }
-            SettingsActionButton(title: String(localized: "Edit Document"), isEnabled: canWrite) {
-                store.editingDocumentProject = project
-            }
-            SettingsActionButton(
-                title: String(localized: "Open in Editor"),
-                symbolName: "arrow.up.forward.square",
-                isEnabled: isConnected
-            ) {
-                showDocument(project, reveal: false)
-            }
-            .help(project.instructionsPath)
-            SettingsActionButton(title: String(localized: "Reveal"), symbolName: "folder", isEnabled: isConnected) {
-                showDocument(project, reveal: true)
-            }
-            .help(project.instructionsPath)
-        } footer: {
-            if !warning.isEmpty {
-                Text(verbatim: warning)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(K9Hue.amber.textColor)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func documentChips(_ draft: ProjectDocumentDraft?) -> [SettingsChip] {
-        guard let draft else { return [] }
-        if draft.isRunning {
-            return [SettingsChip(text: String(localized: "Drafting document…"), tone: .purple)]
-        }
-        if draft.isReady {
-            return [SettingsChip(text: String(localized: "Document draft ready"), tone: .purple)]
-        }
-        if draft.isFailed {
-            return [SettingsChip(text: String(localized: "Document draft failed"), tone: .amber)]
-        }
-        return []
-    }
-
-    private func documentDetail(_ project: ProjectSummary) -> String {
-        let count = project.instructionsChars ?? 0
-        return count == 0
-            ? String(localized: "Not written yet")
-            : String(localized: "\(String(count)) characters")
     }
 
     private func repoRow(_ repo: RepoSummary, in project: ProjectSummary) -> some View {
@@ -253,21 +271,21 @@ struct ProjectSettingsView: View {
             title: repo.key,
             detail: detail,
             chips: chips,
-            error: rowErrors[repoRowID(repo.key)] ?? missingClone
+            error: modalState.rowErrors[modalState.repoRowID(repo.key)] ?? missingClone
         ) {
             SettingsActionButton(title: String(localized: "Edit…"), isEnabled: canWrite) {
-                repoEditor = RepoEditorContext(project: project, repo: repo)
+                modalState.repoEditor = RepoEditorContext(project: project, repo: repo)
             }
             SettingsActionButton(title: String(localized: "Remove"), isEnabled: canWrite) {
-                repoRemoval = repo
-                showsRepoRemoval = true
+                modalState.repoRemoval = repo
+                modalState.showsRepoRemoval = true
             }
         }
     }
 
     private func footerRow(_ project: ProjectSummary) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let error = rowErrors[projectRowID(project.id)] {
+            if let error = modalState.rowErrors[modalState.projectRowID(project.id)] {
                 Text(verbatim: error)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(K9Hue.red.textColor)
@@ -275,15 +293,15 @@ struct ProjectSettingsView: View {
             }
             HStack(alignment: .center, spacing: 8) {
                 SettingsActionButton(title: String(localized: "Add Repository"), symbolName: "plus", isEnabled: canWrite) {
-                    repoEditor = RepoEditorContext(project: project, repo: nil)
+                    modalState.repoEditor = RepoEditorContext(project: project, repo: nil)
                 }
                 Spacer(minLength: 8)
                 SettingsActionButton(title: String(localized: "Edit Project"), isEnabled: canWrite) {
-                    projectEditor = ProjectEditorContext(project: project)
+                    modalState.projectEditor = ProjectEditorContext(project: project)
                 }
                 SettingsActionButton(title: String(localized: "Remove Project"), isEnabled: canWrite) {
-                    projectRemoval = project
-                    showsProjectRemoval = true
+                    modalState.projectRemoval = project
+                    modalState.showsProjectRemoval = true
                 }
             }
         }
@@ -291,72 +309,78 @@ struct ProjectSettingsView: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
 
-    private func repoRowID(_ key: String) -> String {
-        "repo:\(key)"
+private struct ProjectDocumentRow: View {
+    let store: K9Store
+    let project: ProjectSummary
+    let isConnected: Bool
+    let canWrite: Bool
+
+    var body: some View {
+        let warning = project.instructionsError ?? ""
+        let draft = store.projectDraft(for: project.id)
+        SettingsRow(
+            title: String(localized: "Shared Document"),
+            detail: warning.isEmpty ? documentDetail : nil,
+            chips: documentChips(draft)
+        ) {
+            if draft == nil, (project.instructionsChars ?? 0) == 0 {
+                SettingsActionButton(title: String(localized: "Draft with Agent"), symbolName: "sparkles", isEnabled: canWrite) {
+                    store.projectDraftCenter.openPanelRequest = project.id
+                    store.editingDocumentProject = project
+                }
+            }
+            SettingsActionButton(title: String(localized: "Edit Document"), isEnabled: canWrite) {
+                store.editingDocumentProject = project
+            }
+            SettingsActionButton(
+                title: String(localized: "Open in Editor"),
+                symbolName: "arrow.up.forward.square",
+                isEnabled: isConnected
+            ) {
+                showDocument(reveal: false)
+            }
+            .help(project.instructionsPath)
+            SettingsActionButton(title: String(localized: "Reveal"), symbolName: "folder", isEnabled: isConnected) {
+                showDocument(reveal: true)
+            }
+            .help(project.instructionsPath)
+        } footer: {
+            if !warning.isEmpty {
+                Text(verbatim: warning)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(K9Hue.amber.textColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
-    private func projectRowID(_ id: String) -> String {
-        "project:\(id)"
+    private func documentChips(_ draft: ProjectDocumentDraft?) -> [SettingsChip] {
+        guard let draft else { return [] }
+        if draft.isRunning {
+            return [SettingsChip(text: String(localized: "Drafting document…"), tone: .purple)]
+        }
+        if draft.isReady {
+            return [SettingsChip(text: String(localized: "Document draft ready"), tone: .purple)]
+        }
+        if draft.isFailed {
+            return [SettingsChip(text: String(localized: "Document draft failed"), tone: .amber)]
+        }
+        return []
     }
 
-    private func openTaskCount(_ project: ProjectSummary) -> Int {
-        project.repos.reduce(0) { $0 + ($1.openTaskCount ?? 0) }
+    private var documentDetail: String {
+        let count = project.instructionsChars ?? 0
+        return count == 0
+            ? String(localized: "Not written yet")
+            : String(localized: "\(String(count)) characters")
     }
 
-    private func archiveLine(_ count: Int) -> String {
-        count == 1
-            ? String(localized: "1 open task will be archived.")
-            : String(localized: "\(String(count)) open tasks will be archived.")
-    }
-
-    private func repoRemovalMessage(_ repo: RepoSummary) -> String {
-        let target = repo.repo.isEmpty ? repo.key : repo.repo
-        let message = String(localized: "K9 stops watching \(target). The local clone, worktrees and task history stay on disk.")
-        let count = repo.openTaskCount ?? 0
-        return count > 0 ? "\(message)\n\(archiveLine(count))" : message
-    }
-
-    private func projectRemovalMessage(_ project: ProjectSummary) -> String {
-        let message = String(localized: "K9 stops watching \(project.name) and all of its repositories. The shared document and all local clones stay on disk.")
-        let count = openTaskCount(project)
-        return count > 0 ? "\(message)\n\(archiveLine(count))" : message
-    }
-
-    private func showDocument(_ project: ProjectSummary, reveal: Bool) {
+    private func showDocument(reveal: Bool) {
         Task {
             guard let document = await store.loadProjectDocument(projectId: project.id) else { return }
             ProjectDocumentFile.show(document, in: store, reveal: reveal)
-        }
-    }
-
-    private func removeRepo(_ repo: RepoSummary, archiveOpenTasks: Bool) {
-        guard !isRemoving else { return }
-        let rowID = repoRowID(repo.key)
-        rowErrors[rowID] = nil
-        isRemoving = true
-        Task {
-            let ok = await store.removeRepo(key: repo.key, archiveOpenTasks: archiveOpenTasks)
-            isRemoving = false
-            if !ok {
-                rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Failed to remove repository"))
-                await store.loadSettings()
-            }
-        }
-    }
-
-    private func removeProject(_ project: ProjectSummary, archiveOpenTasks: Bool) {
-        guard !isRemoving else { return }
-        let rowID = projectRowID(project.id)
-        rowErrors[rowID] = nil
-        isRemoving = true
-        Task {
-            let ok = await store.removeProject(id: project.id, archiveOpenTasks: archiveOpenTasks)
-            isRemoving = false
-            if !ok {
-                rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Failed to remove project"))
-                await store.loadSettings()
-            }
         }
     }
 }
