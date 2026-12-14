@@ -2777,11 +2777,18 @@ function checkWorkbenchWatches(host: WorkbenchHost): void {
 }
 
 export function startWorkbenchMonitor(host: WorkbenchHost): () => void {
+  let lastError = "";
   const timer = setInterval(() => {
     try {
       checkWorkbenchWatches(host);
+      lastError = "";
     } catch (err) {
-      host.log(`Workbench monitor error: ${errorText(err)}`);
+      const message = errorText(err);
+      if (message === lastError) {
+        return;
+      }
+      lastError = message;
+      host.log(`Workbench monitor error: ${message}`);
     }
   }, WATCH_INTERVAL_MS);
   return () => clearInterval(timer);

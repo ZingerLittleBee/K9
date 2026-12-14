@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { resolveAgentProviderLabel } from "./agent-model";
-import { ensureK9Home, loadConfig } from "./config";
+import { defaultConfig, ensureK9Home, loadConfig } from "./config";
 import { getTaskConversation } from "./conversation";
 import { K9Database } from "./db";
 import { DEMO_MODE, demoUnavailableMessage, readDemoState } from "./demo";
@@ -191,7 +191,19 @@ export async function runServerDaemon(): Promise<void> {
   writeFileSync(PID_PATH, String(process.pid), "utf8");
   const db = new K9Database();
   const startedAt = readDemoState()?.server_started_at ?? new Date().toISOString();
-  let pollIntervalEffectiveSeconds = loadConfig().poll_interval_seconds;
+  let lastConfigReadError: string | null = null;
+  let lastValidConfig: K9Config;
+  try {
+    lastValidConfig = loadConfig();
+  } catch (err) {
+    lastConfigReadError = err instanceof Error ? err.message : String(err);
+    lastValidConfig = defaultConfig();
+  }
+  let configEverRead = lastConfigReadError === null;
+  let backfillPending = !DEMO_MODE;
+  let startupPending = !DEMO_MODE;
+  let onConfigRecovered: ((cfg: K9Config) => void) | null = null;
+  let pollIntervalEffectiveSeconds = lastValidConfig.poll_interval_seconds;
   const subscribers = new Set<net.Socket>();
   let paused = false;
   let ticking = false;
@@ -243,6 +255,35 @@ export async function runServerDaemon(): Promise<void> {
   bindUsageLedger(db, log);
 
   let lastConfigProblems = "";
+  const readConfig = (): K9Config | null => {
+    try {
+      lastValidConfig = loadConfig();
+      configEverRead = true;
+      if (lastConfigReadError !== null) {
+        lastConfigReadError = null;
+        if (lastError?.startsWith("config.toml could not be read")) {
+          lastError = null;
+        }
+        log("config.toml can be read again");
+      }
+      if ((backfillPending || startupPending) && onConfigRecovered) {
+        onConfigRecovered(lastValidConfig);
+      }
+      return lastValidConfig;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (message !== lastConfigReadError) {
+        lastConfigReadError = message;
+        log(`config.toml could not be read: ${message}`);
+      }
+      return null;
+    }
+  };
+
+  if (lastConfigReadError !== null) {
+    log(`config.toml could not be read: ${lastConfigReadError}`);
+  }
+
   const noteConfigProblems = (problems: string[]) => {
     const joined = problems.join("\n");
     if (joined === lastConfigProblems) return;
@@ -301,20 +342,35 @@ export async function runServerDaemon(): Promise<void> {
     }
   };
 
-  try {
-    const legacy = DEMO_MODE ? null : legacyRepo(loadConfig());
-    if (legacy) {
-      const { assigned, left } = db.backfillRepoKeys(legacy.key, repoUrlMarker(legacy));
-      if (assigned > 0) {
-        log(`Assigned ${assigned} existing task(s) to repository ${legacy.key}`);
+  const backfillLegacyRepo = (bootConfig: K9Config) => {
+    try {
+      const legacy = legacyRepo(bootConfig);
+      if (legacy) {
+        const { assigned, left } = db.backfillRepoKeys(legacy.key, repoUrlMarker(legacy));
+        if (assigned > 0) {
+          log(`Assigned ${assigned} existing task(s) to repository ${legacy.key}`);
+        }
+        if (left > 0) {
+          log(`${left} task(s) from before projects do not belong to ${legacy.repo} and stay unassigned`);
+          void adoptRenamedLegacyRows(legacy);
+        }
       }
-      if (left > 0) {
-        log(`${left} task(s) from before projects do not belong to ${legacy.repo} and stay unassigned`);
-        void adoptRenamedLegacyRows(legacy);
-      }
+    } catch (err) {
+      log(`Repository backfill error: ${err instanceof Error ? err.message : String(err)}`);
     }
-  } catch (err) {
-    log(`Repository backfill error: ${err instanceof Error ? err.message : String(err)}`);
+  };
+
+  const runPendingBackfill = (cfg: K9Config) => {
+    if (!backfillPending) return;
+    backfillPending = false;
+    backfillLegacyRepo(cfg);
+  };
+
+  if (!DEMO_MODE) {
+    const bootConfig = readConfig();
+    if (bootConfig) {
+      runPendingBackfill(bootConfig);
+    }
   }
 
   try {
@@ -337,12 +393,20 @@ export async function runServerDaemon(): Promise<void> {
   };
 
   const buildSnapshot = (): ServerSnapshot => {
-    const cfg = loadConfig();
-    const configProblems = [
+    const cfg = readConfig() ?? lastValidConfig;
+    const fileProblems = [
       ...cfg.config_problems,
       ...idFormProblems(cfg, db.idFormsByRepo(), db.unassignedOpenTaskUrls()).map((problem) => problem.message),
     ];
-    noteConfigProblems(configProblems);
+    noteConfigProblems(fileProblems);
+    const configProblems = lastConfigReadError
+      ? [
+          configEverRead
+            ? `config.toml could not be read (${lastConfigReadError}). K9 shows the last settings it could read and does no work until the file is fixed.`
+            : `config.toml could not be read (${lastConfigReadError}). K9 shows its default settings and does no work until the file is fixed.`,
+          ...fileProblems,
+        ]
+      : fileProblems;
     syncDecisionBriefsToCommentGate(cfg, db);
     const allTasks = db.listTasks(true);
     const archivedCount = allTasks.filter((t) => t.status === "archived").length;
@@ -381,8 +445,14 @@ export async function runServerDaemon(): Promise<void> {
   };
 
   const broadcastSnapshot = () => {
-    const ev: IpcEvent = { type: "snapshot", snapshot: buildSnapshot() };
-    const encoded = `${JSON.stringify(ev)}\n`;
+    let encoded: string;
+    try {
+      const ev: IpcEvent = { type: "snapshot", snapshot: buildSnapshot() };
+      encoded = `${JSON.stringify(ev)}\n`;
+    } catch (err) {
+      log(`Snapshot error: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
     for (const sock of subscribers) {
       try {
         sock.write(encoded);
@@ -411,10 +481,14 @@ export async function runServerDaemon(): Promise<void> {
     }
     ticking = true;
     try {
-      const cfg = loadConfig();
-      await runTick(cfg, db, log);
-      await refreshRexSessions();
-      lastError = null;
+      const cfg = readConfig();
+      if (cfg) {
+        await runTick(cfg, db, log);
+        await refreshRexSessions();
+        lastError = null;
+      } else {
+        lastError = `config.toml could not be read: ${lastConfigReadError}`;
+      }
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
       log(`Tick error: ${lastError}`);
@@ -439,9 +513,11 @@ export async function runServerDaemon(): Promise<void> {
 
   const executeIssueBriefs = async () => {
     if (briefingIssues || shuttingDown) return;
+    const cfg = readConfig();
+    if (!cfg) return;
     briefingIssues = true;
     try {
-      const written = await refreshIssueBriefs(loadConfig(), db, log);
+      const written = await refreshIssueBriefs(cfg, db, log);
       if (written > 0) {
         broadcastSnapshot();
       }
@@ -454,9 +530,10 @@ export async function runServerDaemon(): Promise<void> {
 
   const executeMonitor = async () => {
     if (DEMO_MODE || monitoring || shuttingDown) return;
+    const cfg = readConfig();
+    if (!cfg) return;
     monitoring = true;
     try {
-      const cfg = loadConfig();
       const changed = await reapCompletedAndStalledRuns(cfg, db, log);
       if (changed) {
         if (!paused && !ticking && db.countRunningTasks() < cfg.max_concurrency) {
@@ -477,9 +554,10 @@ export async function runServerDaemon(): Promise<void> {
     if (db.listArmedAutoMergeTasks().length === 0 && db.listActiveCIFixLoopTasks().length === 0) {
       return;
     }
+    const cfg = readConfig();
+    if (!cfg) return;
     checkingAutoMerge = true;
     try {
-      const cfg = loadConfig();
       const ciFixChanged = await checkActiveCIFixLoops(cfg, db, log);
       const autoMergeChanged = await checkArmedAutoMerges(cfg, db, log);
       if (ciFixChanged || autoMergeChanged) {
@@ -1676,8 +1754,10 @@ export async function runServerDaemon(): Promise<void> {
       warmSettingsCaches(broadcastSettingsUpdated);
     }
     try {
-      if (!DEMO_MODE) {
-        const bootCfg = loadConfig();
+      const bootCfg = DEMO_MODE ? null : readConfig();
+      if (bootCfg) {
+        runPendingBackfill(bootCfg);
+        startupPending = false;
         await syncSimulatorPool(bootCfg, db);
         refreshDecisionBriefs(bootCfg, db, true);
       }
@@ -1687,7 +1767,7 @@ export async function runServerDaemon(): Promise<void> {
       log(`Initial simulator discovery error: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    pollIntervalEffectiveSeconds = loadConfig().poll_interval_seconds;
+    pollIntervalEffectiveSeconds = (readConfig() ?? lastValidConfig).poll_interval_seconds;
     intervalTimer = setInterval(() => {
       void executeTick(false);
     }, pollIntervalEffectiveSeconds * 1000);
@@ -1698,6 +1778,26 @@ export async function runServerDaemon(): Promise<void> {
       void executeAutoMergeWatch();
     }, 20000);
     stopWorkbenchMonitor = DEMO_MODE ? null : startWorkbenchMonitor(workbenchHost);
+    onConfigRecovered = (cfg) => {
+      runPendingBackfill(cfg);
+      if (!startupPending) return;
+      startupPending = false;
+      if (intervalTimer && !shuttingDown && cfg.poll_interval_seconds !== pollIntervalEffectiveSeconds) {
+        clearInterval(intervalTimer);
+        pollIntervalEffectiveSeconds = cfg.poll_interval_seconds;
+        intervalTimer = setInterval(() => {
+          void executeTick(false);
+        }, pollIntervalEffectiveSeconds * 1000);
+      }
+      void (async () => {
+        await syncSimulatorPool(cfg, db);
+        refreshDecisionBriefs(cfg, db, true);
+        await refreshRexSessions();
+        broadcastSnapshot();
+      })().catch((err) => {
+        log(`Startup after config recovery error: ${err instanceof Error ? err.message : String(err)}`);
+      });
+    };
     void executeMonitor();
   });
 }

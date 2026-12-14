@@ -414,7 +414,14 @@ function normalizeProjects(root: RawTable): {
 
 export function loadConfig(): K9Config {
   ensureK9Home();
-  const raw = readFileSync(CONFIG_PATH, "utf8");
+  return parseConfig(readFileSync(CONFIG_PATH, "utf8"));
+}
+
+export function defaultConfig(): K9Config {
+  return parseConfig(DEFAULT_CONFIG_TOML);
+}
+
+function parseConfig(raw: string): K9Config {
   const parsed = Bun.TOML.parse(raw) as unknown as K9Config;
   const root = parsed as unknown as RawTable;
   const { projects, layout, problems } = normalizeProjects(root);

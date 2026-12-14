@@ -1,6 +1,6 @@
 # Configuration
 
-Everything K9 stores lives under `~/.k9/`, or under `K9_HOME` when that variable is set, except the Xcode build cache (see `[build_cache]`). Most settings can be edited in K9.app under Settings, which rewrites `config.toml` in place.
+Everything K9 stores lives under `~/.k9/`, or under `K9_HOME` when that variable is set, except the Xcode build cache (see `[build_cache]`). Most settings can be edited in K9.app under Settings, which rewrites `config.toml` in place. If `config.toml` cannot be read, for example after a hand edit with a TOML syntax error, the server still starts or keeps running and reports the error as a config problem, but it polls, dispatches, and collects results again only once the file is fixed.
 
 Projects and their repositories are tables in the same file, described in [Projects](projects.md). Prices and monthly budgets for the provider channels are described in [API provider billing](api-billing.md).
 
