@@ -43,7 +43,7 @@ import {
   type DispatchOutcome,
   type PRScreenDecision,
 } from "./dispatcher";
-import { runCommand } from "./exec";
+import { runCommand, untrustedCodeEnv } from "./exec";
 import {
   addIssueLabels,
   approveWorkflowRun,
@@ -78,6 +78,8 @@ import {
   resolvePRReviewThread,
   retargetPRBase,
   updatePRBranch,
+  type GitHubIssue,
+  type GitHubIssueComment,
   type GitHubPR,
   type GitHubPRPushTarget,
   type GitHubReviewThread,
@@ -86,6 +88,14 @@ import {
   type PRBaseState,
   type PRMergeReadBack,
 } from "./github";
+import {
+  commentAuthor,
+  formatIssueComments,
+  issueDiscussionSection,
+  latestCommentAt,
+  newIssueComments,
+  visibleIssueComments,
+} from "./issue-comments";
 import { notifyMacOS } from "./notify";
 import { LESSONS_PATH, RUNS_DIR } from "./paths";
 import {
@@ -158,6 +168,7 @@ import {
   restoreK9RexSessionLabel,
   sendRexTaskMessage,
 } from "./rex";
+import { leasePreviewPort, previewPromptVars, releasePreview } from "./preview";
 import { discoverSimulators } from "./sim-pool";
 import { agentSessionExists, resolveRunAgentSessionId, runAgentSession, sameRealPath } from "./transcript";
 import type {
@@ -2039,6 +2050,10 @@ export async function enqueueIssue(
   }
 
   const persistRelatedMetadata = () => {
+    db.markIssueCommentsSeen(
+      taskId,
+      latestCommentAt(visibleIssueComments(issue)) || new Date().toISOString()
+    );
     if (relatedPRs !== null) {
       db.setRelatedPRs(taskId, relatedPRs);
     }
@@ -3055,6 +3070,7 @@ async function dispatchQueuedTasksOnce(
       let prForDispatch: GitHubPR | null = null;
       let baseRef = resolveBaseRef(task);
       let body = "";
+      let issueDiscussion = "";
       let priorFindings = "(none)";
       let maintainerGuidance = request.guidance?.trim() || "(none)";
       const runDir = getRunDir(task.id);
@@ -3101,8 +3117,7 @@ async function dispatchQueuedTasksOnce(
         worktreePath = config.repo_path;
         branchName = null;
         if (task.number > 0) {
-          const issue = await getIssue(config.repo, task.number).catch(() => null);
-          body = issue?.body || task.issue_body || "(no description)";
+          ({ body, discussion: issueDiscussion } = await fetchIssueForRun(config, db, task, false));
         } else {
           body = task.issue_body || task.summary || "(no description)";
         }
@@ -3168,8 +3183,7 @@ async function dispatchQueuedTasksOnce(
         }
       } else if (isEvalTestMode) {
         if (task.number > 0) {
-          const issue = await getIssue(config.repo, task.number).catch(() => null);
-          body = issue?.body || task.issue_body || "(no description)";
+          ({ body, discussion: issueDiscussion } = await fetchIssueForRun(config, db, task, false));
         } else {
           body = task.issue_body || task.summary || "(no description)";
         }
@@ -3241,8 +3255,7 @@ async function dispatchQueuedTasksOnce(
         }
       } else if (isImplementMode) {
         if (task.number > 0) {
-          const issue = await getIssue(config.repo, task.number).catch(() => null);
-          body = issue?.body || task.issue_body || "(no description)";
+          ({ body, discussion: issueDiscussion } = await fetchIssueForRun(config, db, task, false));
           const canReuseWorktree =
             (task.retry_count || 0) > 0 &&
             task.worktree_path &&
@@ -3280,8 +3293,7 @@ async function dispatchQueuedTasksOnce(
           }
         }
       } else if (task.kind === "issue_bug") {
-        const issue = await getIssue(config.repo, task.number);
-        body = issue.body || "(no description)";
+        ({ body, discussion: issueDiscussion } = await fetchIssueForRun(config, db, task, true));
         if ((task.retry_count || 0) > 0 && task.worktree_path && existsSync(task.worktree_path)) {
           worktreePath = task.worktree_path;
           branchName = task.branch_name || `k9/issue-${task.number}`;
@@ -3294,14 +3306,12 @@ async function dispatchQueuedTasksOnce(
         worktreePath = config.repo_path;
         branchName = null;
         if (task.number > 0) {
-          const issue = await getIssue(config.repo, task.number).catch(() => null);
-          body = issue?.body || task.issue_body || "(no description)";
+          ({ body, discussion: issueDiscussion } = await fetchIssueForRun(config, db, task, false));
         } else {
           body = task.issue_body || task.summary || "(no description)";
         }
       } else {
-        const issue = await getIssue(config.repo, task.number);
-        body = issue.body || "(no description)";
+        ({ body, discussion: issueDiscussion } = await fetchIssueForRun(config, db, task, true));
       }
 
       const templateName = isEvalReadOnlyFollowup
@@ -3358,7 +3368,7 @@ async function dispatchQueuedTasksOnce(
       mergeConflictSummary ||= `No merge conflicts with ${baseRef}.`;
 
       if ((task.retry_count || 0) > 0) {
-        const retryNote = `Automatic recovery attempt ${task.retry_count}/${task.max_retries || 3} after an interrupted previous run (${task.last_error || "session interrupted"}). Inspect existing edits in the worktree (git status / git diff) and existing ${config.platform === "ios" ? "screenshots" : "artifacts"} in ${getRunDir(task.id)} so you continue from prior progress rather than starting over.`;
+        const retryNote = `Automatic recovery attempt ${task.retry_count}/${task.max_retries || 3} after an interrupted previous run (${task.last_error || "session interrupted"}). Inspect existing edits in the worktree (git status / git diff) and existing ${config.platform === "generic" ? "artifacts" : "screenshots"} in ${getRunDir(task.id)} so you continue from prior progress rather than starting over.`;
         maintainerGuidance =
           maintainerGuidance === "(none)" ? retryNote : `${retryNote}\n\n${maintainerGuidance}`;
       }
@@ -3408,6 +3418,8 @@ async function dispatchQueuedTasksOnce(
           ? await existingFixRunRule(config, db, effectiveExistingFixRef, effectiveBranchName)
           : openPRReadOnlyRule(config);
       const iosPaths = iosPromptPaths(config, simUdid);
+      const webPreviewVars =
+        config.platform === "web" ? previewPromptVars(config, await leasePreviewPort(db, task.id)) : null;
       const labelSuffix = rexLabelSuffix(config);
       const rawTargetLabel =
         labelSuffix && baseTabLabel.endsWith(labelSuffix) ? baseTabLabel.slice(0, -labelSuffix.length) : baseTabLabel;
@@ -3430,6 +3442,7 @@ async function dispatchQueuedTasksOnce(
               engine: chosenEngine,
               reportLanguage: config.report_language,
               ...(iosPaths ? { simulatorUdid: simUdid, ...iosPaths } : {}),
+              ...(webPreviewVars ? { previewVars: webPreviewVars } : {}),
             })
           : renderPromptFile(config, task.id, templateName, {
               TASK_ID: task.id,
@@ -3440,7 +3453,7 @@ async function dispatchQueuedTasksOnce(
               TITLE: task.title,
               AUTHOR: task.author,
               URL: task.url || "(standalone)",
-              BODY: body.slice(0, 8000),
+              BODY: body.slice(0, 8000) + issueDiscussion,
               WORKTREE_PATH: agentWorktreePath,
               BRANCH_NAME: effectiveBranchName,
               BASE_REF: baseRef,
@@ -3457,6 +3470,7 @@ async function dispatchQueuedTasksOnce(
                     DEVICE_DERIVED_PATH: iosPaths.deviceDerivedPath,
                   }
                 : {}),
+              ...(webPreviewVars ?? {}),
               RUN_DIR: runDir,
               RESULT_PATH: resultPath,
               ENGINE: chosenEngine,
@@ -4594,16 +4608,6 @@ function normalizeInterrogateFindings(raw: unknown): InterrogateFinding[] {
     .slice(0, REPRO_MAX_FINDINGS);
 }
 
-function reproductionEnv(config: K9Config): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...process.env };
-  for (const provider of Object.values(config.dispatcher.providers)) {
-    delete env[provider.api_key_env];
-  }
-  delete env.GH_TOKEN;
-  delete env.GITHUB_TOKEN;
-  return env;
-}
-
 async function releaseScratchWorktree(cfg: K9Config, scratchPath: string | null): Promise<void> {
   const config = requireRepoScope(cfg, "releaseScratchWorktree");
   if (!scratchPath || !isPathInsideWorktreeRoot(config.worktree_root, scratchPath)) {
@@ -4731,7 +4735,7 @@ async function reproduceInterrogateFindings(
     scratchWorktreesInUse.add(scratchPath);
     const rerun: InterrogationOutcome = { reproduced: [], dropped: [], rerun: true };
     try {
-      const env = reproductionEnv(config);
+      const env = untrustedCodeEnv(config);
       for (const finding of claimed) {
         const res = await runCommand(["bash", "-c", finding.command], {
           cwd: scratchPath,
@@ -4988,6 +4992,117 @@ function isIssueTask(task: TaskRecord): boolean {
 
 function hasGitHubIssue(task: Pick<TaskRecord, "kind" | "number">): boolean {
   return task.kind !== "pr" && hasGitHubItem(task);
+}
+
+async function fetchIssueForRun(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  strict: boolean
+): Promise<{ body: string; discussion: string }> {
+  const issue = strict
+    ? await getIssue(config.repo, task.number)
+    : await getIssue(config.repo, task.number).catch(() => null);
+  if (!issue) {
+    return { body: task.issue_body || "(no description)", discussion: "" };
+  }
+  db.markIssueCommentsSeen(
+    task.id,
+    latestCommentAt(visibleIssueComments(issue)) || new Date().toISOString()
+  );
+  return {
+    body: issue.body || task.issue_body || "(no description)",
+    discussion: issueDiscussionSection(issue),
+  };
+}
+
+function issueCommentResponse(db: K9Database, task: TaskRecord): "eval_followup" | "retriage" | null {
+  if (
+    !hasGitHubIssue(task) ||
+    task.status === "running" ||
+    task.status === "awaiting_input" ||
+    db.nextPendingRun(task.id)
+  ) {
+    return null;
+  }
+  if (task.kind === "feature_eval" && task.status === "needs_review" && isEvalReadOnlyPhase(db, task)) {
+    return "eval_followup";
+  }
+  if (task.status === "needs_info") {
+    return "retriage";
+  }
+  return null;
+}
+
+function issueCommentFollowupMessage(issueNumber: number, comments: GitHubIssueComment[]): string {
+  const noun = comments.length === 1 ? "comment" : "comments";
+  return [
+    `New ${noun} on issue #${issueNumber} since the last evaluation:`,
+    "",
+    formatIssueComments(comments, 6000),
+    "",
+    `Re-assess the evaluation in light of the new ${noun}. In \`reply\`, say what they add or change and whether the recommendation still holds. Update the recommendation, scope, decision card and open questions where they change. Leave \`draft_github_comment\` empty unless a commenter asked the maintainer something that needs an answer.`,
+  ].join("\n");
+}
+
+async function handleNewIssueComments(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  issue: GitHubIssue,
+  log: LogFn
+): Promise<void> {
+  const response = issueCommentResponse(db, task);
+  if (!response) {
+    return;
+  }
+  const fresh = newIssueComments(
+    issue,
+    task.issue_comments_seen_at || task.finished_at || task.created_at,
+    config.pr_policy.self_authors
+  );
+  const seenAt = latestCommentAt(fresh);
+  if (!seenAt) {
+    return;
+  }
+  db.markIssueCommentsSeen(task.id, seenAt);
+  const authors = [...new Set(fresh.map((comment) => `@${commentAuthor(comment)}`))].join(", ");
+  const label = `${task.kind === "feature_eval" ? "Eval" : "Issue"} #${issue.number}`;
+  const level = effectiveAutonomyLevel(config, task);
+  const automatic =
+    level === "autopilot" || (level === "babysit" && config.autonomy.auto_followup_issue_comments);
+  if (!automatic) {
+    log(`New comment(s) from ${authors} on ${task.id}; left for the maintainer`);
+    if (config.notifications.macos_popup) {
+      notifyMacOS("K9 · New Comment", `${label}: ${authors} commented`, issue.title);
+    }
+    return;
+  }
+  try {
+    if (response === "eval_followup") {
+      await followupTaskAction(config, db, task.id, {
+        message: issueCommentFollowupMessage(issue.number, fresh),
+        requestedBy: "autonomy",
+        log,
+      });
+      log(`Re-evaluating ${task.id} after new comment(s) from ${authors}`);
+    } else {
+      await enqueueIssue(config, db, issue.number, { requestedBy: "autonomy", log });
+      log(`Re-triaged ${task.id} after a reply from ${authors}`);
+    }
+  } catch (err) {
+    log(`Comment follow-up failed for ${task.id}: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  if (config.notifications.macos_popup) {
+    notifyMacOS(
+      "K9 · New Comment",
+      response === "eval_followup"
+        ? `${label}: re-evaluating after a comment from ${authors}`
+        : `${label}: re-triaging after a reply from ${authors}`,
+      issue.title
+    );
+  }
 }
 
 function isEvalReadOnlyPhase(db: K9Database, task: TaskRecord): boolean {
@@ -7102,6 +7217,9 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
         }
         continue;
       }
+      if (existing && existing.status !== "archived") {
+        await handleNewIssueComments(config, db, existing, issue, log);
+      }
       if (wasArchivedAsClosed(existing)) {
         recordReopened(taskId, "Issue", issue.number, log);
         await enqueueIssue(config, db, issue.number, { log });
@@ -8515,6 +8633,7 @@ async function cleanupAndArchiveTask(
   try {
     const current = await stopTaskRexUntilSettled(db, db.getTask(task.id) ?? task);
     db.releaseSimulator(task.id);
+    await releasePreview(db, task.id, log);
     db.closeOpenRuns(task.id);
     db.dismissPendingDraftsForTask(task.id);
     notifiedInputForTask.delete(task.id);
@@ -13482,6 +13601,8 @@ export async function dispatchAdhocTaskAction(
       preservePriorResult(taskId, run);
       const resultPath = getResultPath(taskId);
       const iosPaths = iosPromptPaths(config, simUdid);
+      const webPreviewVars =
+        config.platform === "web" ? previewPromptVars(config, await leasePreviewPort(db, taskId)) : null;
       const promptPath = renderAdhocPromptFile(config, {
         taskId,
         title,
@@ -13492,6 +13613,7 @@ export async function dispatchAdhocTaskAction(
         engine: chosenEngine,
         reportLanguage: config.report_language,
         ...(iosPaths ? { simulatorUdid: simUdid, ...iosPaths } : {}),
+        ...(webPreviewVars ? { previewVars: webPreviewVars } : {}),
       });
 
       const tabLabel = formatRexTabLabel("local", num, false, branchName, rexLabelSuffix(config));

@@ -24,6 +24,8 @@ import type {
   TaskKind,
   TaskRecord,
   TaskStatus,
+  WebPreviewRecord,
+  WebPreviewStatus,
   WorkbenchSessionRecord,
   WorkbenchSessionRow,
   WorkbenchSessionStatus,
@@ -184,6 +186,17 @@ export class K9Database {
         ok INTEGER NOT NULL DEFAULT 1
       );
 
+      CREATE TABLE IF NOT EXISTS web_previews (
+        task_id TEXT PRIMARY KEY,
+        port INTEGER NOT NULL UNIQUE,
+        pid INTEGER,
+        status TEXT NOT NULL DEFAULT 'stopped',
+        command TEXT,
+        error TEXT,
+        started_at TEXT,
+        updated_at TEXT NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS api_usage_provider_created ON api_usage (provider, created_at);
       CREATE INDEX IF NOT EXISTS api_usage_created ON api_usage (created_at);
       CREATE INDEX IF NOT EXISTS api_usage_task ON api_usage (task_id);
@@ -260,6 +273,7 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN restack_onto_sha TEXT",
       "ALTER TABLE tasks ADD COLUMN restack_onto_base TEXT",
       "ALTER TABLE tasks ADD COLUMN is_cross_repository INTEGER",
+      "ALTER TABLE tasks ADD COLUMN issue_comments_seen_at TEXT",
       "ALTER TABLE workbench_sessions ADD COLUMN project_id TEXT",
       "CREATE INDEX IF NOT EXISTS tasks_repo_key_number ON tasks (repo_key, number)",
     ];
@@ -274,6 +288,7 @@ export class K9Database {
     this.assertColumn("tasks", "restack_onto_sha");
     this.assertColumn("tasks", "restack_onto_base");
     this.assertColumn("tasks", "is_cross_repository");
+    this.assertColumn("tasks", "issue_comments_seen_at");
     this.assertColumn("workbench_sessions", "project_id");
 
     this.db.exec(`
@@ -772,6 +787,15 @@ export class K9Database {
     this.db.query("UPDATE tasks SET issue_body = ? WHERE id = ?").run(body, id);
   }
 
+  markIssueCommentsSeen(id: string, seenAt: string): void {
+    const normalized = new Date(seenAt).toISOString();
+    this.db
+      .query(
+        "UPDATE tasks SET issue_comments_seen_at = ? WHERE id = ? AND (issue_comments_seen_at IS NULL OR issue_comments_seen_at < ?)"
+      )
+      .run(normalized, id, normalized);
+  }
+
   setIssueBrief(id: string, briefJson: string): void {
     this.db.query("UPDATE tasks SET issue_brief_json = ? WHERE id = ?").run(briefJson, id);
   }
@@ -1105,5 +1129,40 @@ export class K9Database {
     this.db
       .query("UPDATE simulator_leases SET task_id = NULL, leased_at = NULL WHERE task_id = ?")
       .run(taskId);
+  }
+
+  listPreviews(): WebPreviewRecord[] {
+    return this.db.query("SELECT * FROM web_previews ORDER BY port ASC").all() as WebPreviewRecord[];
+  }
+
+  getPreview(taskId: string): WebPreviewRecord | null {
+    return (this.db.query("SELECT * FROM web_previews WHERE task_id = ?").get(taskId) as WebPreviewRecord | null) ?? null;
+  }
+
+  insertPreview(taskId: string, port: number): WebPreviewRecord | null {
+    const result = this.db
+      .query("INSERT OR IGNORE INTO web_previews (task_id, port, status, updated_at) VALUES (?, ?, 'stopped', ?)")
+      .run(taskId, port, new Date().toISOString());
+    return result.changes > 0 ? this.getPreview(taskId) : null;
+  }
+
+  updatePreview(
+    taskId: string,
+    patch: { status: WebPreviewStatus; pid?: number | null; command?: string | null; error?: string | null; started_at?: string | null }
+  ): WebPreviewRecord | null {
+    const fields: string[] = ["status = ?", "updated_at = ?"];
+    const values: Array<string | number | null> = [patch.status, new Date().toISOString()];
+    for (const key of ["pid", "command", "error", "started_at"] as const) {
+      if (patch[key] !== undefined) {
+        fields.push(`${key} = ?`);
+        values.push(patch[key] ?? null);
+      }
+    }
+    this.db.query(`UPDATE web_previews SET ${fields.join(", ")} WHERE task_id = ?`).run(...values, taskId);
+    return this.getPreview(taskId);
+  }
+
+  deletePreview(taskId: string): void {
+    this.db.query("DELETE FROM web_previews WHERE task_id = ?").run(taskId);
   }
 }

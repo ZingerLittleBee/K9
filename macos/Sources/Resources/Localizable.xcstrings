@@ -817,6 +817,23 @@
         }
       }
     },
+    "%@ · Click to view live": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Click to view live"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · 点击实时查看"
+          }
+        }
+      }
+    },
     "%@ · Ready": {
       "extractionState": "manual",
       "localizations": {
@@ -2937,19 +2954,19 @@
         }
       }
     },
-    "At Autopilot, CI fixes, review triage and advancing reproduced issues are always on. At Manual, none of this group runs.": {
+    "At Autopilot, CI fixes, review triage, advancing reproduced issues and following up on new issue comments are always on. At Manual, none of this group runs.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "At Autopilot, CI fixes, review triage and advancing reproduced issues are always on. At Manual, none of this group runs."
+            "value": "At Autopilot, CI fixes, review triage, advancing reproduced issues and following up on new issue comments are always on. At Manual, none of this group runs."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "全自动级别下，修 CI、分诊评论和推进已复现 Issue 始终开启；手动级别下这一组都不执行。"
+            "value": "全自动级别下，修 CI、分诊评论、推进已复现 Issue 和跟进 Issue 新评论始终开启；手动级别下这一组都不执行。"
           }
         }
       }
@@ -3510,6 +3527,23 @@
         }
       }
     },
+    "Browser Screenshot Gallery": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browser Screenshot Gallery"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浏览器验证截图"
+          }
+        }
+      }
+    },
     "Bug Issue": {
       "extractionState": "manual",
       "localizations": {
@@ -3591,6 +3625,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法连接 Rex 服务器，正在重试…"
+          }
+        }
+      }
+    },
+    "Captured %@ browser verification screenshot": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Captured %@ browser verification screenshot"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已采集 %@ 张浏览器验证截图"
+          }
+        }
+      }
+    },
+    "Captured %@ browser verification screenshots": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Captured %@ browser verification screenshots"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已采集 %@ 张浏览器验证截图"
           }
         }
       }
@@ -4437,6 +4505,23 @@
         }
       }
     },
+    "Close Preview Panel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Preview Panel"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭预览面板"
+          }
+        }
+      }
+    },
     "Close Recommended": {
       "extractionState": "manual",
       "localizations": {
@@ -5271,6 +5356,23 @@
         }
       }
     },
+    "Describe an issue in the selected screenshots, ask a question, or request a UI fix and new browser capture...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Describe an issue in the selected screenshots, ask a question, or request a UI fix and new browser capture..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "描述选中截图里的问题、提出疑问，或要求修改 UI 并重新在浏览器截图验证..."
+          }
+        }
+      }
+    },
     "Development builds don't check for updates.": {
       "extractionState": "manual",
       "localizations": {
@@ -5509,6 +5611,23 @@
         }
       }
     },
+    "Errored": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Errored"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "出错"
+          }
+        }
+      }
+    },
     "Failed to load the draft": {
       "extractionState": "manual",
       "localizations": {
@@ -5607,6 +5726,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "读取 Git"
+          }
+        }
+      }
+    },
+    "Hide Live Preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Live Preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏实时预览"
           }
         }
       }
@@ -6087,6 +6223,40 @@
         }
       }
     },
+    "No port leased yet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No port leased yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未分配端口"
+          }
+        }
+      }
+    },
+    "No previews yet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No previews yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无预览"
+          }
+        }
+      }
+    },
     "None of this project's repositories has a local clone. Fix the local paths in Settings › Projects.": {
       "extractionState": "manual",
       "localizations": {
@@ -6189,6 +6359,57 @@
         }
       }
     },
+    "Open in Browser": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Browser"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在浏览器中打开"
+          }
+        }
+      }
+    },
+    "Open Log": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Log"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开日志"
+          }
+        }
+      }
+    },
+    "Open this task's live preview inside K9": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open this task's live preview inside K9"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 K9 内打开此任务的实时预览"
+          }
+        }
+      }
+    },
     "Padding": {
       "extractionState": "manual",
       "localizations": {
@@ -6219,6 +6440,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "指向其他位置"
+          }
+        }
+      }
+    },
+    "Preview Command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview Command"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预览命令"
+          }
+        }
+      }
+    },
+    "Previews": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previews"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预览"
           }
         }
       }
@@ -6321,6 +6576,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "相对字体默认行高的比例。"
+          }
+        }
+      }
+    },
+    "Reload Preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload Preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新加载预览"
           }
         }
       }
@@ -9085,19 +9357,19 @@
         }
       }
     },
-    "Follows System (%@)": {
+    "Follow System": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Follows System (%@)"
+            "value": "Follow System"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "跟随系统（%@）"
+            "value": "跟随系统"
           }
         }
       }
@@ -10637,6 +10909,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "语言与通知"
+          }
+        }
+      }
+    },
+    "Language for K9's menus, labels and settings. Takes effect after K9 restarts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language for K9's menus, labels and settings. Takes effect after K9 restarts."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 菜单、标签和设置界面使用的语言。重启 K9 后生效。"
           }
         }
       }
@@ -13078,23 +13367,6 @@
         }
       }
     },
-    "Open System Settings…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open System Settings…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开系统设置…"
-          }
-        }
-      }
-    },
     "Open this task in the Live Rex terminal tab (⌘L)": {
       "extractionState": "manual",
       "localizations": {
@@ -15092,6 +15364,40 @@
         }
       }
     },
+    "Restart K9 to switch the interface language to %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart K9 to switch the interface language to %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重启 K9 以将界面语言切换为 %@。"
+          }
+        }
+      }
+    },
+    "Restart Now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart Now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即重启"
+          }
+        }
+      }
+    },
     "Restart the K9 server to manage projects.": {
       "extractionState": "manual",
       "localizations": {
@@ -16252,6 +16558,23 @@
         }
       }
     },
+    "Set a preview command for this repository in Settings › Projects to start it from K9.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set a preview command for this repository in Settings › Projects to start it from K9."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 设置 › 项目 中为这个仓库设置预览命令后，就能从 K9 启动预览。"
+          }
+        }
+      }
+    },
     "Set polling": {
       "extractionState": "manual",
       "localizations": {
@@ -16439,6 +16762,23 @@
         }
       }
     },
+    "Show Live Preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Live Preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示实时预览"
+          }
+        }
+      }
+    },
     "Show Live Simulator": {
       "localizations": {
         "zh-Hans": {
@@ -16612,6 +16952,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "展开步骤"
+          }
+        }
+      }
+    },
+    "Show this task's live preview inside K9": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show this task's live preview inside K9"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 K9 内查看此任务的实时预览"
           }
         }
       }
@@ -16981,6 +17338,40 @@
         }
       }
     },
+    "Close Finished Tabs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Finished Tabs"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭已完成的标签页"
+          }
+        }
+      }
+    },
+    "After a task finishes, its agent's Rex tab closes once nothing in it has changed for this long. Opening the task in Rex later resumes the recorded agent session, or starts a new one if that record is gone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After a task finishes, its agent's Rex tab closes once nothing in it has changed for this long. Opening the task in Rex later resumes the recorded agent session, or starts a new one if that record is gone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务结束后，agent 所在的 Rex 标签页超过这个时间没有任何变化就自动关闭。之后在 Rex 中再打开该任务时，会接着记录的 agent 会话继续；记录已不存在时则新建会话。"
+          }
+        }
+      }
+    },
     "Stalled": {
       "extractionState": "manual",
       "localizations": {
@@ -17062,6 +17453,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "启动 K9 服务"
+          }
+        }
+      }
+    },
+    "Start Preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动预览"
           }
         }
       }
@@ -17168,6 +17576,23 @@
         }
       }
     },
+    "Starting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动中"
+          }
+        }
+      }
+    },
     "Starting K9 server...": {
       "extractionState": "manual",
       "localizations": {
@@ -17181,6 +17606,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在启动 K9 服务..."
+          }
+        }
+      }
+    },
+    "Starting the preview of %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting the preview of %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在启动 %@ 的预览"
+          }
+        }
+      }
+    },
+    "Starting the preview of %@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting the preview of %@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在启动 %@ 的预览…"
+          }
+        }
+      }
+    },
+    "Starting the preview…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting the preview…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在启动预览…"
+          }
+        }
+      }
+    },
+    "Starts the dev server in the task's worktree for the live preview. %@ is replaced with the task's port, which is also set as PORT. Leave empty to let agents start the server themselves.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starts the dev server in the task's worktree for the live preview. %@ is replaced with the task's port, which is also set as PORT. Leave empty to let agents start the server themselves."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在任务的 Worktree 中启动 dev server，供实时预览使用。%@ 会替换为任务的端口，该端口也会写入 PORT 环境变量。留空则由 agent 自行启动服务。"
           }
         }
       }
@@ -17283,6 +17776,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "停止 K9 服务"
+          }
+        }
+      }
+    },
+    "Stop Preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止预览"
           }
         }
       }
@@ -17423,6 +17933,23 @@
         }
       }
     },
+    "Stopped the preview of %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped the preview of %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停止 %@ 的预览"
+          }
+        }
+      }
+    },
     "Stopping CI auto-fix for %@...": {
       "extractionState": "manual",
       "localizations": {
@@ -17470,6 +17997,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在停止 %@ 的 Rex 会话..."
+          }
+        }
+      }
+    },
+    "Stopping the preview of %@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopping the preview of %@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在停止 %@ 的预览…"
           }
         }
       }
@@ -18000,23 +18544,6 @@
         }
       }
     },
-    "The app follows your macOS language settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The app follows your macOS language settings."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "App 界面跟随 macOS 的语言设置。"
-          }
-        }
-      }
-    },
     "The app starts the server automatically when it launches.": {
       "extractionState": "manual",
       "localizations": {
@@ -18374,6 +18901,40 @@
         }
       }
     },
+    "The preview is not running": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The preview is not running"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预览未运行"
+          }
+        }
+      }
+    },
+    "The preview stopped with an error": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The preview stopped with an error"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预览出错了"
+          }
+        }
+      }
+    },
     "The provider is removed from config.toml and from the fallback order.": {
       "extractionState": "manual",
       "localizations": {
@@ -18676,6 +19237,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "这个任务没有归属仓库，请将它归档。"
+          }
+        }
+      }
+    },
+    "This task has no worktree yet. Run it first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This task has no worktree yet. Run it first."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个任务还没有 Worktree，请先运行它。"
           }
         }
       }
@@ -19074,6 +19652,23 @@
         }
       }
     },
+    "Uses K9's web prompts: each task gets its own port, a live preview inside K9, and browser checks with screenshots.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uses K9's web prompts: each task gets its own port, a live preview inside K9, and browser checks with screenshots."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 K9 的 Web 提示词：每个任务分配独立端口，可在 K9 内实时预览，并在浏览器中检查和截图。"
+          }
+        }
+      }
+    },
     "Verification Checks": {
       "extractionState": "manual",
       "localizations": {
@@ -19284,6 +19879,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "待你处理"
+          }
+        }
+      }
+    },
+    "Web": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web"
           }
         }
       }
@@ -20423,6 +21035,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "自动推进已复现 Issue"
+          }
+        }
+      }
+    },
+    "Follow Up on New Issue Comments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow Up on New Issue Comments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟进 Issue 新评论"
           }
         }
       }
@@ -25766,6 +26395,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bug 复现成功且还没有已验证的修复时，自动开始实现。"
+          }
+        }
+      }
+    },
+    "When someone else comments on an issue that is waiting for you, K9 picks it up: an evaluated feature request is re-assessed with the comment, and an issue waiting for more information is triaged again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When someone else comments on an issue that is waiting for you, K9 picks it up: an evaluated feature request is re-assessed with the comment, and an issue waiting for more information is triaged again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待你处理的 Issue 收到他人的新评论时，K9 会主动跟进：已评估的需求会结合评论重新评估，等待补充信息的 Issue 会重新分诊。"
           }
         }
       }

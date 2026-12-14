@@ -4,6 +4,7 @@ import { agentBudgetBlocked, resolveAgentModel } from "./agent-model";
 import {
   DEFAULT_RISK_CONFIG,
   deviceInstallCommandProblem,
+  previewCommandProblem,
   loadConfig,
   resolveSecret,
   writeConfigEdits,
@@ -64,6 +65,7 @@ export interface SettingsValues {
   max_concurrency: number;
   poll_interval_seconds: number;
   stall_timeout_minutes: number;
+  finished_tab_close_minutes: number;
   draft_only: boolean;
   auto_poll_github: boolean;
   report_language: string;
@@ -185,6 +187,7 @@ export interface SettingsEffects {
 export interface BuildSettingsOptions {
   awaitSimulatorCatalog?: boolean;
   awaitProbes?: boolean;
+  probeGitHub?: boolean;
   onProbeUpdated?: () => void;
 }
 
@@ -247,6 +250,7 @@ const AUTONOMY_FLAGS = [
   "auto_fix_ci_and_conflicts",
   "auto_triage_review_threads",
   "auto_advance_reproduced_issue",
+  "auto_followup_issue_comments",
   "auto_verify_after_qa",
   "auto_interrogate_high_risk",
   "comment_gate",
@@ -321,7 +325,7 @@ function isGitHubLoginFresh(): boolean {
   return Date.now() - githubLoginCache.at < ttl;
 }
 
-function refreshGitHubLogin(onUpdated?: () => void): Promise<string | null> {
+export function refreshGitHubLogin(onUpdated?: () => void): Promise<string | null> {
   if (isGitHubLoginFresh()) {
     return Promise.resolve(githubLoginCache!.value);
   }
@@ -350,12 +354,19 @@ function refreshGitHubLogin(onUpdated?: () => void): Promise<string | null> {
   return githubLoginPending;
 }
 
-function currentGitHubLogin(options?: { awaitProbe?: boolean; onUpdated?: () => void }): Promise<string | null> {
+function currentGitHubLogin(options?: {
+  awaitProbe?: boolean;
+  onUpdated?: () => void;
+  probe?: boolean;
+}): Promise<string | null> {
   if (DEMO_MODE) {
     return Promise.resolve(readDemoState()?.github_login ?? null);
   }
   if (isGitHubLoginFresh()) {
     return Promise.resolve(githubLoginCache!.value);
+  }
+  if (options?.probe === false) {
+    return Promise.resolve(githubLoginCache ? githubLoginCache.value : null);
   }
   const pending = refreshGitHubLogin(options?.onUpdated);
   if (options?.awaitProbe) {
@@ -430,8 +441,13 @@ function loadSimulatorCatalog(options?: {
   return Promise.resolve(simulatorCatalogCache ? simulatorCatalogCache.catalog : EMPTY_SIMULATOR_CATALOG);
 }
 
-export function warmSettingsCaches(onUpdated?: () => void): void {
-  void refreshGitHubLogin(onUpdated);
+export function warmSettingsCaches(
+  onUpdated?: () => void,
+  options?: { includeGitHub?: boolean }
+): void {
+  if (options?.includeGitHub !== false) {
+    void refreshGitHubLogin(onUpdated);
+  }
   void refreshSimulatorCatalog(onUpdated);
 }
 
@@ -561,6 +577,7 @@ function settingsValues(config: K9Config): SettingsValues {
     max_concurrency: config.max_concurrency,
     poll_interval_seconds: config.poll_interval_seconds,
     stall_timeout_minutes: config.stall_timeout_minutes,
+    finished_tab_close_minutes: config.finished_tab_close_minutes,
     draft_only: config.draft_only,
     auto_poll_github: config.auto_poll_github,
     report_language: config.report_language,
@@ -672,9 +689,14 @@ export async function buildSettingsPayload(
 ): Promise<SettingsPayload> {
   const config = loadConfig();
   const awaitGitHub = options?.awaitProbes === true;
+  const probeGitHub = options?.probeGitHub ?? (awaitGitHub || listRepos(config).length > 0);
   const awaitSimulators = options?.awaitProbes === true || options?.awaitSimulatorCatalog === true;
   const [githubLogin, catalog] = await Promise.all([
-    currentGitHubLogin({ awaitProbe: awaitGitHub, onUpdated: options?.onProbeUpdated }),
+    currentGitHubLogin({
+      awaitProbe: awaitGitHub,
+      onUpdated: options?.onProbeUpdated,
+      probe: probeGitHub,
+    }),
     loadSimulatorCatalog({ awaitProbe: awaitSimulators, onUpdated: options?.onProbeUpdated }),
   ]);
   return {
@@ -859,6 +881,7 @@ const SETTING_RULES: Record<string, SettingRule> = {
   max_concurrency: rule(wholeNumber(1, 32)),
   poll_interval_seconds: rule(wholeNumber(15, 86400)),
   stall_timeout_minutes: rule(wholeNumber(5, 1440)),
+  finished_tab_close_minutes: rule(wholeNumber(5, 1440)),
   draft_only: rule(flag),
   auto_poll_github: rule(flag),
   report_language: rule(oneOf(["zh-CN", "en"])),
@@ -1318,6 +1341,18 @@ function deviceInstallCommandField(payload: Payload): string {
   return value;
 }
 
+function previewCommandField(payload: Payload): string {
+  const value = payloadText(payload, "preview_command");
+  if (value.length > COMMAND_LIMIT) {
+    throw new Error(`Preview command can be at most ${COMMAND_LIMIT} characters`);
+  }
+  const problem = previewCommandProblem(value);
+  if (problem) {
+    throw new Error(problem);
+  }
+  return value;
+}
+
 function rootRepoKeyRemovals(): ConfigEdit[] {
   const root = Bun.TOML.parse(readFileSync(CONFIG_PATH, "utf8")) as Record<string, unknown>;
   return ["repo", "repo_path", "worktree_root", "base_branch"]
@@ -1483,7 +1518,7 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
   const repoPath =
     create || has("repo_path") ? (repositoryPath(payload?.repo_path, before, "repo_path") as string) : null;
   const platform =
-    create || has("platform") ? (oneOf(["ios", "generic"])(payload?.platform, before, "platform") as string) : null;
+    create || has("platform") ? (oneOf(["ios", "web", "generic"])(payload?.platform, before, "platform") as string) : null;
   const worktreeText = payloadText(payload, "worktree_root");
   let worktreeRoot: string | null = null;
   if (create && !worktreeText) {
@@ -1501,6 +1536,7 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
       ? lineField(payload, "description", DESCRIPTION_LIMIT, "Repository description")
       : null;
   const installCommand = has("device_install_command") ? deviceInstallCommandField(payload) : null;
+  const previewCommand = has("preview_command") ? previewCommandField(payload) : null;
 
   const current = create ? null : findRepo(before, key);
   const probePath = repoPath ?? (repoText && current ? collapseHome(current.repo_path) : null);
@@ -1581,6 +1617,9 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
   );
   if (installCommand !== null && (installCommand || !create)) {
     own.push({ section, key: "device_install_command", value: installCommand || null });
+  }
+  if (previewCommand !== null && (previewCommand || !create)) {
+    own.push({ section, key: "preview_command", value: previewCommand || null });
   }
 
   const removedTables: string[] = [];

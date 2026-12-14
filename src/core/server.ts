@@ -1,5 +1,15 @@
-import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  realpathSync,
+  unlinkSync,
+  watch,
+  writeFileSync,
+  type FSWatcher,
+} from "node:fs";
 import net from "node:net";
+import { basename, dirname } from "node:path";
 import { resolveAgentProviderLabel } from "./agent-model";
 import { defaultConfig, ensureK9Home, loadConfig } from "./config";
 import { getTaskConversation } from "./conversation";
@@ -67,8 +77,9 @@ import {
   unholdTaskAction,
 } from "./engine";
 import { getCanonicalRepoSlug } from "./github";
+import { closeIdleFinishedTabs } from "./idle-tabs";
 import { isServerAlive } from "./ipc";
-import { EXECUTABLE_PATH, IS_STANDALONE, LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
+import { CONFIG_PATH, EXECUTABLE_PATH, IS_STANDALONE, LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
 import {
   dismissProjectDraft,
   dropProjectDraft,
@@ -97,10 +108,12 @@ import {
   tryScopeConfigForTask,
   writeProjectInstructions,
 } from "./projects";
+import { previewSnapshots, readPreviewLogTail, reconcilePreviews, startPreview, stopPreview } from "./preview";
 import { getRexFinalLogPath, loadBundledPromptTemplates } from "./prompts";
 import {
   applySettingsMutation,
   buildSettingsPayload,
+  refreshGitHubLogin,
   warmSettingsCaches,
   type SettingsEffects,
   type SettingsServerInfo,
@@ -109,7 +122,9 @@ import { getFollowupTranscript } from "./transcript";
 import { bindUsageLedger, buildApiUsageReport, taskApiUsage } from "./usage";
 import { K9_VERSION } from "./version";
 import {
+  checkWorkbenchWatches,
   getWorkbenchSession,
+  hasWorkbenchWatches,
   renameWorkbenchSession,
   sendWorkbenchMessage,
   setWorkbenchSessionArchived,
@@ -219,6 +234,8 @@ export async function runServerDaemon(): Promise<void> {
   let intervalTimer: ReturnType<typeof setInterval> | null = null;
   let monitorTimer: ReturnType<typeof setInterval> | null = null;
   let autoMergeTimer: ReturnType<typeof setInterval> | null = null;
+  let configWatcher: FSWatcher | null = null;
+  let configWatchDebounce: ReturnType<typeof setTimeout> | null = null;
   let cachedRexSessions: RexSessionInfo[] = [];
   const recentLogs: string[] = [];
 
@@ -256,10 +273,20 @@ export async function runServerDaemon(): Promise<void> {
   };
   bindUsageLedger(db, log);
 
+  const readConfigRaw = (): string | null => {
+    try {
+      return readFileSync(CONFIG_PATH, "utf8");
+    } catch {
+      return null;
+    }
+  };
+  let lastConfigRaw = readConfigRaw();
   let lastConfigProblems = "";
   const readConfig = (): K9Config | null => {
+    const raw = readConfigRaw();
     try {
       lastValidConfig = loadConfig();
+      lastConfigRaw = raw;
       configEverRead = true;
       if (lastConfigReadError !== null) {
         lastConfigReadError = null;
@@ -460,6 +487,7 @@ export async function runServerDaemon(): Promise<void> {
       archived_count: archivedCount,
       drafts: db.listDrafts("pending"),
       simulators: db.listSimulators(),
+      previews: previewSnapshots(db),
       rex_sessions: cachedRexSessions,
       recent_logs: recentLogs.slice(-30),
       last_error: lastError,
@@ -502,9 +530,16 @@ export async function runServerDaemon(): Promise<void> {
       broadcastSnapshot();
       return;
     }
+    const cfg = readConfig();
+    if (cfg && listRepos(cfg).length === 0) {
+      syncPollingLifecycle(cfg);
+      if (manual) {
+        broadcastSnapshot();
+      }
+      return;
+    }
     ticking = true;
     try {
-      const cfg = readConfig();
       if (cfg) {
         await runTick(cfg, db, log);
         await refreshRexSessions();
@@ -555,13 +590,24 @@ export async function runServerDaemon(): Promise<void> {
     if (DEMO_MODE || monitoring || shuttingDown) return;
     const cfg = readConfig();
     if (!cfg) return;
+    if (listRepos(cfg).length === 0) {
+      syncPollingLifecycle(cfg);
+      return;
+    }
     monitoring = true;
     try {
+      const previewsChanged = await reconcilePreviews(cfg, db, log, broadcastSnapshot);
       const changed = await reapCompletedAndStalledRuns(cfg, db, log);
+      if (previewsChanged && !changed) {
+        broadcastSnapshot();
+      }
       if (changed) {
         if (!paused && !ticking && db.countRunningTasks() < cfg.max_concurrency) {
           await dispatchQueuedTasks(cfg, db, log);
         }
+      }
+      const closedTabs = await closeIdleFinishedTabs(cfg, db, log);
+      if (changed || closedTabs) {
         await refreshRexSessions();
         broadcastSnapshot();
       }
@@ -579,6 +625,10 @@ export async function runServerDaemon(): Promise<void> {
     }
     const cfg = readConfig();
     if (!cfg) return;
+    if (listRepos(cfg).length === 0) {
+      syncPollingLifecycle(cfg);
+      return;
+    }
     checkingAutoMerge = true;
     try {
       const ciFixChanged = await checkActiveCIFixLoops(cfg, db, log);
@@ -644,6 +694,143 @@ export async function runServerDaemon(): Promise<void> {
         broadcastSnapshot();
       }
     },
+  };
+
+  const syncWorkbenchMonitor = (hasRepos: boolean, flushFirst: boolean) => {
+    if (DEMO_MODE || shuttingDown) return;
+    if (hasRepos) {
+      if (!stopWorkbenchMonitor) {
+        stopWorkbenchMonitor = startWorkbenchMonitor(workbenchHost);
+      }
+      return;
+    }
+    if (flushFirst && hasWorkbenchWatches(db)) {
+      try {
+        checkWorkbenchWatches(workbenchHost);
+      } catch (err) {
+        log(`Workbench monitor error: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (hasWorkbenchWatches(db)) {
+      if (!stopWorkbenchMonitor) {
+        stopWorkbenchMonitor = startWorkbenchMonitor(workbenchHost);
+      }
+    } else if (stopWorkbenchMonitor) {
+      stopWorkbenchMonitor();
+      stopWorkbenchMonitor = null;
+    }
+  };
+
+  const syncPollingLifecycle = (
+    cfg: K9Config | null,
+    options?: { triggerTickOnStart?: boolean; initial?: boolean }
+  ) => {
+    if (DEMO_MODE || shuttingDown) return;
+    const repoCount = cfg ? listRepos(cfg).length : 0;
+    const shouldPoll = repoCount > 0;
+    const wasPolling = intervalTimer !== null || monitorTimer !== null || autoMergeTimer !== null;
+
+    if (!shouldPoll) {
+      if (wasPolling) {
+        if (intervalTimer) {
+          clearInterval(intervalTimer);
+          intervalTimer = null;
+        }
+        if (monitorTimer) {
+          clearInterval(monitorTimer);
+          monitorTimer = null;
+        }
+        if (autoMergeTimer) {
+          clearInterval(autoMergeTimer);
+          autoMergeTimer = null;
+        }
+        if (cfg) {
+          pollIntervalEffectiveSeconds = cfg.poll_interval_seconds;
+        }
+        tickRequested = false;
+        syncWorkbenchMonitor(false, true);
+        log("No repositories configured; stopped background polling");
+      } else {
+        if (cfg) {
+          pollIntervalEffectiveSeconds = cfg.poll_interval_seconds;
+        }
+        syncWorkbenchMonitor(false, options?.initial === true);
+        if (options?.initial) {
+          log("No repositories configured; background polling paused until a repository is added");
+        }
+      }
+      return;
+    }
+
+    const effectiveCfg = cfg!;
+    if (!wasPolling) {
+      pollIntervalEffectiveSeconds = effectiveCfg.poll_interval_seconds;
+      intervalTimer = setInterval(() => {
+        void executeTick(false);
+      }, pollIntervalEffectiveSeconds * 1000);
+      monitorTimer = setInterval(() => {
+        void executeMonitor();
+      }, 5000);
+      autoMergeTimer = setInterval(() => {
+        void executeAutoMergeWatch();
+      }, 20000);
+      syncWorkbenchMonitor(true, false);
+      void refreshGitHubLogin(broadcastSettingsUpdated);
+      if (!options?.initial) {
+        log(
+          `Configured ${repoCount} ${repoCount === 1 ? "repository" : "repositories"}; started background polling (every ${pollIntervalEffectiveSeconds}s)`
+        );
+        if (options?.triggerTickOnStart) {
+          requestTick();
+        }
+      }
+      void executeMonitor();
+      return;
+    }
+
+    syncWorkbenchMonitor(true, false);
+  };
+
+  const scheduleConfigWatchCheck = () => {
+    if (shuttingDown) return;
+    if (configWatchDebounce) {
+      clearTimeout(configWatchDebounce);
+    }
+    configWatchDebounce = setTimeout(() => {
+      configWatchDebounce = null;
+      if (shuttingDown) return;
+      const currentRaw = readConfigRaw();
+      if (currentRaw === lastConfigRaw && lastConfigReadError === null) {
+        return;
+      }
+      const cfg = readConfig();
+      if (cfg) {
+        syncPollingLifecycle(cfg, { triggerTickOnStart: true });
+      }
+      broadcastSnapshot();
+      broadcastSettingsUpdated();
+    }, 150);
+  };
+
+  const startConfigWatcher = () => {
+    if (DEMO_MODE || shuttingDown || configWatcher) return;
+    const configDir = dirname(CONFIG_PATH);
+    const configFilename = basename(CONFIG_PATH);
+    try {
+      const watchDir = existsSync(configDir) ? realpathSync(configDir) : configDir;
+      const watcher = watch(watchDir, (_eventType, filename) => {
+        if (filename && basename(String(filename)) !== configFilename) {
+          return;
+        }
+        scheduleConfigWatchCheck();
+      });
+      watcher.on("error", (err) => {
+        log(`Config watcher error: ${err instanceof Error ? err.message : String(err)}`);
+      });
+      configWatcher = watcher;
+    } catch (err) {
+      log(`Could not watch config directory: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   const projectDraftHost: ProjectDraftHost = {
@@ -811,16 +998,7 @@ export async function runServerDaemon(): Promise<void> {
                 : String(req.payload?.label || taskId || "Shell");
               const agentCommand = task
                 ? () =>
-                    buildAgentResumeCommand(
-                      cfg,
-                      task.engine,
-                      {
-                        kind: task.kind,
-                        number: task.number,
-                        taskId: task.id,
-                      },
-                      latestTaskAgentSession(cfg, db, task)
-                    )
+                    buildAgentResumeCommand(cfg, task.engine, latestTaskAgentSession(cfg, db, task))
                 : null;
               const result = await focusRexTaskTab({
                 sessionId: explicitSessionId || task?.rex_session_id || null,
@@ -1299,6 +1477,26 @@ export async function runServerDaemon(): Promise<void> {
               sendResp(true, { task }, undefined, buildSnapshot());
               break;
             }
+            case "preview_start": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const preview = await startPreview(cfg, db, taskId, log, broadcastSnapshot);
+              sendResp(true, { preview }, undefined, buildSnapshot());
+              break;
+            }
+            case "preview_stop": {
+              const taskId = String(req.payload?.task_id || "");
+              const preview = await stopPreview(db, taskId, log);
+              broadcastSnapshot();
+              sendResp(true, { preview }, undefined, buildSnapshot());
+              break;
+            }
+            case "preview_status": {
+              const taskId = String(req.payload?.task_id || "");
+              const preview = previewSnapshots(db).find((record) => record.task_id === taskId) ?? null;
+              sendResp(true, { preview, log_tail: preview ? readPreviewLogTail(taskId) : "" });
+              break;
+            }
             case "install_on_device": {
               const cfg = loadConfig();
               const taskId = String(req.payload?.task_id || "");
@@ -1587,9 +1785,12 @@ export async function runServerDaemon(): Promise<void> {
               break;
             }
             case "settings_get": {
+              const probeGitHub =
+                typeof req.payload?.probe_github === "boolean" ? req.payload.probe_github : undefined;
               sendResp(
                 true,
                 await buildSettingsPayload(db, settingsServerInfo(), {
+                  probeGitHub,
                   onProbeUpdated: broadcastSettingsUpdated,
                 })
               );
@@ -1624,7 +1825,9 @@ export async function runServerDaemon(): Promise<void> {
                   }
                 }
               }
-              applySettingsEffects(await applySettingsMutation(req.action, req.payload, log, db));
+              const effects = await applySettingsMutation(req.action, req.payload, log, db);
+              syncPollingLifecycle(readConfig(), { triggerTickOnStart: !effects.tick });
+              applySettingsEffects(effects);
               if (req.action === "settings_remove_project") {
                 dropProjectDraft(typeof req.payload?.id === "string" ? req.payload.id.trim() : "");
               }
@@ -1734,6 +1937,16 @@ export async function runServerDaemon(): Promise<void> {
       clearInterval(autoMergeTimer);
       autoMergeTimer = null;
     }
+    if (configWatchDebounce) {
+      clearTimeout(configWatchDebounce);
+      configWatchDebounce = null;
+    }
+    if (configWatcher) {
+      try {
+        configWatcher.close();
+      } catch {}
+      configWatcher = null;
+    }
     stopWorkbenchMonitor?.();
     stopWorkbenchMonitor = null;
     stopAllProjectDrafts();
@@ -1774,12 +1987,15 @@ export async function runServerDaemon(): Promise<void> {
   process.on("SIGINT", () => shutdown("Received SIGINT"));
 
   server.listen(SOCK_PATH, async () => {
+    let bootCfg: K9Config | null = null;
     if (!DEMO_MODE) {
       log(`K9 server started (pid=${process.pid}, socket=${SOCK_PATH})`);
-      warmSettingsCaches(broadcastSettingsUpdated);
+      bootCfg = readConfig();
+      warmSettingsCaches(broadcastSettingsUpdated, {
+        includeGitHub: Boolean(bootCfg && listRepos(bootCfg).length > 0),
+      });
     }
     try {
-      const bootCfg = DEMO_MODE ? null : readConfig();
       if (bootCfg) {
         runPendingBackfill(bootCfg);
         startupPending = false;
@@ -1792,28 +2008,19 @@ export async function runServerDaemon(): Promise<void> {
       log(`Initial simulator discovery error: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    pollIntervalEffectiveSeconds = (readConfig() ?? lastValidConfig).poll_interval_seconds;
-    intervalTimer = setInterval(() => {
-      void executeTick(false);
-    }, pollIntervalEffectiveSeconds * 1000);
-    monitorTimer = setInterval(() => {
-      void executeMonitor();
-    }, 5000);
-    autoMergeTimer = setInterval(() => {
-      void executeAutoMergeWatch();
-    }, 20000);
-    stopWorkbenchMonitor = DEMO_MODE ? null : startWorkbenchMonitor(workbenchHost);
+    if (DEMO_MODE) {
+      pollIntervalEffectiveSeconds = (readConfig() ?? lastValidConfig).poll_interval_seconds;
+      intervalTimer = setInterval(() => {
+        void executeTick(false);
+      }, pollIntervalEffectiveSeconds * 1000);
+      return;
+    }
+
     onConfigRecovered = (cfg) => {
       runPendingBackfill(cfg);
       if (!startupPending) return;
       startupPending = false;
-      if (intervalTimer && !shuttingDown && cfg.poll_interval_seconds !== pollIntervalEffectiveSeconds) {
-        clearInterval(intervalTimer);
-        pollIntervalEffectiveSeconds = cfg.poll_interval_seconds;
-        intervalTimer = setInterval(() => {
-          void executeTick(false);
-        }, pollIntervalEffectiveSeconds * 1000);
-      }
+      syncPollingLifecycle(cfg, { triggerTickOnStart: true });
       void (async () => {
         await syncSimulatorPool(cfg, db);
         refreshDecisionBriefs(cfg, db, true);
@@ -1823,6 +2030,10 @@ export async function runServerDaemon(): Promise<void> {
         log(`Startup after config recovery error: ${err instanceof Error ? err.message : String(err)}`);
       });
     };
-    void executeMonitor();
+
+    const currentCfg = readConfig();
+    pollIntervalEffectiveSeconds = (currentCfg ?? lastValidConfig).poll_interval_seconds;
+    syncPollingLifecycle(currentCfg, { initial: true });
+    startConfigWatcher();
   });
 }

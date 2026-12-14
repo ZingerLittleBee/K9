@@ -155,6 +155,7 @@ export interface AutonomyConfig {
   auto_fix_ci_and_conflicts: boolean;
   auto_triage_review_threads: boolean;
   auto_advance_reproduced_issue: boolean;
+  auto_followup_issue_comments: boolean;
   auto_verify_after_qa: boolean;
   auto_interrogate_high_risk: boolean;
   comment_gate: boolean;
@@ -176,7 +177,7 @@ export interface PRPolicyConfig {
   self_pr_mode: SelfPRMode;
 }
 
-export type RepoPlatform = "ios" | "generic";
+export type RepoPlatform = "ios" | "generic" | "web";
 export type ConfigLayout = "legacy" | "projects" | "empty";
 
 export interface RepoConfig {
@@ -191,6 +192,7 @@ export interface RepoConfig {
   platform: RepoPlatform;
   legacy_task_ids: boolean;
   device_install_command: string;
+  preview_command: string;
 }
 
 export interface ProjectConfig {
@@ -208,6 +210,7 @@ export interface K9Config {
   max_concurrency: number;
   poll_interval_seconds: number;
   stall_timeout_minutes: number;
+  finished_tab_close_minutes: number;
   draft_only: boolean;
   auto_poll_github: boolean;
   report_language: string;
@@ -259,6 +262,7 @@ export interface RepoSummary {
   platform: RepoPlatform;
   legacy_task_ids: boolean;
   device_install_command: string;
+  preview_command: string;
   label_suffix: string;
 }
 
@@ -459,6 +463,7 @@ export interface TaskRecord {
   linked_pr_number: number | null;
   linked_pr_url: string | null;
   related_prs_json: string | null;
+  issue_comments_seen_at: string | null;
   base_branch: string | null;
   head_ref_name: string | null;
   parent_task_id: string | null;
@@ -518,6 +523,25 @@ export interface SimulatorLease {
   family: SimulatorFamily | null;
   task_id: string | null;
   leased_at: string | null;
+}
+
+export type WebPreviewStatus = "stopped" | "starting" | "running" | "failed";
+
+export interface WebPreviewRecord {
+  task_id: string;
+  port: number;
+  pid: number | null;
+  status: WebPreviewStatus;
+  command: string | null;
+  error: string | null;
+  started_at: string | null;
+  updated_at: string;
+}
+
+export interface WebPreviewSnapshot extends WebPreviewRecord {
+  url: string;
+  log_path: string;
+  log_tail: string;
 }
 
 export interface RepoBaselineRecord {
@@ -790,6 +814,7 @@ export interface ServerSnapshot {
   archived_count: number;
   drafts: DraftRecord[];
   simulators: SimulatorLease[];
+  previews: WebPreviewSnapshot[];
   rex_sessions: RexSessionInfo[];
   recent_logs: string[];
   last_error: string | null;
@@ -843,6 +868,9 @@ export interface IpcRequest {
     | "cancel_auto_merge"
     | "close_task"
     | "install_on_device"
+    | "preview_start"
+    | "preview_stop"
+    | "preview_status"
     | "babysit_pr"
     | "reply_review_thread"
     | "triage_review_threads"

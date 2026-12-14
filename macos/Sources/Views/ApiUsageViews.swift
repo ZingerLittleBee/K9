@@ -1,3 +1,4 @@
+import AppKit
 import Charts
 import SwiftUI
 
@@ -10,9 +11,13 @@ enum ApiUsagePalette {
         return names
     }
 
-    static func color(for provider: String, in report: ApiUsageReport) -> Color {
-        let index = providers(in: report).firstIndex(of: provider) ?? 0
-        return hues[index % hues.count].baseColor
+    static func colorMap(for providers: [String]) -> [String: Color] {
+        var map: [String: Color] = [:]
+        map.reserveCapacity(providers.count)
+        for (index, provider) in providers.enumerated() {
+            map[provider] = hues[index % hues.count].baseColor
+        }
+        return map
     }
 }
 
@@ -61,12 +66,13 @@ struct ApiUsageSummaryTiles: View {
     }
 }
 
-struct ApiUsageDailyChart: View {
+struct ApiUsageDailyChart: View, Equatable {
     let report: ApiUsageReport
     @State private var selectedDate: Date?
 
     private static let dayCount = 30
 
+    @MainActor
     private static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
@@ -76,6 +82,11 @@ struct ApiUsageDailyChart: View {
         return formatter
     }()
 
+    @MainActor
+    private static var cachedReport: ApiUsageReport?
+    @MainActor
+    private static var cachedData: PreparedData?
+
     private struct Point: Identifiable {
         let id: String
         let day: Date
@@ -83,92 +94,111 @@ struct ApiUsageDailyChart: View {
         let cost: Double
     }
 
-    private var calendar: Calendar {
-        Calendar.current
+    private struct DaySummary {
+        let cost: Double
+        let calls: Int
     }
 
-    private var lastDay: Date {
-        calendar.startOfDay(for: K9Formatter.parseISO(report.generatedAt) ?? Date())
+    private struct PreparedData {
+        let daySet: Set<Date>
+        let start: Date
+        let end: Date
+        let providers: [String]
+        let providerColors: [Color]
+        let points: [Point]
+        let summaries: [Date: DaySummary]
     }
 
-    private var days: [Date] {
-        (0..<Self.dayCount).compactMap { offset in
-            calendar.date(byAdding: .day, value: offset - (Self.dayCount - 1), to: lastDay)
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.report == rhs.report
+    }
+
+    @MainActor
+    private static func preparedData(for report: ApiUsageReport) -> PreparedData {
+        if cachedReport == report, let cachedData {
+            return cachedData
         }
-    }
+        let calendar = Calendar.current
+        let lastDay = calendar.startOfDay(for: K9Formatter.parseISO(report.generatedAt) ?? Date())
+        let days: [Date] = (0..<dayCount).compactMap { offset in
+            calendar.date(byAdding: .day, value: offset - (dayCount - 1), to: lastDay)
+        }
+        let daySet = Set(days)
+        let start = days.first ?? lastDay
+        let end = calendar.date(byAdding: .day, value: 1, to: lastDay) ?? lastDay
 
-    private var providers: [String] {
+        let allProviders = ApiUsagePalette.providers(in: report)
         let used = Set(report.days.map(\.provider))
-        return ApiUsagePalette.providers(in: report).filter { used.contains($0) }
-    }
+        let providers = allProviders.filter { used.contains($0) }
+        let colorMap = ApiUsagePalette.colorMap(for: allProviders)
+        let providerColors = providers.map { colorMap[$0] ?? K9Hue.blue.baseColor }
 
-    private func dayStart(of row: ApiUsageDay) -> Date? {
-        Self.dayFormatter.date(from: row.date).map { calendar.startOfDay(for: $0) }
-    }
-
-    private func chartPoints(days: [Date], providers: [String]) -> [Point] {
-        let window = Set(days)
         var covered = Set<Date>()
-        var result: [Point] = []
+        var points: [Point] = []
+        var summaries: [Date: DaySummary] = [:]
+        points.reserveCapacity(max(days.count, report.days.count))
+
         for row in report.days {
-            guard let day = dayStart(of: row), window.contains(day) else { continue }
+            guard let day = dayFormatter.date(from: row.date).map({ calendar.startOfDay(for: $0) }),
+                  daySet.contains(day)
+            else { continue }
             covered.insert(day)
-            result.append(Point(id: "\(row.date)|\(row.provider)", day: day, provider: row.provider, cost: row.costUsd))
+            points.append(Point(id: "\(row.date)|\(row.provider)", day: day, provider: row.provider, cost: row.costUsd))
+            let existing = summaries[day] ?? DaySummary(cost: 0, calls: 0)
+            summaries[day] = DaySummary(cost: existing.cost + row.costUsd, calls: existing.calls + row.calls)
         }
         if let filler = providers.first {
             for day in days where !covered.contains(day) {
-                result.append(Point(id: "\(Self.dayFormatter.string(from: day))|", day: day, provider: filler, cost: 0))
+                points.append(Point(id: "\(dayFormatter.string(from: day))|", day: day, provider: filler, cost: 0))
             }
         }
-        return result
-    }
 
-    private var selectedDay: Date? {
-        guard let selectedDate else { return nil }
-        let day = calendar.startOfDay(for: selectedDate)
-        return days.contains(day) ? day : nil
-    }
-
-    private func usageRows(on day: Date) -> [ApiUsageDay] {
-        let key = Self.dayFormatter.string(from: day)
-        return report.days.filter { $0.date == key }
+        let data = PreparedData(
+            daySet: daySet,
+            start: start,
+            end: end,
+            providers: providers,
+            providerColors: providerColors,
+            points: points,
+            summaries: summaries
+        )
+        cachedReport = report
+        cachedData = data
+        return data
     }
 
     var body: some View {
-        let days = self.days
-        let providers = self.providers
-        let points = chartPoints(days: days, providers: providers)
-        let start = days.first ?? lastDay
-        let end = calendar.date(byAdding: .day, value: 1, to: lastDay) ?? lastDay
+        let data = Self.preparedData(for: report)
+        let selected = selectedDate.flatMap { data.daySet.contains($0) ? $0 : nil }
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Last 30 Days")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                 Spacer(minLength: 8)
-                if let selected = selectedDay {
-                    selectionSummary(day: selected)
+                if let selected {
+                    selectionSummary(day: selected, summary: data.summaries[selected] ?? DaySummary(cost: 0, calls: 0))
                 }
             }
             Chart {
-                ForEach(points) { point in
+                ForEach(data.points) { point in
                     BarMark(
                         x: .value("Date", point.day, unit: .day),
                         y: .value("Cost", point.cost)
                     )
                     .foregroundStyle(by: .value("Provider", point.provider))
                 }
-                if let selected = selectedDay {
+                if let selected {
                     RuleMark(x: .value("Date", selected, unit: .day))
                         .foregroundStyle(Color.primary.opacity(0.16))
                         .lineStyle(StrokeStyle(lineWidth: 1))
                 }
             }
             .chartForegroundStyleScale(
-                domain: providers,
-                range: providers.map { ApiUsagePalette.color(for: $0, in: report) }
+                domain: data.providers,
+                range: data.providerColors
             )
-            .chartXScale(domain: start...end)
+            .chartXScale(domain: data.start...data.end)
             .chartXAxis {
                 AxisMarks(values: .stride(by: .day, count: 7)) { _ in
                     AxisGridLine()
@@ -188,22 +218,26 @@ struct ApiUsageDailyChart: View {
             .chartLegend(position: .bottom, alignment: .leading, spacing: 10)
             .chartOverlay { proxy in
                 GeometryReader { geometry in
-                    Rectangle()
-                        .fill(Color.clear)
-                        .contentShape(Rectangle())
-                        .onContinuousHover { phase in
-                            switch phase {
-                            case .active(let location):
-                                guard let plotFrame = proxy.plotFrame else {
+                    if let plotFrame = proxy.plotFrame {
+                        let plotRect = geometry[plotFrame]
+                        ChartPointerTrackingOverlay { location in
+                            guard let location else {
+                                if selectedDate != nil {
                                     selectedDate = nil
-                                    return
                                 }
-                                let origin = geometry[plotFrame].origin
-                                selectedDate = proxy.value(atX: location.x - origin.x, as: Date.self)
-                            case .ended:
-                                selectedDate = nil
+                                return
+                            }
+                            let snapped = proxy
+                                .value(atX: location.x, as: Date.self)
+                                .map { Calendar.current.startOfDay(for: $0) }
+                            let nextDay = snapped.flatMap { data.daySet.contains($0) ? $0 : nil }
+                            if selectedDate != nextDay {
+                                selectedDate = nextDay
                             }
                         }
+                        .frame(width: plotRect.width, height: plotRect.height)
+                        .position(x: plotRect.midX, y: plotRect.midY)
+                    }
                 }
             }
             .frame(height: 170)
@@ -211,20 +245,178 @@ struct ApiUsageDailyChart: View {
         .padding(14)
     }
 
-    private func selectionSummary(day: Date) -> some View {
-        let rows = usageRows(on: day)
-        let cost = rows.reduce(0.0) { $0 + $1.costUsd }
-        let calls = rows.reduce(0) { $0 + $1.calls }
-        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+    private func selectionSummary(day: Date, summary: DaySummary) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(day, format: .dateTime.month(.abbreviated).day())
                 .font(.system(size: 11, weight: .semibold))
-            Text(verbatim: K9Formatter.usd(cost))
+            Text(verbatim: K9Formatter.usd(summary.cost))
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
-            Text(String(localized: "\(calls) calls"))
+            Text(String(localized: "\(summary.calls) calls"))
                 .font(.system(size: 10.5, design: .monospaced))
                 .foregroundStyle(K9TextColor.tertiary)
         }
         .lineLimit(1)
+    }
+}
+
+private struct ChartPointerTrackingOverlay: NSViewRepresentable {
+    let onLocationChange: (CGPoint?) -> Void
+
+    func makeNSView(context: Context) -> TrackingView {
+        let view = TrackingView()
+        view.onLocationChange = onLocationChange
+        return view
+    }
+
+    func updateNSView(_ nsView: TrackingView, context: Context) {
+        nsView.onLocationChange = onLocationChange
+    }
+
+    final class TrackingView: NSView {
+        var onLocationChange: ((CGPoint?) -> Void)?
+        private var trackingArea: NSTrackingArea?
+        private weak var observedScrollView: NSScrollView?
+        private weak var observedClipView: NSClipView?
+        private var isLiveScrolling = false
+        private var suppressHoverUntil: TimeInterval = 0
+        private var hasReportedHover = false
+
+        override var isFlipped: Bool { true }
+        override var isOpaque: Bool { false }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self)
+        }
+
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            attachScrollObservers()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil {
+                clearHoverIfNeeded()
+                detachScrollObservers()
+            } else {
+                attachScrollObservers()
+            }
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let trackingArea {
+                removeTrackingArea(trackingArea)
+            }
+            let area = NSTrackingArea(
+                rect: .zero,
+                options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                owner: self
+            )
+            addTrackingArea(area)
+            trackingArea = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            super.mouseEntered(with: event)
+            handlePointer(with: event)
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            super.mouseMoved(with: event)
+            handlePointer(with: event)
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            super.mouseExited(with: event)
+            clearHoverIfNeeded()
+        }
+
+        private func handlePointer(with event: NSEvent) {
+            guard !isLiveScrolling, ProcessInfo.processInfo.systemUptime >= suppressHoverUntil else {
+                clearHoverIfNeeded()
+                return
+            }
+            let point = convert(event.locationInWindow, from: nil)
+            if bounds.contains(point) {
+                hasReportedHover = true
+                onLocationChange?(point)
+            } else {
+                clearHoverIfNeeded()
+            }
+        }
+
+        private func clearHoverIfNeeded() {
+            guard hasReportedHover else { return }
+            hasReportedHover = false
+            onLocationChange?(nil)
+        }
+
+        private func attachScrollObservers() {
+            guard window != nil else {
+                detachScrollObservers()
+                return
+            }
+            let scrollView = enclosingScrollView
+            if observedScrollView === scrollView && observedClipView === scrollView?.contentView {
+                return
+            }
+            detachScrollObservers()
+            guard let scrollView else { return }
+            observedScrollView = scrollView
+            let clipView = scrollView.contentView
+            observedClipView = clipView
+            clipView.postsBoundsChangedNotifications = true
+            let center = NotificationCenter.default
+            center.addObserver(
+                self,
+                selector: #selector(liveScrollWillStart(_:)),
+                name: NSScrollView.willStartLiveScrollNotification,
+                object: scrollView
+            )
+            center.addObserver(
+                self,
+                selector: #selector(liveScrollDidEnd(_:)),
+                name: NSScrollView.didEndLiveScrollNotification,
+                object: scrollView
+            )
+            center.addObserver(
+                self,
+                selector: #selector(scrollBoundsDidChange(_:)),
+                name: NSView.boundsDidChangeNotification,
+                object: clipView
+            )
+        }
+
+        private func detachScrollObservers() {
+            let center = NotificationCenter.default
+            if let scrollView = observedScrollView {
+                center.removeObserver(self, name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
+                center.removeObserver(self, name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
+            }
+            if let clipView = observedClipView {
+                center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: clipView)
+            }
+            observedScrollView = nil
+            observedClipView = nil
+            isLiveScrolling = false
+        }
+
+        @objc private func liveScrollWillStart(_ notification: Notification) {
+            isLiveScrolling = true
+            suppressHoverUntil = ProcessInfo.processInfo.systemUptime + 0.15
+            clearHoverIfNeeded()
+        }
+
+        @objc private func liveScrollDidEnd(_ notification: Notification) {
+            isLiveScrolling = false
+            suppressHoverUntil = ProcessInfo.processInfo.systemUptime + 0.05
+        }
+
+        @objc private func scrollBoundsDidChange(_ notification: Notification) {
+            suppressHoverUntil = ProcessInfo.processInfo.systemUptime + 0.15
+            clearHoverIfNeeded()
+        }
     }
 }
 

@@ -13,6 +13,7 @@ Task ids and repository keys are described in [Projects](projects.md), and engin
 | `k9 run <task_id> [--engine NAME]` | Run a task that is not running, such as one waiting for your decision |
 | `k9 babysit <task_id>` | Run one babysitting step on a PR task |
 | `k9 progress <task_id> <percent> <step…>` | Report progress (agents call this) |
+| `k9 preview start` / `stop` / `status <task_id>` | Start (or restart), stop, or inspect a web task's preview server ([Projects](projects.md)). `start` waits until the port answers and prints the URL, or prints the end of the preview log and exits non-zero. |
 | `k9 open <task_id>` | Open a task's HTML report |
 | `k9 approve <draft_id>` | Publish a pending comment or close draft |
 | `k9 projects [--json]` | List projects, repositories, document paths, and config problems |

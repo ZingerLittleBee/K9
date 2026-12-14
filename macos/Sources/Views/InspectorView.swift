@@ -356,9 +356,9 @@ struct InspectorView: View {
                         draftCard(draft: draft, task: task, highlighted: focusedDraft?.id == draft.id)
                     }
 
-                    if task.isIOSRepo && artifacts.noVisualChange {
+                    if task.capturesScreenshots && artifacts.noVisualChange {
                         NonVisualVerificationCardView(reason: nonEmpty(artifacts.visualSkipReason))
-                    } else if task.isIOSRepo && !artifacts.screenshots.isEmpty {
+                    } else if task.capturesScreenshots && !artifacts.screenshots.isEmpty {
                         screenshotGalleryCard(
                             task: task,
                             screenshots: artifacts.screenshots,
@@ -470,6 +470,26 @@ struct InspectorView: View {
                     }
                     .buttonStyle(K9PressableStyle())
                     .help(String(localized: "Open live simulator inside K9"))
+                }
+                if task.isWebRepo {
+                    let preview = store.preview(forTaskId: task.id)
+                    Button {
+                        withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                            if store.activePreviewTaskId == task.id {
+                                store.closePreview()
+                            } else {
+                                store.openPreview(taskId: task.id)
+                            }
+                        }
+                    } label: {
+                        K9MetaTag(
+                            text: preview.map { previewTagText($0) } ?? String(localized: "Preview"),
+                            symbolName: "globe",
+                            monospaced: preview != nil
+                        )
+                    }
+                    .buttonStyle(K9PressableStyle())
+                    .help(String(localized: "Open this task's live preview inside K9"))
                 }
                 Spacer(minLength: 4)
                 Text(String(localized: "Updated \(task.relativeUpdatedAge)"))
@@ -1814,6 +1834,16 @@ struct InspectorView: View {
         )
     }
 
+    private func previewTagText(_ preview: WebPreview) -> String {
+        let status: String = switch preview.status {
+        case "running": String(localized: "Running")
+        case "starting": String(localized: "Starting")
+        case "failed": String(localized: "Errored")
+        default: String(localized: "Stopped")
+        }
+        return ":\(String(preview.port)) · \(status)"
+    }
+
     private func decisionCallout(task: TaskRecord, openQuestions: [String], reason: String?) -> some View {
         let engineLabel = K9HarnessMark.displayTitle(for: store.snapshot?.activeEngine)
         let isActionableIssue = !task.isPR && (task.kind == .issueFeature || task.kind == .issueBug)
@@ -1830,17 +1860,29 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Maintainer Decision Needed")
                     .font(K9Type.sectionTitle)
-                if !openQuestions.isEmpty {
-                    IssueBulletList(items: openQuestions, bulletColor: K9Hue.purple.symbolColor)
-                        .padding(.top, 3)
-                        .padding(.bottom, 4)
-                } else if let reason {
+                if let reason {
                     Text(K9MarkdownBlock.inline(reason))
                         .font(K9Type.body)
                         .lineSpacing(3)
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 3)
+                        .padding(.bottom, openQuestions.isEmpty ? 4 : 0)
+                }
+                if !openQuestions.isEmpty {
+                    if reason != nil {
+                        HStack(alignment: .center, spacing: 5) {
+                            Image(systemName: "questionmark.circle")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .frame(width: 14, height: 14, alignment: .center)
+                            Text("Open Questions")
+                                .font(K9Type.captionSemibold)
+                        }
+                        .foregroundStyle(K9TextColor.secondary)
+                        .padding(.top, 6)
+                    }
+                    IssueBulletList(items: openQuestions, bulletColor: K9Hue.purple.symbolColor)
                         .padding(.top, 3)
                         .padding(.bottom, 4)
                 }
@@ -2107,7 +2149,7 @@ struct InspectorView: View {
                         .frame(height: 30)
                         .background(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color(nsColor: .systemGreen).opacity(isBusy ? 0.45 : 1.0))
+                                .fill(K9Hue.green.solidFillColor.opacity(isBusy ? 0.45 : 1.0))
                         )
                         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
@@ -2431,7 +2473,7 @@ struct InspectorView: View {
                     .frame(height: 30)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Color(nsColor: .systemGreen).opacity(isDisabled ? 0.45 : 1.0))
+                            .fill(K9Hue.green.solidFillColor.opacity(isDisabled ? 0.45 : 1.0))
                     )
                     .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
@@ -2832,10 +2874,13 @@ struct InspectorView: View {
         let useStripMode = screenshotStripModeByTaskId[task.id] ?? false
         let showPairedLayout = hasBeforeAndAfter && !useStripMode
         let firstAfterIndex = screenshots.firstIndex { $0.phase == .after }
+        let shotFrame = K9ScreenshotFrame(task: task)
 
         return K9CollapsibleSectionCard(
-            title: String(localized: "Simulator Screenshot Gallery"),
-            symbolName: "iphone",
+            title: task.isWebRepo
+                ? String(localized: "Browser Screenshot Gallery")
+                : String(localized: "Simulator Screenshot Gallery"),
+            symbolName: shotFrame.symbolName,
             isExpanded: isScreenshotsExpanded,
             reduceMotion: reduceMotion,
             onToggle: { isScreenshotsExpanded.toggle() }
@@ -2925,6 +2970,7 @@ struct InspectorView: View {
                                 ScreenshotComparePairCard(
                                     pairNumber: pairIdx + 1,
                                     pair: pair,
+                                    shotFrame: shotFrame,
                                     reduceMotion: reduceMotion,
                                     onTapShot: { idx in
                                         onOpenLightbox(
@@ -2970,13 +3016,14 @@ struct InspectorView: View {
                                 if hasBeforeAndAfter, let splitIdx = firstAfterIndex, index == splitIdx {
                                     Rectangle()
                                         .fill(Color(nsColor: .separatorColor).opacity(0.65))
-                                        .frame(width: 1, height: 326)
+                                        .frame(width: 1, height: shotFrame == .browser ? 188 : 326)
                                         .padding(.top, 30)
                                 }
 
                                 ScreenshotThumbnailCard(
                                     index: index,
                                     shot: shot,
+                                    shotFrame: shotFrame,
                                     reduceMotion: reduceMotion
                                 ) {
                                     onOpenLightbox(
@@ -2999,7 +3046,7 @@ struct InspectorView: View {
                     }
                 }
             }
-            .frame(height: 432, alignment: .top)
+            .frame(height: shotFrame == .browser ? 294 : 432, alignment: .top)
         }
     }
 
@@ -4401,6 +4448,7 @@ private struct ScreenshotComparePair: Identifiable {
 private struct ScreenshotComparePairCard: View {
     let pairNumber: Int
     let pair: ScreenshotComparePair
+    let shotFrame: K9ScreenshotFrame
     let reduceMotion: Bool
     let onTapShot: (Int) -> Void
     let onExpandCompare: () -> Void
@@ -4463,7 +4511,7 @@ private struct ScreenshotComparePairCard: View {
                 if pair.before != nil && pair.after != nil {
                     VStack {
                         Spacer()
-                            .frame(height: 144)
+                            .frame(height: shotFrame == .browser ? 82 : 144)
                         Image(systemName: "arrow.right")
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(K9TextColor.secondary)
@@ -4484,7 +4532,7 @@ private struct ScreenshotComparePairCard: View {
             }
         }
         .padding(10)
-        .frame(height: 400, alignment: .top)
+        .frame(height: shotFrame == .browser ? 250 : 400, alignment: .top)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(K9Surface.cardFill(colorScheme))
@@ -4501,6 +4549,18 @@ private struct ScreenshotComparePairCard: View {
                 isCardHovered = hovering
             }
         }
+    }
+
+    private var imageSize: CGSize {
+        shotFrame == .browser ? CGSize(width: 220, height: 138) : CGSize(width: 134, height: 288)
+    }
+
+    private var innerRadius: CGFloat {
+        shotFrame == .browser ? 6 : 18
+    }
+
+    private var outerRadius: CGFloat {
+        shotFrame == .browser ? 9 : 22
     }
 
     private func compareColumn(
@@ -4531,15 +4591,15 @@ private struct ScreenshotComparePairCard: View {
                 .frame(height: 14)
 
                 K9AsyncThumbnailImage(url: entry.shot.url)
-                    .frame(width: 134, height: 288)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .frame(width: imageSize.width, height: imageSize.height, alignment: .top)
+                    .clipShape(RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
                     .padding(4)
                     .background(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
                             .fill(Color(red: 0.06, green: 0.06, blue: 0.075))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
                             .strokeBorder(
                                 isSideHovered ? hue.baseColor.opacity(0.65) : hue.baseColor.opacity(0.24),
                                 lineWidth: isSideHovered ? 1.25 : 0.75
@@ -4553,9 +4613,9 @@ private struct ScreenshotComparePairCard: View {
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                    .frame(width: 142, height: 28, alignment: .topLeading)
+                    .frame(width: imageSize.width + 8, height: 28, alignment: .topLeading)
             }
-            .frame(width: 142, alignment: .topLeading)
+            .frame(width: imageSize.width + 8, alignment: .topLeading)
             .contentShape(Rectangle())
         }
         .buttonStyle(K9PressableStyle(pressedScale: 0.985))
@@ -4570,6 +4630,7 @@ private struct ScreenshotComparePairCard: View {
 private struct ScreenshotThumbnailCard: View {
     let index: Int
     let shot: TaskScreenshot
+    let shotFrame: K9ScreenshotFrame
     let reduceMotion: Bool
     let onTap: () -> Void
 
@@ -4578,6 +4639,18 @@ private struct ScreenshotThumbnailCard: View {
 
     private var phaseHue: K9Hue? {
         shot.phase?.tone.hue
+    }
+
+    private var imageSize: CGSize {
+        shotFrame == .browser ? CGSize(width: 288, height: 180) : CGSize(width: 148, height: 318)
+    }
+
+    private var innerRadius: CGFloat {
+        shotFrame == .browser ? 6 : 18
+    }
+
+    private var outerRadius: CGFloat {
+        shotFrame == .browser ? 9 : 22
     }
 
     var body: some View {
@@ -4602,15 +4675,15 @@ private struct ScreenshotThumbnailCard: View {
                 }
 
                 K9AsyncThumbnailImage(url: shot.url)
-                    .frame(width: 148, height: 318)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .frame(width: imageSize.width, height: imageSize.height, alignment: .top)
+                    .clipShape(RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
                     .padding(4)
                     .background(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
                             .fill(Color(red: 0.06, green: 0.06, blue: 0.075))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
                             .strokeBorder(
                                 isHovered
                                     ? (phaseHue?.baseColor.opacity(0.6) ?? Color.accentColor.opacity(0.55))
@@ -4636,9 +4709,9 @@ private struct ScreenshotThumbnailCard: View {
                         .frame(height: 14, alignment: .leading)
                 }
             }
-            .frame(width: 156, alignment: .topLeading)
+            .frame(width: imageSize.width + 8, alignment: .topLeading)
             .padding(10)
-            .frame(height: 400, alignment: .top)
+            .frame(height: shotFrame == .browser ? 262 : 400, alignment: .top)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(K9Surface.cardFill(colorScheme))

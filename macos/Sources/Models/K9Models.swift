@@ -192,6 +192,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
     public var autoFixCiAndConflicts: Bool
     public var autoTriageReviewThreads: Bool
     public var autoAdvanceReproducedIssue: Bool
+    public var autoFollowupIssueComments: Bool
     public var autoVerifyAfterQA: Bool
     public var autoInterrogateHighRisk: Bool
     public var commentGate: Bool
@@ -206,6 +207,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         case autoFixCiAndConflicts = "auto_fix_ci_and_conflicts"
         case autoTriageReviewThreads = "auto_triage_review_threads"
         case autoAdvanceReproducedIssue = "auto_advance_reproduced_issue"
+        case autoFollowupIssueComments = "auto_followup_issue_comments"
         case autoVerifyAfterQA = "auto_verify_after_qa"
         case autoInterrogateHighRisk = "auto_interrogate_high_risk"
         case commentGate = "comment_gate"
@@ -221,6 +223,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         autoFixCiAndConflicts: true,
         autoTriageReviewThreads: true,
         autoAdvanceReproducedIssue: false,
+        autoFollowupIssueComments: true,
         autoVerifyAfterQA: true,
         autoInterrogateHighRisk: true,
         commentGate: false,
@@ -236,6 +239,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         autoFixCiAndConflicts: Bool,
         autoTriageReviewThreads: Bool,
         autoAdvanceReproducedIssue: Bool,
+        autoFollowupIssueComments: Bool,
         autoVerifyAfterQA: Bool,
         autoInterrogateHighRisk: Bool,
         commentGate: Bool,
@@ -249,6 +253,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         self.autoFixCiAndConflicts = autoFixCiAndConflicts
         self.autoTriageReviewThreads = autoTriageReviewThreads
         self.autoAdvanceReproducedIssue = autoAdvanceReproducedIssue
+        self.autoFollowupIssueComments = autoFollowupIssueComments
         self.autoVerifyAfterQA = autoVerifyAfterQA
         self.autoInterrogateHighRisk = autoInterrogateHighRisk
         self.commentGate = commentGate
@@ -265,6 +270,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         autoFixCiAndConflicts = (try? container.decodeIfPresent(Bool.self, forKey: .autoFixCiAndConflicts)) ?? true
         autoTriageReviewThreads = (try? container.decodeIfPresent(Bool.self, forKey: .autoTriageReviewThreads)) ?? true
         autoAdvanceReproducedIssue = (try? container.decodeIfPresent(Bool.self, forKey: .autoAdvanceReproducedIssue)) ?? false
+        autoFollowupIssueComments = (try? container.decodeIfPresent(Bool.self, forKey: .autoFollowupIssueComments)) ?? true
         autoVerifyAfterQA = (try? container.decodeIfPresent(Bool.self, forKey: .autoVerifyAfterQA)) ?? true
         autoInterrogateHighRisk = (try? container.decodeIfPresent(Bool.self, forKey: .autoInterrogateHighRisk)) ?? true
         commentGate = (try? container.decodeIfPresent(Bool.self, forKey: .commentGate)) ?? false
@@ -1606,6 +1612,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public var repoBaseBranch: String = "main"
     public var repoSlug: String = ""
     public var repoDeviceInstallCommand: String = ""
+    public var repoPreviewCommand: String = ""
     public var projectId: String? = nil
     public var repoConfigured: Bool = true
 
@@ -2020,6 +2027,8 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     }
 
     public var isIOSRepo: Bool { repoPlatform == "ios" }
+    public var isWebRepo: Bool { repoPlatform == "web" }
+    public var capturesScreenshots: Bool { isIOSRepo || isWebRepo }
 
     public var effectiveBaseBranch: String {
         if let baseBranch, !baseBranch.isEmpty {
@@ -2037,6 +2046,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         copy.repoBaseBranch = repo?.baseBranch ?? "main"
         copy.repoSlug = repo?.repo ?? ""
         copy.repoDeviceInstallCommand = repo?.deviceInstallCommand ?? ""
+        copy.repoPreviewCommand = repo?.previewCommand ?? ""
         copy.projectId = repo?.projectId
         copy.repoConfigured = repo != nil
         return copy
@@ -2413,6 +2423,38 @@ public struct SimulatorLease: Codable, Identifiable, Hashable, Sendable {
         case name
         case taskId = "task_id"
         case leasedAt = "leased_at"
+    }
+}
+
+public struct WebPreview: Codable, Identifiable, Hashable, Sendable {
+    public let taskId: String
+    public let port: Int
+    public let pid: Int?
+    public let status: String
+    public let command: String?
+    public let error: String?
+    public let startedAt: String?
+    public let url: String
+    public let logPath: String
+    public let logTail: String?
+
+    public var id: String { taskId }
+    public var isRunning: Bool { status == "running" }
+    public var isStarting: Bool { status == "starting" }
+    public var isActive: Bool { isRunning || isStarting }
+    public var isFailed: Bool { status == "failed" }
+
+    enum CodingKeys: String, CodingKey {
+        case taskId = "task_id"
+        case port
+        case pid
+        case status
+        case command
+        case error
+        case startedAt = "started_at"
+        case url
+        case logPath = "log_path"
+        case logTail = "log_tail"
     }
 }
 
@@ -3157,12 +3199,14 @@ public struct RepoSummary: Codable, Identifiable, Hashable, Sendable {
     public let platform: String
     public let legacyTaskIds: Bool
     public let deviceInstallCommand: String
+    public let previewCommand: String
     public let labelSuffix: String
     public let openTaskCount: Int?
     public let repoPathOk: Bool?
 
     public var id: String { key }
     public var isIOS: Bool { platform == "ios" }
+    public var isWeb: Bool { platform == "web" }
     public var shortName: String { repo.split(separator: "/").last.map(String.init) ?? repo }
 
     enum CodingKeys: String, CodingKey {
@@ -3177,6 +3221,7 @@ public struct RepoSummary: Codable, Identifiable, Hashable, Sendable {
         case platform
         case legacyTaskIds = "legacy_task_ids"
         case deviceInstallCommand = "device_install_command"
+        case previewCommand = "preview_command"
         case labelSuffix = "label_suffix"
         case openTaskCount = "open_task_count"
         case repoPathOk = "repo_path_ok"
@@ -3200,6 +3245,7 @@ public struct RepoSummary: Codable, Identifiable, Hashable, Sendable {
         platform = platformText.isEmpty ? "generic" : platformText
         legacyTaskIds = (try? container.decodeIfPresent(Bool.self, forKey: .legacyTaskIds)) ?? false
         deviceInstallCommand = text(.deviceInstallCommand)
+        previewCommand = text(.previewCommand)
         labelSuffix = text(.labelSuffix)
         openTaskCount = try? container.decodeIfPresent(Int.self, forKey: .openTaskCount)
         repoPathOk = try? container.decodeIfPresent(Bool.self, forKey: .repoPathOk)
@@ -3403,6 +3449,7 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
     public let archivedCount: Int
     public let drafts: [DraftRecord]
     public let simulators: [SimulatorLease]
+    public let previews: [WebPreview]
     public let rexSessions: [RexSessionInfo]
     public let recentLogs: [String]
     public let lastError: String?
@@ -3435,6 +3482,7 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
         case archivedCount = "archived_count"
         case drafts
         case simulators
+        case previews
         case rexSessions = "rex_sessions"
         case recentLogs = "recent_logs"
         case lastError = "last_error"
@@ -3478,6 +3526,7 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
         archivedCount = (try? container.decodeIfPresent(Int.self, forKey: .archivedCount)) ?? 0
         drafts = try container.decode([DraftRecord].self, forKey: .drafts)
         simulators = try container.decode([SimulatorLease].self, forKey: .simulators)
+        previews = (try? container.decodeIfPresent(K9LossyArray<WebPreview>.self, forKey: .previews))?.elements ?? []
         rexSessions = try container.decode([RexSessionInfo].self, forKey: .rexSessions)
         recentLogs = try container.decode([String].self, forKey: .recentLogs)
         lastError = try container.decodeIfPresent(String.self, forKey: .lastError)
@@ -3915,6 +3964,7 @@ public struct SettingsValues: Codable, Hashable, Sendable {
     public var maxConcurrency: Int
     public var pollIntervalSeconds: Int
     public var stallTimeoutMinutes: Int
+    public var finishedTabCloseMinutes: Int?
     public var draftOnly: Bool
     public var autoPollGithub: Bool
     public var reportLanguage: String
@@ -3945,6 +3995,7 @@ public struct SettingsValues: Codable, Hashable, Sendable {
         case maxConcurrency = "max_concurrency"
         case pollIntervalSeconds = "poll_interval_seconds"
         case stallTimeoutMinutes = "stall_timeout_minutes"
+        case finishedTabCloseMinutes = "finished_tab_close_minutes"
         case draftOnly = "draft_only"
         case autoPollGithub = "auto_poll_github"
         case reportLanguage = "report_language"
@@ -4161,6 +4212,8 @@ public enum IpcAction: String, Codable, Sendable {
     case cancelAutoMerge = "cancel_auto_merge"
     case closeTask = "close_task"
     case installOnDevice = "install_on_device"
+    case previewStart = "preview_start"
+    case previewStop = "preview_stop"
     case replyReviewThread = "reply_review_thread"
     case triageReviewThreads = "triage_review_threads"
     case setTaskAutonomy = "set_task_autonomy"

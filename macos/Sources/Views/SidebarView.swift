@@ -8,6 +8,7 @@ struct SidebarView: View {
     @Namespace private var sidebarSelectionNamespace
     @State private var hoveredTab: K9Tab?
     @State private var hoveredSimulatorId: String?
+    @State private var hoveredPreviewId: String?
     @State private var isServerActionHovered = false
 
     var body: some View {
@@ -30,7 +31,12 @@ struct SidebarView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     queuesSection
-                    simulatorsSection
+                    if store.scopeHasIOSRepo {
+                        simulatorsSection
+                    }
+                    if store.scopeHasWebRepo {
+                        previewsSection
+                    }
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 14)
@@ -67,7 +73,7 @@ struct SidebarView: View {
                 scopeTitleText
             }
             Spacer(minLength: 4)
-            if store.snapshot?.paused == true {
+            if store.serverPaused == true {
                 Text("Paused")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(K9Hue.amber.textColor)
@@ -92,83 +98,56 @@ struct SidebarView: View {
     }
 
     private var projectSwitcher: some View {
-        Menu {
-            Button {
-                store.setProjectScope(nil)
-            } label: {
-                if store.projectScopeId == nil {
-                    Label(String(localized: "All Projects"), systemImage: "checkmark")
-                } else {
-                    Text(String(localized: "All Projects"))
-                }
-            }
-
-            ForEach(store.projects) { project in
-                Button {
-                    store.setProjectScope(project.id)
-                } label: {
-                    if store.projectScopeId == project.id {
-                        Image(systemName: "checkmark")
-                    }
-                    Text(verbatim: project.name)
-                    Text(
-                        project.repos.count == 1
-                            ? String(localized: "1 repository")
-                            : String(localized: "\(String(project.repos.count)) repositories")
-                    )
-                }
-            }
-
-            Divider()
-
-            Button(String(localized: "Manage Projects…")) {
-                store.selectTab(.settings)
-            }
-        } label: {
+        K9PopoverMenu {
             HStack(alignment: .center, spacing: 3) {
                 scopeTitleText
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(K9TextColor.tertiary)
             }
-            .contentShape(Rectangle())
+        } content: { dismiss in
+            K9PopoverMenuRow(
+                title: String(localized: "All Projects"),
+                subtitle: repositoryCountText(store.allRepos.count),
+                symbolName: "square.stack",
+                isSelected: store.projectScopeId == nil
+            ) {
+                store.setProjectScope(nil)
+                dismiss()
+            }
+
+            ForEach(store.projects) { project in
+                K9PopoverMenuRow(
+                    title: project.name,
+                    subtitle: repositoryCountText(project.repos.count),
+                    symbolName: "folder",
+                    isSelected: store.projectScopeId == project.id
+                ) {
+                    store.setProjectScope(project.id)
+                    dismiss()
+                }
+            }
+
+            K9PopoverMenuDivider()
+
+            K9PopoverMenuRow(
+                title: String(localized: "Manage Projects…"),
+                symbolName: "gearshape"
+            ) {
+                store.selectTab(.settings)
+                dismiss()
+            }
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
+    }
+
+    private func repositoryCountText(_ count: Int) -> String {
+        count == 1
+            ? String(localized: "1 repository")
+            : String(localized: "\(String(count)) repositories")
     }
 
     private var repoFilterMenu: some View {
-        Menu {
-            Button {
-                store.setRepoFilter(nil)
-            } label: {
-                if store.repoFilterKey == nil {
-                    Label(String(localized: "All Repositories"), systemImage: "checkmark")
-                } else {
-                    Text(String(localized: "All Repositories"))
-                }
-            }
-
-            if store.showsProjectSwitcher && store.scopeProject == nil {
-                ForEach(store.projects) { project in
-                    if !project.repos.isEmpty {
-                        Section {
-                            ForEach(project.repos) { repo in
-                                repoFilterItem(repo)
-                            }
-                        } header: {
-                            Text(verbatim: project.name)
-                        }
-                    }
-                }
-            } else {
-                ForEach(store.scopeRepos) { repo in
-                    repoFilterItem(repo)
-                }
-            }
-        } label: {
+        K9PopoverMenu(width: 260) {
             HStack(alignment: .center, spacing: 4) {
                 Image(systemName: "shippingbox")
                     .font(.system(size: 9.5, weight: .medium))
@@ -180,27 +159,38 @@ struct SidebarView: View {
                     .font(.system(size: 8, weight: .semibold))
             }
             .foregroundStyle(K9TextColor.tertiary)
-            .contentShape(Rectangle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-    }
+        } content: { dismiss in
+            K9PopoverMenuRow(
+                title: String(localized: "All Repositories"),
+                isSelected: store.repoFilterKey == nil
+            ) {
+                store.setRepoFilter(nil)
+                dismiss()
+            }
 
-    private func repoFilterItem(_ repo: RepoSummary) -> some View {
-        Button {
-            store.setRepoFilter(repo.key)
-        } label: {
-            if store.repoFilterKey == repo.key {
-                Label {
-                    Text(verbatim: repo.key)
-                } icon: {
-                    Image(systemName: "checkmark")
+            if store.showsProjectSwitcher && store.scopeProject == nil {
+                ForEach(store.projects.filter { !$0.repos.isEmpty }) { project in
+                    K9PopoverMenuSectionHeader(title: project.name)
+                    ForEach(project.repos) { repo in
+                        repoFilterItem(repo, dismiss: dismiss)
+                    }
                 }
             } else {
-                Text(verbatim: repo.key)
+                K9PopoverMenuDivider()
+                ForEach(store.scopeRepos) { repo in
+                    repoFilterItem(repo, dismiss: dismiss)
+                }
             }
+        }
+    }
+
+    private func repoFilterItem(_ repo: RepoSummary, dismiss: @escaping () -> Void) -> some View {
+        K9PopoverMenuRow(
+            title: repo.key,
+            isSelected: store.repoFilterKey == repo.key
+        ) {
+            store.setRepoFilter(repo.key)
+            dismiss()
         }
     }
 
@@ -301,6 +291,110 @@ struct SidebarView: View {
                 hoveredTab = hovering ? tab : (hoveredTab == tab ? nil : hoveredTab)
             }
         }
+    }
+
+    private var previewsSection: some View {
+        let previews = store.scopedPreviews
+        let activeCount = previews.filter(\.isActive).count
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text(String(localized: "Previews"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(K9TextColor.tertiary)
+                Spacer(minLength: 4)
+                if !previews.isEmpty {
+                    Text("\(String(activeCount))/\(String(previews.count))")
+                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                        .foregroundStyle(K9TextColor.tertiary)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 2)
+
+            if previews.isEmpty {
+                Text("No previews yet")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+            } else {
+                ForEach(previews) { preview in
+                    previewRow(preview)
+                }
+            }
+        }
+    }
+
+    private func previewRow(_ preview: WebPreview) -> some View {
+        let isHovered = hoveredPreviewId == preview.id
+        let isActive = store.activePreviewTaskId == preview.taskId
+        let title = store.task(for: preview.taskId)?.title ?? preview.taskId
+        let dotColor: Color = switch preview.status {
+        case "running": K9Hue.green.symbolColor
+        case "starting": K9Hue.amber.symbolColor
+        case "failed": K9Hue.red.symbolColor
+        default: K9TextColor.tertiary
+        }
+        let statusText: String = switch preview.status {
+        case "running": String(localized: "Running")
+        case "starting": String(localized: "Starting")
+        case "failed": String(localized: "Errored")
+        default: String(localized: "Stopped")
+        }
+
+        return Button {
+            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                if isActive {
+                    store.closePreview()
+                } else {
+                    store.openPreview(taskId: preview.taskId)
+                }
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 9) {
+                Image(systemName: "globe")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle((isActive || preview.isRunning) ? Color.accentColor : K9TextColor.secondary)
+                    .frame(width: 18, alignment: .center)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(isActive ? Color.primary : Color.primary.opacity(0.88))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(verbatim: ":\(String(preview.port)) · \(statusText) · \(preview.taskId)")
+                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                        .foregroundStyle(preview.isRunning ? K9Hue.blue.textColor : K9TextColor.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .fill(
+                        isActive
+                            ? K9Surface.sidebarSelectedFill(colorScheme)
+                            : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredPreviewId = hovering ? preview.id : (hoveredPreviewId == preview.id ? nil : hoveredPreviewId)
+            }
+        }
+        .help(String(localized: "\(preview.url) · Click to view live"))
     }
 
     private func simulatorRow(_ sim: SimulatorLease) -> some View {
@@ -430,10 +524,10 @@ struct SidebarView: View {
     }
 
     private var shortRepoName: String {
-        guard let repo = store.snapshot?.repo, !repo.isEmpty else {
+        guard !store.repoName.isEmpty else {
             return "k9"
         }
-        return repo.split(separator: "/").last.map(String.init) ?? repo
+        return store.repoName.split(separator: "/").last.map(String.init) ?? store.repoName
     }
 
     private var serverStatusColor: Color {
@@ -450,7 +544,7 @@ struct SidebarView: View {
     private var serverSubtitle: String {
         switch store.connectionState {
         case .connected:
-            if let pid = store.snapshot?.pid {
+            if let pid = store.serverPid {
                 return "pid \(String(pid))"
             }
             return String(localized: "connected")
@@ -465,7 +559,7 @@ struct SidebarView: View {
 
     private var serverTooltip: String {
         if store.connectionState.isConnected {
-            let pidText = store.snapshot.map { "pid \(String($0.pid))" } ?? String(localized: "running")
+            let pidText = store.serverPid.map { "pid \(String($0))" } ?? String(localized: "running")
             return String(localized: "k9 server: Running (\(pidText)). Click to stop.")
         }
         return String(localized: "k9 server: \(store.connectionState.label). Click to start.")
@@ -518,7 +612,7 @@ struct SidebarView: View {
         case .runtime:
             return store.allAwaitingInputCount > 0 ? K9Hue.amber.symbolColor : nil
         case .settings:
-            return store.snapshot?.configProblems.isEmpty == false ? K9Hue.amber.symbolColor : nil
+            return store.configProblemCount > 0 ? K9Hue.amber.symbolColor : nil
         case .evaluations:
             return store.evaluationPendingReviewCount > 0 ? K9Hue.purple.symbolColor : nil
         case .prs, .issues, .local:

@@ -51,6 +51,7 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   auto_fix_ci_and_conflicts: true,
   auto_triage_review_threads: true,
   auto_advance_reproduced_issue: false,
+  auto_followup_issue_comments: true,
   auto_verify_after_qa: true,
   auto_interrogate_high_risk: true,
   comment_gate: false,
@@ -81,6 +82,7 @@ export const DEFAULT_REPORT_LANGUAGE = "en";
 const DEFAULT_CONFIG_TOML = `max_concurrency = 2
 poll_interval_seconds = 120
 stall_timeout_minutes = 30
+finished_tab_close_minutes = 30
 draft_only = true
 auto_poll_github = true
 report_language = "${DEFAULT_REPORT_LANGUAGE}"
@@ -96,6 +98,7 @@ default_level = "babysit"
 auto_fix_ci_and_conflicts = true
 auto_triage_review_threads = true
 auto_advance_reproduced_issue = false
+auto_followup_issue_comments = true
 auto_verify_after_qa = true
 auto_interrogate_high_risk = true
 comment_gate = false
@@ -179,6 +182,16 @@ const REPO_FIELD_KEYS = ["repo", "repo_path", "worktree_root", "base_branch"] as
 
 export const DEVICE_DERIVED_PATH_TOKEN = "{{DEVICE_DERIVED_PATH}}";
 
+export const PREVIEW_PORT_TOKEN = "{{PORT}}";
+
+export function previewCommandProblem(command: string): string | null {
+  if (/[\r\n]/.test(command)) {
+    return "preview_command must be a single line";
+  }
+  const unknown = command.match(/\{\{[^{}]*\}\}/g)?.find((token) => token !== PREVIEW_PORT_TOKEN);
+  return unknown ? `preview_command supports only the ${PREVIEW_PORT_TOKEN} placeholder, not ${unknown}` : null;
+}
+
 export function deviceInstallCommandProblem(command: string): string | null {
   if (/[\r\n]/.test(command)) {
     return "device_install_command must be a single line";
@@ -237,10 +250,10 @@ function normalizeRepo(
   }
   const fallbackPlatform: RepoPlatform = legacyLayout ? "ios" : "generic";
   let platform = fallbackPlatform;
-  if (raw.platform === "ios" || raw.platform === "generic") {
+  if (raw.platform === "ios" || raw.platform === "generic" || raw.platform === "web") {
     platform = raw.platform;
   } else if (raw.platform !== undefined) {
-    problems.push(`${where}: platform must be "ios" or "generic"; using ${fallbackPlatform}`);
+    problems.push(`${where}: platform must be "ios", "web" or "generic"; using ${fallbackPlatform}`);
   }
   let deviceInstallCommand = rawText(raw.device_install_command);
   const commandProblem =
@@ -250,6 +263,15 @@ function normalizeRepo(
   if (commandProblem) {
     problems.push(`${where}: ${commandProblem}; device install turned off`);
     deviceInstallCommand = "";
+  }
+  let previewCommand = rawText(raw.preview_command);
+  const previewProblem =
+    raw.preview_command !== undefined && typeof raw.preview_command !== "string"
+      ? "preview_command must be a string"
+      : previewCommandProblem(previewCommand);
+  if (previewProblem) {
+    problems.push(`${where}: ${previewProblem}; preview turned off`);
+    previewCommand = "";
   }
   return {
     key,
@@ -263,6 +285,7 @@ function normalizeRepo(
     platform,
     legacy_task_ids: legacyLayout || raw.legacy_task_ids === true,
     device_install_command: deviceInstallCommand,
+    preview_command: previewCommand,
   };
 }
 
@@ -474,6 +497,10 @@ function parseConfig(raw: string): K9Config {
       parsed.autonomy?.auto_advance_reproduced_issue !== undefined
         ? parsed.autonomy.auto_advance_reproduced_issue === true
         : DEFAULT_AUTONOMY_CONFIG.auto_advance_reproduced_issue,
+    auto_followup_issue_comments:
+      parsed.autonomy?.auto_followup_issue_comments !== undefined
+        ? parsed.autonomy.auto_followup_issue_comments === true
+        : DEFAULT_AUTONOMY_CONFIG.auto_followup_issue_comments,
     auto_verify_after_qa:
       parsed.autonomy?.auto_verify_after_qa !== undefined
         ? parsed.autonomy.auto_verify_after_qa === true
@@ -516,6 +543,7 @@ function parseConfig(raw: string): K9Config {
     max_concurrency: Math.max(1, Number(parsed.max_concurrency || 2)),
     poll_interval_seconds: Math.max(15, Number(parsed.poll_interval_seconds || 120)),
     stall_timeout_minutes: Math.max(5, Number(parsed.stall_timeout_minutes || 30)),
+    finished_tab_close_minutes: Math.min(1440, Math.max(5, Number(parsed.finished_tab_close_minutes || 30))),
     draft_only: parsed.draft_only !== false,
     auto_poll_github: parsed.auto_poll_github !== false,
     report_language:

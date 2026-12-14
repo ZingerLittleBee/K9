@@ -7,6 +7,30 @@ import os
 @MainActor
 public final class K9Store {
     public var snapshot: ServerSnapshot?
+    public private(set) var serverPid: Int?
+    public private(set) var serverStartedAt: String?
+    public private(set) var serverLastTickAt: String?
+    public private(set) var serverPaused: Bool?
+    public private(set) var effectivePollIntervalSeconds: Int?
+    public private(set) var repoName: String = ""
+    public private(set) var configProblemCount: Int = 0
+    public private(set) var activeProvider: String?
+    public private(set) var availableProviders: [String] = []
+    public private(set) var providerChainLabel: String?
+    public private(set) var providerEffort: String?
+    public private(set) var activeEngine: String?
+    public private(set) var availableEngines: [String] = []
+    public private(set) var engineChainLabel: String?
+    public private(set) var engineEffort: String?
+    public private(set) var simulators: [SimulatorLease] = []
+    public private(set) var simulatorLeaseByUdid: [String: SimulatorLease] = [:]
+    public private(set) var previews: [WebPreview] = []
+    public private(set) var rexSessions: [RexSessionInfo] = []
+    public private(set) var autonomyConfig: AutonomyConfig = .default
+    public private(set) var isProjectAware: Bool = false
+    public private(set) var projects: [ProjectSummary] = []
+    public private(set) var allRepos: [RepoSummary] = []
+    public private(set) var workbench: WorkbenchState = .empty
     public private(set) var tasks: [TaskRecord] = []
     public private(set) var drafts: [DraftRecord] = []
     public private(set) var allTasks: [TaskRecord] = []
@@ -27,6 +51,9 @@ public final class K9Store {
                 settledInProgressTaskId = nil
                 ensureValidSelection()
                 noteNavigationChange()
+                if selectedTab.showsTaskList || selectedTab == .workbench {
+                    refreshVisibleTaskArtifactsIfNeeded()
+                }
             }
             if selectedTab == .workbench, selectedWorkbenchTaskId == nil, let selectedWorkbenchSessionId {
                 unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
@@ -81,6 +108,7 @@ public final class K9Store {
     private var isAdjustingSelectionQuietly = false
     private static let navigationHistoryLimit = 50
     public var activeSimulatorUdid: String? = nil
+    public var activePreviewTaskId: String? = nil
     public var searchFocusRequestId: Int = 0
     public var isPerformingAction: Bool = false
     public var activeActionLabel: String?
@@ -186,8 +214,10 @@ public final class K9Store {
     @ObservationIgnored private var didRestartOutdatedServer = false
     @ObservationIgnored private var settingsMutationGeneration = 0
     @ObservationIgnored private var needsSettingsReload = false
+    @ObservationIgnored private var isRefreshingSettings = false
     @ObservationIgnored private var settingsLoadTask: Task<Void, Never>?
     @ObservationIgnored private var lastLoadedSignatureByTaskId: [String: String] = [:]
+    @ObservationIgnored private var artifactReloadGenerationByTaskId: [String: Int] = [:]
     @ObservationIgnored private var diffSummaryByTaskId: [String: WorktreeDiffSummary] = [:]
     @ObservationIgnored private var diffLoadingSignatures: Set<String> = []
     @ObservationIgnored private var followupDraftPersistTask: Task<Void, Never>?
@@ -324,7 +354,7 @@ public final class K9Store {
         return nil
     }
 
-    private static func parseHistoryRunFolder(_ folderName: String) -> (runId: Int?, runKind: String?) {
+    private nonisolated static func parseHistoryRunFolder(_ folderName: String) -> (runId: Int?, runKind: String?) {
         guard let dashIdx = folderName.firstIndex(of: "-") else {
             return (Int(folderName), nil)
         }
@@ -336,7 +366,7 @@ public final class K9Store {
         return (runId, suffix.isEmpty ? nil : suffix)
     }
 
-    private static func isBeforeScreenshotFilename(_ filename: String) -> Bool {
+    private nonisolated static func isBeforeScreenshotFilename(_ filename: String) -> Bool {
         let lower = filename.lowercased()
         return lower.hasPrefix("before-")
             || lower.hasPrefix("before_")
@@ -344,24 +374,32 @@ public final class K9Store {
             || lower.hasPrefix("repro_")
     }
 
-    public var simulators: [SimulatorLease] {
-        snapshot?.simulators ?? []
-    }
-
-    public var rexSessions: [RexSessionInfo] {
-        snapshot?.rexSessions ?? []
-    }
-
-    public var autonomyConfig: AutonomyConfig {
-        snapshot?.autonomy ?? .default
-    }
-
-    public var isProjectAware: Bool { snapshot?.projects != nil }
-    public var projects: [ProjectSummary] { snapshot?.projects ?? [] }
-    public var allRepos: [RepoSummary] { snapshot?.allRepos ?? [] }
     public var showsProjectSwitcher: Bool { projects.count >= 2 }
     public var scopeProject: ProjectSummary? { projects.first { $0.id == projectScopeId } }
     public var scopeRepos: [RepoSummary] { scopeProject?.repos ?? allRepos }
+    public var hasIOSRepo: Bool { allRepos.contains(where: \.isIOS) }
+
+    public var scopeHasIOSRepo: Bool { scopeHasRepo(where: \.isIOS) }
+    public var scopeHasWebRepo: Bool { scopeHasRepo(where: \.isWeb) }
+
+    private func scopeHasRepo(where matches: (RepoSummary) -> Bool) -> Bool {
+        if let repoFilterKey {
+            return allRepos.first { $0.key == repoFilterKey }.map(matches) ?? false
+        }
+        return scopeRepos.contains(where: matches)
+    }
+
+    public var scopedPreviews: [WebPreview] {
+        previews.filter { preview in
+            task(for: preview.taskId).map { isInScope($0) && $0.status != .archived } ?? false
+        }
+    }
+
+    public func preview(forTaskId taskId: String) -> WebPreview? {
+        previews.first { $0.taskId == taskId }
+    }
+
+    public var isSidePanelOpen: Bool { activeSimulatorUdid != nil || activePreviewTaskId != nil }
 
     public var scopeTitle: String? {
         if let project = scopeProject {
@@ -418,7 +456,7 @@ public final class K9Store {
                     && filterMode.matches(task)
                     && matchesSearch(task, query: query)
             }
-            .sorted(by: Self.stableTaskOrder)
+            .sorted(by: Self.newestFirstOrder)
     }
 
     public var filteredIssueTasks: [TaskRecord] {
@@ -429,7 +467,7 @@ public final class K9Store {
                     && filterMode.matches(task)
                     && matchesSearch(task, query: query)
             }
-            .sorted(by: Self.descendingNumberOrder)
+            .sorted(by: Self.newestFirstOrder)
     }
 
     public var filteredEvaluationTasks: [TaskRecord] {
@@ -478,10 +516,6 @@ public final class K9Store {
         case .workbench, .inProgress, .inbox, .liveRex, .runtime, .settings:
             return 0
         }
-    }
-
-    public var workbench: WorkbenchState {
-        snapshot?.workbench ?? .empty
     }
 
     public var visibleWorkbenchSessions: [WorkbenchSessionSummary] {
@@ -538,7 +572,10 @@ public final class K9Store {
         }
     }
 
-    private static func descendingNumberOrder(_ lhs: TaskRecord, _ rhs: TaskRecord) -> Bool {
+    private static func newestFirstOrder(_ lhs: TaskRecord, _ rhs: TaskRecord) -> Bool {
+        if lhs.createdAt != rhs.createdAt {
+            return lhs.createdAt > rhs.createdAt
+        }
         if lhs.number != rhs.number {
             return lhs.number > rhs.number
         }
@@ -889,6 +926,7 @@ public final class K9Store {
         storeScopeId(id)
         recomputeScopedLists()
         clearWorkbenchSelectionIfOutOfScope()
+        closeStaleSidePanels()
     }
 
     public func setProjectScope(_ id: String?) {
@@ -902,6 +940,7 @@ public final class K9Store {
         guard key != repoFilterKey else { return }
         repoFilterKey = key
         recomputeScopedLists()
+        closeStaleSidePanels()
         adjustSelectionQuietly { ensureValidSelection() }
     }
 
@@ -1085,6 +1124,7 @@ public final class K9Store {
     }
 
     public func openSimulator(_ udid: String) {
+        activePreviewTaskId = nil
         activeSimulatorUdid = udid
     }
 
@@ -1092,12 +1132,55 @@ public final class K9Store {
         if let current = activeSimulatorUdid, current.caseInsensitiveCompare(udid) == .orderedSame {
             activeSimulatorUdid = nil
         } else {
-            activeSimulatorUdid = udid
+            openSimulator(udid)
         }
     }
 
     public func closeSimulator() {
         activeSimulatorUdid = nil
+    }
+
+    public func openPreview(taskId: String) {
+        activeSimulatorUdid = nil
+        activePreviewTaskId = taskId
+    }
+
+    public func closePreview() {
+        activePreviewTaskId = nil
+    }
+
+    private func closeStaleSidePanels() {
+        if !scopeHasIOSRepo {
+            activeSimulatorUdid = nil
+        }
+        if let taskId = activePreviewTaskId,
+           !(task(for: taskId).map { isInScope($0) && $0.status != .archived } ?? false) {
+            activePreviewTaskId = nil
+        }
+    }
+
+    @discardableResult
+    public func startPreview(_ task: TaskRecord) async -> Bool {
+        let started = await performIPCAction(
+            label: String(localized: "Starting the preview of \(task.id)..."),
+            action: .previewStart,
+            payload: ["task_id": .string(task.id)],
+            successNotice: String(localized: "Starting the preview of \(task.id)")
+        )
+        if started {
+            openPreview(taskId: task.id)
+        }
+        return started
+    }
+
+    @discardableResult
+    public func stopPreview(_ task: TaskRecord) async -> Bool {
+        await performIPCAction(
+            label: String(localized: "Stopping the preview of \(task.id)..."),
+            action: .previewStop,
+            payload: ["task_id": .string(task.id)],
+            successNotice: String(localized: "Stopped the preview of \(task.id)")
+        )
     }
 
     public func jumpToTaskDetail(_ task: TaskRecord) {
@@ -1252,7 +1335,13 @@ public final class K9Store {
             return cached
         }
         let taskRecord = task(for: taskId)
-        let loaded = loadArtifactsFromDisk(taskId: taskId, task: taskRecord)
+        let loaded = Self.loadArtifactsFromDisk(
+            taskId: taskId,
+            task: taskRecord,
+            runsDirectoryURL: client.runsDirectoryURL,
+            existingRunResult: nil,
+            diffSummary: diffSummaryByTaskId[taskId]
+        )
         artifactsByTaskId[taskId] = loaded
         if let taskRecord {
             scheduleWorktreeDiffLoadIfNeeded(for: taskRecord)
@@ -1262,11 +1351,33 @@ public final class K9Store {
 
     public func reloadArtifacts(for taskId: String) {
         let taskRecord = task(for: taskId)
-        let loaded = loadArtifactsFromDisk(taskId: taskId, task: taskRecord)
-        artifactsByTaskId[taskId] = loaded
-        if let taskRecord {
-            lastLoadedSignatureByTaskId[taskId] = artifactSignature(for: taskRecord)
-            scheduleWorktreeDiffLoadIfNeeded(for: taskRecord)
+        let runsDir = client.runsDirectoryURL
+        let existingRunResult = artifactsByTaskId[taskId]?.runResult
+        let diffSummary = diffSummaryByTaskId[taskId]
+        let generation = (artifactReloadGenerationByTaskId[taskId] ?? 0) + 1
+        artifactReloadGenerationByTaskId[taskId] = generation
+
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let loaded = Self.loadArtifactsFromDisk(
+                taskId: taskId,
+                task: taskRecord,
+                runsDirectoryURL: runsDir,
+                existingRunResult: existingRunResult,
+                diffSummary: diffSummary
+            )
+            let sig = taskRecord.map { Self.artifactSignature(for: $0, runsDirectoryURL: runsDir) }
+            await MainActor.run { [weak self] in
+                guard let self, self.artifactReloadGenerationByTaskId[taskId] == generation else { return }
+                if self.artifactsByTaskId[taskId] != loaded {
+                    self.artifactsByTaskId[taskId] = loaded
+                }
+                if let sig {
+                    self.lastLoadedSignatureByTaskId[taskId] = sig
+                }
+                if let resolvedTask = self.task(for: taskId) ?? taskRecord {
+                    self.scheduleWorktreeDiffLoadIfNeeded(for: resolvedTask)
+                }
+            }
         }
     }
 
@@ -3249,7 +3360,7 @@ public final class K9Store {
 
     private func triggerSettingsLoad() {
         guard connectionState.isConnected else { return }
-        if isLoadingSettings || settingsLoadTask != nil {
+        if isLoadingSettings || isRefreshingSettings || settingsLoadTask != nil {
             needsSettingsReload = true
             return
         }
@@ -3264,15 +3375,22 @@ public final class K9Store {
         }
     }
 
-    public func loadSettings() async {
+    public func loadSettings(force: Bool = false) async {
         guard connectionState.isConnected else { return }
-        if isLoadingSettings {
+        if isLoadingSettings || isRefreshingSettings {
             needsSettingsReload = true
             return
         }
-        isLoadingSettings = true
+        isRefreshingSettings = true
+        let shouldShowLoading = settings == nil || settingsLoadError != nil || force
+        if shouldShowLoading && !isLoadingSettings {
+            isLoadingSettings = true
+        }
         defer {
-            isLoadingSettings = false
+            isRefreshingSettings = false
+            if isLoadingSettings {
+                isLoadingSettings = false
+            }
             needsSettingsReload = false
         }
 
@@ -3280,18 +3398,35 @@ public final class K9Store {
             needsSettingsReload = false
             let generation = settingsMutationGeneration
             do {
-                let response = try await client.send(action: .settingsGet, timeoutSeconds: 20.0)
+                let response = try await client.send(
+                    action: .settingsGet,
+                    payload: ["probe_github": .bool(selectedTab == .settings)],
+                    timeoutSeconds: 20.0
+                )
                 if generation == settingsMutationGeneration {
                     if response.ok == true {
-                        settings = try Self.decodeSettingsPayload(response.data)
-                        settingsLoadError = nil
+                        let decoded = try await Self.decodeSettingsPayloadOffMain(response.data)
+                        if generation == settingsMutationGeneration {
+                            if settings != decoded {
+                                settings = decoded
+                            }
+                            if settingsLoadError != nil {
+                                settingsLoadError = nil
+                            }
+                        }
                     } else {
-                        settingsLoadError = response.error ?? String(localized: "Failed to load settings")
+                        let message = response.error ?? String(localized: "Failed to load settings")
+                        if settingsLoadError != message {
+                            settingsLoadError = message
+                        }
                     }
                 }
             } catch {
                 if generation == settingsMutationGeneration {
-                    settingsLoadError = Self.describeSettingsError(error)
+                    let message = Self.describeSettingsError(error)
+                    if settingsLoadError != message {
+                        settingsLoadError = message
+                    }
                 }
             }
             guard needsSettingsReload else { break }
@@ -3533,9 +3668,13 @@ public final class K9Store {
             if let updated = response.snapshot {
                 applySnapshot(updated)
             }
-            if let updatedSettings = try? Self.decodeSettingsPayload(response.data) {
-                settings = updatedSettings
-                settingsLoadError = nil
+            if let updatedSettings = try? await Self.decodeSettingsPayloadOffMain(response.data) {
+                if settings != updatedSettings {
+                    settings = updatedSettings
+                }
+                if settingsLoadError != nil {
+                    settingsLoadError = nil
+                }
             } else {
                 await loadSettings()
             }
@@ -3547,7 +3686,7 @@ public final class K9Store {
         }
     }
 
-    private static func decodeSettingsPayload(_ value: JSONValue?) throws -> SettingsPayload {
+    private nonisolated static func decodeSettingsPayload(_ value: JSONValue?) throws -> SettingsPayload {
         guard let value else {
             throw DecodingError.valueNotFound(
                 SettingsPayload.self,
@@ -3556,6 +3695,12 @@ public final class K9Store {
         }
         let data = try JSONEncoder().encode(value)
         return try JSONDecoder().decode(SettingsPayload.self, from: data)
+    }
+
+    private static func decodeSettingsPayloadOffMain(_ value: JSONValue?) async throws -> SettingsPayload {
+        try await Task.detached(priority: .userInitiated) {
+            try Self.decodeSettingsPayload(value)
+        }.value
     }
 
     private static func describeSettingsError(_ error: Error) -> String {
@@ -3658,8 +3803,54 @@ public final class K9Store {
         openURL("x-apple.systempreferences:com.apple.Notifications-Settings.extension")
     }
 
-    public func openLanguageSettings() {
-        openURL("x-apple.systempreferences:com.apple.Localization-Settings.extension")
+    public func relaunchApp() {
+        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+        let bundleURL = Bundle.main.bundleURL
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let k9Home = ProcessInfo.processInfo.environment["K9_HOME"]
+
+        let script = """
+        i=0
+        while kill -0 "$1" 2>/dev/null && [ "$i" -lt 200 ]; do
+          sleep 0.05
+          i=$((i + 1))
+        done
+        if kill -0 "$1" 2>/dev/null; then
+          exit 0
+        fi
+        shift
+        exec /usr/bin/open "$@"
+        """
+
+        var arguments = ["-c", script, "k9-relaunch", String(pid), "-n"]
+        if let k9Home, !k9Home.isEmpty {
+            arguments.append(contentsOf: ["--env", "K9_HOME=\(k9Home)"])
+        }
+        arguments.append(bundleURL.path)
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+
+        do {
+            try process.run()
+            NSApp.terminate(nil)
+        } catch {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            configuration.createsNewApplicationInstance = true
+            if let k9Home, !k9Home.isEmpty {
+                configuration.environment = ["K9_HOME": k9Home]
+            }
+            NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { _, _ in
+                Task { @MainActor in
+                    NSApp.terminate(nil)
+                }
+            }
+        }
     }
 
     public func chooseDirectory(title: String, message: String, current: String?) -> String? {
@@ -3749,9 +3940,11 @@ public final class K9Store {
             noticeMessage = String(localized: "Connected to K9 server")
             triggerSettingsLoad()
         case .snapshot(let incoming):
-            connectionState = .connected
+            if connectionState != .connected {
+                connectionState = .connected
+            }
             applySnapshot(incoming)
-            if settings == nil && !isLoadingSettings && settingsLoadTask == nil {
+            if settings == nil && !isLoadingSettings && !isRefreshingSettings && settingsLoadTask == nil {
                 triggerSettingsLoad()
             }
         case .settingsUpdated:
@@ -3787,7 +3980,10 @@ public final class K9Store {
         if reflectReport != nil, let previous = snapshot, previous.autonomy.commentGate != incoming.autonomy.commentGate {
             Task { [weak self] in await self?.loadReflectLessons() }
         }
-        snapshot = incoming
+        if snapshot != incoming {
+            snapshot = incoming
+        }
+        syncSnapshotSlices(from: incoming)
         if allTasks != incoming.tasks {
             allTasks = incoming.tasks
         }
@@ -3796,6 +3992,7 @@ public final class K9Store {
         }
         validateScope(against: incoming)
         recomputeScopedLists()
+        closeStaleSidePanels()
         flushWorkbenchQueue(finishedWorkbenchTurns)
         if liveLogs.isEmpty {
             liveLogs = incoming.recentLogs
@@ -3809,11 +4006,110 @@ public final class K9Store {
         }
         adjustSelectionQuietly { ensureValidSelection() }
         loadSelectedWorkbenchSessionIfNeeded()
+        if selectedTab.showsTaskList || selectedTab == .workbench {
+            refreshVisibleTaskArtifactsIfNeeded()
+        }
+    }
+
+    private func syncSnapshotSlices(from incoming: ServerSnapshot) {
+        if serverPid != incoming.pid {
+            serverPid = incoming.pid
+        }
+        if serverStartedAt != incoming.startedAt {
+            serverStartedAt = incoming.startedAt
+        }
+        if serverLastTickAt != incoming.lastTickAt {
+            serverLastTickAt = incoming.lastTickAt
+        }
+        if serverPaused != incoming.paused {
+            serverPaused = incoming.paused
+        }
+        if effectivePollIntervalSeconds != incoming.pollIntervalEffectiveSeconds {
+            effectivePollIntervalSeconds = incoming.pollIntervalEffectiveSeconds
+        }
+        if repoName != incoming.repo {
+            repoName = incoming.repo
+        }
+        let nextProblemCount = incoming.configProblems.count
+        if configProblemCount != nextProblemCount {
+            configProblemCount = nextProblemCount
+        }
+        if activeProvider != incoming.activeProvider {
+            activeProvider = incoming.activeProvider
+        }
+        if availableProviders != incoming.availableProviders {
+            availableProviders = incoming.availableProviders
+        }
+        let nextProviderChain = incoming.providerChainLabel
+        if providerChainLabel != nextProviderChain {
+            providerChainLabel = nextProviderChain
+        }
+        if providerEffort != incoming.providerEffort {
+            providerEffort = incoming.providerEffort
+        }
+        if activeEngine != incoming.activeEngine {
+            activeEngine = incoming.activeEngine
+        }
+        if availableEngines != incoming.availableEngines {
+            availableEngines = incoming.availableEngines
+        }
+        let nextEngineChain = incoming.engineChainLabel
+        if engineChainLabel != nextEngineChain {
+            engineChainLabel = nextEngineChain
+        }
+        if engineEffort != incoming.engineEffort {
+            engineEffort = incoming.engineEffort
+        }
+        if simulators != incoming.simulators {
+            simulators = incoming.simulators
+            simulatorLeaseByUdid = Dictionary(
+                incoming.simulators.map { ($0.udid, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+        }
+        if previews != incoming.previews {
+            previews = incoming.previews
+        }
+        if rexSessions != incoming.rexSessions {
+            rexSessions = incoming.rexSessions
+        }
+        if autonomyConfig != incoming.autonomy {
+            autonomyConfig = incoming.autonomy
+        }
+        let nextProjectAware = incoming.projects != nil
+        if isProjectAware != nextProjectAware {
+            isProjectAware = nextProjectAware
+        }
+        let nextProjects = incoming.projects ?? []
+        if projects != nextProjects {
+            projects = nextProjects
+        }
+        let nextRepos = incoming.allRepos
+        if allRepos != nextRepos {
+            allRepos = nextRepos
+        }
+        if workbench != incoming.workbench {
+            workbench = incoming.workbench
+        }
+    }
+
+    private func refreshVisibleTaskArtifactsIfNeeded() {
         let workbenchTask = selectedTab == .workbench ? selectedWorkbenchTaskId.flatMap(task(for:)) : nil
-        for task in [selectedTask, workbenchTask].compactMap({ $0 }) {
-            let sig = artifactSignature(for: task)
-            if lastLoadedSignatureByTaskId[task.id] != sig || artifactsByTaskId[task.id] == nil {
-                reloadArtifacts(for: task.id)
+        let targets = [selectedTask, workbenchTask].compactMap { $0 }
+        guard !targets.isEmpty else { return }
+        let runsDir = client.runsDirectoryURL
+        for task in targets {
+            let lastSig = lastLoadedSignatureByTaskId[task.id]
+            let hasCached = artifactsByTaskId[task.id] != nil
+            Task.detached(priority: .utility) { [weak self] in
+                let sig = Self.artifactSignature(for: task, runsDirectoryURL: runsDir)
+                guard !hasCached || lastSig != sig else { return }
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    if self.lastLoadedSignatureByTaskId[task.id] != sig || self.artifactsByTaskId[task.id] == nil {
+                        self.reloadArtifacts(for: task.id)
+                    }
+                }
             }
         }
     }
@@ -3938,9 +4234,15 @@ public final class K9Store {
         }
     }
 
-    private func loadArtifactsFromDisk(taskId: String, task: TaskRecord?) -> TaskArtifacts {
+    private nonisolated static func loadArtifactsFromDisk(
+        taskId: String,
+        task: TaskRecord?,
+        runsDirectoryURL: URL,
+        existingRunResult: RunResult?,
+        diffSummary: WorktreeDiffSummary?
+    ) -> TaskArtifacts {
         let fm = FileManager.default
-        let runDir = client.runsDirectoryURL.appendingPathComponent(taskId, isDirectory: true)
+        let runDir = runsDirectoryURL.appendingPathComponent(taskId, isDirectory: true)
         let resultURL = runDir.appendingPathComponent("result.json")
         let priorResultURL = runDir.appendingPathComponent("result-prior.json")
         let reproResultURL = runDir.appendingPathComponent("result-repro.json")
@@ -3956,7 +4258,7 @@ public final class K9Store {
                 || task.status == .queued
                 || task.evalStageEnum == .testing
                 || task.evalStageEnum == .implementing {
-                parsedResult = artifactsByTaskId[taskId]?.runResult
+                parsedResult = existingRunResult
             }
         }
 
@@ -4372,7 +4674,6 @@ public final class K9Store {
             : nil
 
         let resolvedReportURL: URL? = fm.fileExists(atPath: reportFileURL.path) ? reportFileURL : nil
-        let diffSummary = diffSummaryByTaskId[taskId]
         let decisionCard = Self.resolveDecisionCard(
             task: task,
             runResult: parsedResult,
@@ -4398,8 +4699,7 @@ public final class K9Store {
     private func scheduleWorktreeDiffLoadIfNeeded(for task: TaskRecord) {
         guard !K9DemoMode.isEnabled,
               let worktreePath = task.worktreePath,
-              !worktreePath.isEmpty,
-              FileManager.default.fileExists(atPath: worktreePath) else {
+              !worktreePath.isEmpty else {
             return
         }
         let diffBase = task.baseRef
@@ -4412,6 +4712,7 @@ public final class K9Store {
         let taskId = task.id
         let headSha = task.headSha
         Task.detached(priority: .utility) { [weak self] in
+            guard FileManager.default.fileExists(atPath: worktreePath) else { return }
             let summary = Self.computeWorktreeDiffSummary(worktreePath: worktreePath, headSha: headSha, diffBase: diffBase)
             await MainActor.run { [weak self] in
                 guard let self else { return }
@@ -4514,7 +4815,7 @@ public final class K9Store {
         }
     }
 
-    private static func resolveDecisionCard(
+    private nonisolated static func resolveDecisionCard(
         task: TaskRecord?,
         runResult: RunResult?,
         screenshots: [TaskScreenshot],
@@ -4637,11 +4938,19 @@ public final class K9Store {
         }
         if verifiedHighlights.isEmpty && !screenshots.isEmpty {
             let countText = String(screenshots.count)
-            verifiedHighlights.append(
-                screenshots.count == 1
-                    ? String(localized: "Captured \(countText) Simulator verification screenshot")
-                    : String(localized: "Captured \(countText) Simulator verification screenshots")
-            )
+            if task.isWebRepo {
+                verifiedHighlights.append(
+                    screenshots.count == 1
+                        ? String(localized: "Captured \(countText) browser verification screenshot")
+                        : String(localized: "Captured \(countText) browser verification screenshots")
+                )
+            } else {
+                verifiedHighlights.append(
+                    screenshots.count == 1
+                        ? String(localized: "Captured \(countText) Simulator verification screenshot")
+                        : String(localized: "Captured \(countText) Simulator verification screenshots")
+                )
+            }
         }
 
         var unverifiedGaps: [String] = []
@@ -4707,7 +5016,7 @@ public final class K9Store {
         )
     }
 
-    private static func extractMarkdownLine(matching keyword: String, from markdown: String?) -> String? {
+    private nonisolated static func extractMarkdownLine(matching keyword: String, from markdown: String?) -> String? {
         guard let markdown, !markdown.isEmpty else { return nil }
         for rawLine in markdown.split(separator: "\n") {
             let trimmed = String(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4724,7 +5033,7 @@ public final class K9Store {
         return nil
     }
 
-    private static func extractMentionedFiles(from markdown: String?) -> [String] {
+    private nonisolated static func extractMentionedFiles(from markdown: String?) -> [String] {
         guard let markdown, !markdown.isEmpty else { return [] }
         let pattern = #"`([A-Za-z0-9_.\-/]+\.[A-Za-z0-9]+)`"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
@@ -4743,7 +5052,7 @@ public final class K9Store {
         return Array(files.prefix(20))
     }
 
-    private func latestPriorRunResult(in runDir: URL) -> RunResult? {
+    private nonisolated static func latestPriorRunResult(in runDir: URL) -> RunResult? {
         let fm = FileManager.default
         var candidates: [(url: URL, mtime: TimeInterval, sortKey: String)] = []
 
@@ -4794,8 +5103,8 @@ public final class K9Store {
         return nil
     }
 
-    private func artifactSignature(for task: TaskRecord) -> String {
-        let resultURL = client.runsDirectoryURL
+    private nonisolated static func artifactSignature(for task: TaskRecord, runsDirectoryURL: URL) -> String {
+        let resultURL = runsDirectoryURL
             .appendingPathComponent(task.id, isDirectory: true)
             .appendingPathComponent("result.json")
         let resultMtime = (try? resultURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0

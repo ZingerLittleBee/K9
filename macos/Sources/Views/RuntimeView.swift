@@ -14,8 +14,10 @@ struct RuntimeView: View {
                 headerRow
                 telemetryGrid
                 HStack(alignment: .top, spacing: 14) {
-                    simulatorsCard
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    if store.hasIOSRepo {
+                        simulatorsCard
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    }
                     rexSessionsCard
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }

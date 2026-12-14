@@ -1,9 +1,20 @@
 import { DEMO_MODE, demoUnavailableMessage } from "./demo";
+import type { K9Config } from "./types";
 
 export interface ExecResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+}
+
+export function untrustedCodeEnv(config: K9Config): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const provider of Object.values(config.dispatcher.providers)) {
+    delete env[provider.api_key_env];
+  }
+  delete env.GH_TOKEN;
+  delete env.GITHUB_TOKEN;
+  return env;
 }
 
 export async function runCommand(

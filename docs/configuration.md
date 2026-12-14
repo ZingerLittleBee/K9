@@ -11,6 +11,7 @@ Projects and their repositories are tables in the same file, described in [Proje
 | `max_concurrency` | `2` | Tasks running or awaiting input at the same time |
 | `poll_interval_seconds` | `120` | Poll tick interval, at least 15. Takes effect when the server restarts. |
 | `stall_timeout_minutes` | `30` | Idle time before a run is retried or marked stalled |
+| `finished_tab_close_minutes` | `30` | Minutes, 5 to 1440, that a finished task's Rex tab may stay unchanged before K9 closes it. Opening the task in Rex later resumes the recorded agent session, or starts a new one if that record is gone. |
 | `draft_only` | `true` | Hold review-thread replies as drafts instead of publishing them |
 | `auto_poll_github` | `true` | Pick up new PRs and issues on every tick. Only items opened after a repository's baseline are picked up; older ones wait until you enqueue them (see [Projects](projects.md)). |
 | `report_language` | `"en"` | Language of agent reports, decision briefs, and K9 Agent replies: `en`, or `zh-CN` for Simplified Chinese (any `zh` value works). GitHub comments and PR text are always English. |
@@ -26,6 +27,7 @@ Projects and their repositories are tables in the same file, described in [Proje
 | `auto_fix_ci_and_conflicts` | `true` | Fix failing checks and merge conflicts while babysitting. K9 merges only a base it trusts into a PR: the default branch, a branch protected on GitHub, the branch of your own open parent PR (unless `self_pr_mode` is `auto`), or the accepted commit of someone else's open parent PR (see [How K9 works](how-it-works.md)). A PR whose conflicts K9 has nothing it may merge for (its open parent PR has no accepted commit, is blocked or not tracked by K9, or has no accepted commit the PR does not already contain, or its base is some other branch, such as an unprotected `develop`) gets no automatic fix round until that changes; K9 records why in its decision log |
 | `auto_triage_review_threads` | `true` | Triage review threads while babysitting |
 | `auto_advance_reproduced_issue` | `false` | Start the fix as soon as a bug is reproduced (always on in autopilot) |
+| `auto_followup_issue_comments` | `true` | Act on comments that other people add to an issue waiting for you: re-assess an evaluated feature request with them, or triage an issue that waits for more information again (always on in autopilot) |
 | `auto_verify_after_qa` | `true` | Run the independent verifier after QA (skipped for docs-only diffs) |
 | `auto_interrogate_high_risk` | `true` | Interrogate medium- and high-risk diffs |
 | `comment_gate` | `false` | Flag code comments, TODO markers, and lint or type suppressions that a change adds, and tell agents to write none. When off, agents match the comment style of the surrounding code. Suppressions are disallowed either way: K9 holds an automatic push or pull request when its own new commits add one. |

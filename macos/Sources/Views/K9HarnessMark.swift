@@ -117,20 +117,37 @@ enum K9HarnessMark {
         )
     }
 
+    private static let menuImageCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 128
+        return cache
+    }()
+
     static func menuNSImage(for rawName: String?, pointSize: CGFloat = 15) -> NSImage? {
         guard let artwork = artwork(for: rawName) else { return nil }
+        let cacheKey = "\(artwork.key)|\(pointSize)" as NSString
+        if let cached = menuImageCache.object(forKey: cacheKey) {
+            return cached
+        }
         let targetSize = NSSize(width: pointSize, height: pointSize)
 
+        let image: NSImage?
         if let artName = artwork.artName, let source = NSImage(named: artName) {
-            return renderedImage(source: source, targetSize: targetSize, tint: nil, template: false)
-        }
-        if let source = NSImage(named: artwork.templateName) {
+            image = renderedImage(source: source, targetSize: targetSize, tint: nil, template: false)
+        } else if let source = NSImage(named: artwork.templateName) {
             if let rgb = artwork.lightTint {
-                return renderedImage(source: source, targetSize: targetSize, tint: nsColor(rgb: rgb), template: false)
+                image = renderedImage(source: source, targetSize: targetSize, tint: nsColor(rgb: rgb), template: false)
+            } else {
+                image = renderedImage(source: source, targetSize: targetSize, tint: nil, template: true)
             }
-            return renderedImage(source: source, targetSize: targetSize, tint: nil, template: true)
+        } else {
+            image = nil
         }
-        return nil
+
+        if let image {
+            menuImageCache.setObject(image, forKey: cacheKey)
+        }
+        return image
     }
 
     private static func renderedImage(

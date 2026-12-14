@@ -23,6 +23,7 @@ export const PROMPT_TEMPLATE_NAMES = [
 export type PromptTemplateName = (typeof PROMPT_TEMPLATE_NAMES)[number];
 
 const GENERIC_PROMPTS_DIR = join(PROMPTS_DIR, "generic");
+const WEB_PROMPTS_DIR = join(PROMPTS_DIR, "web");
 const PROJECT_CONTEXT_TOKEN = "{{PROJECT_CONTEXT}}";
 const PROJECT_CONTEXT_LINE = `\n${PROJECT_CONTEXT_TOKEN}\n`;
 const TEMPLATE_TOKEN_PATTERN = /\{\{([A-Z][A-Z0-9_]*)\}\}/g;
@@ -41,7 +42,11 @@ export function loadBundledPromptTemplates(): string | null {
   if (missing.length > 0) {
     return `prompt templates are missing from ${PROMPTS_DIR}: ${missing.join(", ")}`;
   }
-  const paths = PROMPT_TEMPLATE_NAMES.flatMap((name) => [join(PROMPTS_DIR, name), join(GENERIC_PROMPTS_DIR, name)]);
+  const paths = PROMPT_TEMPLATE_NAMES.flatMap((name) => [
+    join(PROMPTS_DIR, name),
+    join(GENERIC_PROMPTS_DIR, name),
+    join(WEB_PROMPTS_DIR, name),
+  ]);
   const templates = new Map<string, string>();
   for (const path of paths.filter((candidate) => existsSync(candidate))) {
     try {
@@ -96,11 +101,15 @@ export function resolvePromptTemplatePath(platform: RepoPlatform, templateName: 
   if (!(PROMPT_TEMPLATE_NAMES as readonly string[]).includes(templateName)) {
     throw new Error(`Unknown prompt template: ${String(templateName)}`);
   }
-  if (platform !== "ios" && platform !== "generic") {
+  if (platform !== "ios" && platform !== "generic" && platform !== "web") {
     throw new Error(`Unknown repository platform: ${String(platform)}`);
   }
+  const webPath = join(WEB_PROMPTS_DIR, templateName);
+  if (platform === "web" && promptTemplateExists(webPath)) {
+    return webPath;
+  }
   const genericPath = join(GENERIC_PROMPTS_DIR, templateName);
-  return platform === "generic" && promptTemplateExists(genericPath) ? genericPath : join(PROMPTS_DIR, templateName);
+  return platform !== "ios" && promptTemplateExists(genericPath) ? genericPath : join(PROMPTS_DIR, templateName);
 }
 
 export function getRunDir(taskId: string): string {
@@ -153,6 +162,7 @@ export interface AdhocPromptInput {
   simDerivedPath?: string;
   simBuildFlags?: string;
   deviceDerivedPath?: string;
+  previewVars?: Record<string, string>;
 }
 
 export function renderAdhocPromptFile(config: RepoScopedConfig, input: AdhocPromptInput): string {
@@ -183,6 +193,7 @@ export function renderAdhocPromptFile(config: RepoScopedConfig, input: AdhocProm
     BASE_REF: input.baseRef,
     WORKTREE_PATH: input.worktreePath,
     ...(ios ? { SIMULATOR_SECTION: simulatorLines } : {}),
+    ...(config.platform === "web" ? input.previewVars ?? {} : {}),
     RUN_DIR: runDir,
     RESULT_PATH: resultPath,
     ENGINE: input.engine,

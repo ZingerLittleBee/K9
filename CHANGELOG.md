@@ -11,13 +11,16 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - K9.app, a native SwiftUI client with an inspector, decision briefs, an embedded iOS Simulator panel and a Simplified Chinese localization.
 - Projects that group several repositories with a shared project document (`PROJECT.md`) for project-specific agent guidance, edited in Settings > Projects or in `~/.k9/config.toml`.
 - Pull request review, Simulator QA, CI fixes, merge conflict resolution and auto-merge, plus issue triage, bug reproduction, fixes and feature evaluations, carried out by `agy`, `claude` or `codex` agents in Rex terminals on isolated Git worktrees.
+- Issue comments as agent context, and follow-ups on new comments from other people: an evaluated feature request is re-assessed and an issue waiting for more information is triaged again (`[autonomy] auto_followup_issue_comments`).
 - Agent prompts that fit any repository: agents take build and test commands from the repository's own instructions and the project document, and follow its commit message and PR title style. iOS repositories get builds and screenshots on a Simulator that K9 leases to each task, and Install on iPhone runs the repository's `device_install_command`.
+- Web repositories (`platform = "web"`): each task gets its own port, agents verify changes in a browser and capture screenshots, and the app shows the task's dev server live in a preview panel. K9 starts it with the repository's `preview_command`, from the app or with `k9 preview start`.
 - A baseline for each repository: K9 handles only PRs and issues opened after it first polls the repository, and a repository added in Settings is polled right away. Items that were already open wait until you enqueue them.
 - Quality gates, risk-gated interrogation, an optional comment gate (`[autonomy] comment_gate`, off by default), and GitHub comments and closes that wait as drafts until you approve them.
 - Agent reports, decision briefs and K9 Agent replies in English by default, or in Simplified Chinese with `report_language = "zh-CN"` or Settings > General.
 - Workbench, a conversation with the K9 Agent that can read CI and repositories, create issues, dispatch ad-hoc tasks and accept images and files.
 - Metering of API provider calls with per-provider prices, monthly budgets and spend in Settings > API Providers.
 - Live Rex terminals streamed into the app through libghostty, with terminal appearance settings.
+- Rex tabs of finished tasks close once they have been unchanged for `finished_tab_close_minutes` (30 by default, also in Settings > General), and opening the task in Rex again resumes its recorded agent session or starts a new one when no record exists.
 - Demo mode (`k9 demo`, from a source checkout), which runs the server, app and terminal board on generated data without external calls.
 - A Developer ID signed and notarized disk image for Apple Silicon, with the `k9` command-line tool bundled in the app and automatic updates through Sparkle.
 - Licenses of the bundled third-party software in Settings > App > Acknowledgements, and copyright and credits in About K9.
