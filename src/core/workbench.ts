@@ -42,7 +42,6 @@ import {
   runIndependentVerifyAction,
   runInterrogateAction,
   scanCommentSlopAction,
-  syncDecisionBriefsToCommentGate,
   testEvaluationAction,
   unholdTaskAction,
 } from "./engine";
@@ -60,6 +59,7 @@ import {
   prTaskId,
   renderProjectBrief,
   resolveRepoSelector,
+  sameRepoSlug,
   scopeConfig,
 } from "./projects";
 import { getRexFinalLogPath, getRunDir, parseRelatedPRs } from "./prompts";
@@ -119,7 +119,9 @@ export interface WorkbenchHost {
   db: K9Database;
   log: (message: string) => void;
   isPaused: () => boolean;
+  pauseId: () => number | null;
   setPaused: (paused: boolean) => void;
+  currentConfig: () => K9Config;
   syncNow: () => void;
   changed: (refreshRex: boolean) => void;
 }
@@ -154,13 +156,18 @@ export interface RepoToolContext {
 interface ToolContext extends RepoToolContext {
   host: WorkbenchHost;
   sessionId: string;
+  turn: RepoToolContext;
+  acceptedPause: () => number | null;
+  acceptOwnPause: () => void;
 }
+
+type ToolEffect = "read" | "control" | "change" | "start";
 
 interface ToolHandler {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
-  mutates: boolean;
+  effect: ToolEffect;
   dispatches?: boolean;
   run: (input: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;
 }
@@ -186,6 +193,8 @@ interface LiveRun {
   conversation: WorkbenchConversation;
   project: ProjectConfig | null;
   agent: Agent | null;
+  maintainerInput: boolean;
+  askedUnderPause: number | null;
   inputIndex: number;
   steps: number;
   nudged: boolean;
@@ -497,9 +506,9 @@ export function workbenchSnapshot(config: K9Config, db: K9Database): WorkbenchSt
   };
 }
 
-export function getWorkbenchSession(db: K9Database, sessionId: string): WorkbenchSessionView {
+export function getWorkbenchSession(config: K9Config, db: K9Database, sessionId: string): WorkbenchSessionView {
   const session = requireSession(db, sessionId);
-  const project = session.project_id ? findProject(loadConfig(), session.project_id) : null;
+  const project = session.project_id ? findProject(config, session.project_id) : null;
   return {
     id: session.id,
     project_id: project ? project.id : null,
@@ -788,7 +797,6 @@ function listTasks({ host, config }: ToolContext, input: Record<string, unknown>
 }
 
 function taskDetail({ host, config }: ToolContext, input: Record<string, unknown>): unknown {
-  syncDecisionBriefsToCommentGate(config, host.db);
   const task = requireTask(host.db, input);
   const slop = config.autonomy.comment_gate
     ? parseJson<{
@@ -1293,6 +1301,41 @@ export function toolRepo(ctx: RepoToolContext, input: Record<string, unknown>): 
   return resolveRepoSelector(ctx.config, undefined);
 }
 
+function liveRepo(ctx: ToolContext, input: Record<string, unknown>): RepoScopedConfig {
+  const meant = toolRepo(ctx.turn, input);
+  const repo = findRepo(ctx.config, meant.repo_key);
+  if (!repo) {
+    throw new Error(
+      `Repository "${meant.repo_key}" is no longer configured in K9 (removed, or ignored because of a config problem), so nothing was done. Tell the maintainer.`
+    );
+  }
+  if (!sameRepoSlug(repo.repo, meant.repo)) {
+    throw new Error(
+      `Repository "${meant.repo_key}" now points at ${repo.repo} instead of ${meant.repo}, so nothing was done. Tell the maintainer.`
+    );
+  }
+  return scopeConfig(ctx.config, repo.key);
+}
+
+function assertMayStartWork(ctx: ToolContext): void {
+  const pause = ctx.host.pauseId();
+  if (pause !== null && pause !== ctx.acceptedPause()) {
+    throw new Error(
+      "K9 is paused, so nothing was started: only a request the maintainer sends while K9 is paused can start work or resume K9. Tell the maintainer what you were about to do."
+    );
+  }
+}
+
+function liveContext(ctx: ToolContext, tool: ToolHandler): ToolContext {
+  if (tool.effect === "read" || tool.effect === "control") {
+    return ctx;
+  }
+  if (tool.effect === "start") {
+    assertMayStartWork(ctx);
+  }
+  return { ...ctx, config: ctx.host.currentConfig() };
+}
+
 const IMAGE_PATHS_PROPERTY = {
   type: "array",
   items: { type: "string" },
@@ -1317,7 +1360,7 @@ const TOOLS: ToolHandler[] = [
     description:
       "System overview: repositories, polling state, providers, task counts per queue and status, tasks in progress with their current step and open runs, items waiting on the maintainer, PRs ready to merge, failed or stalled tasks, pending drafts, simulators and recent errors. Covers every project; each task row carries its repository. Start here for broad questions.",
     parameters: EMPTY_SCHEMA,
-    mutates: false,
+    effect: "read",
     run: (_input, ctx) => overview(ctx),
   },
   {
@@ -1339,7 +1382,7 @@ const TOOLS: ToolHandler[] = [
       },
       additionalProperties: false,
     },
-    mutates: false,
+    effect: "read",
     run: async (input, ctx) => listTasks(ctx, input),
   },
   {
@@ -1347,7 +1390,7 @@ const TOOLS: ToolHandler[] = [
     description:
       "Everything K9 knows about one task: status and step, summary, related PRs, decision brief, issue brief, verifier verdict, comment scan, adversarial review, CI checks, review state, recent runs, follow-ups, decision log and pending drafts.",
     parameters: taskSchema(),
-    mutates: false,
+    effect: "read",
     run: async (input, ctx) => taskDetail(ctx, input),
   },
   {
@@ -1364,7 +1407,7 @@ const TOOLS: ToolHandler[] = [
       },
       additionalProperties: false,
     },
-    mutates: false,
+    effect: "read",
     run: async (input, ctx) => projectContext(ctx, input),
   },
   {
@@ -1378,7 +1421,7 @@ const TOOLS: ToolHandler[] = [
       },
       additionalProperties: false,
     },
-    mutates: false,
+    effect: "read",
     run: (input) => readLogs(input),
   },
   {
@@ -1396,7 +1439,7 @@ const TOOLS: ToolHandler[] = [
       required: ["path"],
       additionalProperties: false,
     },
-    mutates: false,
+    effect: "read",
     run: async (input, ctx) => readRepoFile(ctx, input),
   },
   {
@@ -1417,7 +1460,7 @@ const TOOLS: ToolHandler[] = [
       required: ["pattern"],
       additionalProperties: false,
     },
-    mutates: false,
+    effect: "read",
     run: (input, ctx) => searchRepo(ctx, input),
   },
   {
@@ -1438,7 +1481,7 @@ const TOOLS: ToolHandler[] = [
       required: ["subcommand"],
       additionalProperties: false,
     },
-    mutates: false,
+    effect: "read",
     run: (input, ctx) => runGitRead(ctx, input),
   },
   {
@@ -1446,7 +1489,7 @@ const TOOLS: ToolHandler[] = [
     description:
       "Capture the recent terminal output tail from a task's live Rex agent tab (or its saved final log if finished).",
     parameters: taskSchema(),
-    mutates: false,
+    effect: "read",
     run: (input, ctx) => captureRexTail(ctx, input),
   },
   {
@@ -1465,7 +1508,7 @@ const TOOLS: ToolHandler[] = [
       },
       additionalProperties: false,
     },
-    mutates: false,
+    effect: "read",
     run: async (input, ctx) => {
       const scoped = toolRepo(ctx, input);
       const parsedLimit = input.limit !== undefined ? Number(input.limit) : NaN;
@@ -1494,7 +1537,7 @@ const TOOLS: ToolHandler[] = [
       required: ["run_id"],
       additionalProperties: false,
     },
-    mutates: false,
+    effect: "read",
     run: async (input, ctx) => {
       const runId = Number(input.run_id);
       if (!Number.isInteger(runId) || runId <= 0) {
@@ -1509,7 +1552,7 @@ const TOOLS: ToolHandler[] = [
     description:
       "Monitor a task that is queued or running. K9 posts a [K9 event] message to this conversation when it finishes, fails, stalls or waits for input. Work you dispatch with the other tools is monitored without this.",
     parameters: taskSchema(),
-    mutates: false,
+    effect: "read",
     run: async (input, { host, config, sessionId }) => {
       const task = requireTask(host.db, input);
       const watching = watchTaskForSession(host.db, sessionId, task.id, "watch_task");
@@ -1521,12 +1564,12 @@ const TOOLS: ToolHandler[] = [
     description:
       "Fetch a GitHub PR, pre-screen its diff and queue local QA for it. Enqueueing a PR K9 already tracks refreshes it and runs QA again on a new head.",
     parameters: NUMBER_SCHEMA,
-    mutates: true,
+    effect: "start",
     dispatches: true,
     run: async (input, ctx) =>
       compactTask(
         ctx.config,
-        await enqueuePR(toolRepo(ctx, input), ctx.host.db, requireNumber(input), {
+        await enqueuePR(liveRepo(ctx, input), ctx.host.db, requireNumber(input), {
           requestedBy: "k9_agent",
           log: ctx.host.log,
         })
@@ -1551,7 +1594,7 @@ const TOOLS: ToolHandler[] = [
       required: ["title", "body"],
       additionalProperties: false,
     },
-    mutates: true,
+    effect: "start",
     dispatches: true,
     run: async (input, ctx) => {
       const { host } = ctx;
@@ -1566,7 +1609,7 @@ const TOOLS: ToolHandler[] = [
       const enqueue = input.enqueue === undefined ? true : input.enqueue === true;
       const implement = input.implement === true;
       const created = await createIssueAction(
-        toolRepo(ctx, input),
+        liveRepo(ctx, input),
         host.db,
         {
           title,
@@ -1604,7 +1647,7 @@ const TOOLS: ToolHandler[] = [
       },
       additionalProperties: false,
     },
-    mutates: true,
+    effect: "start",
     dispatches: true,
     run: async (input, ctx) => {
       const { host } = ctx;
@@ -1618,7 +1661,7 @@ const TOOLS: ToolHandler[] = [
         throw new Error("title is required when issue_number is not provided");
       }
       const task = await createFeatureEvalAction(
-        toolRepo(ctx, input),
+        liveRepo(ctx, input),
         host.db,
         {
           title,
@@ -1646,7 +1689,7 @@ const TOOLS: ToolHandler[] = [
           "Override the duplicate-PR guard when OPEN or MERGED related PRs already exist. Only pass true after warning the maintainer and receiving explicit confirmation (default false).",
       },
     }),
-    mutates: true,
+    effect: "start",
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
@@ -1669,7 +1712,7 @@ const TOOLS: ToolHandler[] = [
       { reason: { type: "string", description: "Explicit reason why the requirement is rejected" } },
       ["reason"]
     ),
-    mutates: true,
+    effect: "change",
     run: async (input, { host, config }) =>
       compactTask(
         config,
@@ -1694,7 +1737,7 @@ const TOOLS: ToolHandler[] = [
         description: "Whether to lease an iOS simulator (iOS repos only; defaults to true on iOS)",
       },
     }),
-    mutates: true,
+    effect: "start",
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
@@ -1729,7 +1772,7 @@ const TOOLS: ToolHandler[] = [
       required: ["title", "instructions"],
       additionalProperties: false,
     },
-    mutates: true,
+    effect: "start",
     dispatches: true,
     run: async (input, ctx) => {
       const { host } = ctx;
@@ -1743,7 +1786,7 @@ const TOOLS: ToolHandler[] = [
       }
       const imagePaths = resolveWorkbenchImagePaths(ctx.sessionId, optionalStringArray(input, "image_paths") ?? []);
       const dispatched = await dispatchAdhocTaskAction(
-        toolRepo(ctx, input),
+        liveRepo(ctx, input),
         host.db,
         {
           title,
@@ -1768,12 +1811,12 @@ const TOOLS: ToolHandler[] = [
     description:
       "Fetch a GitHub issue and triage it. Like the poller, triage may add K9's triage labels to the issue on GitHub.",
     parameters: NUMBER_SCHEMA,
-    mutates: true,
+    effect: "start",
     dispatches: true,
     run: async (input, ctx) =>
       compactTask(
         ctx.config,
-        await enqueueIssue(toolRepo(ctx, input), ctx.host.db, requireNumber(input), {
+        await enqueueIssue(liveRepo(ctx, input), ctx.host.db, requireNumber(input), {
           requestedBy: "k9_agent",
           log: ctx.host.log,
         })
@@ -1794,7 +1837,7 @@ const TOOLS: ToolHandler[] = [
       required: ["branch"],
       additionalProperties: false,
     },
-    mutates: true,
+    effect: "start",
     dispatches: true,
     run: async (input, ctx) => {
       const { host } = ctx;
@@ -1804,7 +1847,7 @@ const TOOLS: ToolHandler[] = [
       }
       return compactTask(
         ctx.config,
-        await enqueueLocalBranchAction(toolRepo(ctx, input), host.db, branch, {
+        await enqueueLocalBranchAction(liveRepo(ctx, input), host.db, branch, {
           preferredEngine: optionalString(input, "agent_cli"),
           guidance: optionalString(input, "guidance"),
           requestedBy: "k9_agent",
@@ -1822,7 +1865,7 @@ const TOOLS: ToolHandler[] = [
       agent_cli: { type: "string", description: "Optional coding engine override (e.g. agy, claude, codex)" },
       max_attempts: { type: "integer", minimum: 1, maximum: 10, description: "Optional max CI fix rounds" },
     }),
-    mutates: true,
+    effect: "start",
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
@@ -1844,7 +1887,7 @@ const TOOLS: ToolHandler[] = [
     description:
       "Manually approve GitHub Actions workflow runs waiting for maintainer approval on a tracked PR task (fallback; K9 automatically approves awaiting workflows for PRs under active handling).",
     parameters: taskSchema(),
-    mutates: true,
+    effect: "start",
     run: async (input, { host, config }) => {
       const result = await approvePRWorkflowsAction(config, host.db, requireTask(host.db, input).id, host.log);
       return {
@@ -1859,7 +1902,7 @@ const TOOLS: ToolHandler[] = [
     description:
       "Approve a task that waits on the maintainer (needs_decision, needs_review, needs_info, failed, stalled and similar) and queue its default agent run: local QA for a PR, reproduction or evaluation for an issue.",
     parameters: taskSchema(),
-    mutates: true,
+    effect: "start",
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
@@ -1877,7 +1920,7 @@ const TOOLS: ToolHandler[] = [
     parameters: taskSchema({
       guidance: { type: "string", description: "Optional direction from the maintainer for the implementation" },
     }),
-    mutates: true,
+    effect: "start",
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
@@ -1893,7 +1936,7 @@ const TOOLS: ToolHandler[] = [
     name: "rerun_task",
     description: "Stop the task's current agent run if there is one and run the task again from scratch.",
     parameters: taskSchema(),
-    mutates: true,
+    effect: "start",
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
@@ -1909,7 +1952,7 @@ const TOOLS: ToolHandler[] = [
       { message: { type: "string", description: "What the agent should do" }, image_paths: IMAGE_PATHS_PROPERTY },
       ["message"]
     ),
-    mutates: true,
+    effect: "start",
     dispatches: true,
     run: async (input, { host, config, sessionId }) =>
       compactTask(
@@ -1926,7 +1969,7 @@ const TOOLS: ToolHandler[] = [
     name: "run_verify",
     description: "Queue an independent verification run for a PR or local branch.",
     parameters: taskSchema(),
-    mutates: true,
+    effect: "start",
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
@@ -1941,7 +1984,7 @@ const TOOLS: ToolHandler[] = [
     name: "run_interrogate",
     description: "Queue an adversarial review run for a PR or local branch.",
     parameters: taskSchema(),
-    mutates: true,
+    effect: "start",
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
@@ -1956,7 +1999,7 @@ const TOOLS: ToolHandler[] = [
     name: "scan_comments",
     description: "Rescan a task's worktree diff for added code comments, lint suppressions and TODO markers.",
     parameters: taskSchema(),
-    mutates: true,
+    effect: "change",
     run: async (input, { host, config }) => {
       const { report } = await scanCommentSlopAction(config, host.db, requireTask(host.db, input).id, host.log);
       return { passed: report.passed, must_fix: report.mustKillCount, findings: report.totalFindings };
@@ -1966,7 +2009,7 @@ const TOOLS: ToolHandler[] = [
     name: "stop_task",
     description: "Kill the running agent of a task and cancel its open runs.",
     parameters: taskSchema(),
-    mutates: true,
+    effect: "control",
     run: async (input, { host, config }) =>
       compactTask(config, await killTaskSession(host.db, requireTask(host.db, input).id, host.log)),
   },
@@ -1975,7 +2018,7 @@ const TOOLS: ToolHandler[] = [
     description:
       "Put a task on hold. It comes back when its GitHub item gets a new comment or the maintainer takes it off hold.",
     parameters: taskSchema({ reason: { type: "string" } }),
-    mutates: true,
+    effect: "change",
     run: async (input, { host, config }) =>
       compactTask(
         config,
@@ -1986,7 +2029,7 @@ const TOOLS: ToolHandler[] = [
     name: "unhold_task",
     description: "Take a task off hold and restore its previous status.",
     parameters: taskSchema(),
-    mutates: true,
+    effect: "control",
     run: async (input, { host, config }) =>
       compactTask(config, unholdTaskAction(host.db, requireTask(host.db, input).id, host.log)),
   },
@@ -1995,7 +2038,7 @@ const TOOLS: ToolHandler[] = [
     description:
       "Archive a task locally. This deletes its worktree, including commits that were never pushed, and closes its Rex tab. The GitHub item stays open.",
     parameters: taskSchema({ reason: { type: "string" } }),
-    mutates: true,
+    effect: "change",
     run: async (input, { host, config }) =>
       compactTask(
         config,
@@ -2011,9 +2054,18 @@ const TOOLS: ToolHandler[] = [
       required: ["paused"],
       additionalProperties: false,
     },
-    mutates: true,
-    run: async (input, { host }) => {
-      host.setPaused(input.paused === true);
+    effect: "control",
+    run: async (input, ctx) => {
+      const { host } = ctx;
+      if (input.paused === true) {
+        if (!host.isPaused()) {
+          host.setPaused(true);
+          ctx.acceptOwnPause();
+        }
+      } else {
+        assertMayStartWork(ctx);
+        host.setPaused(false);
+      }
       return { polling: host.isPaused() ? "paused" : "running" };
     },
   },
@@ -2022,7 +2074,7 @@ const TOOLS: ToolHandler[] = [
     description:
       "Run one polling tick now for every repository: sync GitHub items, reap finished runs and dispatch queued tasks.",
     parameters: EMPTY_SCHEMA,
-    mutates: true,
+    effect: "start",
     run: async (_input, { host }) => {
       host.syncNow();
       return { triggered: true };
@@ -2063,8 +2115,11 @@ export function describeInput(name: string, input: Record<string, unknown>): str
   return parts.join(" · ");
 }
 
-function referencedTaskId(ctx: ToolContext, name: string, input: Record<string, unknown>): string | undefined {
-  if (typeof input.task_id === "string" && input.task_id.trim()) return input.task_id.trim();
+function namedTaskId(input: Record<string, unknown>): string | undefined {
+  return typeof input.task_id === "string" && input.task_id.trim() ? input.task_id.trim() : undefined;
+}
+
+function predictedTaskId(ctx: RepoToolContext, name: string, input: Record<string, unknown>): string | undefined {
   if (name === "create_feature_eval") {
     const number = Number(input.issue_number);
     if (!Number.isInteger(number) || number <= 0) return undefined;
@@ -2112,20 +2167,22 @@ async function executeTool(
   input: Record<string, unknown>
 ): Promise<AgentToolResult<ToolDetails>> {
   const summary = describeInput(tool.name, input);
-  const inputTaskId = referencedTaskId(ctx, tool.name, input);
-  if (tool.mutates) {
+  const acts = tool.effect !== "read";
+  const namedId = namedTaskId(input);
+  const inputTaskId = namedId ?? predictedTaskId(ctx.turn, tool.name, input);
+  if (acts) {
     ctx.host.log(`Workbench agent: ${tool.name}${summary ? ` ${summary}` : ""}`);
   }
   const initialBaselineRunId =
     tool.dispatches && inputTaskId ? (ctx.host.db.listRuns(inputTaskId)[0]?.id ?? 0) : 0;
   try {
-    let result = await tool.run(input, ctx);
-    const taskId = inputTaskId ?? extractResultTaskId(result);
-    const baselineRunId = inputTaskId
-      ? initialBaselineRunId
-      : taskId
-        ? lastSettledRunId(ctx.host.db, taskId)
-        : 0;
+    let result = await tool.run(input, liveContext(ctx, tool));
+    const taskId = namedId ?? extractResultTaskId(result) ?? inputTaskId;
+    const baselineRunId = !taskId
+      ? 0
+      : taskId === inputTaskId
+        ? initialBaselineRunId
+        : lastSettledRunId(ctx.host.db, taskId);
     if (tool.dispatches && taskId && watchTask(ctx.host.db, ctx.sessionId, taskId, tool.name, baselineRunId)) {
       result = {
         ...(isRecord(result) ? result : { result }),
@@ -2139,17 +2196,20 @@ async function executeTool(
         summary,
         detail: clip(JSON.stringify(result, null, 2), TOOL_DETAIL_LIMIT),
         task_id: taskId,
-        mutated: tool.mutates,
+        mutated: acts,
       }) as unknown as ToolDetails,
     };
   } catch (err) {
     const message = errorText(err);
+    if (acts) {
+      ctx.host.log(`Workbench agent: ${tool.name} failed: ${message}`);
+    }
     return {
       content: [{ type: "text", text: message }],
       details: prune({
         summary: summary ? `${summary} · ${message}` : message,
         task_id: inputTaskId,
-        mutated: tool.mutates,
+        mutated: acts,
       }) as unknown as ToolDetails,
       isError: true,
     };
@@ -2163,7 +2223,7 @@ function agentTools(ctx: ToolContext): AgentTool<any, ToolDetails>[] {
     label: tool.name,
     description: tool.description,
     parameters: tool.parameters,
-    executionMode: tool.mutates ? "sequential" : "parallel",
+    executionMode: tool.effect === "read" ? "parallel" : "sequential",
     execute: (_toolCallId, params) => executeTool(ctx, tool, isRecord(params) ? params : {}),
   }));
 }
@@ -2393,6 +2453,8 @@ function handleEvent(run: LiveRun, event: AgentEvent): void {
     case "message_start":
       if (event.message.role === "k9_event") {
         announceEvent(run, event.message);
+        run.maintainerInput = false;
+        run.askedUnderPause = null;
         beginInput(run);
         setActivity(run, "thinking");
       }
@@ -2429,7 +2491,19 @@ function createAgent(run: LiveRun, config: K9Config, choice: AgentModelChoice, s
       systemPrompt,
       model: choice.model,
       thinkingLevel: choice.thinkingLevel,
-      tools: agentTools({ host: run.host, config, project: run.project, sessionId: run.conversation.id }),
+      tools: agentTools({
+        host: run.host,
+        config,
+        project: run.project,
+        sessionId: run.conversation.id,
+        turn: { config, project: run.project },
+        acceptedPause: () => run.askedUnderPause,
+        acceptOwnPause: () => {
+          if (run.maintainerInput) {
+            run.askedUnderPause = run.host.pauseId();
+          }
+        },
+      }),
       messages: run.conversation.history,
     },
     convertToLlm,
@@ -2469,7 +2543,7 @@ async function execute(run: LiveRun): Promise<void> {
   let choice: AgentModelChoice;
   let systemPrompt: string;
   try {
-    config = loadConfig();
+    config = run.host.currentConfig();
     choice = resolveAgentModel(config);
     run.project = run.conversation.projectId ? findProject(config, run.conversation.projectId) : null;
     systemPrompt = buildSystemPrompt(config, run.project);
@@ -2510,12 +2584,19 @@ function settle(run: LiveRun): void {
   host.changed(false);
 }
 
-function launch(host: WorkbenchHost, conversation: WorkbenchConversation, input: AgentMessage): void {
+function launch(
+  host: WorkbenchHost,
+  conversation: WorkbenchConversation,
+  input: AgentMessage,
+  askedUnderPause: number | null
+): void {
   const run: LiveRun = {
     host,
     conversation,
     project: null,
     agent: null,
+    maintainerInput: input.role !== "k9_event",
+    askedUnderPause,
     inputIndex: 0,
     steps: 0,
     nudged: false,
@@ -2578,8 +2659,6 @@ export async function sendWorkbenchMessage(
       throw new Error("The agent is still working on the previous message in this conversation");
     }
     assertNotArchived(host, sessionId);
-  } else if (input.projectId !== null && !findProject(loadConfig(), input.projectId)) {
-    throw new Error(`Unknown project: ${input.projectId}`);
   }
   const id = sessionId ?? `wb-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   sendingSessions.set(id, []);
@@ -2601,6 +2680,16 @@ async function deliverMessage(
   input: WorkbenchTurnInput
 ): Promise<string> {
   const { text } = input;
+  const pause = host.pauseId();
+  const attached = [...new Set(input.taskIds)]
+    .map((taskId) => host.db.getTask(taskId))
+    .filter((task): task is TaskRecord => Boolean(task))
+    .slice(0, ATTACH_LIMIT);
+  const projectId = isNew ? input.projectId : null;
+  const config = projectId !== null || attached.length > 0 ? host.currentConfig() : null;
+  if (config && projectId !== null && !findProject(config, projectId)) {
+    throw new Error(`Unknown project: ${projectId}`);
+  }
   const images = await storeWorkbenchImages(id, input.images);
   let session: WorkbenchSessionRecord;
   try {
@@ -2612,10 +2701,6 @@ async function deliverMessage(
     pruneWorkbenchImages(id, existing ? referencedImages(loadConversation(existing)) : new Set<string>());
     throw err;
   }
-  const attached = [...new Set(input.taskIds)]
-    .map((taskId) => host.db.getTask(taskId))
-    .filter((task): task is TaskRecord => Boolean(task))
-    .slice(0, ATTACH_LIMIT);
   const conversation = loadConversation(session);
   const displayImages = images.map((image) => image.display);
   conversation.messages.push(
@@ -2624,13 +2709,12 @@ async function deliverMessage(
       ...(displayImages.length > 0 ? { images: displayImages } : {}),
     })
   );
-  const attachConfig = attached.length > 0 ? loadConfig() : null;
-  const context = attachConfig ? attached.map((task) => JSON.stringify(compactTask(attachConfig, task))) : [];
+  const context = config ? attached.map((task) => JSON.stringify(compactTask(config, task))) : [];
   const content = [
     text,
     describeWorkbenchImages(displayImages),
     context.length > 0 ? `[Attached tasks]\n${context.join("\n")}` : "",
-    `[Context] Sent at ${new Date().toISOString()}. Polling is ${host.isPaused() ? "paused" : "running"}.`,
+    `[Context] Sent at ${new Date().toISOString()}. Polling is ${pause !== null ? "paused" : "running"}.`,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -2639,7 +2723,8 @@ async function deliverMessage(
     conversation,
     images.length > 0
       ? { role: "k9_user", content, images: images.map((image) => image.model), timestamp: Date.now() }
-      : { role: "user", content, timestamp: Date.now() }
+      : { role: "user", content, timestamp: Date.now() },
+    pause
   );
   return conversation.id;
 }
@@ -2734,7 +2819,7 @@ function deliverEvent(host: WorkbenchHost, sessionId: string, event: WorkbenchEv
   const session = host.db.getWorkbenchSession(sessionId);
   if (!session || session.status === "archived") return;
   host.log(`Workbench agent: ${event.summary}`);
-  launch(host, loadConversation(session), event);
+  launch(host, loadConversation(session), event, null);
 }
 
 function checkWorkbenchWatches(host: WorkbenchHost): void {

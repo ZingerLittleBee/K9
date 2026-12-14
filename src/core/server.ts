@@ -206,6 +206,7 @@ export async function runServerDaemon(): Promise<void> {
   let pollIntervalEffectiveSeconds = lastValidConfig.poll_interval_seconds;
   const subscribers = new Set<net.Socket>();
   let paused = false;
+  let pauseCount = 0;
   let ticking = false;
   let tickRequested = false;
   let monitoring = false;
@@ -283,6 +284,15 @@ export async function runServerDaemon(): Promise<void> {
   if (lastConfigReadError !== null) {
     log(`config.toml could not be read: ${lastConfigReadError}`);
   }
+
+  const setPaused = (next: boolean) => {
+    if (paused === next) return;
+    paused = next;
+    if (next) {
+      pauseCount += 1;
+    }
+    log(next ? "Polling paused" : "Polling resumed");
+  };
 
   const noteConfigProblems = (problems: string[]) => {
     const joined = problems.join("\n");
@@ -602,10 +612,14 @@ export async function runServerDaemon(): Promise<void> {
     db,
     log,
     isPaused: () => paused,
-    setPaused: (next) => {
-      if (paused === next) return;
-      paused = next;
-      log(next ? "Polling paused" : "Polling resumed");
+    pauseId: () => (paused ? pauseCount : null),
+    setPaused,
+    currentConfig: () => {
+      const cfg = readConfig();
+      if (!cfg) {
+        throw new Error(`config.toml could not be read (${lastConfigReadError}). K9 does no work until the file is fixed.`);
+      }
+      return cfg;
     },
     syncNow: () => {
       void executeTick(true);
@@ -679,15 +693,13 @@ export async function runServerDaemon(): Promise<void> {
               break;
             }
             case "pause": {
-              paused = true;
-              log("Polling paused");
+              setPaused(true);
               broadcastSnapshot();
               sendResp(true, undefined, undefined, buildSnapshot());
               break;
             }
             case "resume": {
-              paused = false;
-              log("Polling resumed");
+              setPaused(false);
               broadcastSnapshot();
               sendResp(true, undefined, undefined, buildSnapshot());
               break;
@@ -1539,7 +1551,7 @@ export async function runServerDaemon(): Promise<void> {
             }
             case "workbench_get_session": {
               const sessionId = String(req.payload?.session_id || "");
-              sendResp(true, { session: getWorkbenchSession(db, sessionId) });
+              sendResp(true, { session: getWorkbenchSession(readConfig() ?? lastValidConfig, db, sessionId) });
               break;
             }
             case "workbench_stop": {
