@@ -680,6 +680,13 @@ export async function closeRexTaskTab(
   return false;
 }
 
+export async function captureRexBlock(sessionId: string, blockId: string): Promise<string | null> {
+  const res = await runCommand(["rex", "capture", "-s", sessionId, "-b", blockId, "--trim"], {
+    timeoutMs: 10000,
+  });
+  return res.exitCode === 0 ? res.stdout : null;
+}
+
 export async function captureRexTaskTail(
   sessionId: string | null,
   windowId?: string | null,
@@ -691,12 +698,9 @@ export async function captureRexTaskTail(
     if (inspected) {
       const targetWin = matchWindowInSession(inspected, windowId, fallbackLabel);
       if (targetWin?.focused_block_id) {
-        const capRes = await runCommand(
-          ["rex", "capture", "-s", inspected.session_id, "-b", targetWin.focused_block_id, "--trim"],
-          { timeoutMs: 10000 }
-        );
-        if (capRes.exitCode === 0) {
-          return capRes.stdout.split("\n").slice(-50).join("\n");
+        const captured = await captureRexBlock(inspected.session_id, targetWin.focused_block_id);
+        if (captured !== null) {
+          return captured.split("\n").slice(-50).join("\n");
         }
       }
     }

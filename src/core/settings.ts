@@ -65,6 +65,7 @@ export interface SettingsValues {
   max_concurrency: number;
   poll_interval_seconds: number;
   stall_timeout_minutes: number;
+  finished_tab_close_minutes: number;
   draft_only: boolean;
   auto_poll_github: boolean;
   report_language: string;
@@ -576,6 +577,7 @@ function settingsValues(config: K9Config): SettingsValues {
     max_concurrency: config.max_concurrency,
     poll_interval_seconds: config.poll_interval_seconds,
     stall_timeout_minutes: config.stall_timeout_minutes,
+    finished_tab_close_minutes: config.finished_tab_close_minutes,
     draft_only: config.draft_only,
     auto_poll_github: config.auto_poll_github,
     report_language: config.report_language,
@@ -879,6 +881,7 @@ const SETTING_RULES: Record<string, SettingRule> = {
   max_concurrency: rule(wholeNumber(1, 32)),
   poll_interval_seconds: rule(wholeNumber(15, 86400)),
   stall_timeout_minutes: rule(wholeNumber(5, 1440)),
+  finished_tab_close_minutes: rule(wholeNumber(5, 1440)),
   draft_only: rule(flag),
   auto_poll_github: rule(flag),
   report_language: rule(oneOf(["zh-CN", "en"])),

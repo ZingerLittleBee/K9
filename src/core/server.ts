@@ -76,6 +76,7 @@ import {
   unholdTaskAction,
 } from "./engine";
 import { getCanonicalRepoSlug } from "./github";
+import { closeIdleFinishedTabs } from "./idle-tabs";
 import { isServerAlive } from "./ipc";
 import { CONFIG_PATH, EXECUTABLE_PATH, IS_STANDALONE, LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
 import {
@@ -581,6 +582,9 @@ export async function runServerDaemon(): Promise<void> {
         if (!paused && !ticking && db.countRunningTasks() < cfg.max_concurrency) {
           await dispatchQueuedTasks(cfg, db, log);
         }
+      }
+      const closedTabs = await closeIdleFinishedTabs(cfg, db, log);
+      if (changed || closedTabs) {
         await refreshRexSessions();
         broadcastSnapshot();
       }

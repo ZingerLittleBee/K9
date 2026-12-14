@@ -11,6 +11,7 @@ Projects and their repositories are tables in the same file, described in [Proje
 | `max_concurrency` | `2` | Tasks running or awaiting input at the same time |
 | `poll_interval_seconds` | `120` | Poll tick interval, at least 15. Takes effect when the server restarts. |
 | `stall_timeout_minutes` | `30` | Idle time before a run is retried or marked stalled |
+| `finished_tab_close_minutes` | `30` | Minutes, 5 to 1440, that a finished task's Rex tab may stay unchanged before K9 closes it. Opening the task in Rex later resumes the recorded agent session, or starts a new one if that record is gone. |
 | `draft_only` | `true` | Hold review-thread replies as drafts instead of publishing them |
 | `auto_poll_github` | `true` | Pick up new PRs and issues on every tick. Only items opened after a repository's baseline are picked up; older ones wait until you enqueue them (see [Projects](projects.md)). |
 | `report_language` | `"en"` | Language of agent reports, decision briefs, and K9 Agent replies: `en`, or `zh-CN` for Simplified Chinese (any `zh` value works). GitHub comments and PR text are always English. |

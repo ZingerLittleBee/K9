@@ -82,6 +82,7 @@ export const DEFAULT_REPORT_LANGUAGE = "en";
 const DEFAULT_CONFIG_TOML = `max_concurrency = 2
 poll_interval_seconds = 120
 stall_timeout_minutes = 30
+finished_tab_close_minutes = 30
 draft_only = true
 auto_poll_github = true
 report_language = "${DEFAULT_REPORT_LANGUAGE}"
@@ -542,6 +543,7 @@ function parseConfig(raw: string): K9Config {
     max_concurrency: Math.max(1, Number(parsed.max_concurrency || 2)),
     poll_interval_seconds: Math.max(15, Number(parsed.poll_interval_seconds || 120)),
     stall_timeout_minutes: Math.max(5, Number(parsed.stall_timeout_minutes || 30)),
+    finished_tab_close_minutes: Math.min(1440, Math.max(5, Number(parsed.finished_tab_close_minutes || 30))),
     draft_only: parsed.draft_only !== false,
     auto_poll_github: parsed.auto_poll_github !== false,
     report_language:

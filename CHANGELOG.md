@@ -20,6 +20,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - Workbench, a conversation with the K9 Agent that can read CI and repositories, create issues, dispatch ad-hoc tasks and accept images and files.
 - Metering of API provider calls with per-provider prices, monthly budgets and spend in Settings > API Providers.
 - Live Rex terminals streamed into the app through libghostty, with terminal appearance settings.
+- Rex tabs of finished tasks close once they have been unchanged for `finished_tab_close_minutes` (30 by default, also in Settings > General), and opening the task in Rex again resumes its recorded agent session or starts a new one when no record exists.
 - Demo mode (`k9 demo`, from a source checkout), which runs the server, app and terminal board on generated data without external calls.
 - A Developer ID signed and notarized disk image for Apple Silicon, with the `k9` command-line tool bundled in the app and automatic updates through Sparkle.
 - Licenses of the bundled third-party software in Settings > App > Acknowledgements, and copyright and credits in About K9.

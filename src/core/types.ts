@@ -210,6 +210,7 @@ export interface K9Config {
   max_concurrency: number;
   poll_interval_seconds: number;
   stall_timeout_minutes: number;
+  finished_tab_close_minutes: number;
   draft_only: boolean;
   auto_poll_github: boolean;
   report_language: string;

@@ -34,5 +34,5 @@ GitHub  ◄────────►  k9 server  ─────────�
 - **K9 Agent.** A chat agent in the app's Workbench reads tasks, logs, CI runs, and repository files, and acts on your behalf: enqueue work, fix CI, verify, hold, archive, or dispatch an ad-hoc task. It also drafts each project's shared document.
 - **Drafts.** GitHub comments and close actions wait as drafts until you approve them.
 - **Autonomy.** `manual`, `babysit`, or `autopilot`, set globally or per task.
-- **Cleanup.** Merged and closed items are archived and their worktrees and Rex tabs removed. A disk audit reports worktree, Simulator, and DerivedData usage.
+- **Cleanup.** A finished task's Rex tab closes after it has been unchanged for `finished_tab_close_minutes`, and opening the task in Rex again resumes the agent session. Merged and closed items are archived and their worktrees and Rex tabs removed. A disk audit reports worktree, Simulator, and DerivedData usage.
 - **Budgets.** Every API call is metered, and each provider channel can have a monthly budget with alerts and fallback.
