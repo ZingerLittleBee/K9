@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { PREVIEW_PORT_TOKEN } from "./config";
 import type { K9Database } from "./db";
 import { DEMO_MODE, demoUnavailableMessage } from "./demo";
+import { untrustedCodeEnv } from "./exec";
 import { RUNTIME_DIR } from "./paths";
 import { tryScopeConfigForTask } from "./projects";
 import type { K9Config, RepoScopedConfig, WebPreviewRecord, WebPreviewSnapshot } from "./types";
@@ -17,8 +18,12 @@ const READY_TIMEOUT_MS = 180_000;
 const READY_POLL_MS = 500;
 const STOP_GRACE_MS = 3000;
 const PREVIEW_LOG_DIR = join(RUNTIME_DIR, "previews");
+const LOG_TAIL_BYTES = 16 * 1024;
+const FAILED_LOG_TAIL_LINES = 12;
+const ANSI_ESCAPE = /\x1b\[[0-9;?]*[A-Za-z]/g;
 
 const watchers = new Set<string>();
+const busy = new Set<string>();
 
 export function previewUrl(port: number): string {
   return `http://localhost:${port}`;
@@ -37,6 +42,7 @@ export function previewSnapshots(db: K9Database): WebPreviewSnapshot[] {
     ...record,
     url: previewUrl(record.port),
     log_path: previewLogPath(record.task_id),
+    log_tail: record.status === "failed" ? readPreviewLogTail(record.task_id, FAILED_LOG_TAIL_LINES) : "",
   }));
 }
 
@@ -45,12 +51,23 @@ export function readPreviewLogTail(taskId: string, lines = 20): string {
   if (!existsSync(path)) {
     return "";
   }
-  return readFileSync(path, "utf8")
-    .split("\n")
-    .map((line) => line.trimEnd())
-    .filter(Boolean)
-    .slice(-lines)
-    .join("\n");
+  const fd = openSync(path, "r");
+  try {
+    const size = fstatSync(fd).size;
+    const length = Math.min(size, LOG_TAIL_BYTES);
+    const buffer = Buffer.alloc(length);
+    readSync(fd, buffer, 0, length, size - length);
+    return buffer
+      .toString("utf8")
+      .split("\n")
+      .slice(size > length ? 1 : 0)
+      .map((line) => line.replace(ANSI_ESCAPE, "").trimEnd())
+      .filter(Boolean)
+      .slice(-lines)
+      .join("\n");
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function processAlive(pid: number | null): boolean {
@@ -175,8 +192,15 @@ export async function startPreview(
     throw new Error(`${taskId} has no worktree yet. Run the task first`);
   }
   const lease = await leasePreviewPort(db, taskId);
-  await stopProcess(lease.pid);
+  busy.add(taskId);
+  try {
+    await stopProcess(lease.pid);
+  } finally {
+    busy.delete(taskId);
+  }
+  mkdirSync(PREVIEW_LOG_DIR, { recursive: true });
   if (await portAnswers(lease.port)) {
+    writeFileSync(previewLogPath(taskId), "");
     db.updatePreview(taskId, {
       status: "failed",
       pid: null,
@@ -187,7 +211,6 @@ export async function startPreview(
   }
 
   const command = renderPreviewCommand(template, lease.port);
-  mkdirSync(PREVIEW_LOG_DIR, { recursive: true });
   const logFd = openSync(previewLogPath(taskId), "w");
   let pid: number | undefined;
   try {
@@ -195,7 +218,7 @@ export async function startPreview(
       cwd: task.worktree_path,
       detached: true,
       stdio: ["ignore", logFd, logFd],
-      env: { ...process.env, PORT: String(lease.port) },
+      env: { ...untrustedCodeEnv(cfg), PORT: String(lease.port) },
     });
     child.unref();
     pid = child.pid;
@@ -243,11 +266,10 @@ function watchUntilReady(
     try {
       while (stillCurrent()) {
         if (!processAlive(pid)) {
-          const tail = readPreviewLogTail(taskId, 5);
           db.updatePreview(taskId, {
             status: "failed",
             pid: null,
-            error: `The preview command exited before port ${port} answered${tail ? `: ${tail}` : ""}`,
+            error: `The preview command exited before port ${port} answered`,
           });
           log(`Preview for ${taskId} exited before port ${port} answered`);
           onChange();
@@ -285,7 +307,12 @@ export async function stopPreview(db: K9Database, taskId: string, log: LogFn): P
   if (!record) {
     return null;
   }
-  await stopProcess(record.pid);
+  busy.add(taskId);
+  try {
+    await stopProcess(record.pid);
+  } finally {
+    busy.delete(taskId);
+  }
   if (record.status !== "stopped") {
     log(`Stopped preview for ${taskId}`);
   }
@@ -300,19 +327,51 @@ export async function releasePreview(db: K9Database, taskId: string, log: LogFn)
   db.deletePreview(taskId);
 }
 
-export function reconcilePreviews(db: K9Database, log: LogFn, onChange: () => void): boolean {
+function orphanReason(cfg: K9Config, db: K9Database, taskId: string): string | null {
+  const task = db.getTask(taskId);
+  if (!task) {
+    return "its task no longer exists";
+  }
+  if (task.status === "archived") {
+    return "its task is archived";
+  }
+  const config = tryScopeConfigForTask(cfg, task);
+  return config && config.platform !== "web" ? `${config.repo_key} is no longer a web repository` : null;
+}
+
+export async function reconcilePreviews(
+  cfg: K9Config,
+  db: K9Database,
+  log: LogFn,
+  onChange: () => void
+): Promise<boolean> {
   let changed = false;
   for (const record of db.listPreviews()) {
+    if (busy.has(record.task_id)) {
+      continue;
+    }
+    const orphaned = orphanReason(cfg, db, record.task_id);
+    if (orphaned) {
+      await releasePreview(db, record.task_id, log);
+      log(`Released the preview of ${record.task_id}: ${orphaned}`);
+      changed = true;
+      continue;
+    }
     if (record.status !== "starting" && record.status !== "running") {
       continue;
     }
     if (!processAlive(record.pid)) {
+      const crashed = record.status === "running";
       db.updatePreview(record.task_id, {
-        status: record.status === "running" ? "stopped" : "failed",
+        status: "failed",
         pid: null,
-        error: record.status === "running" ? null : "The preview command exited before its port answered",
+        error: crashed ? "The preview exited unexpectedly" : "The preview command exited before its port answered",
       });
-      log(`Preview for ${record.task_id} is no longer running`);
+      log(
+        crashed
+          ? `Preview for ${record.task_id} exited unexpectedly`
+          : `Preview for ${record.task_id} exited before its port answered`
+      );
       changed = true;
     } else if (record.status === "starting" && record.pid) {
       watchUntilReady(db, record.task_id, record.pid, record.port, log, onChange);

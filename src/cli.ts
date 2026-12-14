@@ -557,8 +557,23 @@ async function main(): Promise<void> {
           throw new Error(res.error || "preview_start failed");
         }
         const deadline = Date.now() + 190_000;
+        let lostServer = "";
+        let misses = 0;
         while (Date.now() < deadline) {
-          const { preview, log_tail } = await status();
+          let reply: PreviewReply;
+          try {
+            reply = await status();
+            misses = 0;
+          } catch (error) {
+            lostServer = error instanceof Error ? error.message : String(error);
+            misses += 1;
+            if (misses >= 30) {
+              break;
+            }
+            await Bun.sleep(1000);
+            continue;
+          }
+          const { preview, log_tail } = reply;
           if (preview?.status === "running") {
             console.log(`Preview running: ${preview.url}`);
             console.log(`Log: ${preview.log_path}`);
@@ -573,7 +588,11 @@ async function main(): Promise<void> {
           }
           await Bun.sleep(1000);
         }
-        console.error(`Preview of ${taskId} is still starting; check it with \`k9 preview status ${taskId}\``);
+        console.error(
+          misses > 0
+            ? `Lost the K9 server while the preview of ${taskId} was starting: ${lostServer}`
+            : `Preview of ${taskId} is still starting; check it with \`k9 preview status ${taskId}\``
+        );
         process.exit(1);
       }
       const { preview, log_tail } = await status();

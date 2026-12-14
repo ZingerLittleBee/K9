@@ -573,7 +573,7 @@ export async function runServerDaemon(): Promise<void> {
     }
     monitoring = true;
     try {
-      const previewsChanged = reconcilePreviews(db, log, broadcastSnapshot);
+      const previewsChanged = await reconcilePreviews(cfg, db, log, broadcastSnapshot);
       const changed = await reapCompletedAndStalledRuns(cfg, db, log);
       if (previewsChanged && !changed) {
         broadcastSnapshot();

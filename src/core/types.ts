@@ -537,6 +537,7 @@ export interface WebPreviewRecord {
 export interface WebPreviewSnapshot extends WebPreviewRecord {
   url: string;
   log_path: string;
+  log_tail: string;
 }
 
 export interface RepoBaselineRecord {

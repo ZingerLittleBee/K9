@@ -43,7 +43,7 @@ import {
   type DispatchOutcome,
   type PRScreenDecision,
 } from "./dispatcher";
-import { runCommand } from "./exec";
+import { runCommand, untrustedCodeEnv } from "./exec";
 import {
   addIssueLabels,
   approveWorkflowRun,
@@ -3978,16 +3978,6 @@ function normalizeInterrogateFindings(raw: unknown): InterrogateFinding[] {
     .slice(0, REPRO_MAX_FINDINGS);
 }
 
-function reproductionEnv(config: K9Config): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...process.env };
-  for (const provider of Object.values(config.dispatcher.providers)) {
-    delete env[provider.api_key_env];
-  }
-  delete env.GH_TOKEN;
-  delete env.GITHUB_TOKEN;
-  return env;
-}
-
 async function releaseScratchWorktree(cfg: K9Config, scratchPath: string | null): Promise<void> {
   const config = requireRepoScope(cfg, "releaseScratchWorktree");
   if (!scratchPath || !isPathInsideWorktreeRoot(config.worktree_root, scratchPath)) {
@@ -4115,7 +4105,7 @@ async function reproduceInterrogateFindings(
     scratchWorktreesInUse.add(scratchPath);
     const rerun: InterrogationOutcome = { reproduced: [], dropped: [], rerun: true };
     try {
-      const env = reproductionEnv(config);
+      const env = untrustedCodeEnv(config);
       for (const finding of claimed) {
         const res = await runCommand(["bash", "-c", finding.command], {
           cwd: scratchPath,
