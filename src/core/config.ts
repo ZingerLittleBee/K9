@@ -181,6 +181,16 @@ const REPO_FIELD_KEYS = ["repo", "repo_path", "worktree_root", "base_branch"] as
 
 export const DEVICE_DERIVED_PATH_TOKEN = "{{DEVICE_DERIVED_PATH}}";
 
+export const PREVIEW_PORT_TOKEN = "{{PORT}}";
+
+export function previewCommandProblem(command: string): string | null {
+  if (/[\r\n]/.test(command)) {
+    return "preview_command must be a single line";
+  }
+  const unknown = command.match(/\{\{[^{}]*\}\}/g)?.find((token) => token !== PREVIEW_PORT_TOKEN);
+  return unknown ? `preview_command supports only the ${PREVIEW_PORT_TOKEN} placeholder, not ${unknown}` : null;
+}
+
 export function deviceInstallCommandProblem(command: string): string | null {
   if (/[\r\n]/.test(command)) {
     return "device_install_command must be a single line";
@@ -239,10 +249,10 @@ function normalizeRepo(
   }
   const fallbackPlatform: RepoPlatform = legacyLayout ? "ios" : "generic";
   let platform = fallbackPlatform;
-  if (raw.platform === "ios" || raw.platform === "generic") {
+  if (raw.platform === "ios" || raw.platform === "generic" || raw.platform === "web") {
     platform = raw.platform;
   } else if (raw.platform !== undefined) {
-    problems.push(`${where}: platform must be "ios" or "generic"; using ${fallbackPlatform}`);
+    problems.push(`${where}: platform must be "ios", "web" or "generic"; using ${fallbackPlatform}`);
   }
   let deviceInstallCommand = rawText(raw.device_install_command);
   const commandProblem =
@@ -252,6 +262,15 @@ function normalizeRepo(
   if (commandProblem) {
     problems.push(`${where}: ${commandProblem}; device install turned off`);
     deviceInstallCommand = "";
+  }
+  let previewCommand = rawText(raw.preview_command);
+  const previewProblem =
+    raw.preview_command !== undefined && typeof raw.preview_command !== "string"
+      ? "preview_command must be a string"
+      : previewCommandProblem(previewCommand);
+  if (previewProblem) {
+    problems.push(`${where}: ${previewProblem}; preview turned off`);
+    previewCommand = "";
   }
   return {
     key,
@@ -265,6 +284,7 @@ function normalizeRepo(
     platform,
     legacy_task_ids: legacyLayout || raw.legacy_task_ids === true,
     device_install_command: deviceInstallCommand,
+    preview_command: previewCommand,
   };
 }
 

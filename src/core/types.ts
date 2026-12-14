@@ -177,7 +177,7 @@ export interface PRPolicyConfig {
   self_pr_mode: SelfPRMode;
 }
 
-export type RepoPlatform = "ios" | "generic";
+export type RepoPlatform = "ios" | "generic" | "web";
 export type ConfigLayout = "legacy" | "projects" | "empty";
 
 export interface RepoConfig {
@@ -192,6 +192,7 @@ export interface RepoConfig {
   platform: RepoPlatform;
   legacy_task_ids: boolean;
   device_install_command: string;
+  preview_command: string;
 }
 
 export interface ProjectConfig {
@@ -260,6 +261,7 @@ export interface RepoSummary {
   platform: RepoPlatform;
   legacy_task_ids: boolean;
   device_install_command: string;
+  preview_command: string;
   label_suffix: string;
 }
 
@@ -516,6 +518,24 @@ export interface SimulatorLease {
   family: SimulatorFamily | null;
   task_id: string | null;
   leased_at: string | null;
+}
+
+export type WebPreviewStatus = "stopped" | "starting" | "running" | "failed";
+
+export interface WebPreviewRecord {
+  task_id: string;
+  port: number;
+  pid: number | null;
+  status: WebPreviewStatus;
+  command: string | null;
+  error: string | null;
+  started_at: string | null;
+  updated_at: string;
+}
+
+export interface WebPreviewSnapshot extends WebPreviewRecord {
+  url: string;
+  log_path: string;
 }
 
 export interface RepoBaselineRecord {
@@ -788,6 +808,7 @@ export interface ServerSnapshot {
   archived_count: number;
   drafts: DraftRecord[];
   simulators: SimulatorLease[];
+  previews: WebPreviewSnapshot[];
   rex_sessions: RexSessionInfo[];
   recent_logs: string[];
   last_error: string | null;
@@ -841,6 +862,9 @@ export interface IpcRequest {
     | "cancel_auto_merge"
     | "close_task"
     | "install_on_device"
+    | "preview_start"
+    | "preview_stop"
+    | "preview_status"
     | "babysit_pr"
     | "reply_review_thread"
     | "triage_review_threads"

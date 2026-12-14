@@ -4,6 +4,7 @@ import { agentBudgetBlocked, resolveAgentModel } from "./agent-model";
 import {
   DEFAULT_RISK_CONFIG,
   deviceInstallCommandProblem,
+  previewCommandProblem,
   loadConfig,
   resolveSecret,
   writeConfigEdits,
@@ -1337,6 +1338,18 @@ function deviceInstallCommandField(payload: Payload): string {
   return value;
 }
 
+function previewCommandField(payload: Payload): string {
+  const value = payloadText(payload, "preview_command");
+  if (value.length > COMMAND_LIMIT) {
+    throw new Error(`Preview command can be at most ${COMMAND_LIMIT} characters`);
+  }
+  const problem = previewCommandProblem(value);
+  if (problem) {
+    throw new Error(problem);
+  }
+  return value;
+}
+
 function rootRepoKeyRemovals(): ConfigEdit[] {
   const root = Bun.TOML.parse(readFileSync(CONFIG_PATH, "utf8")) as Record<string, unknown>;
   return ["repo", "repo_path", "worktree_root", "base_branch"]
@@ -1502,7 +1515,7 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
   const repoPath =
     create || has("repo_path") ? (repositoryPath(payload?.repo_path, before, "repo_path") as string) : null;
   const platform =
-    create || has("platform") ? (oneOf(["ios", "generic"])(payload?.platform, before, "platform") as string) : null;
+    create || has("platform") ? (oneOf(["ios", "web", "generic"])(payload?.platform, before, "platform") as string) : null;
   const worktreeText = payloadText(payload, "worktree_root");
   let worktreeRoot: string | null = null;
   if (create && !worktreeText) {
@@ -1520,6 +1533,7 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
       ? lineField(payload, "description", DESCRIPTION_LIMIT, "Repository description")
       : null;
   const installCommand = has("device_install_command") ? deviceInstallCommandField(payload) : null;
+  const previewCommand = has("preview_command") ? previewCommandField(payload) : null;
 
   const current = create ? null : findRepo(before, key);
   const probePath = repoPath ?? (repoText && current ? collapseHome(current.repo_path) : null);
@@ -1600,6 +1614,9 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
   );
   if (installCommand !== null && (installCommand || !create)) {
     own.push({ section, key: "device_install_command", value: installCommand || null });
+  }
+  if (previewCommand !== null && (previewCommand || !create)) {
+    own.push({ section, key: "preview_command", value: previewCommand || null });
   }
 
   const removedTables: string[] = [];

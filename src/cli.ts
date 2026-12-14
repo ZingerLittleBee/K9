@@ -69,6 +69,7 @@ Usage:
   k9 babysit <task_id>            Run tier-major babysit step on a PR task
   k9 run <task_id> [--engine N]   Approve a needs_decision/on_hold task to run in Rex
   k9 progress <id> <pct> <step>   Report live progress for an active task
+  k9 preview start|stop|status <task_id>  Start, stop or inspect a web task's preview server
   k9 open <task_id>               Open HTML report for a task (e.g. pr-456)
   k9 approve <draft_id>           Approve and publish a pending GitHub draft
   k9 gc                           Clean up Rex sessions and worktrees for merged/closed items
@@ -521,6 +522,79 @@ async function main(): Promise<void> {
       db.close();
     }
     return;
+  }
+
+  if (cmd === "preview") {
+    const sub = args[1];
+    const taskId = args[2];
+    if (!taskId || (sub !== "start" && sub !== "stop" && sub !== "status")) {
+      console.error("Usage: k9 preview start|stop|status <task_id>");
+      process.exit(1);
+    }
+    type PreviewReply = {
+      preview: { status: string; url: string; error: string | null; log_path: string } | null;
+      log_tail?: string;
+    };
+    const status = async (): Promise<PreviewReply> => {
+      const res = await sendIpcRequest("preview_status", { task_id: taskId }, 5000);
+      if (!res.ok) {
+        throw new Error(res.error || "preview_status failed");
+      }
+      return res.data as PreviewReply;
+    };
+    try {
+      if (sub === "stop") {
+        const res = await sendIpcRequest("preview_stop", { task_id: taskId }, 15000);
+        if (!res.ok) {
+          throw new Error(res.error || "preview_stop failed");
+        }
+        console.log(`Preview stopped: ${taskId}`);
+        return;
+      }
+      if (sub === "start") {
+        const res = await sendIpcRequest("preview_start", { task_id: taskId }, 30000);
+        if (!res.ok) {
+          throw new Error(res.error || "preview_start failed");
+        }
+        const deadline = Date.now() + 190_000;
+        while (Date.now() < deadline) {
+          const { preview, log_tail } = await status();
+          if (preview?.status === "running") {
+            console.log(`Preview running: ${preview.url}`);
+            console.log(`Log: ${preview.log_path}`);
+            return;
+          }
+          if (!preview || preview.status !== "starting") {
+            console.error(`Preview failed: ${preview?.error || "it stopped before its port answered"}`);
+            if (log_tail) {
+              console.error(log_tail);
+            }
+            process.exit(1);
+          }
+          await Bun.sleep(1000);
+        }
+        console.error(`Preview of ${taskId} is still starting; check it with \`k9 preview status ${taskId}\``);
+        process.exit(1);
+      }
+      const { preview, log_tail } = await status();
+      if (!preview) {
+        console.log(`${taskId} has no preview`);
+        return;
+      }
+      console.log(`Status: ${preview.status}`);
+      console.log(`URL: ${preview.url}`);
+      if (preview.error) {
+        console.log(`Error: ${preview.error}`);
+      }
+      console.log(`Log: ${preview.log_path}`);
+      if (log_tail) {
+        console.log(log_tail);
+      }
+      return;
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exit(1);
+    }
   }
 
   if (cmd === "open") {

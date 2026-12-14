@@ -24,6 +24,8 @@ import type {
   TaskKind,
   TaskRecord,
   TaskStatus,
+  WebPreviewRecord,
+  WebPreviewStatus,
   WorkbenchSessionRecord,
   WorkbenchSessionRow,
   WorkbenchSessionStatus,
@@ -182,6 +184,17 @@ export class K9Database {
         cost_usd REAL,
         price_source TEXT NOT NULL,
         ok INTEGER NOT NULL DEFAULT 1
+      );
+
+      CREATE TABLE IF NOT EXISTS web_previews (
+        task_id TEXT PRIMARY KEY,
+        port INTEGER NOT NULL UNIQUE,
+        pid INTEGER,
+        status TEXT NOT NULL DEFAULT 'stopped',
+        command TEXT,
+        error TEXT,
+        started_at TEXT,
+        updated_at TEXT NOT NULL
       );
 
       CREATE INDEX IF NOT EXISTS api_usage_provider_created ON api_usage (provider, created_at);
@@ -1095,5 +1108,40 @@ export class K9Database {
     this.db
       .query("UPDATE simulator_leases SET task_id = NULL, leased_at = NULL WHERE task_id = ?")
       .run(taskId);
+  }
+
+  listPreviews(): WebPreviewRecord[] {
+    return this.db.query("SELECT * FROM web_previews ORDER BY port ASC").all() as WebPreviewRecord[];
+  }
+
+  getPreview(taskId: string): WebPreviewRecord | null {
+    return (this.db.query("SELECT * FROM web_previews WHERE task_id = ?").get(taskId) as WebPreviewRecord | null) ?? null;
+  }
+
+  insertPreview(taskId: string, port: number): WebPreviewRecord | null {
+    const result = this.db
+      .query("INSERT OR IGNORE INTO web_previews (task_id, port, status, updated_at) VALUES (?, ?, 'stopped', ?)")
+      .run(taskId, port, new Date().toISOString());
+    return result.changes > 0 ? this.getPreview(taskId) : null;
+  }
+
+  updatePreview(
+    taskId: string,
+    patch: { status: WebPreviewStatus; pid?: number | null; command?: string | null; error?: string | null; started_at?: string | null }
+  ): WebPreviewRecord | null {
+    const fields: string[] = ["status = ?", "updated_at = ?"];
+    const values: Array<string | number | null> = [patch.status, new Date().toISOString()];
+    for (const key of ["pid", "command", "error", "started_at"] as const) {
+      if (patch[key] !== undefined) {
+        fields.push(`${key} = ?`);
+        values.push(patch[key] ?? null);
+      }
+    }
+    this.db.query(`UPDATE web_previews SET ${fields.join(", ")} WHERE task_id = ?`).run(...values, taskId);
+    return this.getPreview(taskId);
+  }
+
+  deletePreview(taskId: string): void {
+    this.db.query("DELETE FROM web_previews WHERE task_id = ?").run(taskId);
   }
 }

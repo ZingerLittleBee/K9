@@ -106,6 +106,7 @@ import {
   tryScopeConfigForTask,
   writeProjectInstructions,
 } from "./projects";
+import { previewSnapshots, readPreviewLogTail, reconcilePreviews, startPreview, stopPreview } from "./preview";
 import { getRexFinalLogPath, loadBundledPromptTemplates } from "./prompts";
 import {
   applySettingsMutation,
@@ -462,6 +463,7 @@ export async function runServerDaemon(): Promise<void> {
       archived_count: archivedCount,
       drafts: db.listDrafts("pending"),
       simulators: db.listSimulators(),
+      previews: previewSnapshots(db),
       rex_sessions: cachedRexSessions,
       recent_logs: recentLogs.slice(-30),
       last_error: lastError,
@@ -570,7 +572,11 @@ export async function runServerDaemon(): Promise<void> {
     }
     monitoring = true;
     try {
+      const previewsChanged = reconcilePreviews(db, log, broadcastSnapshot);
       const changed = await reapCompletedAndStalledRuns(cfg, db, log);
+      if (previewsChanged && !changed) {
+        broadcastSnapshot();
+      }
       if (changed) {
         if (!paused && !ticking && db.countRunningTasks() < cfg.max_concurrency) {
           await dispatchQueuedTasks(cfg, db, log);
@@ -1449,6 +1455,26 @@ export async function runServerDaemon(): Promise<void> {
               await refreshRexSessions();
               broadcastSnapshot();
               sendResp(true, { task }, undefined, buildSnapshot());
+              break;
+            }
+            case "preview_start": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "");
+              const preview = await startPreview(cfg, db, taskId, log, broadcastSnapshot);
+              sendResp(true, { preview }, undefined, buildSnapshot());
+              break;
+            }
+            case "preview_stop": {
+              const taskId = String(req.payload?.task_id || "");
+              const preview = await stopPreview(db, taskId, log);
+              broadcastSnapshot();
+              sendResp(true, { preview }, undefined, buildSnapshot());
+              break;
+            }
+            case "preview_status": {
+              const taskId = String(req.payload?.task_id || "");
+              const preview = previewSnapshots(db).find((record) => record.task_id === taskId) ?? null;
+              sendResp(true, { preview, log_tail: preview ? readPreviewLogTail(taskId) : "" });
               break;
             }
             case "install_on_device": {

@@ -311,6 +311,7 @@ export function summarizeProjects(config: K9Config): ProjectSummary[] {
       platform: repo.platform,
       legacy_task_ids: repo.legacy_task_ids,
       device_install_command: repo.device_install_command,
+      preview_command: repo.preview_command,
       label_suffix: rexLabelSuffix(repo),
     })),
   }));

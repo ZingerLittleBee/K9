@@ -163,6 +163,7 @@ import {
   restoreK9RexSessionLabel,
   sendRexTaskMessage,
 } from "./rex";
+import { leasePreviewPort, previewPromptVars, releasePreview } from "./preview";
 import { discoverSimulators } from "./sim-pool";
 import { agentSessionExists, resolveRunAgentSessionId, runAgentSession, sameRealPath } from "./transcript";
 import type {
@@ -2889,7 +2890,7 @@ async function dispatchQueuedTasksOnce(
       }
 
       if ((task.retry_count || 0) > 0) {
-        const retryNote = `Automatic recovery attempt ${task.retry_count}/${task.max_retries || 3} after an interrupted previous run (${task.last_error || "session interrupted"}). Inspect existing edits in the worktree (git status / git diff) and existing ${config.platform === "ios" ? "screenshots" : "artifacts"} in ${getRunDir(task.id)} so you continue from prior progress rather than starting over.`;
+        const retryNote = `Automatic recovery attempt ${task.retry_count}/${task.max_retries || 3} after an interrupted previous run (${task.last_error || "session interrupted"}). Inspect existing edits in the worktree (git status / git diff) and existing ${config.platform === "generic" ? "artifacts" : "screenshots"} in ${getRunDir(task.id)} so you continue from prior progress rather than starting over.`;
         maintainerGuidance =
           maintainerGuidance === "(none)" ? retryNote : `${retryNote}\n\n${maintainerGuidance}`;
       }
@@ -2955,6 +2956,8 @@ async function dispatchQueuedTasksOnce(
       const effectiveBranchName =
         branchName || (task.kind === "pr" ? `k9/pr-${task.number}` : evalDefaultBranchName(task));
       const iosPaths = iosPromptPaths(config, simUdid);
+      const webPreviewVars =
+        config.platform === "web" ? previewPromptVars(config, await leasePreviewPort(db, task.id)) : null;
       const labelSuffix = rexLabelSuffix(config);
       const rawTargetLabel =
         labelSuffix && baseTabLabel.endsWith(labelSuffix) ? baseTabLabel.slice(0, -labelSuffix.length) : baseTabLabel;
@@ -2977,6 +2980,7 @@ async function dispatchQueuedTasksOnce(
               engine: chosenEngine,
               reportLanguage: config.report_language,
               ...(iosPaths ? { simulatorUdid: simUdid, ...iosPaths } : {}),
+              ...(webPreviewVars ? { previewVars: webPreviewVars } : {}),
             })
           : renderPromptFile(config, task.id, templateName, {
               TASK_ID: task.id,
@@ -3003,6 +3007,7 @@ async function dispatchQueuedTasksOnce(
                     DEVICE_DERIVED_PATH: iosPaths.deviceDerivedPath,
                   }
                 : {}),
+              ...(webPreviewVars ?? {}),
               RUN_DIR: runDir,
               RESULT_PATH: resultPath,
               ENGINE: chosenEngine,
@@ -7612,6 +7617,7 @@ async function cleanupAndArchiveTask(
 ): Promise<TaskRecord> {
   const current = await stopTaskRexUntilSettled(db, db.getTask(task.id) ?? task);
   db.releaseSimulator(task.id);
+  await releasePreview(db, task.id, log);
   db.closeOpenRuns(task.id);
   db.dismissPendingDraftsForTask(task.id);
   notifiedInputForTask.delete(task.id);
