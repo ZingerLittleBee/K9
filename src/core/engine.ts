@@ -3321,6 +3321,7 @@ function pickFallbackEngine(config: K9Config, currentEngine: string | null): str
 async function requeueTaskForAutoRetry(
   db: K9Database,
   task: TaskRecord,
+  runId: number | null,
   nextRetry: number,
   maxRetries: number,
   reason: string,
@@ -3328,6 +3329,9 @@ async function requeueTaskForAutoRetry(
   log: LogFn
 ): Promise<void> {
   await stopOwnedRexSession(task);
+  if (reapSuperseded(db, task.id, runId, log)) {
+    return;
+  }
   db.releaseSimulator(task.id);
   notifiedInputForTask.delete(task.id);
   lastTailHash.delete(task.id);
@@ -4776,6 +4780,18 @@ export async function reapCompletedAndStalledRuns(
   }
 }
 
+function reapSuperseded(db: K9Database, taskId: string, runId: number | null, log: LogFn): boolean {
+  const status = db.getTask(taskId)?.status;
+  if ((status === "running" || status === "awaiting_input") && (db.getRunningRun(taskId)?.id ?? null) === runId) {
+    return false;
+  }
+  notifiedInputForTask.delete(taskId);
+  lastTailHash.delete(taskId);
+  transientErrorSeenAt.delete(taskId);
+  log(`Stopped reaping ${taskId}: the task changed while its run was being checked`);
+  return true;
+}
+
 async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<boolean> {
   const active = db
     .listTasks(false)
@@ -4789,7 +4805,12 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
   const nowIso = new Date(nowMs).toISOString();
   const stallLimitMs = cfg.stall_timeout_minutes * 60 * 1000;
 
-  for (const task of active) {
+  for (const candidate of active) {
+    const task = db.getTask(candidate.id);
+    if (!task || (task.status !== "running" && task.status !== "awaiting_input")) {
+      continue;
+    }
+    const runId = db.getRunningRun(task.id)?.id ?? null;
     const config = scopeTaskOrSkip(cfg, task, log);
     if (!config) {
       continue;
@@ -4806,6 +4827,9 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
         const worktreePath =
           task.worktree_path && existsSync(task.worktree_path) ? task.worktree_path : null;
         const riskFloor = worktreePath ? await computeRiskFloor(config, worktreePath, baseRef) : null;
+        if (reapSuperseded(db, task.id, runId, log)) {
+          continue;
+        }
         if (raiseReportedRisk(config, result, riskFloor)) {
           writeFileSync(`${resultPath}.tmp`, JSON.stringify(result, null, 2), "utf8");
           renameSync(`${resultPath}.tmp`, resultPath);
@@ -4834,10 +4858,6 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
         if (task.rex_session_id) {
           await restoreK9RexSessionLabel();
         }
-        db.releaseSimulator(task.id);
-        notifiedInputForTask.delete(task.id);
-        lastTailHash.delete(task.id);
-        transientErrorSeenAt.delete(task.id);
 
         const completionPatch: Partial<TaskRecord> = {
           status: result.status,
@@ -4872,6 +4892,13 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           } catch {}
           completionPatch.risk_floor = riskFloor?.level ?? null;
         }
+        if (reapSuperseded(db, task.id, runId, log)) {
+          continue;
+        }
+        db.releaseSimulator(task.id);
+        notifiedInputForTask.delete(task.id);
+        lastTailHash.delete(task.id);
+        transientErrorSeenAt.delete(task.id);
 
         let runVerdict: VerifierVerdict | null = null;
         if (runKind === "verify") {
@@ -5022,7 +5049,11 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           }
         }
 
-        Object.assign(completionPatch, await deferredIssueHold(config, task, runKind, result, log));
+        const issueHold = await deferredIssueHold(config, task, runKind, result, log);
+        if (reapSuperseded(db, task.id, runId, log)) {
+          continue;
+        }
+        Object.assign(completionPatch, issueHold);
         db.updateTask(task.id, completionPatch);
         refreshTaskDecisionBrief(config, db, task.id, result);
         if (run) {
@@ -5191,6 +5222,9 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
       task.rex_window_id,
       task.rex_session_label
     );
+    if (reapSuperseded(db, task.id, runId, log)) {
+      continue;
+    }
 
     if (tabState.ok && !tabState.alive) {
       const currentRetries = task.retry_count || 0;
@@ -5202,7 +5236,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           nextRetry >= 2
             ? pickFallbackEngine(config, task.engine)
             : task.engine || config.executor.active_engine;
-        await requeueTaskForAutoRetry(db, task, nextRetry, maxRetries, reason, nextEngine, log);
+        await requeueTaskForAutoRetry(db, task, runId, nextRetry, maxRetries, reason, nextEngine, log);
         changed = true;
         continue;
       }
@@ -5366,6 +5400,9 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
       }
     }
 
+    if (reapSuperseded(db, task.id, runId, log)) {
+      continue;
+    }
     if (Object.keys(patch).length > 0) {
       db.updateTask(task.id, patch);
       changed = true;
@@ -5396,6 +5433,9 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
                   task.rex_session_label,
                   "The previous turn was interrupted by a transient server error. Continue where you left off without repeating finished steps, and write result.json when done."
                 );
+                if (reapSuperseded(db, task.id, runId, log)) {
+                  continue;
+                }
               }
               if (resumedInPlace) {
                 transientErrorSeenAt.delete(task.id);
@@ -5416,6 +5456,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
                 await requeueTaskForAutoRetry(
                   db,
                   task,
+                  runId,
                   nextRetry,
                   maxRetries,
                   transientErr,
@@ -5474,7 +5515,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
             nextRetry >= 2
               ? pickFallbackEngine(config, task.engine)
               : task.engine || config.executor.active_engine;
-          await requeueTaskForAutoRetry(db, task, nextRetry, maxRetries, reason, nextEngine, log);
+          await requeueTaskForAutoRetry(db, task, runId, nextRetry, maxRetries, reason, nextEngine, log);
           changed = true;
           continue;
         }
