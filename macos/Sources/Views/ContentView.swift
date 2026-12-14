@@ -138,10 +138,19 @@ struct ContentView: View {
                         K9LiveSimulatorPanel(store: store, udid: activeSimUdid)
                             .frame(width: 336)
                             .transition(.move(edge: .trailing).combined(with: .opacity))
+                    } else if let previewTaskId = store.activePreviewTaskId {
+                        Rectangle()
+                            .fill(K9Surface.columnSeam(colorScheme))
+                            .frame(width: 0.5)
+
+                        K9LivePreviewPanel(store: store, taskId: previewTaskId)
+                            .frame(width: K9LivePreviewPanel.width)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
                 .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.isSidebarCollapsed)
                 .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.activeSimulatorUdid)
+                .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.activePreviewTaskId)
 
                 sidebarToggleControl
 
@@ -513,6 +522,41 @@ struct ContentView: View {
                     .help(isSimOpen ? String(localized: "Hide Live Simulator") : String(localized: "Show Live Simulator inside K9"))
                 }
 
+                if store.scopeHasWebRepo, let previewTask = activeInspectorTask, previewTask.isWebRepo {
+                    let isPreviewOpen = store.activePreviewTaskId == previewTask.id
+                    Button {
+                        withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                            if isPreviewOpen {
+                                store.closePreview()
+                            } else {
+                                store.openPreview(taskId: previewTask.id)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "globe")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(isPreviewOpen ? Color.accentColor : (hoveredTopAction == "previewToggle" ? Color.primary : K9TextColor.secondary))
+                            .frame(width: 26, height: 24, alignment: .center)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(
+                                        isPreviewOpen
+                                            ? Color.accentColor.opacity(0.14)
+                                            : (hoveredTopAction == "previewToggle" ? K9Surface.hoverFill(colorScheme) : Color.clear)
+                                    )
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering in
+                        withAnimation(K9Motion.hoverEase) {
+                            hoveredTopAction = hovering ? "previewToggle" : (hoveredTopAction == "previewToggle" ? nil : hoveredTopAction)
+                        }
+                    }
+                    .accessibilityLabel(isPreviewOpen ? String(localized: "Hide Live Preview") : String(localized: "Show Live Preview"))
+                    .help(isPreviewOpen ? String(localized: "Hide Live Preview") : String(localized: "Show this task's live preview inside K9"))
+                }
+
                 Rectangle()
                     .fill(K9Surface.hairlineBorder(colorScheme))
                     .frame(width: 1, height: 13)
@@ -796,7 +840,10 @@ struct ContentView: View {
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .padding(.trailing, store.activeSimulatorUdid != nil ? 354 : 18)
+        .padding(
+            .trailing,
+            store.activeSimulatorUdid != nil ? 354 : (store.activePreviewTaskId != nil ? K9LivePreviewPanel.width + 18 : 18)
+        )
         .padding(.bottom, 58)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: store.errorMessage)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: store.noticeMessage)

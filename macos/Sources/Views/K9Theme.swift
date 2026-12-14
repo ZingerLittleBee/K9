@@ -1275,6 +1275,19 @@ struct K9BrandGlyph: View {
     }
 }
 
+enum K9ScreenshotFrame {
+    case phone
+    case browser
+
+    init(task: TaskRecord) {
+        self = task.isWebRepo ? .browser : .phone
+    }
+
+    var symbolName: String {
+        self == .browser ? "globe" : "iphone"
+    }
+}
+
 struct ScreenshotLightboxContext: Identifiable, Equatable {
     let id = UUID()
     let task: TaskRecord

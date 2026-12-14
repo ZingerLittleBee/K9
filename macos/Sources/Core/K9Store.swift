@@ -24,6 +24,7 @@ public final class K9Store {
     public private(set) var engineEffort: String?
     public private(set) var simulators: [SimulatorLease] = []
     public private(set) var simulatorLeaseByUdid: [String: SimulatorLease] = [:]
+    public private(set) var previews: [WebPreview] = []
     public private(set) var rexSessions: [RexSessionInfo] = []
     public private(set) var autonomyConfig: AutonomyConfig = .default
     public private(set) var isProjectAware: Bool = false
@@ -107,6 +108,7 @@ public final class K9Store {
     private var isAdjustingSelectionQuietly = false
     private static let navigationHistoryLimit = 50
     public var activeSimulatorUdid: String? = nil
+    public var activePreviewTaskId: String? = nil
     public var searchFocusRequestId: Int = 0
     public var isPerformingAction: Bool = false
     public var activeActionLabel: String?
@@ -377,12 +379,27 @@ public final class K9Store {
     public var scopeRepos: [RepoSummary] { scopeProject?.repos ?? allRepos }
     public var hasIOSRepo: Bool { allRepos.contains(where: \.isIOS) }
 
-    public var scopeHasIOSRepo: Bool {
+    public var scopeHasIOSRepo: Bool { scopeHasRepo(where: \.isIOS) }
+    public var scopeHasWebRepo: Bool { scopeHasRepo(where: \.isWeb) }
+
+    private func scopeHasRepo(where matches: (RepoSummary) -> Bool) -> Bool {
         if let repoFilterKey {
-            return allRepos.first { $0.key == repoFilterKey }?.isIOS ?? false
+            return allRepos.first { $0.key == repoFilterKey }.map(matches) ?? false
         }
-        return scopeRepos.contains(where: \.isIOS)
+        return scopeRepos.contains(where: matches)
     }
+
+    public var scopedPreviews: [WebPreview] {
+        previews.filter { preview in
+            task(for: preview.taskId).map { isInScope($0) && $0.status != .archived } ?? false
+        }
+    }
+
+    public func preview(forTaskId taskId: String) -> WebPreview? {
+        previews.first { $0.taskId == taskId }
+    }
+
+    public var isSidePanelOpen: Bool { activeSimulatorUdid != nil || activePreviewTaskId != nil }
 
     public var scopeTitle: String? {
         if let project = scopeProject {
@@ -909,7 +926,7 @@ public final class K9Store {
         storeScopeId(id)
         recomputeScopedLists()
         clearWorkbenchSelectionIfOutOfScope()
-        closeSimulatorIfOutOfScope()
+        closeStaleSidePanels()
     }
 
     public func setProjectScope(_ id: String?) {
@@ -923,7 +940,7 @@ public final class K9Store {
         guard key != repoFilterKey else { return }
         repoFilterKey = key
         recomputeScopedLists()
-        closeSimulatorIfOutOfScope()
+        closeStaleSidePanels()
         adjustSelectionQuietly { ensureValidSelection() }
     }
 
@@ -1107,6 +1124,7 @@ public final class K9Store {
     }
 
     public func openSimulator(_ udid: String) {
+        activePreviewTaskId = nil
         activeSimulatorUdid = udid
     }
 
@@ -1114,7 +1132,7 @@ public final class K9Store {
         if let current = activeSimulatorUdid, current.caseInsensitiveCompare(udid) == .orderedSame {
             activeSimulatorUdid = nil
         } else {
-            activeSimulatorUdid = udid
+            openSimulator(udid)
         }
     }
 
@@ -1122,10 +1140,47 @@ public final class K9Store {
         activeSimulatorUdid = nil
     }
 
-    private func closeSimulatorIfOutOfScope() {
+    public func openPreview(taskId: String) {
+        activeSimulatorUdid = nil
+        activePreviewTaskId = taskId
+    }
+
+    public func closePreview() {
+        activePreviewTaskId = nil
+    }
+
+    private func closeStaleSidePanels() {
         if !scopeHasIOSRepo {
             activeSimulatorUdid = nil
         }
+        if let taskId = activePreviewTaskId,
+           !(task(for: taskId).map { isInScope($0) && $0.status != .archived } ?? false) {
+            activePreviewTaskId = nil
+        }
+    }
+
+    @discardableResult
+    public func startPreview(_ task: TaskRecord) async -> Bool {
+        let started = await performIPCAction(
+            label: String(localized: "Starting the preview of \(task.id)..."),
+            action: .previewStart,
+            payload: ["task_id": .string(task.id)],
+            successNotice: String(localized: "Starting the preview of \(task.id)")
+        )
+        if started {
+            openPreview(taskId: task.id)
+        }
+        return started
+    }
+
+    @discardableResult
+    public func stopPreview(_ task: TaskRecord) async -> Bool {
+        await performIPCAction(
+            label: String(localized: "Stopping the preview of \(task.id)..."),
+            action: .previewStop,
+            payload: ["task_id": .string(task.id)],
+            successNotice: String(localized: "Stopped the preview of \(task.id)")
+        )
     }
 
     public func jumpToTaskDetail(_ task: TaskRecord) {
@@ -3937,6 +3992,7 @@ public final class K9Store {
         }
         validateScope(against: incoming)
         recomputeScopedLists()
+        closeStaleSidePanels()
         flushWorkbenchQueue(finishedWorkbenchTurns)
         if liveLogs.isEmpty {
             liveLogs = incoming.recentLogs
@@ -4010,6 +4066,9 @@ public final class K9Store {
                 incoming.simulators.map { ($0.udid, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
+        }
+        if previews != incoming.previews {
+            previews = incoming.previews
         }
         if rexSessions != incoming.rexSessions {
             rexSessions = incoming.rexSessions
@@ -4879,11 +4938,19 @@ public final class K9Store {
         }
         if verifiedHighlights.isEmpty && !screenshots.isEmpty {
             let countText = String(screenshots.count)
-            verifiedHighlights.append(
-                screenshots.count == 1
-                    ? String(localized: "Captured \(countText) Simulator verification screenshot")
-                    : String(localized: "Captured \(countText) Simulator verification screenshots")
-            )
+            if task.isWebRepo {
+                verifiedHighlights.append(
+                    screenshots.count == 1
+                        ? String(localized: "Captured \(countText) browser verification screenshot")
+                        : String(localized: "Captured \(countText) browser verification screenshots")
+                )
+            } else {
+                verifiedHighlights.append(
+                    screenshots.count == 1
+                        ? String(localized: "Captured \(countText) Simulator verification screenshot")
+                        : String(localized: "Captured \(countText) Simulator verification screenshots")
+                )
+            }
         }
 
         var unverifiedGaps: [String] = []

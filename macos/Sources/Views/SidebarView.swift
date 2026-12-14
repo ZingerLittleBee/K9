@@ -8,6 +8,7 @@ struct SidebarView: View {
     @Namespace private var sidebarSelectionNamespace
     @State private var hoveredTab: K9Tab?
     @State private var hoveredSimulatorId: String?
+    @State private var hoveredPreviewId: String?
     @State private var isServerActionHovered = false
 
     var body: some View {
@@ -32,6 +33,9 @@ struct SidebarView: View {
                     queuesSection
                     if store.scopeHasIOSRepo {
                         simulatorsSection
+                    }
+                    if store.scopeHasWebRepo {
+                        previewsSection
                     }
                 }
                 .padding(.horizontal, 8)
@@ -287,6 +291,110 @@ struct SidebarView: View {
                 hoveredTab = hovering ? tab : (hoveredTab == tab ? nil : hoveredTab)
             }
         }
+    }
+
+    private var previewsSection: some View {
+        let previews = store.scopedPreviews
+        let activeCount = previews.filter(\.isActive).count
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text(String(localized: "Previews"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(K9TextColor.tertiary)
+                Spacer(minLength: 4)
+                if !previews.isEmpty {
+                    Text("\(String(activeCount))/\(String(previews.count))")
+                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                        .foregroundStyle(K9TextColor.tertiary)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 2)
+
+            if previews.isEmpty {
+                Text("No previews yet")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+            } else {
+                ForEach(previews) { preview in
+                    previewRow(preview)
+                }
+            }
+        }
+    }
+
+    private func previewRow(_ preview: WebPreview) -> some View {
+        let isHovered = hoveredPreviewId == preview.id
+        let isActive = store.activePreviewTaskId == preview.taskId
+        let title = store.task(for: preview.taskId)?.title ?? preview.taskId
+        let dotColor: Color = switch preview.status {
+        case "running": K9Hue.green.symbolColor
+        case "starting": K9Hue.amber.symbolColor
+        case "failed": K9Hue.red.symbolColor
+        default: K9TextColor.tertiary
+        }
+        let statusText: String = switch preview.status {
+        case "running": String(localized: "Running")
+        case "starting": String(localized: "Starting")
+        case "failed": String(localized: "Start Failed")
+        default: String(localized: "Stopped")
+        }
+
+        return Button {
+            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                if isActive {
+                    store.closePreview()
+                } else {
+                    store.openPreview(taskId: preview.taskId)
+                }
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 9) {
+                Image(systemName: "globe")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle((isActive || preview.isRunning) ? Color.accentColor : K9TextColor.secondary)
+                    .frame(width: 18, alignment: .center)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(isActive ? Color.primary : Color.primary.opacity(0.88))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(verbatim: ":\(String(preview.port)) · \(statusText) · \(preview.taskId)")
+                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                        .foregroundStyle(preview.isRunning ? K9Hue.blue.textColor : K9TextColor.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .fill(
+                        isActive
+                            ? K9Surface.sidebarSelectedFill(colorScheme)
+                            : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredPreviewId = hovering ? preview.id : (hoveredPreviewId == preview.id ? nil : hoveredPreviewId)
+            }
+        }
+        .help(String(localized: "\(preview.url) · Click to view live"))
     }
 
     private func simulatorRow(_ sim: SimulatorLease) -> some View {

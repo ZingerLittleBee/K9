@@ -246,8 +246,8 @@ struct ProjectSettingsView: View {
     private func repoRow(_ repo: RepoSummary, in project: ProjectSummary) -> some View {
         var chips = [
             SettingsChip(
-                text: repo.isIOS ? "iOS" : String(localized: "Generic"),
-                tone: repo.isIOS ? .blue : .gray,
+                text: repo.isIOS ? "iOS" : (repo.isWeb ? String(localized: "Web") : String(localized: "Generic")),
+                tone: repo.isIOS || repo.isWeb ? .blue : .gray,
                 style: .badge
             )
         ]

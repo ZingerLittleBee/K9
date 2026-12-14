@@ -1137,6 +1137,7 @@ struct ProjectEditorSheet: View {
 
 struct RepoEditorSheet: View {
     private static let deviceDerivedPathToken = "{{DEVICE_DERIVED_PATH}}"
+    private static let previewPortToken = "{{PORT}}"
 
     @Bindable var store: K9Store
     let project: ProjectSummary
@@ -1154,6 +1155,7 @@ struct RepoEditorSheet: View {
     @State private var baseBranch: String
     @State private var worktreeRoot: String
     @State private var deviceInstallCommand: String
+    @State private var previewCommand: String
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
 
@@ -1170,6 +1172,7 @@ struct RepoEditorSheet: View {
         _baseBranch = State(initialValue: repo?.baseBranch ?? "")
         _worktreeRoot = State(initialValue: repo?.worktreeRoot ?? "")
         _deviceInstallCommand = State(initialValue: repo?.deviceInstallCommand ?? "")
+        _previewCommand = State(initialValue: repo?.previewCommand ?? "")
     }
 
     private func trimmed(_ value: String) -> String {
@@ -1186,9 +1189,14 @@ struct RepoEditorSheet: View {
     }
 
     private var platformHint: String {
-        platform == "ios"
-            ? String(localized: "Uses K9's iOS prompts: Simulator builds, UI checks and screenshots, with the build and test commands the repository documents.")
-            : String(localized: "Command-line builds and tests. No simulator.")
+        switch platform {
+        case "ios":
+            return String(localized: "Uses K9's iOS prompts: Simulator builds, UI checks and screenshots, with the build and test commands the repository documents.")
+        case "web":
+            return String(localized: "Uses K9's web prompts: each task gets its own port, a live preview inside K9, and browser checks with screenshots.")
+        default:
+            return String(localized: "Command-line builds and tests. No simulator.")
+        }
     }
 
     private var worktreeHint: String? {
@@ -1205,6 +1213,7 @@ struct RepoEditorSheet: View {
         let baseText = trimmed(baseBranch)
         let worktreeText = trimmed(worktreeRoot)
         let installText = trimmed(deviceInstallCommand)
+        let previewText = trimmed(previewCommand)
         guard let repo else {
             var created = [
                 "repo_path": repoPath,
@@ -1217,6 +1226,9 @@ struct RepoEditorSheet: View {
             ]
             if platform == "ios" {
                 created["device_install_command"] = installText
+            }
+            if platform == "web" {
+                created["preview_command"] = previewText
             }
             return created
         }
@@ -1244,6 +1256,9 @@ struct RepoEditorSheet: View {
         }
         if platform == "ios", installText != repo.deviceInstallCommand {
             changed["device_install_command"] = installText
+        }
+        if platform == "web", previewText != repo.previewCommand {
+            changed["preview_command"] = previewText
         }
         return changed
     }
@@ -1306,6 +1321,8 @@ struct RepoEditorSheet: View {
                 Picker("", selection: $platform) {
                     Text("Generic")
                         .tag("generic")
+                    Text("Web")
+                        .tag("web")
                     Text(verbatim: "iOS")
                         .tag("ios")
                 }
@@ -1320,6 +1337,17 @@ struct RepoEditorSheet: View {
                     hint: String(localized: "Runs in the task's worktree when you choose Install on iPhone. \(Self.deviceDerivedPathToken) is replaced with the device build directory. Leave empty to turn Install on iPhone off.")
                 ) {
                     TextField("", text: $deviceInstallCommand)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5, design: .monospaced))
+                }
+            }
+
+            if platform == "web" {
+                SettingsSheetField(
+                    title: String(localized: "Preview Command"),
+                    hint: String(localized: "Starts the dev server in the task's worktree for the live preview. \(Self.previewPortToken) is replaced with the task's port, which is also set as PORT. Leave empty to let agents start the server themselves.")
+                ) {
+                    TextField("", text: $previewCommand, prompt: Text(verbatim: "npm run dev -- --port {{PORT}}"))
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12.5, design: .monospaced))
                 }

@@ -2069,6 +2069,10 @@ struct ScreenshotLightboxSheet: View {
         }
     }
 
+    private var shotFrame: K9ScreenshotFrame {
+        K9ScreenshotFrame(task: context.task)
+    }
+
     private var taskTag: String {
         let task = context.task
         return (task.isLocal || task.isFeatureEval) ? task.displayBadgeTag : "\(task.kind.shortLabel) #\(String(task.number))"
@@ -2076,7 +2080,7 @@ struct ScreenshotLightboxSheet: View {
 
     private var topToolbar: some View {
         HStack(alignment: .center, spacing: 8) {
-            Image(systemName: "iphone")
+            Image(systemName: shotFrame.symbolName)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
                 .frame(width: 16, height: 16, alignment: .center)
@@ -2296,7 +2300,11 @@ struct ScreenshotLightboxSheet: View {
                                 } label: {
                                     ZStack(alignment: .bottomLeading) {
                                         K9AsyncThumbnailImage(url: shot.url)
-                                            .frame(width: 54, height: 112)
+                                            .frame(
+                                                width: shotFrame == .browser ? 64 : 54,
+                                                height: shotFrame == .browser ? 40 : 112,
+                                                alignment: .top
+                                            )
                                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                             .overlay(
                                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -2434,11 +2442,11 @@ struct ScreenshotLightboxSheet: View {
                         let fitMaxWidth = max(180, geo.size.width - 48)
                         if let img = currentImage {
                             if zoomScale <= 1.01 {
-                                phoneBezel(image: img, maxWidth: fitMaxWidth, maxHeight: fitMaxHeight)
+                                screenshotBezel(image: img, maxWidth: fitMaxWidth, maxHeight: fitMaxHeight)
                                     .frame(width: geo.size.width, height: geo.size.height)
                             } else {
                                 ScrollView([.horizontal, .vertical], showsIndicators: true) {
-                                    phoneBezel(
+                                    screenshotBezel(
                                         image: img,
                                         maxWidth: fitMaxWidth * zoomScale,
                                         maxHeight: fitMaxHeight * zoomScale
@@ -2616,7 +2624,7 @@ struct ScreenshotLightboxSheet: View {
             .frame(height: 26)
 
             if let img = image(for: shot) {
-                phoneBezel(image: img, maxWidth: maxWidth, maxHeight: maxHeight)
+                screenshotBezel(image: img, maxWidth: maxWidth, maxHeight: maxHeight)
             } else {
                 ProgressView()
                     .frame(width: min(220, maxWidth), height: min(380, maxHeight))
@@ -2631,20 +2639,29 @@ struct ScreenshotLightboxSheet: View {
         }
     }
 
-    private func phoneBezel(image: NSImage, maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
-        Image(nsImage: image)
+    private func bezelImageSize(image: NSImage, maxWidth: CGFloat, maxHeight: CGFloat) -> CGSize {
+        guard shotFrame == .browser, image.size.width > 0, image.size.height > 0 else {
+            return CGSize(width: maxWidth, height: maxHeight)
+        }
+        let scale = min(maxWidth / image.size.width, maxHeight / image.size.height)
+        return CGSize(width: image.size.width * scale, height: image.size.height * scale)
+    }
+
+    private func screenshotBezel(image: NSImage, maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
+        let size = bezelImageSize(image: image, maxWidth: maxWidth, maxHeight: maxHeight)
+        return Image(nsImage: image)
             .resizable()
             .aspectRatio(contentMode: .fit)
-            .frame(maxWidth: maxWidth, maxHeight: maxHeight)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .padding(7)
+            .frame(maxWidth: size.width, maxHeight: size.height)
+            .clipShape(RoundedRectangle(cornerRadius: shotFrame == .browser ? 8 : 24, style: .continuous))
+            .padding(shotFrame == .browser ? 5 : 7)
             .background(
-                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                RoundedRectangle(cornerRadius: shotFrame == .browser ? 12 : 30, style: .continuous)
                     .fill(Color(red: 0.08, green: 0.085, blue: 0.1))
                     .shadow(color: .black.opacity(0.30), radius: 18, y: 8)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                RoundedRectangle(cornerRadius: shotFrame == .browser ? 12 : 30, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
             )
             .onTapGesture {
@@ -2909,7 +2926,11 @@ struct ScreenshotLightboxSheet: View {
                         .disabled(isSending)
 
                     if messageText.isEmpty {
-                        Text("Describe an issue in the selected screenshots, ask a question, or request a UI fix and new simulator capture...")
+                        Text(
+                            shotFrame == .browser
+                                ? String(localized: "Describe an issue in the selected screenshots, ask a question, or request a UI fix and new browser capture...")
+                                : String(localized: "Describe an issue in the selected screenshots, ask a question, or request a UI fix and new simulator capture...")
+                        )
                             .font(.system(size: 12))
                             .foregroundStyle(K9TextColor.tertiary)
                             .padding(.horizontal, 13)
