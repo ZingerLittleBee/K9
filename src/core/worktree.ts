@@ -301,17 +301,55 @@ export async function hasMergeCommits(
   return (Number.parseInt(res.stdout.trim() || "0", 10) || 0) > 0;
 }
 
+export async function readRemoteBranchTip(
+  repoPath: string,
+  branchName: string
+): Promise<{ ok: true; sha: string | null } | { ok: false; error: string }> {
+  const ref = `refs/heads/${branchName}`;
+  const res = await runCommand(["git", "-C", repoPath, "ls-remote", "--exit-code", "origin", ref], {
+    timeoutMs: 30000,
+  });
+  if (res.exitCode === 2) {
+    return { ok: true, sha: null };
+  }
+  if (res.exitCode !== 0) {
+    return { ok: false, error: res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}` };
+  }
+  const line = res.stdout
+    .split("\n")
+    .map((entry) => entry.trim().split(/\s+/))
+    .find((parts) => parts[1] === ref);
+  if (!line) {
+    return { ok: true, sha: null };
+  }
+  if (!isCommitSha(line[0])) {
+    return { ok: false, error: `git ls-remote returned "${line[0]}" for ${ref}` };
+  }
+  return { ok: true, sha: line[0] };
+}
+
+export async function isAncestorCommit(gitPath: string, ancestor: string, descendant: string): Promise<boolean | null> {
+  const res = await runCommand(["git", "-C", gitPath, "merge-base", "--is-ancestor", ancestor, descendant], {
+    timeoutMs: 15000,
+  });
+  return res.exitCode === 0 ? true : res.exitCode === 1 ? false : null;
+}
+
 export async function rebaseWorktreeOnto(
   worktreePath: string,
-  baseRef: string
+  baseRef: string,
+  dropUpTo: string | null = null
 ): Promise<{ ok: boolean; conflicting: boolean; headSha: string | null; error?: string }> {
   const base = requireBaseRef(baseRef, "rebaseWorktreeOnto");
   const remoteBranch = base.startsWith("origin/") ? base.slice("origin/".length) : base;
   await fetchOriginBranch(worktreePath, remoteBranch);
 
-  const rebaseRes = await runCommand(["git", "-C", worktreePath, "rebase", base], {
-    timeoutMs: 60000,
-  });
+  const rebaseRes = await runCommand(
+    dropUpTo
+      ? ["git", "-C", worktreePath, "rebase", "--onto", base, dropUpTo]
+      : ["git", "-C", worktreePath, "rebase", base],
+    { timeoutMs: 60000 }
+  );
   if (rebaseRes.exitCode !== 0) {
     await runCommand(["git", "-C", worktreePath, "rebase", "--abort"], { timeoutMs: 15000 });
     const detail = rebaseRes.stderr.trim() || rebaseRes.stdout.trim() || `exit ${rebaseRes.exitCode}`;

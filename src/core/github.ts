@@ -80,6 +80,13 @@ export interface PRMergeReadBack {
   headRefOid: string | null;
 }
 
+export interface PRBaseState {
+  state: string;
+  baseRefName: string;
+  headRefOid: string | null;
+  isCrossRepository: boolean;
+}
+
 export interface ExistingFixMatch {
   ref: string;
   kind: "open_pr" | "main_commit";
@@ -1055,6 +1062,37 @@ export async function readBackPRMergeState(repo: string, prNumber: number): Prom
     baseRefName: parsed.baseRefName || "",
     mergeStateStatus: parsed.mergeStateStatus ? parsed.mergeStateStatus.toUpperCase() : null,
     headRefOid: parsed.headRefOid || null,
+  };
+}
+
+export async function readPRBaseState(repo: string, prNumber: number): Promise<PRBaseState> {
+  const res = await runCommand(
+    [
+      "gh",
+      "pr",
+      "view",
+      String(prNumber),
+      "--repo",
+      repo,
+      "--json",
+      "state,baseRefName,headRefOid,isCrossRepository",
+    ],
+    { timeoutMs: 20000 }
+  );
+  if (res.exitCode !== 0) {
+    throw new Error(`gh pr view #${prNumber} failed: ${res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`}`);
+  }
+  const parsed = JSON.parse(res.stdout) as {
+    state?: string;
+    baseRefName?: string;
+    headRefOid?: string | null;
+    isCrossRepository?: boolean | null;
+  };
+  return {
+    state: (parsed.state || "").toUpperCase(),
+    baseRefName: parsed.baseRefName || "",
+    headRefOid: parsed.headRefOid || null,
+    isCrossRepository: Boolean(parsed.isCrossRepository),
   };
 }
 
