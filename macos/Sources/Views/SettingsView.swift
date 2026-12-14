@@ -1379,11 +1379,11 @@ struct SettingsView: View {
                     SettingsRowDivider()
                 }
                 row("commentFollowup", filter) {
-                    toggle("autonomy.auto_followup_issue_comments", autonomy.autoFollowupIssueComments, row: "commentFollowup", in: filter)
+                    toggle("autonomy.auto_followup_new_comments", autonomy.autoFollowupNewComments, row: "commentFollowup", in: filter)
                 }
             }
         } note: {
-            Text("At Autopilot, CI fixes, review triage, advancing reproduced issues and following up on new issue comments are always on. At Manual, none of this group runs.")
+            Text("At Autopilot, CI fixes, review triage, advancing reproduced issues and following up on new comments are always on. At Manual, none of this group runs.")
         }
     }
 
@@ -2238,9 +2238,9 @@ struct SettingsView: View {
             ["autonomy.auto_advance_reproduced_issue"]
         )
         add(
-            "commentFollowup", .advance, String(localized: "Follow Up on New Issue Comments"),
-            String(localized: "When someone else comments on an issue that is waiting for you, K9 picks it up: an evaluated feature request is re-assessed with the comment, and an issue waiting for more information is triaged again."),
-            ["autonomy.auto_followup_issue_comments"]
+            "commentFollowup", .advance, String(localized: "Follow Up on New Comments"),
+            String(localized: "When someone else comments on an issue or pull request that is waiting for you, K9 picks it up: an evaluated feature request is re-assessed with the comment, an issue waiting for more information is triaged again, and a reviewed pull request is re-checked without changing code."),
+            ["autonomy.auto_followup_new_comments"]
         )
         add(
             "verifyAfterQA", .gates, String(localized: "Auto-Verify After QA"),

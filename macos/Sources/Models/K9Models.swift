@@ -192,7 +192,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
     public var autoFixCiAndConflicts: Bool
     public var autoTriageReviewThreads: Bool
     public var autoAdvanceReproducedIssue: Bool
-    public var autoFollowupIssueComments: Bool
+    public var autoFollowupNewComments: Bool
     public var autoVerifyAfterQA: Bool
     public var autoInterrogateHighRisk: Bool
     public var commentGate: Bool
@@ -207,7 +207,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         case autoFixCiAndConflicts = "auto_fix_ci_and_conflicts"
         case autoTriageReviewThreads = "auto_triage_review_threads"
         case autoAdvanceReproducedIssue = "auto_advance_reproduced_issue"
-        case autoFollowupIssueComments = "auto_followup_issue_comments"
+        case autoFollowupNewComments = "auto_followup_new_comments"
         case autoVerifyAfterQA = "auto_verify_after_qa"
         case autoInterrogateHighRisk = "auto_interrogate_high_risk"
         case commentGate = "comment_gate"
@@ -223,7 +223,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         autoFixCiAndConflicts: true,
         autoTriageReviewThreads: true,
         autoAdvanceReproducedIssue: false,
-        autoFollowupIssueComments: true,
+        autoFollowupNewComments: true,
         autoVerifyAfterQA: true,
         autoInterrogateHighRisk: true,
         commentGate: false,
@@ -239,7 +239,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         autoFixCiAndConflicts: Bool,
         autoTriageReviewThreads: Bool,
         autoAdvanceReproducedIssue: Bool,
-        autoFollowupIssueComments: Bool,
+        autoFollowupNewComments: Bool,
         autoVerifyAfterQA: Bool,
         autoInterrogateHighRisk: Bool,
         commentGate: Bool,
@@ -253,7 +253,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         self.autoFixCiAndConflicts = autoFixCiAndConflicts
         self.autoTriageReviewThreads = autoTriageReviewThreads
         self.autoAdvanceReproducedIssue = autoAdvanceReproducedIssue
-        self.autoFollowupIssueComments = autoFollowupIssueComments
+        self.autoFollowupNewComments = autoFollowupNewComments
         self.autoVerifyAfterQA = autoVerifyAfterQA
         self.autoInterrogateHighRisk = autoInterrogateHighRisk
         self.commentGate = commentGate
@@ -270,7 +270,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         autoFixCiAndConflicts = (try? container.decodeIfPresent(Bool.self, forKey: .autoFixCiAndConflicts)) ?? true
         autoTriageReviewThreads = (try? container.decodeIfPresent(Bool.self, forKey: .autoTriageReviewThreads)) ?? true
         autoAdvanceReproducedIssue = (try? container.decodeIfPresent(Bool.self, forKey: .autoAdvanceReproducedIssue)) ?? false
-        autoFollowupIssueComments = (try? container.decodeIfPresent(Bool.self, forKey: .autoFollowupIssueComments)) ?? true
+        autoFollowupNewComments = (try? container.decodeIfPresent(Bool.self, forKey: .autoFollowupNewComments)) ?? true
         autoVerifyAfterQA = (try? container.decodeIfPresent(Bool.self, forKey: .autoVerifyAfterQA)) ?? true
         autoInterrogateHighRisk = (try? container.decodeIfPresent(Bool.self, forKey: .autoInterrogateHighRisk)) ?? true
         commentGate = (try? container.decodeIfPresent(Bool.self, forKey: .commentGate)) ?? false
