@@ -444,11 +444,20 @@ async function fetchPRChanges(
   return { files: [], diff: "", error };
 }
 
-function unscreenedPRDecision(config: K9Config, fetchError: string): PRScreenDecision {
-  const detail = fetchError.replace(/\s+/g, " ").slice(0, 160);
-  const reason = isChineseReportLanguage(config.report_language)
-    ? `K9 连续 ${PR_DIFF_FETCH_DELAYS_MS.length} 次没能从 GitHub 拉到这个 PR 的 diff（${detail}），所以没有做预筛，也无法确认是否改动了构建脚本。PR 本身未被判定有问题，批准后会照常在本地 worktree 验证。`
-    : `K9 could not fetch this PR's diff from GitHub in ${PR_DIFF_FETCH_DELAYS_MS.length} attempts (${detail}), so it was not pre-screened and build-script changes could not be ruled out. Nothing was found wrong with the PR itself; approving runs the usual local verification.`;
+function unscreenedPRDecision(
+  config: K9Config,
+  cause: { kind: "diff_fetch" | "screen"; error: string }
+): PRScreenDecision {
+  const detail = cause.error.replace(/\s+/g, " ").slice(0, 160);
+  const chinese = isChineseReportLanguage(config.report_language);
+  const reason =
+    cause.kind === "diff_fetch"
+      ? chinese
+        ? `K9 连续 ${PR_DIFF_FETCH_DELAYS_MS.length} 次没能从 GitHub 拉到这个 PR 的 diff（${detail}），所以没有做预筛，也无法确认是否改动了构建脚本。PR 本身未被判定有问题，批准后会照常在本地 worktree 验证。`
+        : `K9 could not fetch this PR's diff from GitHub in ${PR_DIFF_FETCH_DELAYS_MS.length} attempts (${detail}), so it was not pre-screened and build-script changes could not be ruled out. Nothing was found wrong with the PR itself; approving runs the usual local verification.`
+      : chinese
+        ? `K9 没能用 API 通道预筛这个 PR（${detail}），所以不会自动在这台 Mac 上检出运行它，先等你决定。请检查“设置 > API 通道”里的通道和 API key，修好后重新入队这个 PR 即可预筛。PR 本身未被判定有问题，直接批准会跳过预筛，照常在本地 worktree 验证。`
+        : `K9 could not pre-screen this PR through an API provider (${detail}), so it will not check out and run it on this Mac until you decide. Check the provider and its API key in Settings > API Providers, then enqueue the PR again to screen it. Nothing was found wrong with the PR itself; approving runs the usual local verification without screening.`;
   return {
     decision: "needs_decision",
     touches_build_scripts: false,
@@ -1136,12 +1145,16 @@ export async function enqueuePR(
     files = changes.files;
     if (changes.error) {
       log(`Could not fetch diff for ${taskId}: ${changes.error}`);
-      screened = { provider: "k9", result: unscreenedPRDecision(config, changes.error) };
+      screened = { provider: "k9", result: unscreenedPRDecision(config, { kind: "diff_fetch", error: changes.error }) };
     } else {
       try {
         screened = await screenPRDiff(config, taskId, pr, files, changes.diff);
       } catch (err) {
         screenError = err instanceof Error ? err.message : String(err);
+        log(`PR pre-screen error for ${taskId}: ${screenError}`);
+        if (!hasSensitiveBuildFiles(files, config.platform) && !isSelfAuthoredPR(config, pr.author?.login)) {
+          screened = { provider: "k9", result: unscreenedPRDecision(config, { kind: "screen", error: screenError }) };
+        }
       }
     }
   }
@@ -1320,7 +1333,6 @@ export async function enqueuePR(
       return db.getTask(taskId) || task;
     }
   } else if (screenError) {
-    log(`PR pre-screen error for ${taskId}: ${screenError}`);
     if (hasSensitiveBuildFiles(files, config.platform)) {
       const task = upsertRepoTask(
         config,
@@ -9994,6 +10006,49 @@ async function restackSingleChildPR(
   return { taskId: child.id, ok: true, verdictRetained };
 }
 
+function isUnacceptedPR(config: K9Config, task: TaskRecord): boolean {
+  if (task.status === "needs_decision" || task.status === "close_recommended" || task.status === "security_blocked") {
+    return true;
+  }
+  return task.status === "on_hold" && !isSelfAuthoredPR(config, task.author);
+}
+
+async function retargetUnacceptedChildPR(
+  cfg: K9Config,
+  db: K9Database,
+  child: TaskRecord,
+  newBaseBranch: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (child.base_branch === newBaseBranch) {
+    return { ok: true };
+  }
+  const config = scopeConfigForTask(cfg, child);
+  try {
+    await retargetPRBase(config.repo, child.number, newBaseBranch);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  db.updateTask(child.id, { base_branch: newBaseBranch });
+  recordTaskDecision(child.id, {
+    phase: "restack",
+    decision: "retargeted-only",
+    why: `It is ${child.status}, so K9 changed its base without checking it out, rebasing or pushing it`,
+    evidence: `base=${newBaseBranch}`,
+    result: "ok",
+  });
+  return { ok: true };
+}
+
+function unacceptedRestackNote(child: TaskRecord, newBaseBranch: string | null, retarget: { ok: boolean; error?: string }): string {
+  const head = `PR #${child.number} is ${child.status}, so K9 does not check it out, restack or push it until you decide on it`;
+  if (!newBaseBranch) {
+    return head;
+  }
+  return retarget.ok
+    ? `${head}; it now targets ${newBaseBranch}`
+    : `${head}; retargeting it to ${newBaseBranch} failed: ${retarget.error}`;
+}
+
 async function restackChildrenAfterParentMerge(
   cfg: K9Config,
   db: K9Database,
@@ -10007,6 +10062,11 @@ async function restackChildrenAfterParentMerge(
   const results: Array<{ taskId: string; ok: boolean; verdictRetained: boolean; error?: string }> = [];
   for (const child of children) {
     if (child.kind !== "pr" || !scopeTaskOrSkip(config, child, log) || child.repo_key !== config.repo_key) {
+      continue;
+    }
+    if (isUnacceptedPR(config, child)) {
+      const retarget = await retargetUnacceptedChildPR(config, db, child, targetBaseBranch);
+      log(`After #${mergedPrNumber} merged: ${unacceptedRestackNote(child, targetBaseBranch, retarget)}`);
       continue;
     }
     const res = await restackSingleChildPR(config, db, child, targetBaseBranch, true, log);
@@ -10053,6 +10113,15 @@ export async function restackStackAction(
     const targetBase = parentMerged
       ? parent?.base_branch || config.base_branch
       : current.base_branch || config.base_branch;
+    if (isUnacceptedPR(config, current)) {
+      const retarget = parentMerged
+        ? await retargetUnacceptedChildPR(config, db, current, targetBase)
+        : { ok: true };
+      const error = unacceptedRestackNote(current, parentMerged ? targetBase : null, retarget);
+      log(`Stopped the restack at ${current.id}: ${error}`);
+      results.push({ taskId: current.id, ok: false, verdictRetained: false, error });
+      break;
+    }
     const res = await restackSingleChildPR(config, db, current, targetBase, parentMerged, log);
     results.push(res);
     if (!res.ok) {
@@ -10126,6 +10195,13 @@ export async function shipStackAction(
 
     if (i + 1 < stackTasks.length) {
       const nextChild = db.getTask(stackTasks[i + 1].id);
+      if (nextChild && nextChild.kind === "pr" && isUnacceptedPR(config, nextChild)) {
+        const newBase = refreshed.base_branch || config.base_branch;
+        const retarget = await retargetUnacceptedChildPR(config, db, nextChild, newBase);
+        stoppedAt = nextChild.id;
+        reason = `Merged PR #${refreshed.number}; ${unacceptedRestackNote(nextChild, newBase, retarget)}`;
+        break;
+      }
       if (nextChild && nextChild.kind === "pr") {
         const restackRes = await restackSingleChildPR(
           config,

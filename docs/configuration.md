@@ -16,7 +16,7 @@ Projects and their repositories are tables in the same file, described in [Proje
 | `report_language` | `"en"` | Language of agent reports, decision briefs, and K9 Agent replies: `en`, or `zh-CN` for Simplified Chinese (any `zh` value works). GitHub comments and PR text are always English. |
 | `[notifications] macos_popup` | `true` | macOS notifications for screening results, decisions, failures, and budget alerts |
 | `[pr_policy] self_authors` | repository owners | GitHub logins whose PRs count as your own |
-| `[pr_policy] self_pr_mode` | `"track_only"` | `track_only` shows your own PRs without running them, `ignore` skips them, `auto` treats them like any other PR |
+| `[pr_policy] self_pr_mode` | `"track_only"` | `track_only` shows your own PRs without running them, `ignore` skips them, `auto` treats them like any other PR, except that when the screening call fails, one that touches no build or script files is queued instead of waiting for your decision |
 
 **`[autonomy]`**
 
@@ -33,7 +33,7 @@ Projects and their repositories are tables in the same file, described in [Proje
 | `auto_ship_after_gates` | `true` | Ship once the gates pass |
 | `require_independent_verifier` | `false` | Block every merge K9 performs, at any autonomy level, until a passing verifier verdict covers the head commit. In autopilot it also starts the verifier. |
 | `verifier_harness` | `"claude"` | Engine used for verifier runs |
-| `auto_restack_children` | `true` | Restack stacked child PRs |
+| `auto_restack_children` | `true` | Restack stacked child PRs after K9 merges their parent. Children that wait for your decision, were blocked or recommended for closing, or are on hold and not your own only get their base changed: K9 does not check them out, rebase or push them, also not from Ship Stack or Cascade Restack |
 
 **`[risk]`**: `high_paths` (glob list; defaults cover `.github/**`, `scripts/**`, `Makefile`, `project.yml`, `**/Package.swift`, entitlements, and similar), `medium_changed_lines` (`400`), and `high_changed_lines` (`1500`).
 
