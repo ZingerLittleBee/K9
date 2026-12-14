@@ -10226,7 +10226,7 @@ export async function mergePRAction(
   mergingTaskIds.add(taskId);
   try {
     try {
-      await mergePR(config.repo, task.number, method);
+      await mergePR(config.repo, task.number, method, pushedSha || currentHeadSha);
     } catch (err) {
       if ((!remoteConflicting || (pushedNewCommits && localClean === true)) && isBranchBehindError(err)) {
         autoMergeBranchUpdateAttempts.delete(taskId);
@@ -10714,7 +10714,7 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
       mergingTaskIds.add(task.id);
       try {
         log(`CI passed for ${task.id}; auto-merging PR #${task.number} via ${method}...`);
-        await mergePR(config.repo, task.number, method);
+        await mergePR(config.repo, task.number, method, pr.headRefOid || null);
         const readBack = await readBackPRMergeState(config.repo, task.number);
         const confirmedMerged = readBack.state === "MERGED" && Boolean(readBack.mergedAt);
         recordTaskDecision(task.id, {
@@ -12121,6 +12121,10 @@ async function nextMergedLink(
   };
 }
 
+function acceptedLandedHead(config: RepoScopedConfig, pr: TaskRecord, head: string | null): string | null {
+  return head && (head === pr.accepted_head_sha || isSelfBypassedPR(config, pr.author)) ? head : null;
+}
+
 async function resolveMergedTarget(
   config: RepoScopedConfig,
   db: K9Database,
@@ -12144,7 +12148,12 @@ async function resolveMergedTarget(
     target = next.base_branch || config.base_branch;
   }
   if (chain.length === 1) {
-    return { parent, target, landedHead: parentLive?.headRefOid || parent.head_sha, stranded: null };
+    return {
+      parent,
+      target,
+      landedHead: acceptedLandedHead(config, parent, parentLive?.headRefOid || parent.head_sha),
+      stranded: null,
+    };
   }
   let stranded: StrandedMerge | null;
   try {
@@ -12154,7 +12163,12 @@ async function resolveMergedTarget(
     throw new Error(`could not check whether the changes of merged PR #${parent.number} reached ${target} (${detail})`);
   }
   const landed = chain[chain.length - 1];
-  return { parent, target, landedHead: live.get(landed.id)?.headRefOid || landed.head_sha, stranded };
+  return {
+    parent,
+    target,
+    landedHead: acceptedLandedHead(config, landed, live.get(landed.id)?.headRefOid || landed.head_sha),
+    stranded,
+  };
 }
 
 function mergedBaseNote(base: string, merged: MergedBase): string {
@@ -12364,7 +12378,7 @@ async function planChildRestack(
   const plan: ChildRestackPlan = {
     target: mergedInto,
     mergedParentHead: parent.status === "archived" ? parent.head_sha : null,
-    landedHead: parent.head_sha,
+    landedHead: acceptedLandedHead(config, parent, parent.head_sha),
     keep: null,
     block: null,
   };
