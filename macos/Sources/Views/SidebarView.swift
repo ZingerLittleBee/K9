@@ -94,83 +94,56 @@ struct SidebarView: View {
     }
 
     private var projectSwitcher: some View {
-        Menu {
-            Button {
-                store.setProjectScope(nil)
-            } label: {
-                if store.projectScopeId == nil {
-                    Label(String(localized: "All Projects"), systemImage: "checkmark")
-                } else {
-                    Text(String(localized: "All Projects"))
-                }
-            }
-
-            ForEach(store.projects) { project in
-                Button {
-                    store.setProjectScope(project.id)
-                } label: {
-                    if store.projectScopeId == project.id {
-                        Image(systemName: "checkmark")
-                    }
-                    Text(verbatim: project.name)
-                    Text(
-                        project.repos.count == 1
-                            ? String(localized: "1 repository")
-                            : String(localized: "\(String(project.repos.count)) repositories")
-                    )
-                }
-            }
-
-            Divider()
-
-            Button(String(localized: "Manage Projects…")) {
-                store.selectTab(.settings)
-            }
-        } label: {
+        K9PopoverMenu {
             HStack(alignment: .center, spacing: 3) {
                 scopeTitleText
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(K9TextColor.tertiary)
             }
-            .contentShape(Rectangle())
+        } content: { dismiss in
+            K9PopoverMenuRow(
+                title: String(localized: "All Projects"),
+                subtitle: repositoryCountText(store.allRepos.count),
+                symbolName: "square.stack",
+                isSelected: store.projectScopeId == nil
+            ) {
+                store.setProjectScope(nil)
+                dismiss()
+            }
+
+            ForEach(store.projects) { project in
+                K9PopoverMenuRow(
+                    title: project.name,
+                    subtitle: repositoryCountText(project.repos.count),
+                    symbolName: "folder",
+                    isSelected: store.projectScopeId == project.id
+                ) {
+                    store.setProjectScope(project.id)
+                    dismiss()
+                }
+            }
+
+            K9PopoverMenuDivider()
+
+            K9PopoverMenuRow(
+                title: String(localized: "Manage Projects…"),
+                symbolName: "gearshape"
+            ) {
+                store.selectTab(.settings)
+                dismiss()
+            }
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
+    }
+
+    private func repositoryCountText(_ count: Int) -> String {
+        count == 1
+            ? String(localized: "1 repository")
+            : String(localized: "\(String(count)) repositories")
     }
 
     private var repoFilterMenu: some View {
-        Menu {
-            Button {
-                store.setRepoFilter(nil)
-            } label: {
-                if store.repoFilterKey == nil {
-                    Label(String(localized: "All Repositories"), systemImage: "checkmark")
-                } else {
-                    Text(String(localized: "All Repositories"))
-                }
-            }
-
-            if store.showsProjectSwitcher && store.scopeProject == nil {
-                ForEach(store.projects) { project in
-                    if !project.repos.isEmpty {
-                        Section {
-                            ForEach(project.repos) { repo in
-                                repoFilterItem(repo)
-                            }
-                        } header: {
-                            Text(verbatim: project.name)
-                        }
-                    }
-                }
-            } else {
-                ForEach(store.scopeRepos) { repo in
-                    repoFilterItem(repo)
-                }
-            }
-        } label: {
+        K9PopoverMenu(width: 260) {
             HStack(alignment: .center, spacing: 4) {
                 Image(systemName: "shippingbox")
                     .font(.system(size: 9.5, weight: .medium))
@@ -182,27 +155,38 @@ struct SidebarView: View {
                     .font(.system(size: 8, weight: .semibold))
             }
             .foregroundStyle(K9TextColor.tertiary)
-            .contentShape(Rectangle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-    }
+        } content: { dismiss in
+            K9PopoverMenuRow(
+                title: String(localized: "All Repositories"),
+                isSelected: store.repoFilterKey == nil
+            ) {
+                store.setRepoFilter(nil)
+                dismiss()
+            }
 
-    private func repoFilterItem(_ repo: RepoSummary) -> some View {
-        Button {
-            store.setRepoFilter(repo.key)
-        } label: {
-            if store.repoFilterKey == repo.key {
-                Label {
-                    Text(verbatim: repo.key)
-                } icon: {
-                    Image(systemName: "checkmark")
+            if store.showsProjectSwitcher && store.scopeProject == nil {
+                ForEach(store.projects.filter { !$0.repos.isEmpty }) { project in
+                    K9PopoverMenuSectionHeader(title: project.name)
+                    ForEach(project.repos) { repo in
+                        repoFilterItem(repo, dismiss: dismiss)
+                    }
                 }
             } else {
-                Text(verbatim: repo.key)
+                K9PopoverMenuDivider()
+                ForEach(store.scopeRepos) { repo in
+                    repoFilterItem(repo, dismiss: dismiss)
+                }
             }
+        }
+    }
+
+    private func repoFilterItem(_ repo: RepoSummary, dismiss: @escaping () -> Void) -> some View {
+        K9PopoverMenuRow(
+            title: repo.key,
+            isSelected: store.repoFilterKey == repo.key
+        ) {
+            store.setRepoFilter(repo.key)
+            dismiss()
         }
     }
 
