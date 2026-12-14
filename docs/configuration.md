@@ -1,0 +1,69 @@
+# Configuration
+
+Everything K9 stores lives under `~/.k9/`, or under `K9_HOME` when that variable is set, except the Xcode build cache (see `[build_cache]`). Most settings can be edited in K9.app under Settings, which rewrites `config.toml` in place.
+
+Projects and their repositories are tables in the same file, described in [Projects](projects.md). Prices and monthly budgets for the provider channels are described in [API provider billing](api-billing.md).
+
+## `config.toml`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `max_concurrency` | `2` | Tasks running or awaiting input at the same time |
+| `poll_interval_seconds` | `120` | Poll tick interval, at least 15. Takes effect when the server restarts. |
+| `stall_timeout_minutes` | `30` | Idle time before a run is retried or marked stalled |
+| `draft_only` | `true` | Hold review-thread replies as drafts instead of publishing them |
+| `auto_poll_github` | `true` | Pick up new PRs and issues on every tick |
+| `report_language` | `"zh-CN"` | Language of agent reports and briefs (`zh-CN` or `en`) |
+| `[notifications] macos_popup` | `true` | macOS notifications for screening results, decisions, failures, and budget alerts |
+| `[pr_policy] self_authors` | repository owners | GitHub logins whose PRs count as your own |
+| `[pr_policy] self_pr_mode` | `"track_only"` | `track_only` shows your own PRs without running them, `ignore` skips them, `auto` treats them like any other PR |
+
+**`[autonomy]`**
+
+| Key | Default | Effect |
+|---|---|---|
+| `default_level` | `"babysit"` | `manual`, `babysit`, or `autopilot`; tasks can override it |
+| `auto_fix_ci_and_conflicts` | `true` | Fix failing checks and merge conflicts while babysitting |
+| `auto_triage_review_threads` | `true` | Triage review threads while babysitting |
+| `auto_advance_reproduced_issue` | `false` | Start the fix as soon as a bug is reproduced (always on in autopilot) |
+| `auto_verify_after_qa` | `true` | Run the independent verifier after QA (skipped for docs-only diffs) |
+| `auto_interrogate_high_risk` | `true` | Interrogate medium- and high-risk diffs |
+| `auto_fix_gate_findings` | `true` | Queue fixes for verifier and interrogation findings |
+| `auto_ship_after_gates` | `true` | Ship once the gates pass |
+| `require_independent_verifier` | `false` | Block every merge K9 performs, at any autonomy level, until a passing verifier verdict covers the head commit. In autopilot it also starts the verifier. |
+| `verifier_harness` | `"claude"` | Engine used for verifier runs |
+| `auto_restack_children` | `true` | Restack stacked child PRs |
+
+**`[risk]`**: `high_paths` (glob list; defaults cover `.github/**`, `scripts/**`, `Makefile`, `project.yml`, `**/Package.swift`, entitlements, and similar), `medium_changed_lines` (`400`), and `high_changed_lines` (`1500`).
+
+**`[dispatcher]`**: `active_provider`, `fallback_providers` (tried in order), `effort` (`low`, `medium`, `high`, `xhigh`, or `max`; default `medium`), and one `[dispatcher.providers.<name>]` table per channel:
+
+| Key | Meaning |
+|---|---|
+| `type` | `anthropic`, `gemini`, or `openai` (any OpenAI-compatible `/chat/completions` endpoint) |
+| `model` | Model id, required |
+| `api_key_env` | Name of the variable that holds the key, read from `.env` or the environment |
+| `base_url` | Optional. For `anthropic`, the full Messages URL (for example `https://proxy.example.com/v1/messages`); for `openai`, the base before `/chat/completions` (for example `https://llm.example.com/v1`); for `gemini`, the base before `/models/<model>:generateContent` |
+| `monthly_budget_usd`, `*_usd_per_mtok` | See [API provider billing](api-billing.md) |
+
+The K9 Agent runs on `anthropic` and `gemini` channels. A channel is skipped when its key is missing or its budget is used up.
+
+**`[executor]`**: `active_engine`, `fallback_engines` (tried in order when the active engine's command is missing or Rex cannot open its tab, and by automatic retries), `effort` (default `high`, passed to the agent as `--effort`), and one `[executor.engines.<name>]` table per agent CLI with `command`, `args`, and `prompt_mode` (`positional` appends the prompt, `flag_i` passes it with `-i`). The default config defines `agy` and `claude`, both with `--dangerously-skip-permissions`.
+
+**`[simulators]`**: `udids` and `names` pick the Simulator pool. When neither matches a device, K9 picks up to `max(2, max_concurrency)` available iPhones (only those whose name contains "Heeler", when there are any). If the pool then has no iPad, K9 adds one. Simulators are only used when a repository has `platform = "ios"`.
+
+**`[build_cache]`**: `enabled` (`true`), `root` (`~/.k9/cache` in your home folder, also when `K9_HOME` is set), `device_derived_path` (`<root>/derived-device`), and `enable_cas` (`true`, shares an Xcode compilation cache between Simulator builds).
+
+## Files
+
+| Path | Contents |
+|---|---|
+| `config.toml` | The configuration above |
+| `.env` | API keys (mode 600). Never passed to agent runs. |
+| `state.db` | Tasks, runs, drafts, Simulator leases, K9 Agent sessions, and the API usage ledger |
+| `projects/<id>/PROJECT.md` | Shared project documents |
+| `runs/<task_id>/` | `PROMPT.md`, `result.json`, `progress.json`, screenshots, attachments, earlier runs under `history/`, and the `index.html` report |
+| `runtime/` | `k9.sock`, `k9.pid`, and `server.log` |
+| `worktrees/<key>/` | Default worktree root for each repository |
+| `workbench/images/` | Images attached to K9 Agent sessions |
+| `lessons.json` | Lessons written by `k9 reflect` |

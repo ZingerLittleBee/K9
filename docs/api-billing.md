@@ -1,0 +1,31 @@
+# API provider billing
+
+Provider channels, their `type`, `model`, `api_key_env`, and `base_url`, the fallback order, and notifications are configured as described in [Configuration](configuration.md).
+
+K9 meters every call it makes through an API channel (`[dispatcher.providers.<name>]`) and can cap each channel's monthly spend. Edit the fields in K9.app under Settings > API Providers, or in `config.toml`:
+
+```toml
+[dispatcher.providers.claude]
+type = "anthropic"
+model = "claude-opus-5-5"
+api_key_env = "ANTHROPIC_API_KEY"
+monthly_budget_usd = 50
+
+[dispatcher.providers.relay]
+type = "openai"
+model = "relay-large"
+api_key_env = "RELAY_API_KEY"
+base_url = "https://llm.example.com/v1"
+monthly_budget_usd = 20
+input_usd_per_mtok = 0.8
+output_usd_per_mtok = 3.2
+cache_read_usd_per_mtok = 0.08
+```
+
+- **Keys**: all optional. `monthly_budget_usd` is greater than 0. `input_usd_per_mtok`, `output_usd_per_mtok`, `cache_read_usd_per_mtok`, and `cache_write_usd_per_mtok` are USD per million tokens, 0 or more.
+- **Cost**: each call is priced from the built-in pi-ai price list for the channel's `type`, matched by its exact `model` id. Each price key you set overrides that field only. Cache prices fall back to the list price, or 0 when the model is not listed. A model that is not listed records tokens without a cost unless both `input_usd_per_mtok` and `output_usd_per_mtok` are set, and calls without a cost do not count toward the budget.
+- **Budget**: spend counts per calendar month in the server's local time. K9 logs a warning, plus a macOS notification when notifications are on, at 80% and at 100% of the budget, once each per month. Changing the budget re-arms them.
+- **Exhausted channels**: a channel at or over its budget is skipped. Dispatcher calls use the next channel in the fallback order, and the K9 Agent picks the next usable channel at its next launch. Raising or removing the budget makes the channel usable again.
+- **Estimates**: spend comes from K9's own ledger, not from the provider, and can differ from the provider's invoice. Set price overrides for OpenAI-compatible endpoints and other channels whose prices differ from the list.
+- **Ledger**: one row per model call in the `api_usage` table of `~/.k9/state.db`. Calls whose response K9 rejects are still recorded; requests that fail before a billed response are not. Renaming a channel in Settings moves its history; a removed channel keeps it.
+- **Where to see it**: Settings > API Providers, each K9 Agent session header, and the task Inspector.
