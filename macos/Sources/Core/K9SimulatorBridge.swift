@@ -329,7 +329,7 @@ public final class K9SimulatorScreenSession {
     private var registeredPorts: [(NSObject, NSUUID)] = []
     private var pollTimer: Timer?
     private var stopped = false
-    private let callbackQueue = DispatchQueue(label: "com.k9.simulator.screen", qos: .userInteractive)
+    private let callbackQueue = DispatchQueue(label: "dev.bybee.k9.simulator.screen", qos: .userInteractive)
 
     public init(udid: String) {
         self.udid = udid

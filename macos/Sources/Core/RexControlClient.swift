@@ -151,8 +151,8 @@ final class RexControlClient: @unchecked Sendable {
         let recordedAt: Date
     }
 
-    let queue = DispatchQueue(label: "com.k9.app.rex.control", qos: .userInitiated)
-    private let logger = Logger(subsystem: "com.k9.app", category: "rex.control")
+    let queue = DispatchQueue(label: "dev.bybee.k9.rex.control", qos: .userInitiated)
+    private let logger = Logger(subsystem: "dev.bybee.k9", category: "rex.control")
     private let limitLock = NSLock()
     private var messageLimit = 65536
 

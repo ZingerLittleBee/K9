@@ -16,8 +16,8 @@ HELPER_BUILD="$BUILD_DIR/k9"
 APP="$EXPORT_DIR/K9.app"
 HELPER="$APP/Contents/Helpers/k9"
 INFO_PLIST="$ROOT/macos/Info.plist"
-HELPER_IDENTIFIER="com.k9.app.k9"
-DMG_IDENTIFIER="com.k9.app.dmg"
+HELPER_IDENTIFIER="dev.bybee.k9.helper"
+DMG_IDENTIFIER="dev.bybee.k9.dmg"
 
 resolve_settings() {
   if [ -n "${VERSION:-}" ]; then

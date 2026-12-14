@@ -185,8 +185,8 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
     let sessionId: String
     let windowId: String
     private let control: RexControlClient
-    private let queue = DispatchQueue(label: "com.k9.app.rex.stream", qos: .userInitiated)
-    private let logger = Logger(subsystem: "com.k9.app", category: "rex.stream")
+    private let queue = DispatchQueue(label: "dev.bybee.k9.rex.stream", qos: .userInitiated)
+    private let logger = Logger(subsystem: "dev.bybee.k9", category: "rex.stream")
     private let statusHandler: @Sendable (RexStreamStatus) -> Void
 
     private var terminal: InMemoryTerminalSession?

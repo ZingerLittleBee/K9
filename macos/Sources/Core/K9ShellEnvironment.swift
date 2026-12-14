@@ -14,7 +14,7 @@ public actor K9ShellEnvironment {
     static let droppedVariables: Set<String> = ["PWD", "OLDPWD", "SHLVL", "_", resolvingVariable]
     static let defaultTimeout: TimeInterval = 10
 
-    private static let logger = Logger(subsystem: "com.k9.app", category: "shell-environment")
+    private static let logger = Logger(subsystem: "dev.bybee.k9", category: "shell-environment")
 
     private var cached: K9ShellEnvironmentSnapshot?
     private var pending: Task<K9ShellEnvironmentSnapshot, Never>?

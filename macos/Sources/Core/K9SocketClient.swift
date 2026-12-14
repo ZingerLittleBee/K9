@@ -67,9 +67,9 @@ public final class K9SocketClient: @unchecked Sendable {
     public let logFileURL: URL
     public let configFileURL: URL
 
-    private let streamQueue = DispatchQueue(label: "com.k9.app.ipc.stream", qos: .userInitiated)
-    private let rpcQueue = DispatchQueue(label: "com.k9.app.ipc.rpc", qos: .userInitiated)
-    private let processQueue = DispatchQueue(label: "com.k9.app.ipc.process", qos: .userInitiated)
+    private let streamQueue = DispatchQueue(label: "dev.bybee.k9.ipc.stream", qos: .userInitiated)
+    private let rpcQueue = DispatchQueue(label: "dev.bybee.k9.ipc.rpc", qos: .userInitiated)
+    private let processQueue = DispatchQueue(label: "dev.bybee.k9.ipc.process", qos: .userInitiated)
 
     private var isSubscribing = false
     private var streamEventHandler: (@Sendable (K9StreamEvent) -> Void)?

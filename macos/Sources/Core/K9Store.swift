@@ -193,7 +193,7 @@ public final class K9Store {
     @ObservationIgnored private var followupDraftPersistTask: Task<Void, Never>?
     @ObservationIgnored private var didRestoreScope = false
 
-    private static let logger = Logger(subsystem: "com.k9.app", category: "server")
+    private static let logger = Logger(subsystem: "dev.bybee.k9", category: "server")
     private static let followupDraftTextsDefaultsKey = "k9.followup.draftTexts.v1"
     private static let followupDraftEnginesDefaultsKey = "k9.followup.draftEngines.v1"
     private static let scopeDefaultsKey = "k9.projectScope.v1"
