@@ -3729,8 +3729,54 @@ public final class K9Store {
         openURL("x-apple.systempreferences:com.apple.Notifications-Settings.extension")
     }
 
-    public func openLanguageSettings() {
-        openURL("x-apple.systempreferences:com.apple.Localization-Settings.extension")
+    public func relaunchApp() {
+        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+        let bundleURL = Bundle.main.bundleURL
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let k9Home = ProcessInfo.processInfo.environment["K9_HOME"]
+
+        let script = """
+        i=0
+        while kill -0 "$1" 2>/dev/null && [ "$i" -lt 200 ]; do
+          sleep 0.05
+          i=$((i + 1))
+        done
+        if kill -0 "$1" 2>/dev/null; then
+          exit 0
+        fi
+        shift
+        exec /usr/bin/open "$@"
+        """
+
+        var arguments = ["-c", script, "k9-relaunch", String(pid), "-n"]
+        if let k9Home, !k9Home.isEmpty {
+            arguments.append(contentsOf: ["--env", "K9_HOME=\(k9Home)"])
+        }
+        arguments.append(bundleURL.path)
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+
+        do {
+            try process.run()
+            NSApp.terminate(nil)
+        } catch {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            configuration.createsNewApplicationInstance = true
+            if let k9Home, !k9Home.isEmpty {
+                configuration.environment = ["K9_HOME": k9Home]
+            }
+            NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { _, _ in
+                Task { @MainActor in
+                    NSApp.terminate(nil)
+                }
+            }
+        }
     }
 
     public func chooseDirectory(title: String, message: String, current: String?) -> String? {

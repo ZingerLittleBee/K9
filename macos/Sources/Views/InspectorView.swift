@@ -1830,17 +1830,29 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Maintainer Decision Needed")
                     .font(K9Type.sectionTitle)
-                if !openQuestions.isEmpty {
-                    IssueBulletList(items: openQuestions, bulletColor: K9Hue.purple.symbolColor)
-                        .padding(.top, 3)
-                        .padding(.bottom, 4)
-                } else if let reason {
+                if let reason {
                     Text(K9MarkdownBlock.inline(reason))
                         .font(K9Type.body)
                         .lineSpacing(3)
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 3)
+                        .padding(.bottom, openQuestions.isEmpty ? 4 : 0)
+                }
+                if !openQuestions.isEmpty {
+                    if reason != nil {
+                        HStack(alignment: .center, spacing: 5) {
+                            Image(systemName: "questionmark.circle")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .frame(width: 14, height: 14, alignment: .center)
+                            Text("Open Questions")
+                                .font(K9Type.captionSemibold)
+                        }
+                        .foregroundStyle(K9TextColor.secondary)
+                        .padding(.top, 6)
+                    }
+                    IssueBulletList(items: openQuestions, bulletColor: K9Hue.purple.symbolColor)
                         .padding(.top, 3)
                         .padding(.bottom, 4)
                 }

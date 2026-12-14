@@ -487,6 +487,8 @@ struct SettingsView: View {
     @State private var engineEditor: EngineEditorContext?
     @State private var showsNewSimulator = false
     @State private var lastRemoval: SettingsRemoval?
+    @State private var interfaceLanguage: K9InterfaceLanguage = K9InterfaceLanguage.currentSelection()
+    @State private var systemLocalization: String = K9InterfaceLanguage.systemPreferredLocalization()
 
     private static let mediumRiskKey = "risk.medium_changed_lines"
     private static let highRiskKey = "risk.high_changed_lines"
@@ -554,7 +556,13 @@ struct SettingsView: View {
         .task {
             await refreshTerminalFontState(forceRefresh: false)
         }
+        .onAppear {
+            interfaceLanguage = K9InterfaceLanguage.currentSelection()
+            systemLocalization = K9InterfaceLanguage.systemPreferredLocalization()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            interfaceLanguage = K9InterfaceLanguage.currentSelection()
+            systemLocalization = K9InterfaceLanguage.systemPreferredLocalization()
             Task {
                 await refreshTerminalFontState(forceRefresh: true)
             }
@@ -1046,13 +1054,57 @@ struct SettingsView: View {
                 if showReport {
                     SettingsRowDivider()
                 }
-                row("interfaceLanguage", filter) {
-                    Text(String(localized: "Follows System (\(interfaceLanguageName))"))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .lineLimit(1)
-                    SettingsActionButton(title: String(localized: "Open System Settings…"), symbolName: "arrow.up.forward.square") {
-                        store.openLanguageSettings()
+                let targetLocalization = interfaceLanguage.resolvedLocalization(systemLocalization: systemLocalization)
+                let needsRestart = interfaceLanguage.needsRestart(systemLocalization: systemLocalization)
+                SettingsRow(
+                    title: filter.title("interfaceLanguage"),
+                    detail: filter.detail("interfaceLanguage"),
+                    chips: needsRestart ? [SettingsChip.pendingRestart] : []
+                ) {
+                    Picker(filter.title("interfaceLanguage"), selection: Binding(
+                        get: { interfaceLanguage },
+                        set: { next in
+                            interfaceLanguage = next
+                            K9InterfaceLanguage.apply(next)
+                        }
+                    )) {
+                        ForEach(K9InterfaceLanguage.allCases) { option in
+                            Text(option.title)
+                                .tag(option)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
+                } footer: {
+                    if needsRestart {
+                        HStack(alignment: .center, spacing: 10) {
+                            Image(systemName: "arrow.clockwise.circle.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(K9Hue.amber.symbolColor)
+                            Text(String(localized: "Restart K9 to switch the interface language to \(K9InterfaceLanguage.displayName(for: targetLocalization))."))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(K9TextColor.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 8)
+                            SettingsActionButton(
+                                title: String(localized: "Restart Now"),
+                                symbolName: "arrow.clockwise"
+                            ) {
+                                store.relaunchApp()
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(K9Hue.amber.baseColor.opacity(0.11))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(K9Hue.amber.baseColor.opacity(0.32), lineWidth: 0.75)
+                        )
                     }
                 }
             }
@@ -1070,11 +1122,6 @@ struct SettingsView: View {
                 store.openNotificationSettings()
             }
         }
-    }
-
-    private var interfaceLanguageName: String {
-        let identifier = Bundle.main.preferredLocalizations.first ?? "en"
-        return Locale(identifier: identifier).localizedString(forIdentifier: identifier) ?? identifier
     }
 
     @ViewBuilder
@@ -1979,8 +2026,8 @@ struct SettingsView: View {
         )
         add(
             "interfaceLanguage", .language, String(localized: "Interface Language"),
-            String(localized: "The app follows your macOS language settings."),
-            ["language", "locale", interfaceLanguageName]
+            String(localized: "Language for K9's menus, labels and settings. Takes effect after K9 restarts."),
+            ["language", "locale", "AppleLanguages", "English", "简体中文", String(localized: "Follow System"), String(localized: "Restart Now")]
         )
         add(
             "terminalFontFamily", .terminalFont, String(localized: "Font"),

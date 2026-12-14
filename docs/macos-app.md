@@ -1,6 +1,6 @@
 # The macOS app
 
-From a checkout, `k9 app` opens `macos/build/K9.app` and builds it first when it is missing (`--rebuild` forces a build). `make app` builds it, `make run-app` builds if needed and opens it, and `make clean-app` removes the build. The app is available in English and Simplified Chinese.
+From a checkout, `k9 app` opens `macos/build/K9.app` and builds it first when it is missing (`--rebuild` forces a build). `make app` builds it, `make run-app` builds if needed and opens it, and `make clean-app` removes the build. The app is available in English and Simplified Chinese, and the interface language can be changed in Settings > General > Language & Notifications (takes effect after restarting K9).
 
 The released K9.app ([Install](../README.md#download-k9app)) bundles the server and runs it from `K9.app/Contents/Helpers/k9`; `k9 app` from that tool opens the app it belongs to. After an update, K9 restarts a server that runs a different version or comes from another copy of K9, but never a server started from source. K9 > Check for Updates… and Settings > App > Updates check for a new version through Sparkle. K9 > Install Command Line Tool… and Settings > App > Command Line Tool link `/usr/local/bin/k9` to the bundled tool, after asking for an administrator password. When K9 runs from the disk image or another temporary location, it asks you to move it to Applications before it starts the server.
 

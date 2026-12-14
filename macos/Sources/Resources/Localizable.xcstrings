@@ -9085,19 +9085,19 @@
         }
       }
     },
-    "Follows System (%@)": {
+    "Follow System": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Follows System (%@)"
+            "value": "Follow System"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "跟随系统（%@）"
+            "value": "跟随系统"
           }
         }
       }
@@ -10637,6 +10637,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "语言与通知"
+          }
+        }
+      }
+    },
+    "Language for K9's menus, labels and settings. Takes effect after K9 restarts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language for K9's menus, labels and settings. Takes effect after K9 restarts."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 菜单、标签和设置界面使用的语言。重启 K9 后生效。"
           }
         }
       }
@@ -13078,23 +13095,6 @@
         }
       }
     },
-    "Open System Settings…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open System Settings…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开系统设置…"
-          }
-        }
-      }
-    },
     "Open this task in the Live Rex terminal tab (⌘L)": {
       "extractionState": "manual",
       "localizations": {
@@ -15088,6 +15088,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "重启"
+          }
+        }
+      }
+    },
+    "Restart K9 to switch the interface language to %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart K9 to switch the interface language to %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重启 K9 以将界面语言切换为 %@。"
+          }
+        }
+      }
+    },
+    "Restart Now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart Now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即重启"
           }
         }
       }
@@ -17996,23 +18030,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Agent 会在当前内容（含未保存的修改）基础上修订。"
-          }
-        }
-      }
-    },
-    "The app follows your macOS language settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The app follows your macOS language settings."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "App 界面跟随 macOS 的语言设置。"
           }
         }
       }
