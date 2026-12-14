@@ -11953,8 +11953,8 @@ function mergedBaseNote(base: string, merged: MergedBase): string {
   }
   const lost =
     stranded.pr.id === merged.parent.id
-      ? `its base ${base} is the branch of PR #${merged.parent.number}, which was merged into ${stranded.branch} after PR #${stranded.branchPR.number} from that branch had already merged, so PR #${merged.parent.number}'s changes never reached ${merged.target}`
-      : `its base ${base} is the branch of PR #${merged.parent.number}, which is already merged, but PR #${stranded.pr.number} further down the stack was merged into ${stranded.branch} after PR #${stranded.branchPR.number} from that branch had already merged, so their changes never reached ${merged.target}`;
+      ? `its base ${base} is the branch of PR #${merged.parent.number}, which was merged into ${stranded.branch}, but PR #${stranded.branchPR.number} from that branch merged without its changes, so PR #${merged.parent.number}'s changes never reached ${merged.target}`
+      : `its base ${base} is the branch of PR #${merged.parent.number}, which is already merged, but PR #${stranded.pr.number} further down the stack was merged into ${stranded.branch}, and PR #${stranded.branchPR.number} from that branch merged without its changes, so their changes never reached ${merged.target}`;
   return `${lost}; get them onto ${merged.target} first, because moving it onto ${merged.target} now would drop them`;
 }
 
