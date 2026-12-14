@@ -431,7 +431,7 @@ public final class K9Store {
                     && filterMode.matches(task)
                     && matchesSearch(task, query: query)
             }
-            .sorted(by: Self.stableTaskOrder)
+            .sorted(by: Self.newestFirstOrder)
     }
 
     public var filteredIssueTasks: [TaskRecord] {
@@ -442,7 +442,7 @@ public final class K9Store {
                     && filterMode.matches(task)
                     && matchesSearch(task, query: query)
             }
-            .sorted(by: Self.descendingNumberOrder)
+            .sorted(by: Self.newestFirstOrder)
     }
 
     public var filteredEvaluationTasks: [TaskRecord] {
@@ -547,7 +547,10 @@ public final class K9Store {
         }
     }
 
-    private static func descendingNumberOrder(_ lhs: TaskRecord, _ rhs: TaskRecord) -> Bool {
+    private static func newestFirstOrder(_ lhs: TaskRecord, _ rhs: TaskRecord) -> Bool {
+        if lhs.createdAt != rhs.createdAt {
+            return lhs.createdAt > rhs.createdAt
+        }
         if lhs.number != rhs.number {
             return lhs.number > rhs.number
         }
