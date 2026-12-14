@@ -11951,6 +11951,45 @@ async function changesAlreadyIn(config: RepoScopedConfig, head: string, tip: str
   return merged !== null && merged === (await commitTree(config, tip));
 }
 
+async function rebaseMergedCommits(
+  config: RepoScopedConfig,
+  mergeCommit: string,
+  landing: string,
+  mergedHead: string
+): Promise<boolean> {
+  await ensureCommit(config, mergedHead);
+  const headParent = (await commitParents(config, mergedHead))[0];
+  if (!headParent || headParent === landing) {
+    return false;
+  }
+  const res = await runCommand(
+    ["git", "-C", config.repo_path, "show", "-s", "--format=%an%x00%ae%x00%at%x00%s", mergeCommit, mergedHead, landing, headParent],
+    { timeoutMs: 10000 }
+  );
+  if (res.exitCode !== 0) {
+    throw new Error(`git could not read the commits around ${shortSha(mergeCommit)}`);
+  }
+  const [merged, head, landed, before] = res.stdout.split("\n");
+  return merged === head && landed === before;
+}
+
+async function landedChangesIn(
+  config: RepoScopedConfig,
+  mergeCommit: string,
+  mergedHead: string,
+  into: string
+): Promise<boolean> {
+  const parents = await commitParents(config, mergeCommit);
+  if (
+    parents.length === 0 ||
+    (parents.length === 1 && (await rebaseMergedCommits(config, mergeCommit, parents[0], mergedHead)))
+  ) {
+    return false;
+  }
+  const merged = await cleanMergeTree(config, into, mergeCommit, parents[0]);
+  return merged !== null && merged === (await commitTree(config, into));
+}
+
 async function findStrandedMerge(
   config: RepoScopedConfig,
   chain: TaskRecord[],
@@ -12005,6 +12044,13 @@ async function findStrandedMerge(
       }
     } catch (err) {
       segmentError = err;
+    }
+    try {
+      if (await landedChangesIn(config, nodeLive.mergeCommit, await headOf(node), nextHead)) {
+        continue;
+      }
+    } catch (err) {
+      segmentError ??= err;
     }
     if (await reachedTip()) {
       return null;
