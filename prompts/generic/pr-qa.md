@@ -44,6 +44,7 @@ Example milestones: `10` (diff review), `35` (setup, build & checks), `65` (beha
 ### Step 4: Take Over and Fix (Do Not Bounce Back to Contributor)
 If the PR is valuable and has build errors, failing checks or tests, merge conflicts with `{{BASE_REF}}`, a changelog or documentation update that the repository's conventions require and the PR lacks, added comments or lint suppressions that break the comment rule below, or behavior bugs:
 1. Fix them directly in this worktree. Follow the repository's conventions, keep code clean, and regenerate generated files only with the repository's documented command. {{CODE_COMMENT_RULE}}
+   - Merge conflicts with `{{BASE_REF}}`: {{CONFLICT_MERGE_STEP}} Never merge any other branch or commit into this branch.
 2. Commit your fix locally on this branch, following the repository's commit message convention (check `git log`): imperative subject under 72 characters, NO AI attribution trailers (preserve contributor credit; do NOT push or merge).
 3. Re-run the affected checks and the behavior verification until everything passes.
 4. Set `status: "took_over_and_fixed"` and list every fix in `fixes_applied_by_agent`.

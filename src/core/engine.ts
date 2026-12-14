@@ -1450,18 +1450,23 @@ async function enqueuePRAtHead(
     const changes = await fetchPRChanges(config, pr);
     files = changes.files;
     if (changes.error) {
+      const selfBypassed = isSelfBypassedPR(config, pr.author?.login);
       log(
-        changes.tooLarge
-          ? `Diff of ${taskId} at ${shortSha(pr.headRefOid)} is too large to screen: ${changes.error}`
-          : `Could not fetch diff for ${taskId}: ${changes.error}`
+        `${
+          changes.tooLarge
+            ? `Diff of ${taskId} at ${shortSha(pr.headRefOid)} is too large to screen: ${changes.error}`
+            : `Could not fetch diff for ${taskId}: ${changes.error}`
+        }${selfBypassed ? "; queuing it without screening because its author is in self_authors" : ""}`
       );
-      screened = {
-        provider: "k9",
-        result: unscreenedPRDecision(config, {
-          kind: changes.tooLarge ? "diff_too_large" : "diff_fetch",
-          error: changes.error,
-        }),
-      };
+      if (!selfBypassed) {
+        screened = {
+          provider: "k9",
+          result: unscreenedPRDecision(config, {
+            kind: changes.tooLarge ? "diff_too_large" : "diff_fetch",
+            error: changes.error,
+          }),
+        };
+      }
     } else {
       try {
         screened = await screenPRDiff(config, taskId, pr, files, changes.diff);
@@ -2992,7 +2997,7 @@ async function dispatchQueuedTasksOnce(
       let worktreePath = config.repo_path;
       let branchName: string | null = task.branch_name || null;
       let prForDispatch: GitHubPR | null = null;
-      const baseRef = resolveBaseRef(task);
+      let baseRef = resolveBaseRef(task);
       let body = "";
       let priorFindings = "(none)";
       let maintainerGuidance = request.guidance?.trim() || "(none)";
@@ -3005,12 +3010,6 @@ async function dispatchQueuedTasksOnce(
           ? defaultImageOnlyFollowupPrompt(request.screenshots.length)
           : "");
       const failedCISummary = request.failed_ci_summary?.trim() || "(none)";
-      const mergeConflictSummary =
-        request.merge_conflict_summary?.trim() || `No merge conflicts with ${baseRef}.`;
-      const conflictMergeStep = isFixCIMode
-        ? request.conflict_merge_step?.trim() ||
-          conflictMergeInstruction(await resolveConflictMergeTarget(config, db, task))
-        : "(none)";
       const reviewThreadsSummary = request.threads_summary?.trim() || "(none)";
       const openInRexAfterLaunch = isFollowupMode && Boolean(request.open_in_rex);
       const forceFreshRexTab = isReviewRunKind(run.kind);
@@ -3249,40 +3248,6 @@ async function dispatchQueuedTasksOnce(
         body = issue.body || "(no description)";
       }
 
-      if ((task.retry_count || 0) > 0) {
-        const retryNote = `Automatic recovery attempt ${task.retry_count}/${task.max_retries || 3} after an interrupted previous run (${task.last_error || "session interrupted"}). Inspect existing edits in the worktree (git status / git diff) and existing ${config.platform === "ios" ? "screenshots" : "artifacts"} in ${getRunDir(task.id)} so you continue from prior progress rather than starting over.`;
-        maintainerGuidance =
-          maintainerGuidance === "(none)" ? retryNote : `${retryNote}\n\n${maintainerGuidance}`;
-      }
-
-      if (task.kind === "pr") {
-        const baseBranch = baseRef.slice("origin/".length);
-        const fetchedBase = await fetchOriginHead(config.repo_path, baseBranch);
-        if (!fetchedBase.ok) {
-          throw new Error(
-            `Could not fetch the base branch ${baseBranch} of PR #${task.number}: ${compactDetail(fetchedBase.error)}`
-          );
-        }
-      }
-
-      let agentWorktreePath = worktreePath;
-      if (isInterrogateMode) {
-        const targetRes = await runCommand(
-          ["git", "-C", worktreePath, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-          { timeoutMs: 10000 }
-        );
-        const targetSha = targetRes.exitCode === 0 ? targetRes.stdout.trim() : "";
-        if (!targetSha) {
-          throw new Error(`No commit to interrogate for ${task.id} in ${worktreePath}`);
-        }
-        agentWorktreePath = await prepareScratchWorktree(config, scratchWorktreeName(run.id), targetSha);
-        request.scratch_worktree = agentWorktreePath;
-        db.updateRun(run.id, { request_json: JSON.stringify(request) });
-      }
-
-      const resultPath = getResultPath(task.id);
-      preservePriorResult(task.id, run);
-
       const templateName = isEvalReadOnlyFollowup
         ? "eval-followup.md"
         : isFollowupMode
@@ -3306,6 +3271,59 @@ async function dispatchQueuedTasksOnce(
                           : task.kind === "issue_bug"
                             ? "issue-repro.md"
                             : "issue-feature.md";
+      let mergeConflictSummary = "";
+      let conflictMergeStep = "(none)";
+      if (task.kind === "pr") {
+        baseRef = await fetchPRRunBase(config, db, task, prForDispatch, log);
+        const current = db.getTask(task.id) || task;
+        if (templateName === "pr-fix-ci.md") {
+          const target = await resolveConflictMergeTarget(config, db, current);
+          const attempt = request.ci_fix_attempt ?? current.ci_fix_attempt;
+          const refusal = conflictRoundRefusal(current, target, attempt, current.ci_status === "failing");
+          if (refusal) {
+            throw new ConflictRoundRefused(refusal);
+          }
+          const roundPrompt = fixCIRoundPrompt(
+            current,
+            target,
+            attempt,
+            request.ci_fix_max_attempts ?? current.ci_fix_max_attempts
+          );
+          mergeConflictSummary = roundPrompt.conflictSummary;
+          conflictMergeStep = roundPrompt.step;
+          maintainerGuidance = [roundPrompt.roundNote, request.operator_guidance?.trim()].filter(Boolean).join("\n\n");
+          request.merge_conflict_summary = mergeConflictSummary;
+          request.guidance = maintainerGuidance;
+          db.updateRun(run.id, { request_json: JSON.stringify(request) });
+        } else if (templateName === "pr-qa.md") {
+          conflictMergeStep = conflictMergeInstruction(await resolveConflictMergeTarget(config, db, current));
+        }
+      }
+      mergeConflictSummary ||= `No merge conflicts with ${baseRef}.`;
+
+      if ((task.retry_count || 0) > 0) {
+        const retryNote = `Automatic recovery attempt ${task.retry_count}/${task.max_retries || 3} after an interrupted previous run (${task.last_error || "session interrupted"}). Inspect existing edits in the worktree (git status / git diff) and existing ${config.platform === "ios" ? "screenshots" : "artifacts"} in ${getRunDir(task.id)} so you continue from prior progress rather than starting over.`;
+        maintainerGuidance =
+          maintainerGuidance === "(none)" ? retryNote : `${retryNote}\n\n${maintainerGuidance}`;
+      }
+
+      let agentWorktreePath = worktreePath;
+      if (isInterrogateMode) {
+        const targetRes = await runCommand(
+          ["git", "-C", worktreePath, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+          { timeoutMs: 10000 }
+        );
+        const targetSha = targetRes.exitCode === 0 ? targetRes.stdout.trim() : "";
+        if (!targetSha) {
+          throw new Error(`No commit to interrogate for ${task.id} in ${worktreePath}`);
+        }
+        agentWorktreePath = await prepareScratchWorktree(config, scratchWorktreeName(run.id), targetSha);
+        request.scratch_worktree = agentWorktreePath;
+        db.updateRun(run.id, { request_json: JSON.stringify(request) });
+      }
+
+      const resultPath = getResultPath(task.id);
+      preservePriorResult(task.id, run);
 
       let taskRelatedPRs = parseRelatedPRs(task.related_prs_json);
       if (
@@ -3577,6 +3595,10 @@ async function dispatchQueuedTasksOnce(
         holdUnacceptedPRHead(config, db, task, run, err, log);
         continue;
       }
+      if (err instanceof ConflictRoundRefused) {
+        await skipRefusedConflictRound(config, db, task, run, request, err.message, log);
+        continue;
+      }
       db.updateRun(run.id, { status: "failed", finished_at: new Date().toISOString() });
       db.closeOpenRuns(task.id);
       const failedFollowupJson = failPendingFollowupMessages(task.id, `Launch failed: ${message.slice(0, 180)}`);
@@ -3601,6 +3623,86 @@ async function dispatchQueuedTasksOnce(
   }
 }
 
+async function fetchPRRunBase(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  livePR: GitHubPR | null,
+  log: LogFn
+): Promise<string> {
+  const recorded = resolveBaseRef(task).slice("origin/".length);
+  const fetched = await fetchOriginHead(config.repo_path, recorded);
+  if (fetched.ok) {
+    return `origin/${recorded}`;
+  }
+  const failure = `Could not fetch the base branch ${recorded} of PR #${task.number}: ${compactDetail(fetched.error)}`;
+  const pr = livePR || (await getPR(config.repo, task.number).catch(() => null));
+  const live = (pr?.baseRefName || "").trim();
+  if (!pr || !live || live === recorded) {
+    throw new Error(failure);
+  }
+  await syncPRWatchMetadata(config, db, task.id, pr, { fetchThreads: false, log });
+  syncAllPRStacks(config, db);
+  const fetchedLive = await fetchOriginHead(config.repo_path, live);
+  if (!fetchedLive.ok) {
+    throw new Error(
+      `Could not fetch the base branch ${recorded} of PR #${task.number}, nor its new base ${live}: ${compactDetail(fetchedLive.error)}`
+    );
+  }
+  log(`Base branch ${recorded} of PR #${task.number} could not be fetched, and the PR now targets ${live}; ${task.id} runs against ${live}`);
+  return `origin/${live}`;
+}
+
+async function skipRefusedConflictRound(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  run: RunRecord,
+  request: RunRequestPayload,
+  why: string,
+  log: LogFn
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  db.updateRun(run.id, { status: "cancelled", finished_at: nowIso });
+  db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+  const prior = request.prior_status;
+  db.updateTask(task.id, {
+    status: prior && prior !== "queued" && prior !== "running" && prior !== "awaiting_input" ? prior : "needs_review",
+    summary: request.prior_summary ?? task.summary,
+    progress_step: why.slice(0, 300),
+    finished_at: nowIso,
+  });
+  recordTaskDecision(task.id, {
+    phase: "start",
+    decision: "not-launched:conflict-no-merge-target",
+    why,
+    evidence: `run=${run.id}:${run.kind} base=${resolveBaseRef(db.getTask(task.id) || task)}`,
+    result: "skipped",
+  });
+  refreshTaskDecisionBrief(config, db, task.id);
+  log(`Did not launch ${task.id}: ${why}`);
+  await advanceRunQueue(config, db, task.id, log);
+}
+
+function rescreenFailedReason(
+  config: K9Config,
+  prNumber: number,
+  liveSha: string,
+  detail: string,
+  retrying: boolean
+): string {
+  const live = shortSha(liveSha);
+  const chinese = isChineseReportLanguage(config.report_language);
+  if (retrying) {
+    return chinese
+      ? `K9 没能预筛 PR #${prNumber} 的新提交（${live}）：${detail}。下次轮询时会再试，预筛放行之前不会在这台 Mac 上检出运行它们；也可以现在重新入队这个 PR 来预筛。`
+      : `K9 could not screen the new commits (${live}) of PR #${prNumber}: ${detail}. It will try again on the next poll and will not check them out and run them on this Mac before a screening lets them proceed; you can also enqueue the PR again to screen it now.`;
+  }
+  return chinese
+    ? `K9 没能预筛 PR #${prNumber}（${live}）：${detail}。重新入队这个 PR 即可预筛，或者批准它，不经预筛运行这个提交。`
+    : `K9 could not screen PR #${prNumber} at ${live}: ${detail}. Enqueue the PR again to screen it, or approve it to run this commit without screening.`;
+}
+
 function holdUnacceptedPRHead(
   config: RepoScopedConfig,
   db: K9Database,
@@ -3616,6 +3718,7 @@ function holdUnacceptedPRHead(
   db.closeOpenRuns(task.id);
   const failedFollowupJson = failPendingFollowupMessages(task.id, err.message);
   const current = db.getTask(task.id) || task;
+  const retryHead = current.head_sha && current.head_sha !== err.liveSha ? current.head_sha : err.acceptedSha;
   if (current.ci_fix_loop_active === 1) {
     db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
   }
@@ -3646,9 +3749,20 @@ function holdUnacceptedPRHead(
   refreshTaskDecisionBrief(config, db, task.id);
   log(`Did not launch ${task.id}: PR #${task.number} head ${live} is not the commit K9 accepted (${accepted}); screening it again`);
   void enqueuePR(config, db, task.number, { fromPoll: true, log }).catch((rescreenErr) => {
+    const detail = rescreenErr instanceof Error ? rescreenErr.message : String(rescreenErr);
+    const latest = db.getTask(task.id);
+    const stillHeld = latest?.status === "needs_decision" && latest.head_sha === err.liveSha;
     log(
-      `Could not screen the new head of ${task.id}: ${rescreenErr instanceof Error ? rescreenErr.message : String(rescreenErr)}`
+      `Could not screen the new head of ${task.id}: ${detail}${stillHeld && retryHead ? "; the next poll screens it again" : ""}`
     );
+    if (!stillHeld) {
+      return;
+    }
+    db.updateTask(task.id, {
+      ...(retryHead ? { head_sha: retryHead } : {}),
+      summary: rescreenFailedReason(config, task.number, err.liveSha, compactDetail(detail), Boolean(retryHead)),
+    });
+    refreshTaskDecisionBrief(config, db, task.id);
   });
 }
 
@@ -3902,7 +4016,9 @@ interface RunRequestPayload {
   guidance?: string;
   failed_ci_summary?: string;
   merge_conflict_summary?: string;
-  conflict_merge_step?: string;
+  operator_guidance?: string;
+  ci_fix_attempt?: number;
+  ci_fix_max_attempts?: number;
   prior_status?: TaskStatus;
   prior_summary?: string | null;
   prior_findings?: string;
@@ -6582,8 +6698,11 @@ async function runAutoBabysitIfEligible(
     (latest.ci_fix_attempt || 0) < (latest.ci_fix_max_attempts || 5) &&
     (latest.blocker_tier === "merge-conflicts" || latest.blocker_tier === "failing-checks")
   ) {
-    log(`Auto-babysit ${taskId}: tier=${latest.blocker_tier} -> dispatching fix_ci (level=${level})`);
     try {
+      if (await skipConflictWithoutMergeTarget(config, db, latest, log)) {
+        return;
+      }
+      log(`Auto-babysit ${taskId}: tier=${latest.blocker_tier} -> dispatching fix_ci (level=${level})`);
       await fixPRCIAction(config, db, taskId, { requestedBy: "autonomy", log });
     } catch (err) {
       log(
@@ -7635,56 +7754,90 @@ type ConflictMergeTarget =
   | { kind: "commit"; base: string; sha: string; parentNumber: number }
   | { kind: "none"; base: string; reason: string };
 
-function stackBaseParentTask(
+const forkPRCache = new Map<string, boolean>();
+
+async function isForkPR(repo: string, prNumber: number): Promise<boolean> {
+  const key = `${repo}#${prNumber}`;
+  const cached = forkPRCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const fork = (await readPRBaseState(repo, prNumber)).isCrossRepository;
+  forkPRCache.set(key, fork);
+  return fork;
+}
+
+function baseParentCandidates(
   config: RepoScopedConfig,
   db: K9Database,
   task: TaskRecord,
   base: string
-): TaskRecord | null {
-  const matches = db
-    .listTasksForRepo(config.repo_key, true)
-    .filter(
-      (t) =>
-        t.kind === "pr" && t.id !== task.id && t.head_ref_name === base && taskMatchesRepo(t, config.current_repo)
-    );
-  return matches.find((t) => t.id === task.parent_task_id) || matches.find((t) => t.status !== "archived") || null;
+): TaskRecord[] {
+  const owns = (t: TaskRecord | null): t is TaskRecord =>
+    t !== null &&
+    t.kind === "pr" &&
+    t.id !== task.id &&
+    t.repo_key === config.repo_key &&
+    t.head_ref_name === base &&
+    taskMatchesRepo(t, config.current_repo);
+  const linked = task.parent_task_id ? db.getTask(task.parent_task_id) : null;
+  const open = db.listTasksForRepo(config.repo_key).filter((t) => owns(t) && t.id !== linked?.id);
+  return owns(linked) ? [linked, ...open] : open;
 }
 
 async function resolveConflictMergeTarget(
   config: RepoScopedConfig,
   db: K9Database,
-  task: TaskRecord
+  task: TaskRecord,
+  base = resolveBaseRef(task).slice("origin/".length)
 ): Promise<ConflictMergeTarget> {
-  const base = resolveBaseRef(task).slice("origin/".length);
   if (base === config.base_branch) {
     return { kind: "branch", base };
   }
-  const parent = stackBaseParentTask(config, db, task, base);
+  const none = (reason: string): ConflictMergeTarget => ({ kind: "none", base, reason });
+  let parent: TaskRecord | null = null;
+  for (const candidate of baseParentCandidates(config, db, task, base)) {
+    try {
+      if (!(await isForkPR(config.repo, candidate.number))) {
+        parent = candidate;
+        break;
+      }
+    } catch (err) {
+      const detail = compactDetail(err instanceof Error ? err.message : String(err));
+      return none(
+        `K9 could not check whether PR #${candidate.number}, whose branch \`${base}\` is this PR's base, comes from a fork (${detail})`
+      );
+    }
+  }
   if (!parent) {
-    return {
-      kind: "none",
-      base,
-      reason: `\`${base}\` is neither the default branch nor the branch of a pull request K9 tracks`,
-    };
+    let longLived: string | null;
+    try {
+      longLived = await longLivedBranchReason(config, db, base, null);
+    } catch (err) {
+      return none(`K9 ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return longLived
+      ? { kind: "branch", base }
+      : none(
+          `\`${base}\` is not the default branch, not a long-lived branch (protected on GitHub, or one K9 has merged other PRs into), and not the branch of a pull request from this repository that K9 tracks`
+        );
   }
   if (isSelfBypassedPR(config, parent.author)) {
     return { kind: "branch", base };
   }
   const acceptedSha = parent.accepted_head_sha;
   if (!acceptedSha || parent.status === "security_blocked" || parent.status === "close_recommended") {
-    return {
-      kind: "none",
-      base,
-      reason: `K9 has not accepted any commit of PR #${parent.number}, whose branch \`${base}\` is this PR's base, to run on this Mac`,
-    };
+    return none(
+      `K9 has not accepted any commit of PR #${parent.number}, whose branch \`${base}\` is this PR's base, to run on this Mac`
+    );
   }
-  const fetched = await fetchOriginCommit(config.repo_path, acceptedSha);
+  const fetched = (await hasCommitObject(config.repo_path, acceptedSha))
+    ? { ok: true, error: "" }
+    : await fetchOriginCommit(config.repo_path, acceptedSha);
   if (!fetched.ok) {
-    return {
-      kind: "none",
-      base,
-      reason: `K9 could not fetch commit ${shortSha(acceptedSha)} of PR #${parent.number} that it accepted (${compactDetail(fetched.error)})`,
-    };
+    return none(
+      `K9 could not fetch commit ${shortSha(acceptedSha)} of PR #${parent.number} that it accepted (${compactDetail(fetched.error)})`
+    );
   }
   return { kind: "commit", base, sha: acceptedSha, parentNumber: parent.number };
 }
@@ -7702,7 +7855,112 @@ function conflictMergeInstruction(target: ConflictMergeTarget): string {
   if (target.kind === "commit") {
     return `Run \`git merge ${target.sha}\`: it is the commit of PR #${target.parentNumber} (\`${target.base}\`) that K9 accepted to run on this Mac, and K9 has already fetched it. Merge only this commit, never \`origin/${target.base}\` or a newer commit of that branch, because K9 has not accepted those.`;
   }
-  return `Do not merge \`origin/${target.base}\` or any other branch or commit: ${target.reason}. Leave the conflicts unresolved, skip the rest of this step, say in \`summary\` that the maintainer must decide how this PR gets the changes of \`${target.base}\`, and go on with the failing CI checks.`;
+  return `Do not merge \`origin/${target.base}\` or any other branch or commit: ${target.reason}. Leave the conflicts unresolved, skip every other step about them, and say in \`summary\` that the maintainer must decide how this PR gets the changes of \`${target.base}\`.`;
+}
+
+function prConflictFiles(task: TaskRecord): string[] {
+  const parsed = parseJsonSafe<unknown>(task.conflict_files_json, []);
+  return Array.isArray(parsed)
+    ? parsed.filter((f): f is string => typeof f === "string" && f.trim().length > 0)
+    : [];
+}
+
+function prHasMergeConflict(task: TaskRecord): boolean {
+  return (
+    task.mergeable === "CONFLICTING" ||
+    task.merge_state_status === "DIRTY" ||
+    task.local_merge_clean === 0 ||
+    prConflictFiles(task).length > 0
+  );
+}
+
+function noMergeTargetMessage(task: TaskRecord, target: { base: string; reason: string }, still: boolean): string {
+  return `PR #${task.number} ${still ? "still conflicts" : "conflicts"} with origin/${target.base}, and K9 has nothing it may merge into it: ${target.reason}. Decide how this PR gets the changes of ${target.base}`;
+}
+
+function conflictRoundRefusal(
+  task: TaskRecord,
+  target: ConflictMergeTarget,
+  attempt: number,
+  ciFailing: boolean
+): string | null {
+  if (target.kind !== "none" || !prHasMergeConflict(task) || (attempt === 1 && ciFailing)) {
+    return null;
+  }
+  return noMergeTargetMessage(task, target, attempt > 1);
+}
+
+class ConflictRoundRefused extends Error {}
+
+function fixCIRoundPrompt(
+  task: TaskRecord,
+  target: ConflictMergeTarget,
+  attempt: number,
+  maxAttempts: number
+): { step: string; conflictSummary: string; roundNote: string } {
+  const step = conflictMergeInstruction(target);
+  const baseRef = `origin/${target.base}`;
+  if (!prHasMergeConflict(task)) {
+    return {
+      step,
+      conflictSummary: `No merge conflicts with ${baseRef}.`,
+      roundNote:
+        attempt > 1
+          ? `This is automated CI fix round ${attempt} of ${maxAttempts}. Previous push still failed GitHub CI; inspect the fresh logs above carefully and run the FULL failing test suite locally before committing.`
+          : `Automated CI fix round 1 of ${maxAttempts}. Run the FULL failing CI check locally before committing; K9 will automatically push your commit and monitor GitHub CI until all checks pass.`,
+    };
+  }
+  const conflictFiles = prConflictFiles(task);
+  const conflictSummary = [
+    `THIS PR HAS MERGE CONFLICTS WITH \`${baseRef}\`.`,
+    conflictFiles.length > 0
+      ? `Conflicting file(s): ${conflictFiles.map((f) => `\`${f}\``).join(", ")}`
+      : `GitHub reports \`CONFLICTING\` / \`DIRTY\` against \`${baseRef}\`.`,
+    target.kind === "none"
+      ? step
+      : `${step} Do this FIRST in the worktree, then resolve all conflicts cleanly before running and fixing CI checks.`,
+  ].join("\n");
+  const roundNote =
+    target.kind === "none"
+      ? `Automated conflict & CI fix round ${attempt} of ${maxAttempts}. K9 has nothing it may merge to clear the conflicts with ${baseRef} (see Merge Conflicts above), so leave them for the maintainer, fix the failing CI checks, and run the FULL failing test suite locally before committing.`
+      : attempt > 1
+        ? `Automated conflict & CI fix round ${attempt} of ${maxAttempts}. Merge ${conflictMergeLabel(target)} to clear all conflicts first, then fix every failing CI check and run the FULL failing test suite locally before committing.`
+        : `Automated conflict & CI fix round 1 of ${maxAttempts}. FIRST merge ${conflictMergeLabel(target)} and resolve all conflicts cleanly, then fix all failing CI checks and run the FULL failing test suite locally before committing; K9 will auto-push and monitor until conflicts are cleared and CI passes.`;
+  return { step, conflictSummary, roundNote };
+}
+
+const conflictSkipNoted = new Map<string, string>();
+
+async function skipConflictWithoutMergeTarget(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  log: LogFn
+): Promise<boolean> {
+  if (!prHasMergeConflict(task)) {
+    conflictSkipNoted.delete(task.id);
+    return false;
+  }
+  const target = await resolveConflictMergeTarget(scopeConfigForTask(config, task), db, task);
+  if (target.kind !== "none") {
+    conflictSkipNoted.delete(task.id);
+    return false;
+  }
+  const key = `${task.head_sha || ""}@${target.base}`;
+  if (conflictSkipNoted.get(task.id) !== key) {
+    conflictSkipNoted.set(task.id, key);
+    const why = noMergeTargetMessage(task, target, false);
+    db.updateTask(task.id, { progress_step: why.slice(0, 300) });
+    recordTaskDecision(task.id, {
+      phase: "babysit",
+      decision: "skipped:conflict-no-merge-target",
+      why,
+      evidence: `base=${target.base} head=${shortSha(task.head_sha) || "none"}`,
+      result: "skipped",
+    });
+    log(`Auto-babysit ${task.id}: no conflict fix round, ${why}`);
+  }
+  return true;
 }
 
 export async function fixPRCIAction(
@@ -7737,6 +7995,7 @@ export async function fixPRCIAction(
 
   let liveChecks: import("./types").CICheckItem[] = [];
   let livePR: GitHubPR | null = null;
+  let liveCIStatus: CIStatus | null = null;
   try {
     await fetchOriginBranch(config.repo_path, config.base_branch);
   } catch {}
@@ -7744,6 +8003,7 @@ export async function fixPRCIAction(
     livePR = await getPR(config.repo, task.number);
     const ci = await resolvePRCIStatus(config.repo, livePR);
     liveChecks = ci.checks;
+    liveCIStatus = ci.ciStatus;
     if (!isWithinWorkflowApprovalGrace(taskId, livePR.headRefOid, ci.ciStatus)) {
       db.updateTaskCI(taskId, ci.ciStatus, JSON.stringify(ci.checks));
     }
@@ -7757,40 +8017,29 @@ export async function fixPRCIAction(
   }
 
   const refreshedForConflict = db.getTask(taskId) || task;
-  let conflictFiles: string[] = [];
-  if (refreshedForConflict.conflict_files_json) {
-    try {
-      const parsed = JSON.parse(refreshedForConflict.conflict_files_json);
-      if (Array.isArray(parsed)) {
-        conflictFiles = parsed.filter((f): f is string => typeof f === "string" && f.trim().length > 0);
-      }
-    } catch {}
-  }
-  const hasMergeConflict =
-    refreshedForConflict.mergeable === "CONFLICTING" ||
-    refreshedForConflict.merge_state_status === "DIRTY" ||
-    refreshedForConflict.local_merge_clean === 0 ||
-    conflictFiles.length > 0;
-  const conflictBaseRef = resolveBaseRef(refreshedForConflict);
+  const hasMergeConflict = prHasMergeConflict(refreshedForConflict);
   const mergeTarget = await resolveConflictMergeTarget(config, db, refreshedForConflict);
-  if (hasMergeConflict && mergeTarget.kind === "none" && attempt > 1) {
-    const stopped = `PR #${task.number} still conflicts with ${conflictBaseRef}, and K9 has nothing it may merge into it: ${mergeTarget.reason}. Decide how this PR gets the changes of ${mergeTarget.base}`;
-    db.setTaskCIFixLoop(taskId, { active: false, attempt: maxAttempts, maxAttempts, watchedSha: null, pushedAt: null });
-    db.updateTask(taskId, { progress_step: stopped.slice(0, 300) });
-    throw new Error(stopped);
+  const refusal = conflictRoundRefusal(
+    refreshedForConflict,
+    mergeTarget,
+    attempt,
+    (liveCIStatus ?? refreshedForConflict.ci_status) === "failing"
+  );
+  if (refusal) {
+    if (attempt > 1) {
+      db.setTaskCIFixLoop(taskId, { active: false, watchedSha: null, pushedAt: null });
+    }
+    db.updateTask(taskId, { progress_step: refusal.slice(0, 300) });
+    recordTaskDecision(taskId, {
+      phase: "babysit",
+      decision: "skipped:conflict-no-merge-target",
+      why: refusal,
+      evidence: `round=${attempt}/${maxAttempts} base=${mergeTarget.base} head=${shortSha(refreshedForConflict.head_sha) || "none"}`,
+      result: "skipped",
+    });
+    throw new Error(refusal);
   }
-  const conflictMergeStep = conflictMergeInstruction(mergeTarget);
-  const mergeConflictSummary = hasMergeConflict
-    ? [
-        `THIS PR HAS MERGE CONFLICTS WITH \`${conflictBaseRef}\`.`,
-        conflictFiles.length > 0
-          ? `Conflicting file(s): ${conflictFiles.map((f) => `\`${f}\``).join(", ")}`
-          : `GitHub reports \`CONFLICTING\` / \`DIRTY\` against \`${conflictBaseRef}\`.`,
-        mergeTarget.kind === "none"
-          ? conflictMergeStep
-          : `${conflictMergeStep} Do this FIRST in the worktree, then resolve all conflicts cleanly before running and fixing CI checks.`,
-      ].join("\n")
-    : `No merge conflicts with ${conflictBaseRef}.`;
+  const roundPrompt = fixCIRoundPrompt(refreshedForConflict, mergeTarget, attempt, maxAttempts);
 
   const failedEntries = await fetchFailedCILogs(config.repo, liveChecks);
   const failedCISummary =
@@ -7811,16 +8060,8 @@ export async function fixPRCIAction(
           .join("\n\n")
       : "No failing GitHub Actions logs were returned; inspect recent CI checks and run local test targets to verify.";
 
-  const roundNote = hasMergeConflict
-    ? mergeTarget.kind === "none"
-      ? `Automated conflict & CI fix round ${attempt} of ${maxAttempts}. K9 has nothing it may merge to clear the conflicts with ${conflictBaseRef} (see Merge Conflicts above), so leave them for the maintainer, fix the failing CI checks, and run the FULL failing test suite locally before committing.`
-      : attempt > 1
-        ? `Automated conflict & CI fix round ${attempt} of ${maxAttempts}. Merge ${conflictMergeLabel(mergeTarget)} to clear all conflicts first, then fix every failing CI check and run the FULL failing test suite locally before committing.`
-        : `Automated conflict & CI fix round 1 of ${maxAttempts}. FIRST merge ${conflictMergeLabel(mergeTarget)} and resolve all conflicts cleanly, then fix all failing CI checks and run the FULL failing test suite locally before committing; K9 will auto-push and monitor until conflicts are cleared and CI passes.`
-    : attempt > 1
-      ? `This is automated CI fix round ${attempt} of ${maxAttempts}. Previous push still failed GitHub CI; inspect the fresh logs above carefully and run the FULL failing test suite locally before committing.`
-      : `Automated CI fix round 1 of ${maxAttempts}. Run the FULL failing CI check locally before committing; K9 will automatically push your commit and monitor GitHub CI until all checks pass.`;
-  const mergedGuidance = [roundNote, (options.guidance || "").trim()].filter(Boolean).join("\n\n");
+  const operatorGuidance = (options.guidance || "").trim();
+  const mergedGuidance = [roundPrompt.roundNote, operatorGuidance].filter(Boolean).join("\n\n");
 
   db.setTaskCIFixLoop(taskId, {
     active: true,
@@ -7839,9 +8080,11 @@ export async function fixPRCIAction(
     requestedBy: options.requestedBy || "operator",
     request: {
       failed_ci_summary: failedCISummary,
-      merge_conflict_summary: mergeConflictSummary,
-      conflict_merge_step: conflictMergeStep,
+      merge_conflict_summary: roundPrompt.conflictSummary,
       guidance: mergedGuidance,
+      operator_guidance: operatorGuidance,
+      ci_fix_attempt: attempt,
+      ci_fix_max_attempts: maxAttempts,
     },
     runEngine: nextEngine,
     queuedStep: hasMergeConflict
@@ -8912,13 +9155,6 @@ export async function checkActiveCIFixLoops(
         log(
           `CI still failing for ${task.id} (${failedCount} job(s)); auto-starting fix round ${nextAttempt}/${maxAttempts}...`
         );
-        if (config.notifications.macos_popup) {
-          notifyMacOS(
-            `K9 · CI Fix Round ${nextAttempt}/${maxAttempts} (${task.id})`,
-            `${failedCount} check(s) still failing; automatically retrying in Rex`,
-            task.title
-          );
-        }
         try {
           await fixPRCIAction(config, db, task.id, {
             attempt: nextAttempt,
@@ -8926,6 +9162,13 @@ export async function checkActiveCIFixLoops(
             requestedBy: "autonomy",
             log,
           });
+          if (config.notifications.macos_popup) {
+            notifyMacOS(
+              `K9 · CI Fix Round ${nextAttempt}/${maxAttempts} (${task.id})`,
+              `${failedCount} check(s) still failing; automatically retrying in Rex`,
+              task.title
+            );
+          }
           changed = true;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -9364,18 +9607,34 @@ async function pollUpdatedPRHead(
 
 async function checkBranchUpdateMerge(
   config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
   newHeadSha: string,
-  baseBranch: string,
-  acceptedSha: string | null,
-  selfBypassed: boolean
+  baseBranch: string
 ): Promise<{ ok: true; head: string; base: string } | { ok: false; why: string }> {
+  const acceptedSha = task.accepted_head_sha;
+  const selfBypassed = isSelfBypassedPR(config, task.author);
   if (!selfBypassed && !acceptedSha) {
     return { ok: false, why: "K9 had not accepted the PR's previous head" };
   }
-  const fetchedBase = await fetchOriginHead(config.repo_path, baseBranch);
-  if (!fetchedBase.ok) {
-    return { ok: false, why: `K9 could not fetch ${baseBranch} (${compactDetail(fetchedBase.error)})` };
+  const target = await resolveConflictMergeTarget(config, db, task, baseBranch);
+  if (target.kind === "none") {
+    return { ok: false, why: `K9 may not merge ${baseBranch} into this PR: ${target.reason}` };
   }
+  let baseTip: string;
+  if (target.kind === "commit") {
+    baseTip = target.sha;
+  } else {
+    const fetchedBase = await fetchOriginHead(config.repo_path, baseBranch);
+    if (!fetchedBase.ok) {
+      return { ok: false, why: `K9 could not fetch ${baseBranch} (${compactDetail(fetchedBase.error)})` };
+    }
+    baseTip = `refs/remotes/origin/${baseBranch}`;
+  }
+  const baseLabel =
+    target.kind === "commit"
+      ? `the commit ${shortSha(target.sha)} of PR #${target.parentNumber} that K9 accepted or an older one`
+      : `a commit of ${baseBranch}`;
   const fetchedHead = await fetchOriginCommit(config.repo_path, newHeadSha);
   if (!fetchedHead.ok) {
     return { ok: false, why: `K9 could not fetch ${shortSha(newHeadSha)} (${compactDetail(fetchedHead.error)})` };
@@ -9388,7 +9647,6 @@ async function checkBranchUpdateMerge(
   if (parents.length !== 2) {
     return { ok: false, why: `${shortSha(newHeadSha)} is not a merge commit with two parents` };
   }
-  const baseRef = `refs/remotes/origin/${baseBranch}`;
   let pair: { head: string; base: string } | null = null;
   for (const [head, base] of [
     [parents[0], parents[1]],
@@ -9397,7 +9655,7 @@ async function checkBranchUpdateMerge(
     if (!selfBypassed && head !== acceptedSha) {
       continue;
     }
-    if ((await isAncestorCommit(config.repo_path, base, baseRef)) === true) {
+    if ((await isAncestorCommit(config.repo_path, base, baseTip)) === true) {
       pair = { head, base };
       break;
     }
@@ -9406,8 +9664,8 @@ async function checkBranchUpdateMerge(
     return {
       ok: false,
       why: selfBypassed
-        ? `neither parent of ${shortSha(newHeadSha)} is on ${baseBranch}`
-        : `its parents are not the accepted head ${shortSha(acceptedSha)} and a commit of ${baseBranch}`,
+        ? `neither parent of ${shortSha(newHeadSha)} is ${baseLabel}`
+        : `its parents are not the accepted head ${shortSha(acceptedSha)} and ${baseLabel}`,
     };
   }
   const mergeRes = await runCommand(
@@ -9444,13 +9702,7 @@ async function acceptBranchUpdateHead(
   const previous = shortSha(current.accepted_head_sha) || "none";
   const check = useRebase
     ? { ok: false as const, why: "GitHub rebased the branch, and K9 accepts only a merge of the accepted head and the base branch" }
-    : await checkBranchUpdateMerge(
-        config,
-        newHeadSha,
-        baseBranch,
-        current.accepted_head_sha,
-        isSelfBypassedPR(config, current.author)
-      );
+    : await checkBranchUpdateMerge(config, db, current, newHeadSha, baseBranch);
   if (!check.ok) {
     recordTaskDecision(taskId, {
       phase: "merge",
@@ -10181,10 +10433,16 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
     const hasMergeConflict = mergeable === "CONFLICTING" || mergeStateStatus === "DIRTY";
     if (ci.ciStatus === "failing" || hasMergeConflict) {
       if (isPRAutoFixActiveOrEligible(config, task)) {
+        const conflictTarget =
+          hasMergeConflict && task.ci_fix_loop_active !== 1
+            ? await resolveConflictMergeTarget(config, db, latest).catch(() => null)
+            : null;
         const waitingStep =
-          ci.ciStatus === "failing"
-            ? "CI failed; keeping auto-merge armed while CI auto-fix handles it"
-            : "Merge conflicts detected; keeping auto-merge armed while conflict auto-fix handles it";
+          conflictTarget?.kind === "none"
+            ? `Merge conflicts detected; keeping auto-merge armed until K9 may merge ${conflictTarget.base} into this PR or the conflicts are resolved`
+            : ci.ciStatus === "failing"
+              ? "CI failed; keeping auto-merge armed while CI auto-fix handles it"
+              : "Merge conflicts detected; keeping auto-merge armed while conflict auto-fix handles it";
         if (
           task.ci_fix_loop_active !== 1 &&
           task.status !== "queued" &&
@@ -11204,13 +11462,17 @@ async function isProtectedBranchCached(repo: string, branch: string): Promise<bo
   return value;
 }
 
-function otherPRsMergedInto(db: K9Database, branch: string, branchPR: TaskRecord): boolean {
+function otherPRsMergedInto(
+  db: K9Database,
+  repoKey: string | null,
+  branch: string,
+  branchPR: TaskRecord | null
+): boolean {
   return db
-    .listArchivedPRsIntoBranch(branchPR.repo_key, branch)
+    .listArchivedPRsIntoBranch(repoKey, branch)
     .some(
       (t) =>
-        t.id !== branchPR.id &&
-        t.parent_task_id !== branchPR.id &&
+        (!branchPR || (t.id !== branchPR.id && t.parent_task_id !== branchPR.id)) &&
         t.archive_reason !== null &&
         MERGED_ARCHIVE_REASONS.has(t.archive_reason)
     );
@@ -11220,9 +11482,9 @@ async function longLivedBranchReason(
   config: RepoScopedConfig,
   db: K9Database,
   branch: string,
-  branchPR: TaskRecord
+  branchPR: TaskRecord | null
 ): Promise<string | null> {
-  if (otherPRsMergedInto(db, branch, branchPR)) {
+  if (otherPRsMergedInto(db, branchPR ? branchPR.repo_key : config.repo_key, branch, branchPR)) {
     return `K9 has merged other PRs into ${branch}`;
   }
   let isProtected: boolean;
@@ -11253,7 +11515,7 @@ function linkedMergedParent(
     parent.archive_reason === null ||
     !MERGED_ARCHIVE_REASONS.has(parent.archive_reason) ||
     parent.head_ref_name !== base ||
-    otherPRsMergedInto(db, base, parent)
+    otherPRsMergedInto(db, parent.repo_key, base, parent)
   ) {
     return null;
   }

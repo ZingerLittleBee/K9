@@ -16,14 +16,14 @@ Projects and their repositories are tables in the same file, described in [Proje
 | `report_language` | `"en"` | Language of agent reports, decision briefs, and K9 Agent replies: `en`, or `zh-CN` for Simplified Chinese (any `zh` value works). GitHub comments and PR text are always English. |
 | `[notifications] macos_popup` | `true` | macOS notifications for screening results, decisions, failures, and budget alerts |
 | `[pr_policy] self_authors` | repository owners | GitHub logins whose PRs count as your own |
-| `[pr_policy] self_pr_mode` | `"track_only"` | `track_only` shows your own PRs without running them, `ignore` skips them, `auto` treats them like any other PR, except that when the screening call fails, one that touches no build or script files is queued instead of waiting for your decision. With `track_only` or `ignore`, a run you start on your own PR checks out its current head without screening, and a PR of yours that you enqueue is screened against its own base instead of the default branch; with `auto`, K9 screens new commits on your PRs before it checks them out, as it does for anyone else's |
+| `[pr_policy] self_pr_mode` | `"track_only"` | `track_only` shows your own PRs without running them, `ignore` skips them, `auto` treats them like any other PR, except that when the screening call fails, one that touches no build or script files is queued instead of waiting for your decision. With `track_only` or `ignore`, a run you start on your own PR checks out its current head without screening, a PR of yours that you enqueue is screened against its own base instead of the default branch, and one whose diff cannot be fetched or is too large to screen is queued without screening; with `auto`, K9 screens new commits on your PRs before it checks them out, as it does for anyone else's |
 
 **`[autonomy]`**
 
 | Key | Default | Effect |
 |---|---|---|
 | `default_level` | `"babysit"` | `manual`, `babysit`, or `autopilot`; tasks can override it |
-| `auto_fix_ci_and_conflicts` | `true` | Fix failing checks and merge conflicts while babysitting |
+| `auto_fix_ci_and_conflicts` | `true` | Fix failing checks and merge conflicts while babysitting. A PR whose conflicts K9 has nothing it may merge for (its parent PR has no accepted commit, or its base is neither the default branch, a parent PR's branch, nor a long-lived branch) gets no automatic fix round until that changes; K9 records why in its decision log |
 | `auto_triage_review_threads` | `true` | Triage review threads while babysitting |
 | `auto_advance_reproduced_issue` | `false` | Start the fix as soon as a bug is reproduced (always on in autopilot) |
 | `auto_verify_after_qa` | `true` | Run the independent verifier after QA (skipped for docs-only diffs) |

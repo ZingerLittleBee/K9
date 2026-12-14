@@ -72,6 +72,7 @@ Example milestones: `10` (diff review), `35` (checks & simulator build), `65` (s
 If the PR is valuable and has build errors, failing checks or tests, missing localizations, a changelog or documentation update that the repository's conventions require and the PR lacks, merge conflicts with `{{BASE_REF}}`, added comments or lint suppressions that break the comment rule below, or UI/behavior bugs:
 1. Fix them directly in this worktree, following the repository's conventions and regenerating a generated Xcode project only with its documented command.
    - {{CODE_COMMENT_RULE}}
+   - Merge conflicts with `{{BASE_REF}}`: {{CONFLICT_MERGE_STEP}} Never merge any other branch or commit into this branch.
 2. Commit your fix locally on this branch, following the repository's commit message convention (check `git log`): imperative subject under 72 characters, NO AI attribution trailers (preserve contributor credit; do NOT push or merge).
 3. Re-run the affected checks and Simulator flows and capture fresh verification screenshots until everything passes.
 4. Set `status: "took_over_and_fixed"` and list every fix in `fixes_applied_by_agent`.
