@@ -2119,7 +2119,7 @@ struct InspectorView: View {
                         .frame(height: 30)
                         .background(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color(nsColor: .systemGreen).opacity(isBusy ? 0.45 : 1.0))
+                                .fill(K9Hue.green.solidFillColor.opacity(isBusy ? 0.45 : 1.0))
                         )
                         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
@@ -2443,7 +2443,7 @@ struct InspectorView: View {
                     .frame(height: 30)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Color(nsColor: .systemGreen).opacity(isDisabled ? 0.45 : 1.0))
+                            .fill(K9Hue.green.solidFillColor.opacity(isDisabled ? 0.45 : 1.0))
                     )
                     .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
