@@ -4,7 +4,6 @@ import { basename, join } from "node:path";
 import { DEMO_MODE } from "./demo";
 import { runCommand } from "./exec";
 import { IS_STANDALONE, K9_HOME, RUNTIME_DIR } from "./paths";
-import { TASK_ID_SEPARATOR, hasGitHubItem } from "./projects";
 import type {
   AgentSessionKind,
   EngineConfig,
@@ -767,45 +766,9 @@ async function findLocalRexAppClientId(): Promise<string | null> {
   }
 }
 
-async function findAgyConversationIdForTask(
-  kind: TaskKind,
-  number: number,
-  taskId: string
-): Promise<string | null> {
-  if (typeof taskId !== "string" || !taskId) {
-    throw new Error("findAgyConversationIdForTask requires a task id");
-  }
-  const res = await runCommand(["agy", "conversations", "list", "--sort", "age", "--limit", "0"], {
-    timeoutMs: 8000,
-  });
-  if (res.exitCode !== 0 || !res.stdout.trim()) {
-    return null;
-  }
-  const prefix = kind === "pr" ? "pr" : "issue";
-  const suffixed = taskId.includes(TASK_ID_SEPARATOR);
-  const pattern = new RegExp(`\\b${prefix}[\\s#-]+${number}\\b(?!${TASK_ID_SEPARATOR})`, "i");
-  const escapedTaskId = taskId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const idPattern = new RegExp(`(?<![a-z0-9-])${escapedTaskId}(?![a-z0-9-])`, "i");
-  const byNumber = !suffixed && hasGitHubItem({ kind, number });
-  const matchesTitle = (title: string): boolean => (byNumber ? pattern.test(title) : idPattern.test(title));
-  const lines = res.stdout.split("\n").reverse();
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    const match = trimmed.match(/^([0-9a-f-]{36})\s+\S+\s+\S+\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+\S+\s+(.+)$/i);
-    if (!match) continue;
-    const [, convId, title] = match;
-    if (matchesTitle(title)) {
-      return convId;
-    }
-  }
-  return null;
-}
-
 export async function buildAgentResumeCommand(
   config: K9Config,
   preferredEngine?: string | null,
-  taskHint?: { kind: TaskKind; number: number; taskId: string } | null,
   session?: { engine: string; id: string } | null
 ): Promise<string[] | null> {
   const order = getEngineOrder(config, preferredEngine);
@@ -824,23 +787,9 @@ export async function buildAgentResumeCommand(
     const knownId =
       kind && session && session.engine === engineName && !hasSessionFlag(kind, engine.args) ? session.id : null;
 
-    if (kind === "agy") {
-      if (knownId) {
-        return [engine.command, ...args, "--conversation", knownId];
-      }
-      if (taskHint) {
-        const convId = await findAgyConversationIdForTask(taskHint.kind, taskHint.number, taskHint.taskId);
-        if (convId) {
-          return [engine.command, ...args, "--resume", convId];
-        }
-      }
-      return [engine.command, ...args];
+    if (knownId) {
+      return [engine.command, ...args, kind === "claude" ? "--resume" : "--conversation", knownId];
     }
-
-    if (kind === "claude") {
-      return [engine.command, ...args, ...(knownId ? ["--resume", knownId] : ["--continue"])];
-    }
-
     return [engine.command, ...args];
   }
   return null;

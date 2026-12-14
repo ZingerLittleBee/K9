@@ -969,16 +969,7 @@ export async function runServerDaemon(): Promise<void> {
                 : String(req.payload?.label || taskId || "Shell");
               const agentCommand = task
                 ? () =>
-                    buildAgentResumeCommand(
-                      cfg,
-                      task.engine,
-                      {
-                        kind: task.kind,
-                        number: task.number,
-                        taskId: task.id,
-                      },
-                      latestTaskAgentSession(cfg, db, task)
-                    )
+                    buildAgentResumeCommand(cfg, task.engine, latestTaskAgentSession(cfg, db, task))
                 : null;
               const result = await focusRexTaskTab({
                 sessionId: explicitSessionId || task?.rex_session_id || null,
