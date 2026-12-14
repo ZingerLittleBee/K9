@@ -155,6 +155,7 @@ export interface AutonomyConfig {
   auto_fix_ci_and_conflicts: boolean;
   auto_triage_review_threads: boolean;
   auto_advance_reproduced_issue: boolean;
+  auto_followup_issue_comments: boolean;
   auto_verify_after_qa: boolean;
   auto_interrogate_high_risk: boolean;
   comment_gate: boolean;
@@ -459,6 +460,7 @@ export interface TaskRecord {
   linked_pr_number: number | null;
   linked_pr_url: string | null;
   related_prs_json: string | null;
+  issue_comments_seen_at: string | null;
   base_branch: string | null;
   head_ref_name: string | null;
   parent_task_id: string | null;

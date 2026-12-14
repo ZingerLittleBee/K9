@@ -26,6 +26,7 @@ Projects and their repositories are tables in the same file, described in [Proje
 | `auto_fix_ci_and_conflicts` | `true` | Fix failing checks and merge conflicts while babysitting |
 | `auto_triage_review_threads` | `true` | Triage review threads while babysitting |
 | `auto_advance_reproduced_issue` | `false` | Start the fix as soon as a bug is reproduced (always on in autopilot) |
+| `auto_followup_issue_comments` | `true` | Act on comments that other people add to an issue waiting for you: re-assess an evaluated feature request with them, or triage an issue that waits for more information again (always on in autopilot) |
 | `auto_verify_after_qa` | `true` | Run the independent verifier after QA (skipped for docs-only diffs) |
 | `auto_interrogate_high_risk` | `true` | Interrogate medium- and high-risk diffs |
 | `comment_gate` | `false` | Flag code comments, TODO markers, and lint or type suppressions that a change adds, and tell agents to write none. When off, agents match the comment style of the surrounding code. Suppressions are disallowed either way: K9 holds an automatic push or pull request when its own new commits add one. |

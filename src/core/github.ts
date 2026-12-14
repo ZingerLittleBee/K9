@@ -87,6 +87,15 @@ export interface ExistingFixMatch {
   url?: string;
 }
 
+export interface GitHubIssueComment {
+  id?: string;
+  author?: { login?: string } | null;
+  body?: string;
+  createdAt?: string;
+  isMinimized?: boolean;
+  viewerDidAuthor?: boolean;
+}
+
 export interface GitHubIssue {
   number: number;
   title: string;
@@ -95,7 +104,7 @@ export interface GitHubIssue {
   state: string;
   author: { login: string };
   labels: Array<{ name: string }>;
-  comments?: Array<{ id?: string }>;
+  comments?: GitHubIssueComment[];
   commentsCount: number;
   createdAt?: string;
 }
