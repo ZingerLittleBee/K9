@@ -10033,7 +10033,21 @@ export async function mergePRAction(
               `Pre-merge rebase onto ${baseRef} failed for PR #${task.number}: could not read the worktree HEAD (${compactDetail(headRes.stderr || headRes.stdout)})`
             );
           }
-          const rebased = await rebaseWorktreeOnto(task.worktree_path, baseRef);
+          const onto = await trustedRebaseBase(config, db, task, baseBranch, headBeforeRebase, null);
+          if (!onto.ok) {
+            recordTaskDecision(taskId, {
+              phase: "rebase",
+              decision: onto.decision,
+              why: onto.why,
+              evidence: onto.evidence,
+              result: onto.result,
+            });
+            refreshTaskDecisionBrief(config, db, taskId);
+            throw new Error(
+              `Cannot merge PR #${task.number}: K9 did not rebase it onto ${baseRef} before the merge or push it: ${onto.why}`
+            );
+          }
+          const rebased = await rebaseWorktreeOnto(task.worktree_path, onto.sha);
           const nextAttempts = (task.rebase_attempts || 0) + 1;
           if (!rebased.ok) {
             db.updateTask(taskId, { rebase_attempts: nextAttempts });
@@ -11170,6 +11184,97 @@ function compactDetail(detail: string): string {
   return detail.replace(/\s+/g, " ").trim().slice(0, 300);
 }
 
+async function tipAddsOnlyLandedHead(
+  config: RepoScopedConfig,
+  tip: string,
+  accepted: string,
+  landedHead: string
+): Promise<boolean> {
+  const first = (await commitParents(config, tip))[0];
+  if (!first) {
+    return false;
+  }
+  if (first !== accepted) {
+    const contained = await isAncestorCommit(config.repo_path, first, accepted);
+    if (contained === null) {
+      throw new Error(`git could not compare ${shortSha(first)} with ${shortSha(accepted)}`);
+    }
+    if (!contained) {
+      return false;
+    }
+  }
+  await ensureCommit(config, landedHead);
+  const merged = await cleanMergeTree(config, first, landedHead);
+  return merged !== null && merged === (await commitTree(config, tip));
+}
+
+type RebaseBase =
+  | { ok: true; sha: string }
+  | { ok: false; decision: string; result: string; why: string; evidence: string };
+
+async function trustedRebaseBase(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  base: string,
+  head: string,
+  landedHead: string | null
+): Promise<RebaseBase> {
+  const source = await resolveBaseSource(config, db, task, base);
+  const blocked = (why: string, evidence: string): RebaseBase => ({
+    ok: false,
+    decision: "blocked:base-not-accepted",
+    result: "blocked",
+    why,
+    evidence,
+  });
+  const tip = await fetchOriginHead(config.repo_path, base);
+  if (!tip.ok) {
+    return source.kind === "none"
+      ? blocked(source.reason, `base=${base}`)
+      : {
+          ok: false,
+          decision: "base-fetch-failed",
+          result: "failed",
+          why: `K9 could not fetch ${base} (${compactDetail(tip.error)})`,
+          evidence: `base=${base}`,
+        };
+  }
+  if (source.kind === "branch") {
+    return { ok: true, sha: tip.sha };
+  }
+  if ((await isAncestorCommit(config.repo_path, tip.sha, head)) === true) {
+    return { ok: true, sha: tip.sha };
+  }
+  if (source.kind === "none") {
+    return blocked(source.reason, `base=${base} tip=${shortSha(tip.sha)}`);
+  }
+  const parent = `PR #${source.parentNumber}`;
+  const evidence = `base=${base} tip=${shortSha(tip.sha)} parent=#${source.parentNumber} accepted=${shortSha(source.sha)} landed=${shortSha(landedHead) || "none"}`;
+  try {
+    if (
+      tip.sha === source.sha ||
+      (await isAncestorCommit(config.repo_path, tip.sha, source.sha)) === true ||
+      (landedHead !== null && (await tipAddsOnlyLandedHead(config, tip.sha, source.sha, landedHead)))
+    ) {
+      return { ok: true, sha: tip.sha };
+    }
+  } catch (err) {
+    const detail = compactDetail(err instanceof Error ? err.message : String(err));
+    return {
+      ok: false,
+      decision: "base-check-failed",
+      result: "failed",
+      why: `K9 could not check whether ${base}, the branch of ${parent}, has commits it has not accepted (${detail})`,
+      evidence,
+    };
+  }
+  return blocked(
+    `${base}, the branch of ${parent}, is at ${shortSha(tip.sha)}, which has newer commits than ${shortSha(source.sha)}, the commit of ${parent} that K9 accepted, and K9 has not accepted them to run on this Mac`,
+    evidence
+  );
+}
+
 async function restackSingleChildPR(
   cfg: K9Config,
   db: K9Database,
@@ -11177,7 +11282,8 @@ async function restackSingleChildPR(
   newBaseBranch: string,
   retargetRemote: boolean,
   log: LogFn,
-  mergedParentHead: string | null = null
+  mergedParentHead: string | null = null,
+  landedHead: string | null = null
 ): Promise<RestackResult> {
   const config = scopeConfigForTask(cfg, child);
   const targetBaseRef = newBaseBranch.startsWith("origin/") ? newBaseBranch : `origin/${newBaseBranch}`;
@@ -11187,13 +11293,14 @@ async function restackSingleChildPR(
     decision: string,
     result: string,
     error: string,
-    evidence = `target=${targetBaseRef}`
+    evidence = `target=${targetBaseRef}`,
+    held = false
   ): RestackResult => {
     const message = retargeted ? `${error}; it now targets ${newBaseBranch}` : error;
     recordTaskDecision(child.id, { phase: "restack", decision, why: message, evidence, result });
     refreshTaskDecisionBrief(config, db, child.id);
     log(`Did not restack ${child.id} onto ${newBaseBranch}: ${message}`);
-    return { taskId: child.id, ok: false, verdictRetained: false, error: message };
+    return { taskId: child.id, ok: false, verdictRetained: false, held, error: message };
   };
   if (restackingTaskIds.has(child.id)) {
     return stop(
@@ -11312,6 +11419,24 @@ async function restackSingleChildPR(
       });
     }
 
+    const onto = await trustedRebaseBase(
+      config,
+      db,
+      db.getTask(child.id) || current,
+      targetBaseRef.slice("origin/".length),
+      liveHead,
+      landedHead
+    );
+    if (!onto.ok) {
+      return stop(
+        onto.decision,
+        onto.result,
+        `K9 did not rebase PR #${n} onto ${newBaseBranch} or push it: ${onto.why}`,
+        `${evidence} ${onto.evidence}`,
+        onto.result === "blocked"
+      );
+    }
+
     let worktreePath = current.worktree_path;
     let branchName = current.branch_name || `k9/pr-${n}`;
     if (!worktreePath || !existsSync(worktreePath)) {
@@ -11371,7 +11496,7 @@ async function restackSingleChildPR(
     }
     moved = { worktreePath, branchName, sha: liveHead };
 
-    const rebaseRes = await rebaseWorktreeOnto(worktreePath, targetBaseRef, ontoSha);
+    const rebaseRes = await rebaseWorktreeOnto(worktreePath, onto.sha, ontoSha);
     const dropUpTo = rebaseRes.dropped;
     if (!rebaseRes.ok) {
       db.updateTask(child.id, { rebase_attempts: (current.rebase_attempts || 0) + 1 });
@@ -11516,7 +11641,7 @@ function unacceptedRestackNote(child: TaskRecord, newBaseBranch: string | null, 
 
 type StrandedMerge = { pr: TaskRecord; branch: string; branchPR: TaskRecord };
 
-type MergedBase = { parent: TaskRecord; target: string; stranded: StrandedMerge | null };
+type MergedBase = { parent: TaskRecord; target: string; landedHead: string | null; stranded: StrandedMerge | null };
 
 interface MergedBaseCheck {
   merged: MergedBase | null;
@@ -11761,31 +11886,69 @@ async function commitIsIn(config: RepoScopedConfig, commit: string, tip: string)
   return contained;
 }
 
-async function changesAlreadyIn(config: RepoScopedConfig, head: string, tip: string): Promise<boolean> {
-  if (!(await hasCommitObject(config.repo_path, head))) {
-    await fetchOriginCommit(config.repo_path, head);
-  }
-  if (!(await hasCommitObject(config.repo_path, head))) {
-    throw new Error(`git could not read ${shortSha(head)}`);
-  }
-  const mergeRes = await runCommand(["git", "-C", config.repo_path, "merge-tree", "--write-tree", tip, head], {
-    timeoutMs: 30000,
+async function commitParents(config: RepoScopedConfig, commit: string): Promise<string[]> {
+  const res = await runCommand(["git", "-C", config.repo_path, "rev-list", "--parents", "-n", "1", commit], {
+    timeoutMs: 15000,
   });
-  if (mergeRes.exitCode === 1) {
-    return false;
+  if (res.exitCode !== 0) {
+    throw new Error(`git could not read the parents of ${shortSha(commit)}`);
   }
-  if (mergeRes.exitCode !== 0) {
-    throw new Error(
-      `git could not merge ${shortSha(head)} into ${shortSha(tip)} (${compactDetail(mergeRes.stderr || mergeRes.stdout)})`
-    );
-  }
-  const treeRes = await runCommand(["git", "-C", config.repo_path, "rev-parse", "--verify", "--quiet", `${tip}^{tree}`], {
+  return res.stdout.trim().split(/\s+/).slice(1);
+}
+
+async function commitTree(config: RepoScopedConfig, commit: string): Promise<string> {
+  const res = await runCommand(["git", "-C", config.repo_path, "rev-parse", "--verify", "--quiet", `${commit}^{tree}`], {
     timeoutMs: 10000,
   });
-  if (treeRes.exitCode !== 0) {
-    throw new Error(`git could not read the tree of ${shortSha(tip)}`);
+  if (res.exitCode !== 0) {
+    throw new Error(`git could not read the tree of ${shortSha(commit)}`);
   }
-  return mergeRes.stdout.split("\n")[0].trim() === treeRes.stdout.trim();
+  return res.stdout.trim();
+}
+
+async function cleanMergeTree(
+  config: RepoScopedConfig,
+  ours: string,
+  theirs: string,
+  mergeBase: string | null = null
+): Promise<string | null> {
+  const res = await runCommand(
+    [
+      "git",
+      "-C",
+      config.repo_path,
+      "merge-tree",
+      "--write-tree",
+      ...(mergeBase ? [`--merge-base=${mergeBase}`] : []),
+      ours,
+      theirs,
+    ],
+    { timeoutMs: 30000 }
+  );
+  if (res.exitCode === 1) {
+    return null;
+  }
+  if (res.exitCode !== 0) {
+    throw new Error(
+      `git could not merge ${shortSha(theirs)} into ${shortSha(ours)} (${compactDetail(res.stderr || res.stdout)})`
+    );
+  }
+  return res.stdout.split("\n")[0].trim();
+}
+
+async function ensureCommit(config: RepoScopedConfig, commit: string): Promise<void> {
+  if (!(await hasCommitObject(config.repo_path, commit))) {
+    await fetchOriginCommit(config.repo_path, commit);
+  }
+  if (!(await hasCommitObject(config.repo_path, commit))) {
+    throw new Error(`git could not read ${shortSha(commit)}`);
+  }
+}
+
+async function changesAlreadyIn(config: RepoScopedConfig, head: string, tip: string): Promise<boolean> {
+  await ensureCommit(config, head);
+  const merged = await cleanMergeTree(config, tip, head);
+  return merged !== null && merged === (await commitTree(config, tip));
 }
 
 async function findStrandedMerge(
@@ -11935,14 +12098,17 @@ async function resolveMergedTarget(
     target = next.base_branch || config.base_branch;
   }
   if (chain.length === 1) {
-    return { parent, target, stranded: null };
+    return { parent, target, landedHead: parentLive?.headRefOid || parent.head_sha, stranded: null };
   }
+  let stranded: StrandedMerge | null;
   try {
-    return { parent, target, stranded: await findStrandedMerge(config, chain, target, live) };
+    stranded = await findStrandedMerge(config, chain, target, live);
   } catch (err) {
     const detail = compactDetail(err instanceof Error ? err.message : String(err));
     throw new Error(`could not check whether the changes of merged PR #${parent.number} reached ${target} (${detail})`);
   }
+  const landed = chain[chain.length - 1];
+  return { parent, target, landedHead: live.get(landed.id)?.headRefOid || landed.head_sha, stranded };
 }
 
 function mergedBaseNote(base: string, merged: MergedBase): string {
@@ -12137,6 +12303,7 @@ async function settleStackRoots(
 interface ChildRestackPlan {
   target: string;
   mergedParentHead: string | null;
+  landedHead: string | null;
   keep: { branch: string; why: string } | null;
   block: { decision: string; result: string; why: string; evidence: string } | null;
 }
@@ -12151,6 +12318,7 @@ async function planChildRestack(
   const plan: ChildRestackPlan = {
     target: mergedInto,
     mergedParentHead: parent.status === "archived" ? parent.head_sha : null,
+    landedHead: parent.head_sha,
     keep: null,
     block: null,
   };
@@ -12184,7 +12352,7 @@ async function planChildRestack(
         },
       };
     }
-    return { ...plan, target: merged.target };
+    return { ...plan, target: merged.target, landedHead: merged.landedHead };
   } catch (err) {
     const detail = compactDetail(err instanceof Error ? err.message : String(err));
     return {
@@ -12279,7 +12447,9 @@ async function restackChildrenAfterParentMerge(
       results.push({ taskId: child.id, ok: false, verdictRetained: false, held: true, error: held });
       continue;
     }
-    results.push(await restackSingleChildPR(config, db, child, plan.target, true, log, plan.mergedParentHead));
+    results.push(
+      await restackSingleChildPR(config, db, child, plan.target, true, log, plan.mergedParentHead, plan.landedHead)
+    );
   }
   return results;
 }
@@ -12357,7 +12527,8 @@ export async function restackStackAction(
       targetBase,
       merged !== null,
       log,
-      merged?.parent.head_sha ?? null
+      merged?.parent.head_sha ?? null,
+      merged?.landedHead ?? null
     );
     results.push(res);
     if (!res.ok) {
@@ -12467,7 +12638,16 @@ export async function shipStackAction(
       const inline: RestackResult =
         held !== null
           ? { taskId: nextChild.id, ok: false, verdictRetained: false, held: true, error: held }
-          : await restackSingleChildPR(config, db, nextChild, plan.target, true, log, plan.mergedParentHead);
+          : await restackSingleChildPR(
+              config,
+              db,
+              nextChild,
+              plan.target,
+              true,
+              log,
+              plan.mergedParentHead,
+              plan.landedHead
+            );
       if (inline.ok) {
         restacked.push(nextChild.id);
       }

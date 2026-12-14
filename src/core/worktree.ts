@@ -359,13 +359,10 @@ async function rebaseDropBoundary(worktreePath: string, base: string, dropUpTo: 
 
 export async function rebaseWorktreeOnto(
   worktreePath: string,
-  baseRef: string,
+  onto: string,
   dropUpTo: string | null = null
 ): Promise<{ ok: boolean; conflicting: boolean; headSha: string | null; dropped: string | null; error?: string }> {
-  const base = requireBaseRef(baseRef, "rebaseWorktreeOnto");
-  const remoteBranch = base.startsWith("origin/") ? base.slice("origin/".length) : base;
-  await fetchOriginBranch(worktreePath, remoteBranch);
-
+  const base = requireBaseRef(onto, "rebaseWorktreeOnto");
   const dropped = dropUpTo ? await rebaseDropBoundary(worktreePath, base, dropUpTo) : null;
   const rebaseRes = await runCommand(
     dropped
