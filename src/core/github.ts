@@ -147,6 +147,49 @@ export async function listOpenPRs(repo: string, limit = 50): Promise<GitHubPR[]>
   }));
 }
 
+export interface OpenPRHead {
+  number: number;
+  isCrossRepository: boolean;
+  headRefOid: string | null;
+  author: string;
+}
+
+export async function listOpenPRsWithHead(repo: string, branch: string): Promise<OpenPRHead[]> {
+  const res = await runCommand(
+    [
+      "gh",
+      "pr",
+      "list",
+      "--repo",
+      repo,
+      "--head",
+      branch,
+      "--state",
+      "open",
+      "--json",
+      "number,isCrossRepository,headRefOid,author",
+    ],
+    { timeoutMs: 20000 }
+  );
+  if (res.exitCode !== 0) {
+    throw new Error(`gh pr list --head ${branch} failed: ${res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`}`);
+  }
+  const items = JSON.parse(res.stdout || "[]") as Array<{
+    number?: number;
+    isCrossRepository?: boolean | null;
+    headRefOid?: string | null;
+    author?: { login?: string } | null;
+  }>;
+  return items
+    .filter((item) => typeof item.number === "number")
+    .map((item) => ({
+      number: item.number as number,
+      isCrossRepository: Boolean(item.isCrossRepository),
+      headRefOid: item.headRefOid || null,
+      author: item.author?.login || "",
+    }));
+}
+
 export async function listOpenIssues(repo: string, limit = 50): Promise<GitHubIssue[]> {
   const res = await runCommand(
     [

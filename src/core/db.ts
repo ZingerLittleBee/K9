@@ -683,6 +683,7 @@ export class K9Database {
     status: TaskStatus;
     engine?: string | null;
     summary?: string | null;
+    head_ref_name?: string | null;
     is_cross_repository?: number | null;
   }): TaskRecord {
     if (typeof input.repo_key !== "string" || !input.repo_key) {
@@ -702,8 +703,8 @@ export class K9Database {
       this.db
         .query(
           `INSERT INTO tasks (
-            id, repo_key, kind, number, title, url, author, head_sha, status, engine, summary, base_branch, is_cross_repository, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            id, repo_key, kind, number, title, url, author, head_sha, status, engine, summary, base_branch, head_ref_name, is_cross_repository, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           input.id,
@@ -718,6 +719,7 @@ export class K9Database {
           input.engine ?? null,
           input.summary ?? null,
           input.base_branch,
+          input.head_ref_name ?? null,
           input.is_cross_repository ?? null,
           now,
           now
@@ -728,7 +730,7 @@ export class K9Database {
           `UPDATE tasks
            SET kind = ?, title = ?, url = ?, author = ?, head_sha = COALESCE(?, head_sha),
                status = ?, engine = COALESCE(?, engine), summary = COALESCE(?, summary),
-               is_cross_repository = COALESCE(?, is_cross_repository),
+               head_ref_name = COALESCE(?, head_ref_name), is_cross_repository = COALESCE(?, is_cross_repository),
                repo_key = COALESCE(repo_key, ?), updated_at = ?
            WHERE id = ?`
         )
@@ -741,6 +743,7 @@ export class K9Database {
           input.status,
           input.engine ?? null,
           input.summary ?? null,
+          input.head_ref_name ?? null,
           input.is_cross_repository ?? null,
           input.repo_key,
           now,

@@ -68,6 +68,7 @@ import {
   listIssueLinkedPRs,
   listOpenIssues,
   listOpenPRs,
+  listOpenPRsWithHead,
   mergePR,
   postComment,
   readBackPRMergeState,
@@ -81,6 +82,7 @@ import {
   type GitHubPRPushTarget,
   type GitHubReviewThread,
   type MergeMethod,
+  type OpenPRHead,
   type PRBaseState,
   type PRMergeReadBack,
 } from "./github";
@@ -322,6 +324,13 @@ function assertIdFormAllowsNewTasks(config: RepoScopedConfig, db: K9Database): v
 
 function prCrossRepositoryFlag(pr: Pick<GitHubPR, "isCrossRepository">): number | null {
   return typeof pr.isCrossRepository === "boolean" ? Number(pr.isCrossRepository) : null;
+}
+
+function prHeadFields(pr: Pick<GitHubPR, "headRefName" | "isCrossRepository">): {
+  head_ref_name: string | null;
+  is_cross_repository: number | null;
+} {
+  return { head_ref_name: pr.headRefName || null, is_cross_repository: prCrossRepositoryFlag(pr) };
 }
 
 function upsertRepoTask(
@@ -1418,7 +1427,7 @@ async function enqueuePRAtHead(
         url: pr.url,
         author: pr.author?.login || "unknown",
         head_sha: pr.headRefOid,
-        is_cross_repository: prCrossRepositoryFlag(pr),
+        ...prHeadFields(pr),
         status: "tracking",
         summary: trackingSummary,
       },
@@ -1547,7 +1556,7 @@ async function enqueuePRAtHead(
         url: pr.url,
         author: pr.author?.login || "unknown",
         head_sha: pr.headRefOid,
-        is_cross_repository: prCrossRepositoryFlag(pr),
+        ...prHeadFields(pr),
         status: "on_hold",
         summary: reason,
       },
@@ -1606,7 +1615,7 @@ async function enqueuePRAtHead(
           url: pr.url,
           author: pr.author?.login || "unknown",
           head_sha: pr.headRefOid,
-          is_cross_repository: prCrossRepositoryFlag(pr),
+          ...prHeadFields(pr),
           status: mappedStatus,
           summary: detailText,
         },
@@ -1679,7 +1688,7 @@ async function enqueuePRAtHead(
           url: pr.url,
           author: pr.author?.login || "unknown",
           head_sha: pr.headRefOid,
-          is_cross_repository: prCrossRepositoryFlag(pr),
+          ...prHeadFields(pr),
           status: "security_blocked",
           summary: `Blocked: touches build/script files and API pre-screen failed (${screenError.slice(0, 90)})`,
         },
@@ -1705,7 +1714,7 @@ async function enqueuePRAtHead(
       url: pr.url,
       author: pr.author?.login || "unknown",
       head_sha: pr.headRefOid,
-      is_cross_repository: prCrossRepositoryFlag(pr),
+      ...prHeadFields(pr),
       status: "queued",
       engine: options.preferredEngine || existing?.engine || null,
       summary: screenSummary,
@@ -3291,7 +3300,7 @@ async function dispatchQueuedTasksOnce(
         baseRef = await fetchPRRunBase(config, db, task, prForDispatch, log);
         const current = db.getTask(task.id) || task;
         if (templateName === "pr-fix-ci.md") {
-          const target = await resolveConflictMergeTarget(config, db, current);
+          const target = await resolveConflictRoundTarget(config, db, current);
           const attempt = request.ci_fix_attempt ?? current.ci_fix_attempt;
           const refusal = conflictRoundRefusal(current, target, attempt, current.ci_status === "failing");
           if (refusal) {
@@ -3310,7 +3319,7 @@ async function dispatchQueuedTasksOnce(
           request.guidance = maintainerGuidance;
           db.updateRun(run.id, { request_json: JSON.stringify(request) });
         } else if (templateName === "pr-qa.md") {
-          conflictMergeStep = conflictMergeInstruction(await resolveConflictMergeTarget(config, db, current));
+          conflictMergeStep = conflictMergeInstruction(await resolveConflictRoundTarget(config, db, current));
         }
       }
       mergeConflictSummary ||= `No merge conflicts with ${baseRef}.`;
@@ -6938,7 +6947,7 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
               url: prUrl,
               author: pr.author?.login || "unknown",
               head_sha: pr.headRefOid,
-              is_cross_repository: prCrossRepositoryFlag(pr),
+              ...prHeadFields(pr),
               status: "tracking",
               summary: trackingSummary,
             },
@@ -7770,35 +7779,54 @@ type ConflictMergeTarget =
   | { kind: "commit"; base: string; sha: string; parentNumber: number }
   | { kind: "none"; base: string; reason: string };
 
-const forkPRCache = new Map<string, boolean>();
+type BaseParent = { number: number; author: string; tracked: TaskRecord | null };
 
-async function isForkPR(repo: string, prNumber: number): Promise<boolean> {
-  const key = `${repo}#${prNumber}`;
-  const cached = forkPRCache.get(key);
-  if (cached !== undefined) {
-    return cached;
-  }
-  const fork = (await readPRBaseState(repo, prNumber)).isCrossRepository;
-  forkPRCache.set(key, fork);
-  return fork;
-}
-
-function baseParentCandidates(
+async function openBaseParent(
   config: RepoScopedConfig,
   db: K9Database,
   task: TaskRecord,
   base: string
-): TaskRecord[] {
+): Promise<BaseParent | null> {
   const owns = (t: TaskRecord | null): t is TaskRecord =>
     t !== null &&
     t.kind === "pr" &&
     t.id !== task.id &&
+    t.status !== "archived" &&
     t.repo_key === config.repo_key &&
     t.head_ref_name === base &&
     taskMatchesRepo(t, config.current_repo);
   const linked = task.parent_task_id ? db.getTask(task.parent_task_id) : null;
-  const open = db.listTasksForRepo(config.repo_key).filter((t) => owns(t) && t.id !== linked?.id);
-  return owns(linked) ? [linked, ...open] : open;
+  const tracked = db.listTasksForRepo(config.repo_key).filter((t) => owns(t) && t.id !== linked?.id);
+  for (const candidate of owns(linked) ? [linked, ...tracked] : tracked) {
+    let fork: boolean;
+    try {
+      fork = await prIsFork(config, db, candidate);
+    } catch (err) {
+      throw new Error(`K9 ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (!fork) {
+      return { number: candidate.number, author: candidate.author, tracked: candidate };
+    }
+  }
+  let open: OpenPRHead[];
+  try {
+    open = await listOpenPRsWithHead(config.repo, base);
+  } catch (err) {
+    const detail = compactDetail(err instanceof Error ? err.message : String(err));
+    throw new Error(`K9 could not check GitHub for an open pull request whose branch is \`${base}\` (${detail})`);
+  }
+  const found = open.find((pr) => !pr.isCrossRepository && pr.number !== task.number);
+  if (!found) {
+    return null;
+  }
+  const known = db.getTask(prTaskId(config, found.number));
+  if (!known || known.kind !== "pr" || known.repo_key !== config.repo_key) {
+    return { number: found.number, author: found.author, tracked: null };
+  }
+  if (known.head_ref_name !== base || known.is_cross_repository !== 0) {
+    db.updateTask(known.id, { head_ref_name: base, is_cross_repository: 0 });
+  }
+  return { number: found.number, author: known.author || found.author, tracked: db.getTask(known.id) || known };
 }
 
 async function resolveConflictMergeTarget(
@@ -7811,19 +7839,11 @@ async function resolveConflictMergeTarget(
     return { kind: "branch", base };
   }
   const none = (reason: string): ConflictMergeTarget => ({ kind: "none", base, reason });
-  let parent: TaskRecord | null = null;
-  for (const candidate of baseParentCandidates(config, db, task, base)) {
-    try {
-      if (!(await isForkPR(config.repo, candidate.number))) {
-        parent = candidate;
-        break;
-      }
-    } catch (err) {
-      const detail = compactDetail(err instanceof Error ? err.message : String(err));
-      return none(
-        `K9 could not check whether PR #${candidate.number}, whose branch \`${base}\` is this PR's base, comes from a fork (${detail})`
-      );
-    }
+  let parent: BaseParent | null;
+  try {
+    parent = await openBaseParent(config, db, task, base);
+  } catch (err) {
+    return none(err instanceof Error ? err.message : String(err));
   }
   if (!parent) {
     let longLived: string | null;
@@ -7835,14 +7855,25 @@ async function resolveConflictMergeTarget(
     return longLived
       ? { kind: "branch", base }
       : none(
-          `\`${base}\` is not the default branch, not a long-lived branch (protected on GitHub, or one K9 has merged other PRs into), and not the branch of a pull request from this repository that K9 tracks`
+          `\`${base}\` is not the default branch, not a long-lived branch (protected on GitHub, or one K9 has merged other PRs into that were not stacked on a PR from it), and not the branch of an open pull request from this repository`
         );
   }
   if (isSelfBypassedPR(config, parent.author)) {
     return { kind: "branch", base };
   }
-  const acceptedSha = parent.accepted_head_sha;
-  if (!acceptedSha || parent.status === "security_blocked" || parent.status === "close_recommended") {
+  const tracked = parent.tracked;
+  if (!tracked) {
+    return none(
+      `PR #${parent.number}, whose branch \`${base}\` is this PR's base, is not tracked by K9, so K9 has not accepted any of its commits to run on this Mac`
+    );
+  }
+  const acceptedSha = tracked.accepted_head_sha;
+  if (
+    !acceptedSha ||
+    tracked.status === "security_blocked" ||
+    tracked.status === "close_recommended" ||
+    tracked.status === "archived"
+  ) {
     return none(
       `K9 has not accepted any commit of PR #${parent.number}, whose branch \`${base}\` is this PR's base, to run on this Mac`
     );
@@ -7856,6 +7887,29 @@ async function resolveConflictMergeTarget(
     );
   }
   return { kind: "commit", base, sha: acceptedSha, parentNumber: parent.number };
+}
+
+async function resolveConflictRoundTarget(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord
+): Promise<ConflictMergeTarget> {
+  const target = await resolveConflictMergeTarget(config, db, task);
+  const head = task.head_sha;
+  if (target.kind !== "commit" || !head) {
+    return target;
+  }
+  if (!(await hasCommitObject(config.repo_path, head))) {
+    await fetchOriginCommit(config.repo_path, head);
+  }
+  if ((await isAncestorCommit(config.repo_path, target.sha, head)) !== true) {
+    return target;
+  }
+  return {
+    kind: "none",
+    base: target.base,
+    reason: `this PR already contains commit ${shortSha(target.sha)} of PR #${target.parentNumber}, the newest one K9 accepted, and PR #${target.parentNumber}'s newer commits are not accepted by K9 yet`,
+  };
 }
 
 function conflictMergeLabel(target: ConflictMergeTarget): string {
@@ -7957,12 +8011,12 @@ async function skipConflictWithoutMergeTarget(
     conflictSkipNoted.delete(task.id);
     return false;
   }
-  const target = await resolveConflictMergeTarget(scopeConfigForTask(config, task), db, task);
+  const target = await resolveConflictRoundTarget(scopeConfigForTask(config, task), db, task);
   if (target.kind !== "none") {
     conflictSkipNoted.delete(task.id);
     return false;
   }
-  const key = `${task.head_sha || ""}@${target.base}`;
+  const key = `${task.head_sha || ""}@${target.base}#${target.reason}`;
   if (conflictSkipNoted.get(task.id) !== key) {
     conflictSkipNoted.set(task.id, key);
     const why = noMergeTargetMessage(task, target, false);
@@ -8034,7 +8088,7 @@ export async function fixPRCIAction(
 
   const refreshedForConflict = db.getTask(taskId) || task;
   const hasMergeConflict = prHasMergeConflict(refreshedForConflict);
-  const mergeTarget = await resolveConflictMergeTarget(config, db, refreshedForConflict);
+  const mergeTarget = await resolveConflictRoundTarget(config, db, refreshedForConflict);
   const refusal = conflictRoundRefusal(
     refreshedForConflict,
     mergeTarget,
@@ -10451,7 +10505,7 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
       if (isPRAutoFixActiveOrEligible(config, task)) {
         const conflictTarget =
           hasMergeConflict && task.ci_fix_loop_active !== 1
-            ? await resolveConflictMergeTarget(config, db, latest).catch(() => null)
+            ? await resolveConflictRoundTarget(config, db, latest).catch(() => null)
             : null;
         const waitingStep =
           conflictTarget?.kind === "none"
@@ -11484,14 +11538,16 @@ function otherPRsMergedInto(
   branch: string,
   branchPR: TaskRecord | null
 ): boolean {
+  const stackedOnBranch = (t: TaskRecord): boolean => {
+    if (branchPR) {
+      return t.id === branchPR.id || t.parent_task_id === branchPR.id;
+    }
+    const parent = t.parent_task_id ? db.getTask(t.parent_task_id) : null;
+    return parent !== null && parent.kind === "pr" && parent.head_ref_name === branch;
+  };
   return db
     .listArchivedPRsIntoBranch(repoKey, branch)
-    .some(
-      (t) =>
-        (!branchPR || (t.id !== branchPR.id && t.parent_task_id !== branchPR.id)) &&
-        t.archive_reason !== null &&
-        MERGED_ARCHIVE_REASONS.has(t.archive_reason)
-    );
+    .some((t) => !stackedOnBranch(t) && t.archive_reason !== null && MERGED_ARCHIVE_REASONS.has(t.archive_reason));
 }
 
 async function longLivedBranchReason(
