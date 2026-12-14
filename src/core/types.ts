@@ -476,6 +476,7 @@ export interface TaskRecord {
   verified_head_sha: string | null;
   accepted_head_sha: string | null;
   restack_onto_sha: string | null;
+  restack_onto_base: string | null;
   risk_floor: DecisionRiskLevel | null;
   verifier_verdict: VerifierVerdict | null;
   verifier_engine: string | null;

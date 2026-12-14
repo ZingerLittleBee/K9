@@ -1179,19 +1179,13 @@ async function syncPRWatchMetadata(
   const snapshot = buildWatchSnapshotForTask(existing, pr, threads);
   const decision = selectTierMajorDecision([snapshot]);
 
-  const baseBranch = pr.baseRefName || existing.base_branch || config.base_branch;
+  const latest = db.getTask(taskId) || existing;
+  const baseBranch = pr.baseRefName || latest.base_branch || config.base_branch;
   const headRefName = pr.headRefName || existing.head_ref_name || null;
   const reviewDecision = pr.reviewDecision ?? existing.review_decision ?? null;
   const threadsJson = JSON.stringify(threads);
 
-  const patch: Partial<TaskRecord> = {};
-  if (existing.base_branch !== baseBranch) {
-    patch.base_branch = baseBranch;
-    const ontoSha = mergedParentHeadBehindRetarget(config, db, existing, baseBranch, options.log || (() => {}));
-    if (ontoSha) {
-      patch.restack_onto_sha = ontoSha;
-    }
-  }
+  const patch: Partial<TaskRecord> = baseChangePatch(config, db, latest, baseBranch, options.log || (() => {}));
   if (existing.head_ref_name !== headRefName) {
     patch.head_ref_name = headRefName;
   }
@@ -10801,6 +10795,7 @@ interface RestackResult {
   taskId: string;
   ok: boolean;
   verdictRetained: boolean;
+  held?: boolean;
   error?: string;
 }
 
@@ -10882,17 +10877,20 @@ async function restackSingleChildPR(
         `K9 could not read whether PR #${n} is still open (GitHub reported state "${state || "none"}"), so it did not rebase or push it`
       );
     }
-    if (mergedParentHead && initial.restack_onto_sha !== mergedParentHead) {
-      db.updateTask(child.id, { restack_onto_sha: mergedParentHead });
+    const ontoSha = mergedParentHead ?? storedRestackOnto(initial, newBaseBranch);
+    if (mergedParentHead) {
+      db.updateTask(child.id, restackOntoPatch(initial, mergedParentHead, newBaseBranch));
     }
-    const ontoSha = mergedParentHead ?? initial.restack_onto_sha;
     if (retargetRemote && initial.base_branch !== newBaseBranch) {
       try {
         await retargetPRBase(config.repo, n, newBaseBranch);
       } catch (err) {
         return stop("retarget-failed", "failed", err instanceof Error ? err.message : String(err));
       }
-      db.updateTask(child.id, { base_branch: newBaseBranch });
+      db.updateTask(child.id, {
+        base_branch: newBaseBranch,
+        ...restackOntoPatch(db.getTask(child.id) || initial, ontoSha, newBaseBranch),
+      });
       retargeted = true;
     }
 
@@ -11053,6 +11051,7 @@ async function restackSingleChildPR(
       head_sha: newHeadSha,
       accepted_head_sha: newHeadSha,
       restack_onto_sha: null,
+      restack_onto_base: null,
       rebase_attempts: 0,
     });
     await tryBestEffortAutoApprovePRWorkflows(config, db, db.getTask(child.id) || child, {
@@ -11116,8 +11115,9 @@ async function retargetUnacceptedChildPR(
   newBaseBranch: string,
   mergedParentHead: string | null
 ): Promise<{ ok: boolean; error?: string }> {
-  if (mergedParentHead && child.restack_onto_sha !== mergedParentHead) {
-    db.updateTask(child.id, { restack_onto_sha: mergedParentHead });
+  const ontoSha = mergedParentHead ?? storedRestackOnto(child, newBaseBranch);
+  if (mergedParentHead) {
+    db.updateTask(child.id, restackOntoPatch(child, mergedParentHead, newBaseBranch));
   }
   if (child.base_branch === newBaseBranch) {
     return { ok: true };
@@ -11128,7 +11128,10 @@ async function retargetUnacceptedChildPR(
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
-  db.updateTask(child.id, { base_branch: newBaseBranch });
+  db.updateTask(child.id, {
+    base_branch: newBaseBranch,
+    ...restackOntoPatch(db.getTask(child.id) || child, ontoSha, newBaseBranch),
+  });
   recordTaskDecision(child.id, {
     phase: "restack",
     decision: "retargeted-only",
@@ -11232,6 +11235,17 @@ function linkedMergedParent(
   return parent;
 }
 
+function storedRestackOnto(task: TaskRecord, target: string): string | null {
+  return task.restack_onto_sha && task.restack_onto_base === target ? task.restack_onto_sha : null;
+}
+
+function restackOntoPatch(task: TaskRecord, sha: string | null, target: string): Partial<TaskRecord> {
+  const base = sha ? target : null;
+  return task.restack_onto_sha === sha && task.restack_onto_base === base
+    ? {}
+    : { restack_onto_sha: sha, restack_onto_base: base };
+}
+
 function mergedParentHeadBehindRetarget(
   config: RepoScopedConfig,
   db: K9Database,
@@ -11243,17 +11257,34 @@ function mergedParentHeadBehindRetarget(
     return null;
   }
   const parent = linkedMergedParent(config, db, task, task.base_branch);
-  if (
-    !parent?.head_sha ||
-    (parent.base_branch || config.base_branch) !== newBase ||
-    task.restack_onto_sha === parent.head_sha
-  ) {
+  if (!parent?.head_sha || (parent.base_branch || config.base_branch) !== newBase) {
     return null;
   }
-  log(
-    `GitHub moved ${task.id} from ${task.base_branch} to ${newBase} after PR #${parent.number} merged; its next restack leaves out that PR's commits up to ${shortSha(parent.head_sha)}`
-  );
+  if (storedRestackOnto(task, newBase) !== parent.head_sha) {
+    log(
+      `GitHub moved ${task.id} from ${task.base_branch} to ${newBase} after PR #${parent.number} merged; its next restack leaves out that PR's commits up to ${shortSha(parent.head_sha)}`
+    );
+  }
   return parent.head_sha;
+}
+
+function baseChangePatch(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  newBase: string,
+  log: LogFn
+): Partial<TaskRecord> {
+  if (task.base_branch === newBase) {
+    return {};
+  }
+  const ontoSha = mergedParentHeadBehindRetarget(config, db, task, newBase, log);
+  if (!ontoSha && task.restack_onto_sha) {
+    log(
+      `${task.id} moved from ${task.base_branch || "none"} to ${newBase}, which no merged parent explains, so its next restack no longer leaves out commits up to ${shortSha(task.restack_onto_sha)}`
+    );
+  }
+  return { base_branch: newBase, ...restackOntoPatch(task, ontoSha, newBase) };
 }
 
 async function commitIsIn(config: RepoScopedConfig, commit: string, tip: string): Promise<boolean> {
@@ -11515,8 +11546,7 @@ async function settleStackRoots(
     }
     const base = live.baseRefName || root.base_branch || config.base_branch;
     if (base !== root.base_branch) {
-      const ontoSha = mergedParentHeadBehindRetarget(config, db, root, base, log);
-      db.updateTask(root.id, ontoSha ? { base_branch: base, restack_onto_sha: ontoSha } : { base_branch: base });
+      db.updateTask(root.id, baseChangePatch(config, db, db.getTask(root.id) || root, base, log));
       syncAllPRStacks(config, db);
     }
     try {
@@ -11636,16 +11666,17 @@ async function restackChildrenAfterParentMerge(
   mergedPrNumber: number,
   mergedInto: string,
   log: LogFn,
-  handled: ReadonlySet<string> = new Set(),
-  known: ChildRestackPlan | null = null
+  options: { handled?: ReadonlySet<string>; plan?: ChildRestackPlan; childIds?: string[] } = {}
 ): Promise<RestackResult[]> {
   const config = requireRepoScope(cfg, "restackChildrenAfterParentMerge");
   const parent = db.getTask(prTaskId(config, mergedPrNumber));
   if (!parent) {
     return [];
   }
-  const children = db.listChildTasks(parent.id).flatMap((listed) => {
-    const child = db.getTask(listed.id);
+  const handled = options.handled ?? new Set<string>();
+  const childIds = options.childIds ?? db.listChildTasks(parent.id).map((listed) => listed.id);
+  const children = childIds.flatMap((id) => {
+    const child = db.getTask(id);
     return child &&
       !handled.has(child.id) &&
       child.kind === "pr" &&
@@ -11658,13 +11689,13 @@ async function restackChildrenAfterParentMerge(
   if (children.length === 0) {
     return [];
   }
-  const plan = known ?? (await planChildRestack(config, db, parent, mergedInto));
+  const plan = options.plan ?? (await planChildRestack(config, db, parent, mergedInto));
   const results: RestackResult[] = [];
   for (const listed of children) {
     const child = db.getTask(listed.id) || listed;
     const held = await holdChildAfterMerge(config, db, child, parent, plan, log);
     if (held !== null) {
-      results.push({ taskId: child.id, ok: false, verdictRetained: false, error: held });
+      results.push({ taskId: child.id, ok: false, verdictRetained: false, held: true, error: held });
       continue;
     }
     results.push(await restackSingleChildPR(config, db, child, plan.target, true, log, plan.mergedParentHead));
@@ -11757,6 +11788,19 @@ export async function restackStackAction(
   return { results };
 }
 
+function shipRestackStop(mergedNumber: number, childNumber: number, res: RestackResult): string | null {
+  if (res.held) {
+    return `Merged PR #${mergedNumber}; ${res.error}`;
+  }
+  if (!res.ok) {
+    return `Merged PR #${mergedNumber}, but restack of PR #${childNumber} failed: ${res.error}`;
+  }
+  if (!res.verdictRetained) {
+    return `Merged PR #${mergedNumber} and restacked PR #${childNumber}; stopping for fresh CI/verification after patch-id changed`;
+  }
+  return null;
+}
+
 export async function shipStackAction(
   cfg: K9Config,
   db: K9Database,
@@ -11774,6 +11818,7 @@ export async function shipStackAction(
   const { config, stackTasks } = resolveStackScope(cfg, db, stackIdOrTaskId);
   const shipped: string[] = [];
   const restacked: string[] = [];
+  const earlierRestacks = new Map<string, { mergedNumber: number; result: RestackResult }>();
   let stoppedAt: string | null = null;
   let reason = "All PRs in stack shipped cleanly.";
 
@@ -11781,6 +11826,13 @@ export async function shipStackAction(
     const current = db.getTask(stackTasks[i].id) || stackTasks[i];
     if (current.kind !== "pr" || current.status === "archived") {
       continue;
+    }
+    const earlier = earlierRestacks.get(current.id);
+    const earlierStop = earlier ? shipRestackStop(earlier.mergedNumber, current.number, earlier.result) : null;
+    if (earlierStop) {
+      stoppedAt = current.id;
+      reason = earlierStop;
+      break;
     }
 
     const livePR = await getPR(config.repo, current.number);
@@ -11804,6 +11856,12 @@ export async function shipStackAction(
       break;
     }
 
+    const childIds = db.listChildTasks(refreshed.id).map((child) => child.id);
+    const nextItem = i + 1 < stackTasks.length ? db.getTask(stackTasks[i + 1].id) : null;
+    const nextChildId =
+      nextItem && nextItem.kind === "pr" && nextItem.status !== "archived" && nextItem.parent_task_id === refreshed.id
+        ? nextItem.id
+        : null;
     const mergeRes = await mergePRAction(config, db, refreshed.id, {
       method,
       pushFixes: false,
@@ -11820,50 +11878,37 @@ export async function shipStackAction(
 
     const mergedTask = db.getTask(refreshed.id) || refreshed;
     const newBase = mergedTask.base_branch || config.base_branch;
-    const plan =
-      db.listChildTasks(mergedTask.id).length > 0 ? await planChildRestack(config, db, mergedTask, newBase) : null;
-    const nextItem = i + 1 < stackTasks.length ? db.getTask(stackTasks[i + 1].id) : null;
-    const nextChild =
-      nextItem && nextItem.kind === "pr" && nextItem.status !== "archived" && nextItem.parent_task_id === refreshed.id
-        ? nextItem
-        : null;
-    const held = nextChild && plan ? await holdChildAfterMerge(config, db, nextChild, mergedTask, plan, log) : null;
-    if (nextChild && held !== null) {
-      stoppedAt = nextChild.id;
-      reason = `Merged PR #${refreshed.number}; ${held}`;
-    } else if (nextChild && plan) {
-      const restackRes = await restackSingleChildPR(
-        config,
-        db,
-        nextChild,
-        plan.target,
-        true,
-        log,
-        plan.mergedParentHead
-      );
-      if (!restackRes.ok) {
-        stoppedAt = nextChild.id;
-        reason = `Merged PR #${refreshed.number}, but restack of PR #${nextChild.number} failed: ${restackRes.error}`;
-      } else {
+    const plan = childIds.length > 0 ? await planChildRestack(config, db, mergedTask, newBase) : null;
+    const nextLatest = nextChildId ? db.getTask(nextChildId) : null;
+    const nextChild = nextLatest && nextLatest.status !== "archived" ? nextLatest : null;
+    if (nextChild && plan) {
+      const held = await holdChildAfterMerge(config, db, nextChild, mergedTask, plan, log);
+      const inline: RestackResult =
+        held !== null
+          ? { taskId: nextChild.id, ok: false, verdictRetained: false, held: true, error: held }
+          : await restackSingleChildPR(config, db, nextChild, plan.target, true, log, plan.mergedParentHead);
+      if (inline.ok) {
         restacked.push(nextChild.id);
-        if (!restackRes.verdictRetained) {
-          stoppedAt = nextChild.id;
-          reason = `Merged PR #${refreshed.number} and restacked PR #${nextChild.number}; stopping for fresh CI/verification after patch-id changed`;
-        }
+      }
+      const inlineStop = shipRestackStop(refreshed.number, nextChild.number, inline);
+      if (inlineStop) {
+        stoppedAt = nextChild.id;
+        reason = inlineStop;
       }
     }
     const otherChildren = plan
-      ? await restackChildrenAfterParentMerge(
-          config,
-          db,
-          refreshed.number,
-          newBase,
-          log,
-          new Set(nextChild ? [nextChild.id] : []),
-          plan
-        )
+      ? await restackChildrenAfterParentMerge(config, db, refreshed.number, newBase, log, {
+          handled: new Set(nextChild ? [nextChild.id] : []),
+          plan,
+          childIds,
+        })
       : [];
-    restacked.push(...otherChildren.filter((res) => res.ok).map((res) => res.taskId));
+    for (const res of otherChildren) {
+      if (res.ok) {
+        restacked.push(res.taskId);
+      }
+      earlierRestacks.set(res.taskId, { mergedNumber: refreshed.number, result: res });
+    }
     if (stoppedAt) {
       break;
     }
