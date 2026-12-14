@@ -19,10 +19,10 @@ ln -sf "$PWD/bin/k9" ~/.local/bin/k9
 
 A server started from source reads `prompts/*.md` on every agent run, so template edits apply without a restart. It reports itself as a development server, and K9.app never restarts it automatically. Debug builds don't check for updates and can't install the command-line tool.
 
-K9.app bundles a standalone `k9` compiled with Bun. To build one on its own, for example to try it outside the app:
+K9.app bundles a standalone `k9` compiled with Bun. To build one on its own:
 
 ```bash
 bun scripts/build-k9.ts --outfile dist/k9 --version 0.0.0
 ```
 
-The standalone server loads its prompt templates from `K9.app/Contents/Resources/prompts` once at start, and `k9 demo` is not available in it, because demo mode seeds its data with the scripts and assets in `src/demo`. [Releasing](releasing.md) describes how the release build puts the app together.
+A standalone `k9` loads its prompt templates once at server start from `../Resources/prompts` next to itself, which is `K9.app/Contents/Resources/prompts` inside the app. Built on its own it has no templates, so it can't start a server, but commands that need none, such as `--version` and `config`, work. `k9 demo` is not available in it, because demo mode seeds its data with the scripts and assets in `src/demo`. [Releasing](releasing.md) describes how the release build puts the app together.

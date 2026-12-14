@@ -21,7 +21,7 @@ Releases are built locally, not on GitHub Actions. Developer ID signing and nota
 2. Run `make publish DRY_RUN=1` and check the version, the steps, and the release notes it prints. Any `DRY_RUN` value other than `0`, `false` or `no` is a dry run.
 3. Run `make publish`, and confirm the plan. Use `make publish VERSION=X.Y.Z` to choose the version instead of a patch bump, and `YES=1` to skip the prompt.
 
-`make publish` releases from a clean `main` that has all of `origin/main`. It renames `[Unreleased]` to `[X.Y.Z] - <date>`, sets `MARKETING_VERSION`, runs `scripts/dist.sh`, commits `chore: release vX.Y.Z`, pushes `main`, pushes the annotated tag `vX.Y.Z`, and creates the GitHub release with `dist/K9-X.Y.Z.dmg` and `dist/appcast.xml`. Sparkle reads the appcast from the latest release. If the build fails, the CHANGELOG and version edits are reverted and nothing is committed. If a step fails after the tag is pushed, don't rerun `make publish`; run the `gh release create` command it prints.
+`make publish` releases from a clean `main` that has all of `origin/main`. It renames `[Unreleased]` to `[X.Y.Z] - <date>`, sets `MARKETING_VERSION`, runs `scripts/dist.sh`, commits `chore: release vX.Y.Z`, pushes `main`, pushes the annotated tag `vX.Y.Z`, and creates the GitHub release with `dist/K9-X.Y.Z.dmg` and `dist/appcast.xml`. Sparkle reads the appcast from the latest release. If the build fails, the CHANGELOG and version edits are reverted and nothing is committed. If a step fails after the tag is pushed, don't rerun `make publish`; run the command it prints: `gh release create` when creating the release failed, or `gh release edit` or `gh release upload` when the release exists but its notes or assets are wrong.
 
 ## Local builds
 

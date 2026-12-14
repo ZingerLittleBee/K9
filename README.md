@@ -63,7 +63,7 @@ These screenshots come from [demo mode](docs/demo-mode.md), which runs K9 on gen
 
 - macOS 15 or later. The downloadable K9.app runs on Apple Silicon.
 - `git` (from the Xcode Command Line Tools: `xcode-select --install`), and the GitHub CLI `gh`, signed in. All GitHub access goes through `gh`.
-- Rex, with its `rex` CLI.
+- Rex, with its `rex` CLI. K9.app finds it on its own; a server you start from a terminal needs `rex` on that terminal's `PATH`.
 - At least one agent CLI on your login shell's `PATH`: `claude` (Claude Code) or `agy`. Ad-hoc tasks can also use `codex`.
 - `rg` (ripgrep), used by the K9 Agent's repository search.
 - For iOS repositories: Xcode with iOS Simulator runtimes.
@@ -97,7 +97,7 @@ Agents call `k9 progress` from their Rex tab, so `k9` must be on `PATH`. See [De
 ## Quick start
 
 1. Open K9 once, or run `k9 config`. Either creates `~/.k9/` with a default `config.toml` and a `.env` template (mode 600); `k9 config` also prints both paths.
-2. Add your keys to `~/.k9/.env`, for example `ANTHROPIC_API_KEY=…` and `GEMINI_API_KEY=…`. Keys exported in the shell that starts the server (when you run `k9`) work too, but a server that K9.app starts does not see shell exports, so prefer `.env`.
+2. Add your keys to `~/.k9/.env`, for example `ANTHROPIC_API_KEY=…` and `GEMINI_API_KEY=…`. Keys exported in your shell configuration work too, because K9.app starts the server with your login shell's environment and `k9` passes on the environment of its terminal. A key in `.env` wins over an exported one and works however the server was started, so prefer `.env`.
 3. Add a project and its repositories in K9.app under Settings > Projects, or in `config.toml` (see [Projects](docs/projects.md)).
 4. Open K9.app from Applications or with `k9 app`, or open the terminal board with `k9`.
 5. Give K9 work: `k9 pr 123`, `k9 issue 45`, or `k9 local my-branch`. With `auto_poll_github` on (the default), new PRs and issues are picked up on their own.
