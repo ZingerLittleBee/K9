@@ -34,9 +34,12 @@ struct K9App: App {
 
     var body: some Scene {
         WindowGroup("K9") {
-            ContentView(store: store, isEnqueueSheetPresented: $isEnqueueSheetPresented)
-                .environmentObject(appUpdater)
-                .environmentObject(commandLineTool)
+            ContentView(
+                store: store,
+                isEnqueueSheetPresented: $isEnqueueSheetPresented,
+                appUpdater: appUpdater,
+                commandLineTool: commandLineTool
+            )
                 .onAppear {
                     appDelegate.store = store
                     DispatchQueue.main.async {

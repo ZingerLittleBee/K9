@@ -4,6 +4,8 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var store: K9Store
     @Binding var isEnqueueSheetPresented: Bool
+    let appUpdater: K9AppUpdater
+    let commandLineTool: K9CommandLineTool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -105,6 +107,12 @@ struct ContentView: View {
     }
 
     var body: some View {
+        windowContent
+            .environmentObject(appUpdater)
+            .environmentObject(commandLineTool)
+    }
+
+    private var windowContent: some View {
         ZStack(alignment: .bottomTrailing) {
             ZStack(alignment: .topLeading) {
                 HStack(spacing: 0) {
