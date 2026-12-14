@@ -5611,6 +5611,23 @@
         }
       }
     },
+    "Errored": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Errored"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "出错"
+          }
+        }
+      }
+    },
     "Failed to load the draft": {
       "extractionState": "manual",
       "localizations": {
@@ -6355,6 +6372,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "在浏览器中打开"
+          }
+        }
+      }
+    },
+    "Open Log": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Log"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开日志"
           }
         }
       }
@@ -17406,23 +17440,6 @@
         }
       }
     },
-    "Start Failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start Failed"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启动失败"
-          }
-        }
-      }
-    },
     "Start K9 Server": {
       "extractionState": "manual",
       "localizations": {
@@ -18884,23 +18901,6 @@
         }
       }
     },
-    "The preview did not start": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The preview did not start"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "预览没有启动成功"
-          }
-        }
-      }
-    },
     "The preview is not running": {
       "extractionState": "manual",
       "localizations": {
@@ -18914,6 +18914,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "预览未运行"
+          }
+        }
+      }
+    },
+    "The preview stopped with an error": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The preview stopped with an error"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预览出错了"
           }
         }
       }

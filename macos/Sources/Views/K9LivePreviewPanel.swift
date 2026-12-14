@@ -102,6 +102,8 @@ struct K9LivePreviewPanel: View {
                     Text(taskId)
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(K9Hue.blue.textColor)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
                         .background(Capsule().fill(K9Hue.blue.softFillColor))
@@ -160,12 +162,7 @@ struct K9LivePreviewPanel: View {
         } else if let preview, preview.isStarting {
             placeholder(symbol: nil, title: String(localized: "Starting the preview…"), detail: preview.command)
         } else if let preview, preview.isFailed {
-            placeholder(
-                symbol: "exclamationmark.triangle",
-                title: String(localized: "The preview did not start"),
-                detail: preview.error,
-                showsStart: true
-            )
+            failurePlaceholder(preview)
         } else {
             placeholder(symbol: "globe", title: String(localized: "The preview is not running"), detail: stoppedDetail, showsStart: true)
         }
@@ -213,25 +210,90 @@ struct K9LivePreviewPanel: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if showsStart, canStart, let task {
-                Button {
-                    Task { await store.startPreview(task) }
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Start Preview"),
-                        symbolName: "play.fill",
-                        iconSize: 11,
-                        fontSize: 11.5,
-                        weight: .semibold
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .padding(.top, 2)
+            if showsStart {
+                startButton
+                    .padding(.top, 2)
             }
         }
         .padding(24)
         .frame(maxWidth: 380)
+    }
+
+    private func failurePlaceholder(_ preview: WebPreview) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(K9Hue.red.symbolColor)
+            Text(String(localized: "The preview stopped with an error"))
+                .font(K9Type.sectionTitle)
+                .foregroundStyle(.primary)
+            if let error = preview.error, !error.isEmpty {
+                Text(error)
+                    .font(K9Type.subhead)
+                    .foregroundStyle(K9TextColor.secondary)
+                    .multilineTextAlignment(.center)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let tail = preview.logTail, !tail.isEmpty {
+                Text(tail)
+                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(12)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(K9Surface.subtleFill(colorScheme))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                    )
+            }
+            HStack(spacing: 8) {
+                startButton
+                if let tail = preview.logTail, !tail.isEmpty {
+                    Button {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: preview.logPath))
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Open Log"),
+                            symbolName: "doc.text",
+                            iconSize: 10.5,
+                            fontSize: 11.5,
+                            weight: .medium
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            .padding(.top, 2)
+        }
+        .padding(24)
+        .frame(maxWidth: 460)
+    }
+
+    @ViewBuilder
+    private var startButton: some View {
+        if canStart, let task {
+            Button {
+                Task { await store.startPreview(task) }
+            } label: {
+                K9ActionButtonLabel(
+                    title: String(localized: "Start Preview"),
+                    symbolName: "play.fill",
+                    iconSize: 11,
+                    fontSize: 11.5,
+                    weight: .semibold
+                )
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
     }
 
     private var footer: some View {

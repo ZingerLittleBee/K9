@@ -2436,6 +2436,7 @@ public struct WebPreview: Codable, Identifiable, Hashable, Sendable {
     public let startedAt: String?
     public let url: String
     public let logPath: String
+    public let logTail: String?
 
     public var id: String { taskId }
     public var isRunning: Bool { status == "running" }
@@ -2453,6 +2454,7 @@ public struct WebPreview: Codable, Identifiable, Hashable, Sendable {
         case startedAt = "started_at"
         case url
         case logPath = "log_path"
+        case logTail = "log_tail"
     }
 }
 

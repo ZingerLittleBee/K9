@@ -338,7 +338,7 @@ struct SidebarView: View {
         let statusText: String = switch preview.status {
         case "running": String(localized: "Running")
         case "starting": String(localized: "Starting")
-        case "failed": String(localized: "Start Failed")
+        case "failed": String(localized: "Errored")
         default: String(localized: "Stopped")
         }
 
