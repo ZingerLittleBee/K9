@@ -24,4 +24,4 @@ Task ids and repository keys are described in [Projects](projects.md), and engin
 | `k9 version` | Print the K9 version (`dev` from a source checkout) |
 | `k9 help` | Print usage |
 
-`k9 pr`, `k9 issue`, and `k9 local` pick the repository from `--repo` (a repository key or `owner/name`), else from the checkout or worktree root that contains the current directory, else the only configured repository. With several repositories and none of these, the command fails and lists the configured keys. `--engine` names an engine from `[executor.engines]`.
+`k9 pr`, `k9 issue`, and `k9 local` pick the repository from `--repo` (a repository key or `owner/name`), else from the checkout or worktree root that contains the current directory, else the only configured repository. With several repositories and none of these, the command fails and lists the configured keys. `--engine` names an engine from `[executor.engines]`. `k9 pr` and `k9 issue` also hand K9 items that were already open before the repository's baseline, which polling leaves alone ([Projects](projects.md)).

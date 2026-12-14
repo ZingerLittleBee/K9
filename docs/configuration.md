@@ -12,8 +12,8 @@ Projects and their repositories are tables in the same file, described in [Proje
 | `poll_interval_seconds` | `120` | Poll tick interval, at least 15. Takes effect when the server restarts. |
 | `stall_timeout_minutes` | `30` | Idle time before a run is retried or marked stalled |
 | `draft_only` | `true` | Hold review-thread replies as drafts instead of publishing them |
-| `auto_poll_github` | `true` | Pick up new PRs and issues on every tick |
-| `report_language` | `"zh-CN"` | Language of agent reports and briefs (`zh-CN` or `en`) |
+| `auto_poll_github` | `true` | Pick up new PRs and issues on every tick. Only items opened after a repository's baseline are picked up; older ones wait until you enqueue them (see [Projects](projects.md)). |
+| `report_language` | `"en"` | Language of agent reports, decision briefs, and K9 Agent replies: `en`, or `zh-CN` for Simplified Chinese (any `zh` value works). GitHub comments and PR text are always English. |
 | `[notifications] macos_popup` | `true` | macOS notifications for screening results, decisions, failures, and budget alerts |
 | `[pr_policy] self_authors` | repository owners | GitHub logins whose PRs count as your own |
 | `[pr_policy] self_pr_mode` | `"track_only"` | `track_only` shows your own PRs without running them, `ignore` skips them, `auto` treats them like any other PR |
@@ -28,7 +28,8 @@ Projects and their repositories are tables in the same file, described in [Proje
 | `auto_advance_reproduced_issue` | `false` | Start the fix as soon as a bug is reproduced (always on in autopilot) |
 | `auto_verify_after_qa` | `true` | Run the independent verifier after QA (skipped for docs-only diffs) |
 | `auto_interrogate_high_risk` | `true` | Interrogate medium- and high-risk diffs |
-| `auto_fix_gate_findings` | `true` | Queue fixes for verifier and interrogation findings |
+| `comment_gate` | `false` | Flag code comments, TODO markers, and lint or type suppressions that a change adds, and tell agents to write none. When off, agents match the comment style of the surrounding code. Suppressions are disallowed either way: K9 holds an automatic push or pull request when its own new commits add one. |
+| `auto_fix_gate_findings` | `true` | Queue fixes for verifier and interrogation findings, and for comment gate findings when `comment_gate` is on |
 | `auto_ship_after_gates` | `true` | Ship once the gates pass |
 | `require_independent_verifier` | `false` | Block every merge K9 performs, at any autonomy level, until a passing verifier verdict covers the head commit. In autopilot it also starts the verifier. |
 | `verifier_harness` | `"claude"` | Engine used for verifier runs |
@@ -50,9 +51,9 @@ The K9 Agent runs on `anthropic` and `gemini` channels. A channel is skipped whe
 
 **`[executor]`**: `active_engine`, `fallback_engines` (tried in order when the active engine's command is missing or Rex cannot open its tab, and by automatic retries), `effort` (default `high`, passed to the agent as `--effort`), and one `[executor.engines.<name>]` table per agent CLI with `command`, `args`, and `prompt_mode` (`positional` appends the prompt, `flag_i` passes it with `-i`). The default config defines `agy` and `claude`, both with `--dangerously-skip-permissions`.
 
-**`[simulators]`**: `udids` and `names` pick the Simulator pool. When neither matches a device, K9 picks up to `max(2, max_concurrency)` available iPhones (only those whose name contains "Heeler", when there are any). If the pool then has no iPad, K9 adds one. Simulators are only used when a repository has `platform = "ios"`.
+**`[simulators]`**: `udids` and `names` pick the Simulator pool. When neither matches a device, K9 picks up to `max(2, max_concurrency)` available Simulators with "iPhone" in the name. If the pool then has no iPad, K9 adds one. Simulators are only used when a repository has `platform = "ios"`.
 
-**`[build_cache]`**: `enabled` (`true`), `root` (`~/.k9/cache` in your home folder, also when `K9_HOME` is set), `device_derived_path` (`<root>/derived-device`), and `enable_cas` (`true`, shares an Xcode compilation cache between Simulator builds).
+**`[build_cache]`**: `enabled` (`true`), `root` (`~/.k9/cache` in your home folder, also when `K9_HOME` is set), `device_derived_path` (`<root>/derived-device`), and `enable_cas` (`true`, shares an Xcode compilation cache between Simulator builds). `{{DEVICE_DERIVED_PATH}}` in the iOS prompts and in a repository's `device_install_command` ([Projects](projects.md)) expands to `device_derived_path`, or to `build/DerivedData-device` inside the task worktree when `enabled = false`. When a repository's checkout has `.ci/source-packages`, K9 links it into each task worktree, and the iOS prompts pass it to `xcodebuild -clonedSourcePackagesDirPath` to reuse resolved Swift packages. K9 never creates that directory.
 
 ## Files
 
@@ -60,7 +61,7 @@ The K9 Agent runs on `anthropic` and `gemini` channels. A channel is skipped whe
 |---|---|
 | `config.toml` | The configuration above |
 | `.env` | API keys (mode 600). Never passed to agent runs. |
-| `state.db` | Tasks, runs, drafts, Simulator leases, K9 Agent sessions, and the API usage ledger |
+| `state.db` | Tasks, runs, drafts, Simulator leases, repository baselines, K9 Agent sessions, and the API usage ledger |
 | `projects/<id>/PROJECT.md` | Shared project documents |
 | `runs/<task_id>/` | `PROMPT.md`, `result.json`, `progress.json`, screenshots, attachments, earlier runs under `history/`, and the `index.html` report |
 | `runtime/` | `k9.sock`, `k9.pid`, and `server.log` |

@@ -29,9 +29,33 @@ Releases are built locally, not on GitHub Actions. Developer ID signing and nota
 make dist                  # signed and notarized dist/K9-<version>.dmg and dist/appcast.xml
 make dist NOTARIZE=0       # signed only, for a quick local test; never publish this
 make dist VERSION=0.2.0    # build another version than MARKETING_VERSION
-scripts/dist.sh --check    # preflight only; also generates the Xcode project and resolves Swift packages
+scripts/dist.sh --check    # preflight only; also generates the Xcode project, resolves Swift packages, and writes dist/build/ThirdPartyNotices.txt
 ```
 
 `make dist` takes `K9_SIGN_IDENTITY`, `K9_TEAM_ID`, `K9_NOTARY_PROFILE` (default `K9-notary`) and `SPARKLE_ED_KEY_FILE` from the environment. Intermediate files and logs, including notarization logs, are kept in `dist/build`.
 
-The app bundle puts the compiled `k9` in `Contents/Helpers/k9`, signed with only the `com.apple.security.cs.allow-jit` entitlement (`macos/K9Helper.entitlements`), and the prompt templates in `Contents/Resources/prompts`. `Contents/MacOS` can't hold it, because `k9` and `K9` are the same name on a case-insensitive volume.
+The app bundle puts the compiled `k9` in `Contents/Helpers/k9`, signed with only the `com.apple.security.cs.allow-jit` entitlement (`macos/K9Helper.entitlements`), and the prompt templates in `Contents/Resources/prompts`. `Contents/MacOS` can't hold it, because `k9` and `K9` are the same name on a case-insensitive volume. `Contents/Resources` also gets `ThirdPartyNotices.txt`, and the final checks fail when it is missing or describes another version.
+
+## Third-party notices
+
+`scripts/third-party-notices.ts` writes `ThirdPartyNotices.txt`: K9's `LICENSE`, then the components of K9.app, the `k9` helper (Bun, with the LGPL source links and relinking steps for WebKit and TinyCC), the npm packages bundled into the helper, and the artwork. The npm list comes from the helper build's own module graph, with license and notice files read from `node_modules`. Everything else comes from `third-party/notices.json`, which holds the pinned versions and the native component entries, and the license texts in `third-party/licenses/`. The preflight runs the generator, and the build copies its output into the app.
+
+The generator writes nothing and stops the build when:
+
+- a bundled npm package ships no license file and has no entry under `npm` in `notices.json`;
+- a bundled module comes from neither the repository nor `node_modules`;
+- the Bun version differs from `pins.bun`;
+- a resolved Swift package or xcframework URL differs from `pins.swiftPackages` or `pins.swiftArtifacts`;
+- a license file the manifest names is missing or empty.
+
+Unused manifest entries and unreferenced license files only produce warnings. To keep the manifest current:
+
+- **Bun**: update the `k9` helper section for the new tag (Bun's `LICENSE.md`, `WEBKIT_VERSION` and `TINYCC_COMMIT` and the other library commits in Bun's `scripts/build/deps/`) and the matching files in `third-party/licenses/`, then set `pins.bun`. Also check the crates `bun_runtime` depends on in Bun's `Cargo.lock`: a crate under MPL-2.0 or a BSD license needs its own entry, as cssparser, selectors, dtoa-short, encoding_rs, arrayref and subtle have now.
+- **Sparkle, libghostty-spm, or DisplayLink**: update their entries and `pins.swiftPackages`, or `pins.swiftArtifacts` when an xcframework URL changes. For a new GhosttyKit build, check again which libraries and fonts libghostty links and embeds. DisplayLink comes in through libghostty-spm with a version range, so a new DisplayLink release fails the preflight until its entry is updated.
+- **An npm package without a license file**: add its upstream license under `third-party/licenses/npm-<name>/` and an entry under `npm` in `notices.json`.
+
+To check the notices without a build, run `scripts/dist.sh --check`, or the generator on its own after the Swift packages are resolved:
+
+```bash
+bun scripts/third-party-notices.ts --version 0.1.0 --out /tmp/ThirdPartyNotices.txt --swift-packages dist/build/SourcePackages
+```

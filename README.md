@@ -7,7 +7,7 @@ K9 is a local macOS orchestrator that turns GitHub pull requests, issues, and lo
 ## What K9 does
 
 - **PR review and QA.** K9 screens new PRs and runs QA on the ones it accepts, in an isolated worktree: code review, the repository's checks, and for iOS repositories a Simulator build with before and after screenshots. The agent's small fixes are pushed to the PR once the quality gates pass.
-- **Quality gates.** An independent verifier re-checks each result in a fresh agent context, and medium- or high-risk diffs also get an adversarial interrogation.
+- **Quality gates.** An independent verifier re-checks each result in a fresh agent context, and medium- or high-risk diffs also get an adversarial interrogation. An optional comment gate flags code comments, TODO markers, and lint suppressions that a change adds.
 - **PR babysitting.** K9 fixes failing checks and merge conflicts, triages review threads, and merges the PR once you arm auto-merge and its checks pass.
 - **Issues and feature requests.** K9 triages each issue, reproduces bugs with evidence, implements the fix and opens the PR, and gives feature requests a read-only evaluation.
 - **Local branches and ad-hoc tasks.** Pre-PR QA for a local branch without GitHub, and free-form instructions in a fresh worktree.
@@ -100,7 +100,7 @@ Agents call `k9 progress` from their Rex tab, so `k9` must be on `PATH`. See [De
 2. Add your keys to `~/.k9/.env`, for example `ANTHROPIC_API_KEY=…` and `GEMINI_API_KEY=…`. Keys exported in your shell configuration work too, because K9.app starts the server with your login shell's environment and `k9` passes on the environment of its terminal. A key in `.env` wins over an exported one and works however the server was started, so prefer `.env`.
 3. Add a project and its repositories in K9.app under Settings > Projects, or in `config.toml` (see [Projects](docs/projects.md)).
 4. Open K9.app from Applications or with `k9 app`, or open the terminal board with `k9`.
-5. Give K9 work: `k9 pr 123`, `k9 issue 45`, or `k9 local my-branch`. With `auto_poll_github` on (the default), new PRs and issues are picked up on their own.
+5. Give K9 work: `k9 pr 123`, `k9 issue 45`, or `k9 local my-branch`. With `auto_poll_github` on (the default), K9 picks up PRs and issues opened after it first polls a repository. Items that were already open are left alone until you enqueue them this way or with Enqueue PR or Issue in the app; the server log says how many it left alone.
 
 ## Documentation
 
@@ -108,9 +108,19 @@ Agents call `k9 progress` from their Rex tab, so `k9` must be on `PATH`. See [De
 - [The macOS app](docs/macos-app.md): building and opening K9.app, its views, and pointing it at another `K9_HOME`.
 - [The terminal board](docs/terminal-board.md): tabs and keyboard shortcuts.
 - [CLI](docs/cli.md): every `k9` command, and how it picks a repository.
-- [Projects](docs/projects.md): repositories, task ids, and the shared project document.
+- [Projects](docs/projects.md): repositories, task ids, the shared project document, and what happens when you add a repository.
 - [Configuration](docs/configuration.md): `config.toml` keys for autonomy, risk, API providers, agent engines, Simulators, and the build cache, and the files under `~/.k9/`.
 - [API provider billing](docs/api-billing.md): metering, prices, and monthly budgets.
 - [Demo mode](docs/demo-mode.md): K9 on generated data, for screenshots and walkthroughs.
 - [Development](docs/development.md): running K9 from a checkout, and the Debug app.
-- [Releasing](docs/releasing.md): building, notarizing, and publishing K9.app with `make publish`.
+- [Releasing](docs/releasing.md): building, notarizing, and publishing K9.app with `make publish`, and the third-party notices.
+
+## Acknowledgements
+
+K9 builds on [Ghostty](https://ghostty.org) (through [libghostty-spm](https://github.com/Lakr233/libghostty-spm)) for its terminals, [Sparkle](https://sparkle-project.org) for updates, [Bun](https://bun.sh) for the server and CLI, and [Ink](https://github.com/vadimdemedes/ink) for the terminal board. The agent logos come from [Lobe Icons](https://github.com/lobehub/lobe-icons) and are trademarks of their owners.
+
+The licenses of all the third-party software K9.app ships are in `K9.app/Contents/Resources/ThirdPartyNotices.txt`, which opens from Settings > App > Acknowledgements. They cover the libraries and fonts Ghostty links, Bun's JavaScriptCore (WebKit) and TinyCC, which are under the LGPL, and the npm packages in the `k9` tool.
+
+## License
+
+K9 is released under the [MIT License](LICENSE).
