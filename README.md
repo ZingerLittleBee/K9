@@ -2,7 +2,7 @@
 
 K9 is a local macOS orchestrator that turns GitHub pull requests, issues, and local branches into supervised coding-agent runs. It screens new work with inexpensive API calls, runs subscription agents (`claude`, `agy`, `codex`) in isolated git worktrees inside Rex terminal tabs, leases a dedicated iOS Simulator for iOS repositories, collects structured results with screenshots, and babysits pull requests until they can merge. You drive it from a native SwiftUI app, a terminal board, or the CLI.
 
-![K9.app with the pull request queue and the inspector open on a PR that waits for input](docs/screenshots/app-pull-requests.png)
+![K9.app with the pull request queue and the inspector on a PR that is ready to merge, with its decision briefing, passed gates, and before and after Simulator screenshots](docs/screenshots/app-inspector.png)
 
 ## What K9 does
 
@@ -20,9 +20,46 @@ K9 is a local macOS orchestrator that turns GitHub pull requests, issues, and lo
 
 ## Screenshots
 
-![The terminal board with the PR queue and the inspector on a finished PR](docs/screenshots/tui.png)
-
 These screenshots come from [demo mode](#demo-mode), which runs K9 on generated data.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/app-pull-requests.png" alt="The pull request queue with the inspector on a PR whose agent waits for a confirmation in Rex">
+      <br><b>Pull Requests.</b> The queue across projects. This agent waits for your answer in its Rex tab.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/app-in-progress.png" alt="The In Progress list with a running QA run on an iPhone 17 Pro and its first Simulator screenshot">
+      <br><b>In Progress.</b> Running and queued work with live progress, CI state, and the first Simulator screenshot.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/app-agent-transcript.png" alt="The Agent Follow-up tab with a run transcript, grouped tool calls, and the follow-up composer">
+      <br><b>Agent Follow-up.</b> The run's transcript with grouped tool calls, and a composer for follow-up instructions.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/app-workbench.png" alt="A K9 Agent conversation in the Workbench that monitors the CI fix loop on PR 470">
+      <br><b>Workbench.</b> A K9 Agent conversation that watches the CI fix loop on a PR and reports back.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/app-live-rex.png" alt="Live Rex with an agent's terminal tab and the Live Simulator panel">
+      <br><b>Live Rex.</b> The agent's terminal tab inside the app, next to the Live Simulator panel.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/app-api-usage.png" alt="Settings with API providers, monthly budgets, and 30 days of usage by provider and purpose">
+      <br><b>API Providers.</b> Provider channels with monthly budgets, and usage by day and purpose.
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2">
+      <img src="docs/screenshots/tui.png" alt="The terminal board with the PR queue and the inspector on a finished PR">
+      <br><b>Terminal board.</b> The queue and the inspector in the terminal.
+    </td>
+  </tr>
+</table>
 
 ## How it works
 
