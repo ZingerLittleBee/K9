@@ -1,7 +1,7 @@
 import { DEFAULT_REPORT_LANGUAGE, resolveSecret } from "./config";
 import { DEMO_MODE, demoUnavailableMessage } from "./demo";
 import type { GitHubIssue, GitHubPR } from "./github";
-import { formatIssueComments, visibleIssueComments } from "./issue-comments";
+import { formatComments, visibleComments } from "./discussion";
 import { renderProjectBrief, requireRepoScope } from "./projects";
 import { formatRelatedPRs } from "./prompts";
 import { budgetBlockReason, recordApiUsage, type TokenUsage, type UsageContext } from "./usage";
@@ -472,7 +472,7 @@ export async function triageIssueMetadata(
 ): Promise<DispatchOutcome<IssueTriageDecision>> {
   const scoped = requireRepoScope(config, "triageIssueMetadata");
   const reportLanguage = scoped.report_language || DEFAULT_REPORT_LANGUAGE;
-  const comments = visibleIssueComments(issue);
+  const comments = visibleComments(issue);
   const relatedPRRule =
     relatedPRs.length > 0
       ? "Related PRs already exist for this issue. If an OPEN or MERGED PR already appears to cover the request, explicitly cite its PR number(s) in summary and decision_reason or hold_reason so the maintainer avoids duplicate work."
@@ -501,7 +501,7 @@ export async function triageIssueMetadata(
     "",
     "Body:",
     (issue.body || "(empty)").slice(0, 6000),
-    ...(comments.length > 0 ? ["", "Comments (oldest first):", formatIssueComments(comments, 6000)] : []),
+    ...(comments.length > 0 ? ["", "Comments (oldest first):", formatComments(comments, 6000)] : []),
   ].join("\n");
 
   return dispatchStructured<IssueTriageDecision>(
@@ -688,6 +688,7 @@ export async function screenPRDiff(
     SCREEN_PROMPT_FILE_LIMIT
   );
   const unlistedCount = files.length - listedFiles.length;
+  const comments = visibleComments(pr);
   const userPrompt = [
     `PR #${pr.number} in ${scoped.repo}`,
     `Title: ${pr.title}`,
@@ -698,6 +699,7 @@ export async function screenPRDiff(
     "",
     "Description:",
     (pr.body || "(empty)").slice(0, 2000),
+    ...(comments.length > 0 ? ["", "Comments (oldest first):", formatComments(comments, 4000)] : []),
     "",
     "Diff:",
     diff || "(empty diff)",

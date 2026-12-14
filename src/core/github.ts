@@ -49,7 +49,7 @@ export interface GitHubPR {
   mergeable?: MergeableStatus;
   mergeStateStatus?: string;
   reviewDecision?: string | null;
-  comments?: Array<{ id?: string }>;
+  comments?: GitHubComment[];
   commentsCount: number;
   createdAt?: string;
   closingIssuesReferences?: Array<{
@@ -97,13 +97,14 @@ export interface ExistingFixMatch {
   url?: string;
 }
 
-export interface GitHubIssueComment {
+export interface GitHubComment {
   id?: string;
   author?: { login?: string } | null;
   body?: string;
   createdAt?: string;
   isMinimized?: boolean;
   viewerDidAuthor?: boolean;
+  isBot?: boolean;
 }
 
 export interface GitHubIssue {
@@ -114,7 +115,7 @@ export interface GitHubIssue {
   state: string;
   author: { login: string };
   labels: Array<{ name: string }>;
-  comments?: GitHubIssueComment[];
+  comments?: GitHubComment[];
   commentsCount: number;
   createdAt?: string;
 }
@@ -908,6 +909,76 @@ function detectBotIdentity(login: string, typename?: string | null): { isBot: bo
     lower.endsWith("-bot") ||
     lower === "github-actions";
   return { isBot, isBugbot };
+}
+
+export async function fetchItemComments(repo: string, number: number): Promise<GitHubComment[]> {
+  const { owner, name } = splitRepoOwnerName(repo);
+  const query = `
+    query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) {
+        issueOrPullRequest(number: $number) {
+          ... on Issue {
+            comments(last: 100) {
+              nodes { ...ItemComment }
+            }
+          }
+          ... on PullRequest {
+            comments(last: 100) {
+              nodes { ...ItemComment }
+            }
+          }
+        }
+      }
+    }
+    fragment ItemComment on IssueComment {
+      id
+      body
+      createdAt
+      isMinimized
+      viewerDidAuthor
+      author {
+        __typename
+        login
+      }
+    }
+  `;
+  const stdout = await runGhApiWithJsonInput("graphql", { query, variables: { owner, name, number } }, [], 25000);
+  const parsed = JSON.parse(stdout) as {
+    data?: {
+      repository?: {
+        issueOrPullRequest?: {
+          comments?: {
+            nodes?: Array<{
+              id?: string;
+              body?: string;
+              createdAt?: string;
+              isMinimized?: boolean;
+              viewerDidAuthor?: boolean;
+              author?: { __typename?: string; login?: string } | null;
+            } | null>;
+          };
+        } | null;
+      };
+    };
+  };
+  const nodes = parsed.data?.repository?.issueOrPullRequest?.comments?.nodes;
+  if (!Array.isArray(nodes)) {
+    throw new Error(`No comments returned for #${number} in ${repo}`);
+  }
+  return nodes
+    .filter((node): node is NonNullable<typeof node> => Boolean(node))
+    .map((node) => {
+      const login = node.author?.login || "ghost";
+      return {
+        id: node.id,
+        author: { login },
+        body: node.body,
+        createdAt: node.createdAt,
+        isMinimized: node.isMinimized,
+        viewerDidAuthor: node.viewerDidAuthor,
+        isBot: detectBotIdentity(login, node.author?.__typename).isBot,
+      };
+    });
 }
 
 export async function fetchPRReviewThreads(

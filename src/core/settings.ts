@@ -250,7 +250,7 @@ const AUTONOMY_FLAGS = [
   "auto_fix_ci_and_conflicts",
   "auto_triage_review_threads",
   "auto_advance_reproduced_issue",
-  "auto_followup_issue_comments",
+  "auto_followup_new_comments",
   "auto_verify_after_qa",
   "auto_interrogate_high_risk",
   "comment_gate",

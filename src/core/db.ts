@@ -273,7 +273,7 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN restack_onto_sha TEXT",
       "ALTER TABLE tasks ADD COLUMN restack_onto_base TEXT",
       "ALTER TABLE tasks ADD COLUMN is_cross_repository INTEGER",
-      "ALTER TABLE tasks ADD COLUMN issue_comments_seen_at TEXT",
+      "ALTER TABLE tasks ADD COLUMN comments_seen_at TEXT",
       "ALTER TABLE workbench_sessions ADD COLUMN project_id TEXT",
       "CREATE INDEX IF NOT EXISTS tasks_repo_key_number ON tasks (repo_key, number)",
     ];
@@ -288,7 +288,7 @@ export class K9Database {
     this.assertColumn("tasks", "restack_onto_sha");
     this.assertColumn("tasks", "restack_onto_base");
     this.assertColumn("tasks", "is_cross_repository");
-    this.assertColumn("tasks", "issue_comments_seen_at");
+    this.assertColumn("tasks", "comments_seen_at");
     this.assertColumn("workbench_sessions", "project_id");
 
     this.db.exec(`
@@ -787,11 +787,11 @@ export class K9Database {
     this.db.query("UPDATE tasks SET issue_body = ? WHERE id = ?").run(body, id);
   }
 
-  markIssueCommentsSeen(id: string, seenAt: string): void {
+  markCommentsSeen(id: string, seenAt: string): void {
     const normalized = new Date(seenAt).toISOString();
     this.db
       .query(
-        "UPDATE tasks SET issue_comments_seen_at = ? WHERE id = ? AND (issue_comments_seen_at IS NULL OR issue_comments_seen_at < ?)"
+        "UPDATE tasks SET comments_seen_at = ? WHERE id = ? AND (comments_seen_at IS NULL OR comments_seen_at < ?)"
       )
       .run(normalized, id, normalized);
   }

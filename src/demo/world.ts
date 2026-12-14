@@ -228,7 +228,7 @@ export function demoConfigToml(home: string): string {
     "auto_fix_ci_and_conflicts = true",
     "auto_triage_review_threads = true",
     "auto_advance_reproduced_issue = false",
-    "auto_followup_issue_comments = true",
+    "auto_followup_new_comments = true",
     "auto_verify_after_qa = true",
     "auto_interrogate_high_risk = true",
     "comment_gate = true",

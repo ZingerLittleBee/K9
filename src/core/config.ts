@@ -51,7 +51,7 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   auto_fix_ci_and_conflicts: true,
   auto_triage_review_threads: true,
   auto_advance_reproduced_issue: false,
-  auto_followup_issue_comments: true,
+  auto_followup_new_comments: true,
   auto_verify_after_qa: true,
   auto_interrogate_high_risk: true,
   comment_gate: false,
@@ -98,7 +98,7 @@ default_level = "babysit"
 auto_fix_ci_and_conflicts = true
 auto_triage_review_threads = true
 auto_advance_reproduced_issue = false
-auto_followup_issue_comments = true
+auto_followup_new_comments = true
 auto_verify_after_qa = true
 auto_interrogate_high_risk = true
 comment_gate = false
@@ -497,10 +497,10 @@ function parseConfig(raw: string): K9Config {
       parsed.autonomy?.auto_advance_reproduced_issue !== undefined
         ? parsed.autonomy.auto_advance_reproduced_issue === true
         : DEFAULT_AUTONOMY_CONFIG.auto_advance_reproduced_issue,
-    auto_followup_issue_comments:
-      parsed.autonomy?.auto_followup_issue_comments !== undefined
-        ? parsed.autonomy.auto_followup_issue_comments === true
-        : DEFAULT_AUTONOMY_CONFIG.auto_followup_issue_comments,
+    auto_followup_new_comments:
+      parsed.autonomy?.auto_followup_new_comments !== undefined
+        ? parsed.autonomy.auto_followup_new_comments === true
+        : DEFAULT_AUTONOMY_CONFIG.auto_followup_new_comments,
     auto_verify_after_qa:
       parsed.autonomy?.auto_verify_after_qa !== undefined
         ? parsed.autonomy.auto_verify_after_qa === true

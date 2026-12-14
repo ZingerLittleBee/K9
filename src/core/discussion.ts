@@ -1,54 +1,53 @@
-import type { GitHubIssue, GitHubIssueComment } from "./github";
+import type { GitHubComment } from "./github";
 
 const COMMENT_CHAR_LIMIT = 3000;
 const DISCUSSION_CHAR_LIMIT = 8000;
 
-function commentTime(comment: GitHubIssueComment): number {
+type Commented = { comments?: GitHubComment[] };
+
+function commentTime(comment: GitHubComment): number {
   const parsed = Date.parse(comment.createdAt || "");
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-export function commentAuthor(comment: GitHubIssueComment): string {
+export function commentAuthor(comment: GitHubComment): string {
   return comment.author?.login?.trim() || "unknown";
 }
 
-export function visibleIssueComments(issue: Pick<GitHubIssue, "comments">): GitHubIssueComment[] {
-  return (issue.comments || [])
+export function visibleComments(item: Commented): GitHubComment[] {
+  return (item.comments || [])
     .filter((comment) => !comment.isMinimized && (comment.body || "").trim())
     .sort((a, b) => commentTime(a) - commentTime(b));
 }
 
-export function newIssueComments(
-  issue: Pick<GitHubIssue, "comments">,
-  since: string,
-  selfAuthors: string[]
-): GitHubIssueComment[] {
+export function newComments(item: Commented, since: string, selfAuthors: string[]): GitHubComment[] {
   const sinceTime = Date.parse(since);
   const self = new Set(selfAuthors.map((login) => login.toLowerCase()));
-  return visibleIssueComments(issue).filter((comment) => {
+  return visibleComments(item).filter((comment) => {
     const login = commentAuthor(comment).toLowerCase();
     return (
       commentTime(comment) > (Number.isFinite(sinceTime) ? sinceTime : 0) &&
       !comment.viewerDidAuthor &&
+      !comment.isBot &&
       !self.has(login) &&
       !login.endsWith("[bot]")
     );
   });
 }
 
-export function latestCommentAt(comments: GitHubIssueComment[]): string | null {
+export function latestCommentAt(comments: GitHubComment[]): string | null {
   const latest = comments.reduce((max, comment) => Math.max(max, commentTime(comment)), 0);
   return latest > 0 ? new Date(latest).toISOString() : null;
 }
 
-function formatComment(comment: GitHubIssueComment): string {
+function formatComment(comment: GitHubComment): string {
   const body = (comment.body || "").trim();
   const clipped =
     body.length > COMMENT_CHAR_LIMIT ? `${body.slice(0, COMMENT_CHAR_LIMIT)}\n[comment truncated]` : body;
   return `**@${commentAuthor(comment)}** (${comment.createdAt || "unknown time"}):\n\n${clipped}`;
 }
 
-export function formatIssueComments(comments: GitHubIssueComment[], limit = DISCUSSION_CHAR_LIMIT): string {
+export function formatComments(comments: GitHubComment[], limit = DISCUSSION_CHAR_LIMIT): string {
   const blocks = comments.map(formatComment);
   const kept: string[] = [];
   let used = 0;
@@ -65,10 +64,10 @@ export function formatIssueComments(comments: GitHubIssueComment[], limit = DISC
     .join("\n\n---\n\n");
 }
 
-export function issueDiscussionSection(issue: Pick<GitHubIssue, "comments">): string {
-  const comments = visibleIssueComments(issue);
+export function discussionSection(item: Commented, subject: "Issue" | "Pull Request"): string {
+  const comments = visibleComments(item);
   if (comments.length === 0) {
     return "";
   }
-  return `\n\n### Comments on the Issue (oldest first)\n\n${formatIssueComments(comments)}`;
+  return `\n\n### Comments on the ${subject} (oldest first)\n\n${formatComments(comments)}`;
 }
