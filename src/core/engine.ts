@@ -11060,6 +11060,8 @@ export async function dispatchAdhocTaskAction(
       preservePriorResult(taskId, run);
       const resultPath = getResultPath(taskId);
       const iosPaths = iosPromptPaths(config, simUdid);
+      const webPreviewVars =
+        config.platform === "web" ? previewPromptVars(config, await leasePreviewPort(db, taskId)) : null;
       const promptPath = renderAdhocPromptFile(config, {
         taskId,
         title,
@@ -11070,6 +11072,7 @@ export async function dispatchAdhocTaskAction(
         engine: chosenEngine,
         reportLanguage: config.report_language,
         ...(iosPaths ? { simulatorUdid: simUdid, ...iosPaths } : {}),
+        ...(webPreviewVars ? { previewVars: webPreviewVars } : {}),
       });
 
       const tabLabel = formatRexTabLabel("local", num, false, branchName, rexLabelSuffix(config));
