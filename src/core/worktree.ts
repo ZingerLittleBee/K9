@@ -335,7 +335,7 @@ export async function isAncestorCommit(gitPath: string, ancestor: string, descen
   return res.exitCode === 0 ? true : res.exitCode === 1 ? false : null;
 }
 
-async function hasCommitObject(gitPath: string, sha: string): Promise<boolean> {
+export async function hasCommitObject(gitPath: string, sha: string): Promise<boolean> {
   const res = await runCommand(["git", "-C", gitPath, "cat-file", "-e", `${sha}^{commit}`], { timeoutMs: 10000 });
   return res.exitCode === 0;
 }

@@ -23,6 +23,8 @@ export type MergeMethod = "squash" | "merge" | "rebase";
 
 export interface GitHubPRPushTarget {
   number: number;
+  state: string;
+  baseRefName: string;
   headRefName: string;
   headRefOid: string;
   isCrossRepository: boolean;
@@ -84,6 +86,7 @@ export interface PRBaseState {
   state: string;
   baseRefName: string;
   headRefOid: string | null;
+  mergeCommit: string | null;
   isCrossRepository: boolean;
 }
 
@@ -557,7 +560,7 @@ export async function getPRPushTarget(repo: string, number: number): Promise<Git
       "--repo",
       repo,
       "--json",
-      "number,headRefName,headRefOid,isCrossRepository,maintainerCanModify,headRepository,headRepositoryOwner",
+      "number,state,baseRefName,headRefName,headRefOid,isCrossRepository,maintainerCanModify,headRepository,headRepositoryOwner",
     ],
     { timeoutMs: 20000 }
   );
@@ -1075,7 +1078,7 @@ export async function readPRBaseState(repo: string, prNumber: number): Promise<P
       "--repo",
       repo,
       "--json",
-      "state,baseRefName,headRefOid,isCrossRepository",
+      "state,baseRefName,headRefOid,mergeCommit,isCrossRepository",
     ],
     { timeoutMs: 20000 }
   );
@@ -1086,14 +1089,31 @@ export async function readPRBaseState(repo: string, prNumber: number): Promise<P
     state?: string;
     baseRefName?: string;
     headRefOid?: string | null;
+    mergeCommit?: { oid?: string | null } | null;
     isCrossRepository?: boolean | null;
   };
   return {
     state: (parsed.state || "").toUpperCase(),
     baseRefName: parsed.baseRefName || "",
     headRefOid: parsed.headRefOid || null,
+    mergeCommit: parsed.mergeCommit?.oid || null,
     isCrossRepository: Boolean(parsed.isCrossRepository),
   };
+}
+
+export async function isBranchProtected(repo: string, branch: string): Promise<boolean> {
+  const path = branch.split("/").map(encodeURIComponent).join("/");
+  const res = await runCommand(["gh", "api", `repos/${repo}/branches/${path}`, "--jq", ".protected"], {
+    timeoutMs: 20000,
+  });
+  if (res.exitCode !== 0) {
+    const detail = res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
+    if (/HTTP 404/.test(detail)) {
+      return false;
+    }
+    throw new Error(`gh api branches/${branch} failed: ${detail}`);
+  }
+  return res.stdout.trim() === "true";
 }
 
 export async function retargetPRBase(

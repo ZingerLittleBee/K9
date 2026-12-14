@@ -63,6 +63,7 @@ import {
   getPRMergeInfo,
   getPRPushTarget,
   isBranchBehindError,
+  isBranchProtected,
   issueRefIsLocal,
   listIssueLinkedPRs,
   listOpenIssues,
@@ -204,6 +205,7 @@ import {
   fetchOriginBranch,
   fetchOriginCommit,
   fetchOriginHead,
+  hasCommitObject,
   inspectLocalBranch,
   isAncestorCommit,
   isCommitSha,
@@ -1140,6 +1142,10 @@ async function syncPRWatchMetadata(
   const patch: Partial<TaskRecord> = {};
   if (existing.base_branch !== baseBranch) {
     patch.base_branch = baseBranch;
+    const ontoSha = mergedParentHeadBehindRetarget(config, db, existing, baseBranch, options.log || (() => {}));
+    if (ontoSha) {
+      patch.restack_onto_sha = ontoSha;
+    }
   }
   if (existing.head_ref_name !== headRefName) {
     patch.head_ref_name = headRefName;
@@ -6278,6 +6284,8 @@ function storeMergedRefs(
   }
 }
 
+const archivingTaskIds = new Set<string>();
+
 async function archivePRFinishedOnGitHub(
   config: RepoScopedConfig,
   db: K9Database,
@@ -6285,19 +6293,35 @@ async function archivePRFinishedOnGitHub(
   state: "MERGED" | "CLOSED",
   refs: { baseRefName?: string | null; headRefOid?: string | null } | null,
   log: LogFn
-): Promise<void> {
-  db.setTaskAutoMerge(task.id, null, null);
+): Promise<boolean> {
+  const latest = db.getTask(task.id);
+  if (!latest || latest.status === "archived" || archivingTaskIds.has(task.id)) {
+    if (
+      state === "MERGED" &&
+      latest?.status === "archived" &&
+      latest.archive_reason !== null &&
+      MERGED_ARCHIVE_REASONS.has(latest.archive_reason)
+    ) {
+      storeMergedRefs(db, latest.id, {
+        baseRefName: latest.base_branch ? null : refs?.baseRefName,
+        headRefOid: latest.head_sha ? null : refs?.headRefOid,
+      });
+    }
+    return false;
+  }
+  db.setTaskAutoMerge(latest.id, null, null);
   await cleanupAndArchiveTask(
     config,
     db,
-    task,
+    latest,
     autoArchive(config, state === "MERGED" ? "external_merged" : "external_closed"),
     log
   );
   if (state === "MERGED") {
-    storeMergedRefs(db, task.id, refs);
+    storeMergedRefs(db, latest.id, refs);
   }
-  await settleIssuesLinkedToPR(config, db, task.number, state, log);
+  await settleIssuesLinkedToPR(config, db, latest.number, state, log);
+  return true;
 }
 
 export async function runGC(
@@ -6336,15 +6360,24 @@ export async function runGC(
       if (state !== "MERGED" && state !== "CLOSED") {
         continue;
       }
+      const latest = db.getTask(task.id);
+      if (!latest) {
+        continue;
+      }
 
-      if (task.kind === "pr") {
-        await archivePRFinishedOnGitHub(config, db, task, state, live, log);
+      if (latest.kind === "pr") {
+        if (!(await archivePRFinishedOnGitHub(config, db, latest, state, live, log))) {
+          continue;
+        }
       } else {
-        db.setTaskAutoMerge(task.id, null, null);
+        if (latest.status === "archived" || archivingTaskIds.has(latest.id)) {
+          continue;
+        }
+        db.setTaskAutoMerge(latest.id, null, null);
         await cleanupAndArchiveTask(
           config,
           db,
-          task,
+          latest,
           autoArchive(config, state === "MERGED" ? "external_merged" : "external_closed"),
           log
         );
@@ -7886,59 +7919,64 @@ async function cleanupAndArchiveTask(
   { reason, summary, note }: ArchiveOutcome,
   log: LogFn
 ): Promise<TaskRecord> {
-  const current = await stopTaskRexUntilSettled(db, db.getTask(task.id) ?? task);
-  db.releaseSimulator(task.id);
-  db.closeOpenRuns(task.id);
-  db.dismissPendingDraftsForTask(task.id);
-  notifiedInputForTask.delete(task.id);
-  lastTailHash.delete(task.id);
-  clearWorkflowApprovalState(task.id);
+  archivingTaskIds.add(task.id);
+  try {
+    const current = await stopTaskRexUntilSettled(db, db.getTask(task.id) ?? task);
+    db.releaseSimulator(task.id);
+    db.closeOpenRuns(task.id);
+    db.dismissPendingDraftsForTask(task.id);
+    notifiedInputForTask.delete(task.id);
+    lastTailHash.delete(task.id);
+    clearWorkflowApprovalState(task.id);
 
-  let removedWorktree = false;
-  const config = tryScopeConfigForTask(cfg, task);
-  if (!config) {
-    if (current.worktree_path) {
-      log(
-        `Archiving ${task.id} without worktree cleanup: repository "${task.repo_key ?? "(none)"}" is not configured (worktree left at ${current.worktree_path})`
-      );
+    let removedWorktree = false;
+    const config = tryScopeConfigForTask(cfg, task);
+    if (!config) {
+      if (current.worktree_path) {
+        log(
+          `Archiving ${task.id} without worktree cleanup: repository "${task.repo_key ?? "(none)"}" is not configured (worktree left at ${current.worktree_path})`
+        );
+      }
+    } else if (
+      current.worktree_path &&
+      resolve(current.worktree_path) !== resolve(config.repo_path) &&
+      isPathInsideWorktreeRoot(config.worktree_root, current.worktree_path)
+    ) {
+      await removeWorktree(config.repo_path, current.worktree_path, current.branch_name);
+      removedWorktree = true;
     }
-  } else if (
-    current.worktree_path &&
-    resolve(current.worktree_path) !== resolve(config.repo_path) &&
-    isPathInsideWorktreeRoot(config.worktree_root, current.worktree_path)
-  ) {
-    await removeWorktree(config.repo_path, current.worktree_path, current.branch_name);
-    removedWorktree = true;
-  }
 
-  const nowIso = new Date().toISOString();
-  const failedFollowupJson = failPendingFollowupMessages(task.id, summary || "Task archived");
-  const updated = db.updateTask(task.id, {
-    status: "archived",
-    archive_reason: reason,
-    archive_note: note ?? null,
-    eval_auto_pr: 0,
-    ...(removedWorktree || reason === "rejected" ? { worktree_path: null, branch_name: null } : {}),
-    rex_session_id: null,
-    rex_window_id: null,
-    rex_session_label: null,
-    simulator_udid: null,
-    live_activity: null,
-    auto_merge_method: null,
-    auto_merge_sha: null,
-    ci_fix_loop_active: 0,
-    ci_fix_watched_sha: null,
-    ci_fix_pushed_at: null,
-    hold_by: null,
-    hold_reason: null,
-    hold_previous_status: null,
-    hold_comment_count: null,
-    ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
-    summary,
-    finished_at: current.finished_at || nowIso,
-  })!;
-  log(`Archived ${task.id}: ${summary}`);
-  return updated;
+    const nowIso = new Date().toISOString();
+    const failedFollowupJson = failPendingFollowupMessages(task.id, summary || "Task archived");
+    const updated = db.updateTask(task.id, {
+      status: "archived",
+      archive_reason: reason,
+      archive_note: note ?? null,
+      eval_auto_pr: 0,
+      ...(removedWorktree || reason === "rejected" ? { worktree_path: null, branch_name: null } : {}),
+      rex_session_id: null,
+      rex_window_id: null,
+      rex_session_label: null,
+      simulator_udid: null,
+      live_activity: null,
+      auto_merge_method: null,
+      auto_merge_sha: null,
+      ci_fix_loop_active: 0,
+      ci_fix_watched_sha: null,
+      ci_fix_pushed_at: null,
+      hold_by: null,
+      hold_reason: null,
+      hold_previous_status: null,
+      hold_comment_count: null,
+      ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
+      summary,
+      finished_at: current.finished_at || nowIso,
+    })!;
+    log(`Archived ${task.id}: ${summary}`);
+    return updated;
+  } finally {
+    archivingTaskIds.delete(task.id);
+  }
 }
 
 const SAFE_RESTORE_STATUSES = new Set<TaskStatus>([
@@ -9660,8 +9698,9 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
 
     if (pr.state === "MERGED" || pr.state === "CLOSED") {
       autoMergeBranchUpdateAttempts.delete(task.id);
-      await archivePRFinishedOnGitHub(config, db, task, pr.state, pr, log);
-      log(`Auto-archived ${task.id} (${pr.state})`);
+      if (await archivePRFinishedOnGitHub(config, db, task, pr.state, pr, log)) {
+        log(`Auto-archived ${task.id} (${pr.state})`);
+      }
       changed = true;
       continue;
     }
@@ -9875,7 +9914,7 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
           phase: "merge",
           decision: "auto-merge-disarmed",
           why: note,
-          evidence: `base=${armedBase} parent=#${mergedBase.parent.number} target=${mergedBase.target}`,
+          evidence: mergedBaseEvidence(armedBase, mergedBase),
           result: "blocked",
         });
         refreshTaskDecisionBrief(config, db, task.id);
@@ -10492,6 +10531,33 @@ async function restackSingleChildPR(
   let moved: { worktreePath: string; branchName: string; sha: string } | null = null;
   try {
     const initial = db.getTask(child.id) || child;
+    let target: GitHubPRPushTarget;
+    try {
+      target = await getPRPushTarget(config.repo, n);
+    } catch (err) {
+      const detail = compactDetail(err instanceof Error ? err.message : String(err));
+      return stop(
+        "head-lookup-failed",
+        "failed",
+        `K9 could not read PR #${n}'s head from GitHub (${detail}), so it did not rebase or push it`
+      );
+    }
+    const state = (target.state || "").toUpperCase();
+    if (state === "MERGED" || state === "CLOSED") {
+      await archivePRFinishedOnGitHub(config, db, initial, state, target, log);
+      return stop(
+        "skipped:finished-on-github",
+        "skipped",
+        `PR #${n} is already ${state.toLowerCase()} on GitHub, so K9 archived it and did not rebase or push it; run Cascade Restack again for the PRs stacked on it`
+      );
+    }
+    if (state !== "OPEN") {
+      return stop(
+        "head-lookup-failed",
+        "failed",
+        `K9 could not read whether PR #${n} is still open (GitHub reported state "${state || "none"}"), so it did not rebase or push it`
+      );
+    }
     if (mergedParentHead && initial.restack_onto_sha !== mergedParentHead) {
       db.updateTask(child.id, { restack_onto_sha: mergedParentHead });
     }
@@ -10506,17 +10572,6 @@ async function restackSingleChildPR(
       retargeted = true;
     }
 
-    let target: GitHubPRPushTarget;
-    try {
-      target = await getPRPushTarget(config.repo, n);
-    } catch (err) {
-      const detail = compactDetail(err instanceof Error ? err.message : String(err));
-      return stop(
-        "head-lookup-failed",
-        "failed",
-        `K9 could not read PR #${n}'s head from GitHub (${detail}), so it did not rebase or push it`
-      );
-    }
     if (target.isCrossRepository) {
       const owner = target.headRepositoryOwner?.login;
       const repoName = target.headRepository?.name;
@@ -10774,11 +10829,58 @@ function unacceptedRestackNote(child: TaskRecord, newBaseBranch: string | null, 
     : `${head}; retargeting it to ${newBaseBranch} failed: ${retarget.error}`;
 }
 
-type MergedBase = { parent: TaskRecord; target: string };
+type StrandedMerge = { pr: TaskRecord; branch: string; branchPR: TaskRecord };
+
+type MergedBase = { parent: TaskRecord; target: string; stranded: StrandedMerge | null };
 
 interface MergedBaseCheck {
   merged: MergedBase | null;
   openParent: TaskRecord | null;
+}
+
+const PROTECTED_BRANCH_CACHE_MS = 5 * 60_000;
+const protectedBranchCache = new Map<string, { protected: boolean; at: number }>();
+
+async function isProtectedBranchCached(repo: string, branch: string): Promise<boolean> {
+  const key = `${repo}:${branch}`;
+  const cached = protectedBranchCache.get(key);
+  if (cached && Date.now() - cached.at < PROTECTED_BRANCH_CACHE_MS) {
+    return cached.protected;
+  }
+  const value = await isBranchProtected(repo, branch);
+  protectedBranchCache.set(key, { protected: value, at: Date.now() });
+  return value;
+}
+
+function otherPRsMergedInto(db: K9Database, branch: string, branchPR: TaskRecord): boolean {
+  return db
+    .listArchivedPRsIntoBranch(branchPR.repo_key, branch)
+    .some(
+      (t) =>
+        t.id !== branchPR.id &&
+        t.parent_task_id !== branchPR.id &&
+        t.archive_reason !== null &&
+        MERGED_ARCHIVE_REASONS.has(t.archive_reason)
+    );
+}
+
+async function longLivedBranchReason(
+  config: RepoScopedConfig,
+  db: K9Database,
+  branch: string,
+  branchPR: TaskRecord
+): Promise<string | null> {
+  if (otherPRsMergedInto(db, branch, branchPR)) {
+    return `K9 has merged other PRs into ${branch}`;
+  }
+  let isProtected: boolean;
+  try {
+    isProtected = await isProtectedBranchCached(config.repo, branch);
+  } catch (err) {
+    const detail = compactDetail(err instanceof Error ? err.message : String(err));
+    throw new Error(`could not check whether ${branch} is protected on GitHub (${detail})`);
+  }
+  return isProtected ? `${branch} is protected on GitHub` : null;
 }
 
 function linkedMergedParent(
@@ -10798,59 +10900,153 @@ function linkedMergedParent(
     parent.status !== "archived" ||
     parent.archive_reason === null ||
     !MERGED_ARCHIVE_REASONS.has(parent.archive_reason) ||
-    parent.head_ref_name !== base
+    parent.head_ref_name !== base ||
+    otherPRsMergedInto(db, base, parent)
   ) {
     return null;
   }
   return parent;
 }
 
-function mergedBaseChain(
+function mergedParentHeadBehindRetarget(
   config: RepoScopedConfig,
   db: K9Database,
   task: TaskRecord,
-  base: string
-): MergedBase | null {
-  const first = linkedMergedParent(config, db, task, base);
-  if (!first) {
+  newBase: string,
+  log: LogFn
+): string | null {
+  if (!task.base_branch || task.base_branch === newBase) {
     return null;
   }
-  const seen = new Set<string>([task.id]);
-  let node = first;
-  let target = first.base_branch || config.base_branch;
-  while (!seen.has(node.id)) {
-    seen.add(node.id);
-    const next = linkedMergedParent(config, db, node, target);
-    if (!next) {
+  const parent = linkedMergedParent(config, db, task, task.base_branch);
+  if (
+    !parent?.head_sha ||
+    (parent.base_branch || config.base_branch) !== newBase ||
+    task.restack_onto_sha === parent.head_sha
+  ) {
+    return null;
+  }
+  log(
+    `GitHub moved ${task.id} from ${task.base_branch} to ${newBase} after PR #${parent.number} merged; its next restack leaves out that PR's commits up to ${shortSha(parent.head_sha)}`
+  );
+  return parent.head_sha;
+}
+
+async function commitIsIn(config: RepoScopedConfig, commit: string, tip: string): Promise<boolean> {
+  for (const sha of [tip, commit]) {
+    if (!(await hasCommitObject(config.repo_path, sha))) {
+      await fetchOriginCommit(config.repo_path, sha);
+    }
+  }
+  if (!(await hasCommitObject(config.repo_path, tip))) {
+    throw new Error(`git could not read ${shortSha(tip)}`);
+  }
+  if (!(await hasCommitObject(config.repo_path, commit))) {
+    return false;
+  }
+  const contained = await isAncestorCommit(config.repo_path, commit, tip);
+  if (contained === null) {
+    throw new Error(`git could not compare ${shortSha(commit)} with ${shortSha(tip)}`);
+  }
+  return contained;
+}
+
+async function findStrandedMerge(
+  config: RepoScopedConfig,
+  chain: TaskRecord[],
+  target: string,
+  firstMergeCommit: string | null
+): Promise<StrandedMerge | null> {
+  const tip = await fetchOriginHead(config.repo_path, target);
+  if (!tip.ok) {
+    throw new Error(`could not fetch ${target} (${compactDetail(tip.error)})`);
+  }
+  let mergeCommit = firstMergeCommit;
+  for (let i = 0; i + 1 < chain.length; i++) {
+    const node = chain[i];
+    const next = chain[i + 1];
+    if (!mergeCommit) {
+      throw new Error(`GitHub reported no merge commit for PR #${node.number}`);
+    }
+    if (await commitIsIn(config, mergeCommit, tip.sha)) {
+      return null;
+    }
+    if (!next.head_sha || !(await commitIsIn(config, mergeCommit, next.head_sha))) {
+      return { pr: node, branch: next.head_ref_name || node.base_branch || target, branchPR: next };
+    }
+    if (i + 2 < chain.length) {
+      mergeCommit = (await readPRBaseState(config.repo, next.number)).mergeCommit;
+    }
+  }
+  return null;
+}
+
+async function resolveMergedTarget(
+  config: RepoScopedConfig,
+  db: K9Database,
+  parent: TaskRecord,
+  mergedInto: string,
+  mergeCommit: string | null
+): Promise<MergedBase> {
+  const chain = [parent];
+  let target = mergedInto;
+  for (;;) {
+    const next = linkedMergedParent(config, db, chain[chain.length - 1], target);
+    if (!next || chain.some((node) => node.id === next.id) || (await longLivedBranchReason(config, db, target, next))) {
       break;
     }
+    chain.push(next);
     target = next.base_branch || config.base_branch;
-    node = next;
   }
-  return { parent: first, target };
+  if (chain.length === 1) {
+    return { parent, target, stranded: null };
+  }
+  try {
+    return { parent, target, stranded: await findStrandedMerge(config, chain, target, mergeCommit) };
+  } catch (err) {
+    const detail = compactDetail(err instanceof Error ? err.message : String(err));
+    throw new Error(`could not check whether the changes of merged PR #${parent.number} reached ${target} (${detail})`);
+  }
 }
 
 function mergedBaseNote(base: string, merged: MergedBase): string {
-  return `its base ${base} is the branch of PR #${merged.parent.number}, which is already merged; run Cascade Restack to move it onto ${merged.target}`;
+  const stranded = merged.stranded;
+  if (!stranded) {
+    return `its base ${base} is the branch of PR #${merged.parent.number}, which is already merged; run Cascade Restack to move it onto ${merged.target}`;
+  }
+  const lost =
+    stranded.pr.id === merged.parent.id
+      ? `its base ${base} is the branch of PR #${merged.parent.number}, which was merged into ${stranded.branch} after PR #${stranded.branchPR.number} from that branch had already merged, so PR #${merged.parent.number}'s changes never reached ${merged.target}`
+      : `its base ${base} is the branch of PR #${merged.parent.number}, which is already merged, but PR #${stranded.pr.number} further down the stack was merged into ${stranded.branch} after PR #${stranded.branchPR.number} from that branch had already merged, so their changes never reached ${merged.target}`;
+  return `${lost}; get them onto ${merged.target} first, because moving it onto ${merged.target} now would drop them`;
 }
 
-async function branchEndsAtMergedHead(
+function mergedBaseEvidence(base: string, merged: MergedBase): string {
+  const stranded = merged.stranded
+    ? ` stranded=#${merged.stranded.pr.number} into=${merged.stranded.branch} branchPR=#${merged.stranded.branchPR.number}`
+    : "";
+  return `base=${base} parent=#${merged.parent.number} target=${merged.target}${stranded}`;
+}
+
+type MergedBranchState = "deleted" | "at-merge" | "moved";
+
+async function mergedBranchState(
   config: RepoScopedConfig,
   branch: string,
   mergedHead: string | null
-): Promise<boolean> {
+): Promise<MergedBranchState> {
   const tip = await readRemoteBranchTip(config.repo_path, branch);
   if (!tip.ok) {
     throw new Error(tip.error);
   }
   if (!tip.sha) {
-    return true;
+    return "deleted";
   }
   if (!mergedHead) {
     throw new Error("GitHub reported no head commit for the merged PR");
   }
   if (tip.sha === mergedHead) {
-    return true;
+    return "at-merge";
   }
   let ancestor = await isAncestorCommit(config.repo_path, tip.sha, mergedHead);
   if (ancestor === null) {
@@ -10864,7 +11060,7 @@ async function branchEndsAtMergedHead(
   if (ancestor === null) {
     throw new Error(`git could not compare ${shortSha(tip.sha)} with ${shortSha(mergedHead)}`);
   }
-  return ancestor;
+  return ancestor ? "at-merge" : "moved";
 }
 
 async function checkMergedBase(
@@ -10914,31 +11110,40 @@ async function checkMergedBase(
     storeMergedRefs(db, linked.id, live);
   }
   const parent = db.getTask(linked.id) || linked;
-  let ended = false;
-  if (!live.isCrossRepository) {
-    try {
-      ended = await branchEndsAtMergedHead(config, base, live.headRefOid);
-    } catch (err) {
-      const detail = compactDetail(err instanceof Error ? err.message : String(err));
-      throw new Error(`could not check whether ${base} still ends at merged PR #${parent.number} (${detail})`);
-    }
-  }
-  if (!ended) {
+  const unlink = (why: string): MergedBaseCheck => {
     if (db.getTask(task.id)?.parent_task_id === parent.id) {
       db.updateTask(task.id, { parent_task_id: null });
     }
-    log(
-      live.isCrossRepository
-        ? `Unlinked ${task.id} from merged PR #${parent.number}: that PR came from a fork, so ${base} is not its branch`
-        : `Unlinked ${task.id} from merged PR #${parent.number}: ${base} has new commits since that merge, so K9 treats it as a live branch`
-    );
+    log(`Unlinked ${task.id} from merged PR #${parent.number}: ${why}`);
     return none;
-  }
-  const firstTarget = live.baseRefName || parent.base_branch || config.base_branch;
-  return {
-    merged: { parent, target: mergedBaseChain(config, db, parent, firstTarget)?.target ?? firstTarget },
-    openParent: null,
   };
+  if (live.isCrossRepository) {
+    return unlink(`that PR came from a fork, so ${base} is not its branch`);
+  }
+  let branchState: MergedBranchState;
+  try {
+    branchState = await mergedBranchState(config, base, live.headRefOid);
+  } catch (err) {
+    const detail = compactDetail(err instanceof Error ? err.message : String(err));
+    throw new Error(`could not check whether ${base} still ends at merged PR #${parent.number} (${detail})`);
+  }
+  if (branchState === "moved") {
+    return unlink(`${base} has new commits since that merge, so K9 treats it as a live branch`);
+  }
+  if (branchState === "at-merge") {
+    const longLived = await longLivedBranchReason(config, db, base, parent);
+    if (longLived) {
+      return unlink(`${longLived}, so K9 treats it as a long-lived branch`);
+    }
+  }
+  const mergedInto = live.baseRefName || parent.base_branch || config.base_branch;
+  return { merged: await resolveMergedTarget(config, db, parent, mergedInto, live.mergeCommit), openParent: null };
+}
+
+interface SettledStack {
+  members: TaskRecord[];
+  merged: Map<string, MergedBase>;
+  failure: RestackResult | null;
 }
 
 async function settleStackRoots(
@@ -10946,10 +11151,11 @@ async function settleStackRoots(
   db: K9Database,
   stackTasks: TaskRecord[],
   log: LogFn
-): Promise<{ members: TaskRecord[]; failure: RestackResult | null }> {
+): Promise<SettledStack> {
   const refresh = (list: TaskRecord[]): TaskRecord[] =>
     list.map((t) => db.getTask(t.id) || t).filter((t) => t.status !== "archived");
   let members = refresh(stackTasks);
+  const merged = new Map<string, MergedBase>();
   const checked = new Set<string>();
   for (;;) {
     const memberIds = new Set(members.map((t) => t.id));
@@ -10957,13 +11163,13 @@ async function settleStackRoots(
       (t) => t.kind === "pr" && !checked.has(t.id) && !(t.parent_task_id && memberIds.has(t.parent_task_id))
     );
     if (!root) {
-      return { members, failure: null };
+      return { members, merged, failure: null };
     }
     checked.add(root.id);
-    const fail = (detail: string): { members: TaskRecord[]; failure: RestackResult } => {
+    const fail = (detail: string): SettledStack => {
       const error = `Cannot restack PR #${root.number}: ${detail}`;
       log(`Stopped the restack at ${root.id}: ${error}`);
-      return { members, failure: { taskId: root.id, ok: false, verdictRetained: false, error } };
+      return { members, merged, failure: { taskId: root.id, ok: false, verdictRetained: false, error } };
     };
     let live: PRBaseState;
     try {
@@ -10985,11 +11191,15 @@ async function settleStackRoots(
     }
     const base = live.baseRefName || root.base_branch || config.base_branch;
     if (base !== root.base_branch) {
-      db.updateTask(root.id, { base_branch: base });
+      const ontoSha = mergedParentHeadBehindRetarget(config, db, root, base, log);
+      db.updateTask(root.id, ontoSha ? { base_branch: base, restack_onto_sha: ontoSha } : { base_branch: base });
       syncAllPRStacks(config, db);
     }
     try {
-      await checkMergedBase(config, db, db.getTask(root.id) || root, base, log);
+      const check = await checkMergedBase(config, db, db.getTask(root.id) || root, base, log);
+      if (check.merged) {
+        merged.set(root.id, check.merged);
+      }
     } catch (err) {
       return fail(err instanceof Error ? err.message : String(err));
     }
@@ -10997,23 +11207,102 @@ async function settleStackRoots(
   }
 }
 
-function mergedParentHeadOf(db: K9Database, parentTaskId: string): string | null {
-  const mergedParent = db.getTask(parentTaskId);
-  return mergedParent?.status === "archived" ? mergedParent.head_sha : null;
+interface ChildRestackPlan {
+  target: string;
+  mergedParentHead: string | null;
+  keep: { branch: string; why: string } | null;
+  block: { decision: string; result: string; why: string; evidence: string } | null;
 }
 
-async function retargetUnacceptedChildAfterMerge(
+async function planChildRestack(
+  config: RepoScopedConfig,
+  db: K9Database,
+  parent: TaskRecord,
+  mergedInto: string
+): Promise<ChildRestackPlan> {
+  const plan: ChildRestackPlan = {
+    target: mergedInto,
+    mergedParentHead: parent.status === "archived" ? parent.head_sha : null,
+    keep: null,
+    block: null,
+  };
+  try {
+    const head = parent.head_ref_name;
+    const keepWhy = head ? await longLivedBranchReason(config, db, head, parent) : null;
+    if (head && keepWhy) {
+      return { ...plan, keep: { branch: head, why: keepWhy } };
+    }
+    if (!linkedMergedParent(config, db, parent, mergedInto)) {
+      return plan;
+    }
+    const live = await readPRBaseState(config.repo, parent.number);
+    const merged = await resolveMergedTarget(config, db, parent, mergedInto, live.mergeCommit);
+    if (merged.stranded) {
+      const base = head || mergedInto;
+      return {
+        ...plan,
+        block: {
+          decision: "blocked:merged-parent-not-on-target",
+          result: "blocked",
+          why: mergedBaseNote(base, merged),
+          evidence: mergedBaseEvidence(base, merged),
+        },
+      };
+    }
+    return { ...plan, target: merged.target };
+  } catch (err) {
+    const detail = compactDetail(err instanceof Error ? err.message : String(err));
+    return {
+      ...plan,
+      block: {
+        decision: "restack-check-failed",
+        result: "failed",
+        why: `K9 could not check where PR #${parent.number}'s children belong (${detail}); run Cascade Restack once that works again`,
+        evidence: `parent=#${parent.number} mergedInto=${mergedInto}`,
+      },
+    };
+  }
+}
+
+async function holdChildAfterMerge(
   config: RepoScopedConfig,
   db: K9Database,
   child: TaskRecord,
-  mergedPrNumber: number,
-  targetBaseBranch: string,
-  mergedParentHead: string | null,
+  parent: TaskRecord,
+  plan: ChildRestackPlan,
   log: LogFn
-): Promise<string> {
-  const retarget = await retargetUnacceptedChildPR(config, db, child, targetBaseBranch, mergedParentHead);
-  const note = unacceptedRestackNote(child, targetBaseBranch, retarget);
-  log(`After #${mergedPrNumber} merged: ${note}`);
+): Promise<string | null> {
+  const hold = (decision: string, result: string, note: string, evidence: string): string => {
+    recordTaskDecision(child.id, { phase: "restack", decision, why: note, evidence, result });
+    refreshTaskDecisionBrief(config, db, child.id);
+    log(`After #${parent.number} merged: ${note}`);
+    return note;
+  };
+  if (plan.block) {
+    return hold(
+      plan.block.decision,
+      plan.block.result,
+      `K9 did not retarget or restack PR #${child.number}: ${plan.block.why}`,
+      plan.block.evidence
+    );
+  }
+  if (plan.keep && (child.base_branch || config.base_branch) === plan.keep.branch) {
+    if (child.parent_task_id === parent.id) {
+      db.updateTask(child.id, { parent_task_id: null });
+    }
+    return hold(
+      "skipped:long-lived-base",
+      "skipped",
+      `PR #${child.number} keeps ${plan.keep.branch} as its base because ${plan.keep.why}, so K9 treats it as a long-lived branch`,
+      `base=${plan.keep.branch} parent=#${parent.number}`
+    );
+  }
+  if (!isUnacceptedPR(config, child)) {
+    return null;
+  }
+  const retarget = await retargetUnacceptedChildPR(config, db, child, plan.target, plan.mergedParentHead);
+  const note = unacceptedRestackNote(child, plan.target, retarget);
+  log(`After #${parent.number} merged: ${note}`);
   return note;
 }
 
@@ -11021,39 +11310,40 @@ async function restackChildrenAfterParentMerge(
   cfg: K9Config,
   db: K9Database,
   mergedPrNumber: number,
-  targetBaseBranch: string,
+  mergedInto: string,
   log: LogFn,
-  handled: ReadonlySet<string> = new Set()
+  handled: ReadonlySet<string> = new Set(),
+  known: ChildRestackPlan | null = null
 ): Promise<RestackResult[]> {
   const config = requireRepoScope(cfg, "restackChildrenAfterParentMerge");
-  const parentTaskId = prTaskId(config, mergedPrNumber);
-  const mergedParentHead = mergedParentHeadOf(db, parentTaskId);
-  const results: RestackResult[] = [];
-  for (const listed of db.listChildTasks(parentTaskId)) {
+  const parent = db.getTask(prTaskId(config, mergedPrNumber));
+  if (!parent) {
+    return [];
+  }
+  const children = db.listChildTasks(parent.id).flatMap((listed) => {
     const child = db.getTask(listed.id);
-    if (
-      !child ||
-      handled.has(child.id) ||
-      child.kind !== "pr" ||
-      child.status === "archived" ||
-      !scopeTaskOrSkip(config, child, log) ||
-      child.repo_key !== config.repo_key
-    ) {
+    return child &&
+      !handled.has(child.id) &&
+      child.kind === "pr" &&
+      child.status !== "archived" &&
+      scopeTaskOrSkip(config, child, log) &&
+      child.repo_key === config.repo_key
+      ? [child]
+      : [];
+  });
+  if (children.length === 0) {
+    return [];
+  }
+  const plan = known ?? (await planChildRestack(config, db, parent, mergedInto));
+  const results: RestackResult[] = [];
+  for (const listed of children) {
+    const child = db.getTask(listed.id) || listed;
+    const held = await holdChildAfterMerge(config, db, child, parent, plan, log);
+    if (held !== null) {
+      results.push({ taskId: child.id, ok: false, verdictRetained: false, error: held });
       continue;
     }
-    if (isUnacceptedPR(config, child)) {
-      await retargetUnacceptedChildAfterMerge(
-        config,
-        db,
-        child,
-        mergedPrNumber,
-        targetBaseBranch,
-        mergedParentHead,
-        log
-      );
-      continue;
-    }
-    results.push(await restackSingleChildPR(config, db, child, targetBaseBranch, true, log, mergedParentHead));
+    results.push(await restackSingleChildPR(config, db, child, plan.target, true, log, plan.mergedParentHead));
   }
   return results;
 }
@@ -11099,7 +11389,21 @@ export async function restackStackAction(
       continue;
     }
     const currentBase = current.base_branch || config.base_branch;
-    const merged = mergedBaseChain(config, db, current, currentBase);
+    const merged = settled.merged.get(current.id) ?? null;
+    if (merged?.stranded) {
+      const error = `K9 did not retarget or restack PR #${current.number}: ${mergedBaseNote(currentBase, merged)}`;
+      recordTaskDecision(current.id, {
+        phase: "restack",
+        decision: "blocked:merged-parent-not-on-target",
+        why: error,
+        evidence: mergedBaseEvidence(currentBase, merged),
+        result: "blocked",
+      });
+      refreshTaskDecisionBrief(config, db, current.id);
+      log(`Stopped the restack at ${current.id}: ${error}`);
+      results.push({ taskId: current.id, ok: false, verdictRetained: false, error });
+      break;
+    }
     const targetBase = merged ? merged.target : currentBase;
     if (isUnacceptedPR(config, current)) {
       const retarget = merged
@@ -11190,27 +11494,29 @@ export async function shipStackAction(
     }
     shipped.push(refreshed.id);
 
-    const newBase = db.getTask(refreshed.id)?.base_branch || refreshed.base_branch || config.base_branch;
-    const mergedParentHead = mergedParentHeadOf(db, refreshed.id);
+    const mergedTask = db.getTask(refreshed.id) || refreshed;
+    const newBase = mergedTask.base_branch || config.base_branch;
+    const plan =
+      db.listChildTasks(mergedTask.id).length > 0 ? await planChildRestack(config, db, mergedTask, newBase) : null;
     const nextItem = i + 1 < stackTasks.length ? db.getTask(stackTasks[i + 1].id) : null;
     const nextChild =
       nextItem && nextItem.kind === "pr" && nextItem.status !== "archived" && nextItem.parent_task_id === refreshed.id
         ? nextItem
         : null;
-    if (nextChild && isUnacceptedPR(config, nextChild)) {
-      const note = await retargetUnacceptedChildAfterMerge(
+    const held = nextChild && plan ? await holdChildAfterMerge(config, db, nextChild, mergedTask, plan, log) : null;
+    if (nextChild && held !== null) {
+      stoppedAt = nextChild.id;
+      reason = `Merged PR #${refreshed.number}; ${held}`;
+    } else if (nextChild && plan) {
+      const restackRes = await restackSingleChildPR(
         config,
         db,
         nextChild,
-        refreshed.number,
-        newBase,
-        mergedParentHead,
-        log
+        plan.target,
+        true,
+        log,
+        plan.mergedParentHead
       );
-      stoppedAt = nextChild.id;
-      reason = `Merged PR #${refreshed.number}; ${note}`;
-    } else if (nextChild) {
-      const restackRes = await restackSingleChildPR(config, db, nextChild, newBase, true, log, mergedParentHead);
       if (!restackRes.ok) {
         stoppedAt = nextChild.id;
         reason = `Merged PR #${refreshed.number}, but restack of PR #${nextChild.number} failed: ${restackRes.error}`;
@@ -11222,14 +11528,17 @@ export async function shipStackAction(
         }
       }
     }
-    const otherChildren = await restackChildrenAfterParentMerge(
-      config,
-      db,
-      refreshed.number,
-      newBase,
-      log,
-      new Set(nextChild ? [nextChild.id] : [])
-    );
+    const otherChildren = plan
+      ? await restackChildrenAfterParentMerge(
+          config,
+          db,
+          refreshed.number,
+          newBase,
+          log,
+          new Set(nextChild ? [nextChild.id] : []),
+          plan
+        )
+      : [];
     restacked.push(...otherChildren.filter((res) => res.ok).map((res) => res.taskId));
     if (stoppedAt) {
       break;

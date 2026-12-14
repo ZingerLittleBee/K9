@@ -601,6 +601,12 @@ export class K9Database {
       .all(parentTaskId) as TaskRecord[];
   }
 
+  listArchivedPRsIntoBranch(repoKey: string | null, branch: string): TaskRecord[] {
+    return this.db
+      .query("SELECT * FROM tasks WHERE repo_key IS ? AND kind = 'pr' AND status = 'archived' AND base_branch = ?")
+      .all(repoKey, branch) as TaskRecord[];
+  }
+
   listTasksForRepo(repoKey: string, includeArchived = false): TaskRecord[] {
     const filter = includeArchived ? "" : "AND status != 'archived'";
     return this.db
