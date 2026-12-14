@@ -24,20 +24,22 @@ Report progress at each milestone via:
 ## Working Rules
 
 1. Perform all file edits and git operations inside `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}`.
-2. Focus directly on the task instructions above. Do NOT run unnecessary iOS Simulator builds unless the task requires visual/simulator verification or a dedicated simulator was provided.
-3. If the task calls for code changes:
-   - Implement the changes cleanly with zero code comments (no inline comments, doc comments, or TODOs).
+2. Focus directly on the task instructions above. For build, test, and style commands, follow the repository's own instructions (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, whichever exist, and any verification playbook they point to); do not guess a toolchain. Do NOT run iOS Simulator builds unless the task requires visual or Simulator verification and a dedicated simulator is listed above.
+3. If a `Dedicated Simulator UDID` is listed above, K9 leased that simulator to this task alone: pass its UDID explicitly to every build, install, launch, and capture command (destination `platform=iOS Simulator,id=<UDID>`, the listed `Dedicated Simulator DerivedData` as `-derivedDataPath`, plus the listed `Simulator Build Flags`), never target `booted` or a device name, and never boot, erase, or shut down another simulator. Save screenshots into `{{RUN_DIR}}/` with `xcrun simctl io <UDID> screenshot {{RUN_DIR}}/<name>.png` and list them in `screenshots`.
+4. If the task calls for code changes:
+   - Implement the changes cleanly.
+   - {{CODE_COMMENT_RULE}}
    - Verify the affected behavior with relevant checks or commands.
-   - Commit your changes locally on `{{BRANCH_NAME}}` using Conventional Commits (lowercase imperative subject under 72 characters; NO AI attribution trailers).
+   - Commit your changes locally on `{{BRANCH_NAME}}`, following the repository's commit message convention (check `git log`): imperative subject under 72 characters, NO AI attribution trailers.
    - Do NOT push to GitHub and do NOT open a Pull Request unless the task instructions explicitly ask you to.
-4. If the task is an investigation, diagnosis, profiling, or audit that does not require code changes:
+5. If the task is an investigation, diagnosis, profiling, or audit that does not require code changes:
    - Do NOT make unnecessary edits or empty commits.
    - Collect concrete evidence (file paths, commands, timings, logs, root cause, and actionable recommendations) for your report.
 
 ## Output Contract
 
 Write all human-facing explanation fields (`summary`, `details_markdown`, and `decision_card`) in `{{REPORT_LANGUAGE}}`.
-If you made local commits ready to become a Pull Request, set `"status": "fix_ready_for_pr"` and include concise English `"pr_title"` and `"pr_body"`.
+If you made local commits ready to become a Pull Request, set `"status": "fix_ready_for_pr"` and include concise English `"pr_title"` (an imperative title under 72 characters in the repository's PR title style) and `"pr_body"`.
 If this was an investigation, audit, or needs maintainer review before proceeding, set `"status": "needs_review"`.
 If blocked or unable to complete, set `"status": "failed"`.
 

@@ -44,7 +44,7 @@ Example milestones: `15` (reading codebase & prior findings), `45` (implementing
 2. **Verify-Existing-Fix Guard**: If `Existing Fix Detected` above is NOT `(none)` OR `## Related Pull Requests` lists an `OPEN` or `MERGED` PR, inspect that PR/commit and `{{BASE_REF}}` first. Do NOT author a redundant competing implementation if the existing PR or `{{BASE_REF}}` already satisfies the issue (unless `Maintainer Guidance` explicitly instructs you to implement a replacement or follow-up anyway); instead verify it and report clearly with PR number(s) in `summary` and `decision_card`.
 3. **Scope Guard**: If a `Project Context` section is present above, decide which repository the change belongs in before editing. Implement only the part that belongs in `{{REPO}}` and report the rest as that section describes. If no part belongs here, make no commits, set `status: "needs_review"`, and explain in `summary`.
 4. Read the prior investigation findings above. For bug fixes without prior confirmed repro, confirm the bug reproduces twice independently before editing code (a failing test, a script or CLI call, or a request against a locally started service). Implement the minimal, clean fix or feature:
-   - Write ZERO code comments (inline comments, block comments, doc comments, TODOs) and ZERO lint/type suppressions.
+   - {{CODE_COMMENT_RULE}}
    - Follow the conventions of the surrounding code, and add or update a focused test when the repository has tests for the area you change.
    - Regenerate generated files (clients, schemas, lockfiles) only with the repository's documented command, and only when your change requires it.
    - If the repository keeps a changelog and its conventions require an entry, add a concise one (referencing `#<Issue Number>` when `Issue Number` is greater than `0`; omit any issue number when `0`).
@@ -52,7 +52,7 @@ Example milestones: `15` (reading codebase & prior findings), `45` (implementing
 6. Verify the changed behavior for real with the cheapest method that gives real evidence: a targeted test run, a script or CLI call, a request against a locally started service, or an inspection of the build output. Cover at least one edge case or failure path. Other K9 tasks run on this Mac at the same time: use a free port and task-specific temporary resources, and stop every process you started.
 7. If a `Project Context` section is present above and the change touches something another repository of the project depends on (an API, a schema, a shared type, an event), read the other side in its checkout to check that both still fit, and report any mismatch as that section describes.
 8. Record every command as one entry in `checks`: the exact command as `name`, whether it passed, and one line of decisive output in `notes`. A check that cannot run locally (missing service, secret, or platform) is not a pass: say so in `notes` and list it in `decision_card.unverified_gaps`.
-9. Commit all changes cleanly locally on `{{BRANCH_NAME}}` using Conventional Commits (imperative, lowercase subject under 72 characters; NO AI attribution trailers).
+9. Commit all changes cleanly locally on `{{BRANCH_NAME}}`, following the repository's commit message convention (check `git log`): imperative subject under 72 characters, NO AI attribution trailers.
    - NEVER push to GitHub.
    - NEVER run `gh pr create` or post comments to GitHub.
 
@@ -60,7 +60,7 @@ Example milestones: `15` (reading codebase & prior findings), `45` (implementing
 
 Write all human-facing explanation fields (`summary`, `decision_card.problem_solved`, `decision_card.solution_summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
 Write `pr_title` and `pr_body` in clean, concise English ready for GitHub:
-- `pr_title`: Conventional Commit style under 72 characters (e.g. `fix(auth): reject expired refresh tokens`).
+- `pr_title`: an imperative title under 72 characters in the repository's PR title style (check `git log` and recent merged PR titles).
 - `pr_body`: Start with `Closes #<Issue Number>` ONLY when `Issue Number` is greater than `0` (NEVER write `Closes #0`), followed by a concise summary of the change and verification performed (no AI attribution).
 Decision Card rules:
 - `decision_card.problem_solved`: 1-2 crisp sentences in plain user-facing language explaining the bug or missing capability BEFORE this fix. NEVER lead with agent mechanics.
@@ -74,7 +74,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "kind": "issue_fix",
   "engine": "{{ENGINE}}",
   "status": "fix_ready_for_pr",
-  "pr_title": "fix(scope): concise conventional commit title",
+  "pr_title": "Concise imperative PR title",
   "pr_body": "{{PR_BODY_CLOSES_PREFIX}}## Summary\n- ...\n\n## Verification\n- ...",
   "fixes_applied_by_agent": ["Brief summary of changes committed on branch"],
   "checks": [

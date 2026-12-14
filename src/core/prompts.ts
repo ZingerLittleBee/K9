@@ -27,6 +27,9 @@ const PROJECT_CONTEXT_TOKEN = "{{PROJECT_CONTEXT}}";
 const PROJECT_CONTEXT_LINE = `\n${PROJECT_CONTEXT_TOKEN}\n`;
 const TEMPLATE_TOKEN_PATTERN = /\{\{([A-Z][A-Z0-9_]*)\}\}/g;
 const K9_COMMAND_PREFIX = "`k9 ";
+const CODE_COMMENT_RULE_ON =
+  "Write ZERO code comments (inline comments, block comments, doc comments, TODOs) and ZERO lint/type suppressions.";
+const CODE_COMMENT_RULE_OFF = "Match the comment style of the surrounding code, and add no lint or type suppressions.";
 
 let bundledPromptTemplates: ReadonlyMap<string, string> | null = null;
 
@@ -74,7 +77,7 @@ function readPromptTemplate(path: string): string {
   return template;
 }
 
-function shellQuote(value: string): string {
+export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
@@ -258,8 +261,10 @@ export function renderPromptFile(
   vars: Record<string, string>
 ): string {
   requireRepoScope(config, "renderPromptFile");
-  if (Object.hasOwn(vars, "PROJECT_CONTEXT")) {
-    throw new Error("PROJECT_CONTEXT is rendered by renderPromptFile and cannot be passed as a variable");
+  for (const reserved of ["PROJECT_CONTEXT", "CODE_COMMENT_RULE"]) {
+    if (Object.hasOwn(vars, reserved)) {
+      throw new Error(`${reserved} is rendered by renderPromptFile and cannot be passed as a variable`);
+    }
   }
   if (vars.REPO !== config.repo) {
     throw new Error(`Prompt for ${taskId}: REPO is ${String(vars.REPO)} but the task's repository is ${config.repo}`);
@@ -272,15 +277,19 @@ export function renderPromptFile(
   }
   const head = template.slice(0, at + 1);
   const tail = template.slice(at + PROJECT_CONTEXT_LINE.length);
+  const values: Record<string, string> = {
+    CODE_COMMENT_RULE: config.autonomy.comment_gate ? CODE_COMMENT_RULE_ON : CODE_COMMENT_RULE_OFF,
+    ...vars,
+  };
   for (const match of `${head}${tail}`.matchAll(TEMPLATE_TOKEN_PATTERN)) {
-    if (typeof vars[match[1]] !== "string") {
+    if (typeof values[match[1]] !== "string") {
       throw new Error(
         `Prompt template ${templatePath} uses {{${match[1]}}} but no value was provided for a ${config.platform} repository`
       );
     }
   }
   const block = renderProjectContext(config);
-  const content = `${substituteTemplateText(head, vars)}${block ? `${block}\n\n` : ""}${substituteTemplateText(tail, vars)}`;
+  const content = `${substituteTemplateText(head, values)}${block ? `${block}\n\n` : ""}${substituteTemplateText(tail, values)}`;
   const promptPath = getPromptPath(taskId);
   writeFileSync(promptPath, content, "utf8");
   return promptPath;

@@ -52,6 +52,7 @@ export interface ReflectReport {
   tasksAnalyzed: number;
   decisionRowsAnalyzed: number;
   lessonsPath: string;
+  commentGate: boolean;
   summary: {
     totalLessons: number;
     strongCount: number;
@@ -527,7 +528,7 @@ const PATTERN_CATALOG: Record<string, PatternSpec> = {
     patternKey: "xcode_build_failure",
     title: "Xcode or Swift build compilation failure",
     summary: "Tasks failed during xcodebuild compilation or missing Xcode project membership.",
-    recommendedFix: "Enforce make generate and project membership invariant checks before running QA.",
+    recommendedFix: "Regenerate the Xcode project and check target membership with the repository's own commands before running QA.",
     enforcementTier: "ci_or_invariant",
   },
   ci_check_failure: {
@@ -652,6 +653,7 @@ export function distillLessons(options: {
   }>;
   runsDir: string;
   lessonsPath: string;
+  commentGate: boolean;
 }): ReflectReport {
   const clusters = new Map<
     string,
@@ -702,7 +704,7 @@ export function distillLessons(options: {
       recordSignal(key, task.id, `${task.id}: retried ${task.retry_count} times`);
     }
 
-    if (task.comment_slop_json) {
+    if (options.commentGate && task.comment_slop_json) {
       try {
         const slop = JSON.parse(task.comment_slop_json) as CommentSlopReport;
         if (Array.isArray(slop.findings) && slop.findings.length > 0) {
@@ -766,7 +768,9 @@ export function distillLessons(options: {
       } catch {}
     }
 
-    const decisionEntries = readDecisionLog(join(options.runsDir, task.id));
+    const decisionEntries = readDecisionLog(join(options.runsDir, task.id)).filter(
+      (row) => options.commentGate || !row.decision.startsWith("comment-slop:")
+    );
     decisionRowsAnalyzed += decisionEntries.length;
     for (const row of decisionEntries) {
       const combined = `${row.phase} ${row.decision} ${row.why} ${row.result}`;
@@ -834,6 +838,7 @@ export function distillLessons(options: {
     tasksAnalyzed: options.tasks.length,
     decisionRowsAnalyzed,
     lessonsPath: options.lessonsPath,
+    commentGate: options.commentGate,
     summary: {
       totalLessons: lessons.length,
       strongCount,

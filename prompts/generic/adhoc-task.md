@@ -25,9 +25,9 @@ Report progress at each milestone via:
 1. Perform all file edits and git operations inside `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}`.
 2. Focus directly on the task instructions above. For build, test, and style commands, follow the repository's own instructions (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, whichever exist); do not guess a toolchain.
 3. If the task calls for code changes:
-   - Implement the changes cleanly with zero code comments (no inline comments, doc comments, or TODOs).
+   - Implement the changes cleanly. {{CODE_COMMENT_RULE}}
    - Verify the affected behavior with relevant checks or commands.
-   - Commit your changes locally on `{{BRANCH_NAME}}` using Conventional Commits (lowercase imperative subject under 72 characters; NO AI attribution trailers).
+   - Commit your changes locally on `{{BRANCH_NAME}}`, following the repository's commit message convention (check `git log`): imperative subject under 72 characters, NO AI attribution trailers.
    - Do NOT push to GitHub and do NOT open a Pull Request unless the task instructions explicitly ask you to.
 4. If the task is an investigation, diagnosis, profiling, or audit that does not require code changes:
    - Do NOT make unnecessary edits or empty commits.
@@ -36,7 +36,7 @@ Report progress at each milestone via:
 ## Output Contract
 
 Write all human-facing explanation fields (`summary`, `details_markdown`, and `decision_card`) in `{{REPORT_LANGUAGE}}`.
-If you made local commits ready to become a Pull Request, set `"status": "fix_ready_for_pr"` and include concise English `"pr_title"` and `"pr_body"`.
+If you made local commits ready to become a Pull Request, set `"status": "fix_ready_for_pr"` and include concise English `"pr_title"` (an imperative title under 72 characters in the repository's PR title style) and `"pr_body"`.
 If this was an investigation, audit, or needs maintainer review before proceeding, set `"status": "needs_review"`.
 If blocked or unable to complete, set `"status": "failed"`.
 

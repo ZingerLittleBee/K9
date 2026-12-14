@@ -1624,6 +1624,23 @@
         }
       }
     },
+    "Acknowledgements": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acknowledgements"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "致谢"
+          }
+        }
+      }
+    },
     "Action %@ failed": {
       "extractionState": "manual",
       "localizations": {
@@ -3680,19 +3697,19 @@
         }
       }
     },
-    "Checked simulators are assigned to tasks. When max concurrency is higher than the number of iPhones, extra tasks wait for a simulator. If none are checked or none of the checked ones can be found, K9 uses simulators with both iPhone and Heeler in the name, or any iPhone-named simulator if there are none, up to max concurrency (at least 2).": {
+    "Checked simulators are assigned to tasks. When max concurrency is higher than the number of iPhones, extra tasks wait for a simulator. If none are checked or none of the checked ones can be found, K9 uses simulators with iPhone in the name, up to max concurrency (at least 2).": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checked simulators are assigned to tasks. When max concurrency is higher than the number of iPhones, extra tasks wait for a simulator. If none are checked or none of the checked ones can be found, K9 uses simulators with both iPhone and Heeler in the name, or any iPhone-named simulator if there are none, up to max concurrency (at least 2)."
+            "value": "Checked simulators are assigned to tasks. When max concurrency is higher than the number of iPhones, extra tasks wait for a simulator. If none are checked or none of the checked ones can be found, K9 uses simulators with iPhone in the name, up to max concurrency (at least 2)."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "勾选的模拟器会分给任务。最大并发超过 iPhone 数量时，多出的任务会排队等模拟器。一台都没勾选或勾选的都找不到时，自动挑名字里同时有 iPhone 和 Heeler 的模拟器，没有才挑任意名字含 iPhone 的，最多 max(2, 最大并发) 台。"
+            "value": "勾选的模拟器会分给任务。最大并发超过 iPhone 数量时，多出的任务会排队等模拟器。一台都没勾选或勾选的都找不到时，自动挑名字含 iPhone 的模拟器，最多 max(2, 最大并发) 台。"
           }
         }
       }
@@ -5271,6 +5288,23 @@
         }
       }
     },
+    "Device Install Command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device Install Command"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "真机安装命令"
+          }
+        }
+      }
+    },
     "Discard Draft": {
       "extractionState": "manual",
       "localizations": {
@@ -5679,6 +5713,40 @@
         }
       }
     },
+    "K9 checks the clone and its origin when you save, then polls the repository right away. It handles pull requests and issues opened from then on; enqueue older ones yourself.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 checks the clone and its origin when you save, then polls the repository right away. It handles pull requests and issues opened from then on; enqueue older ones yourself."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存时 K9 会检查本地克隆及其 origin，并立即轮询这个仓库。K9 只自动处理此后新开的 PR 和 Issue，更早的请自行加入队列。"
+          }
+        }
+      }
+    },
+    "K9 checks the clone and its origin when you save.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 checks the clone and its origin when you save."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存时 K9 会检查本地克隆及其 origin。"
+          }
+        }
+      }
+    },
     "k9 Command": {
       "extractionState": "manual",
       "localizations": {
@@ -5692,6 +5760,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "k9 命令"
+          }
+        }
+      }
+    },
+    "K9 is open source under the MIT License.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 is open source under the MIT License."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 基于 MIT 许可证开源。"
           }
         }
       }
@@ -5743,6 +5828,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "K9 要在 %@ 中安装 k9 命令。"
+          }
+        }
+      }
+    },
+    "Licenses and notices for Ghostty, Sparkle, Bun and the other open source software K9 includes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Licenses and notices for Ghostty, Sparkle, Bun and the other open source software K9 includes."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 所含 Ghostty、Sparkle、Bun 等开源软件的许可证和声明。"
           }
         }
       }
@@ -6304,6 +6406,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新同步终端"
+          }
+        }
+      }
+    },
+    "Run %@ in this task's worktree to deploy to a connected iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run %@ in this task's worktree to deploy to a connected iPhone"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在该任务的 Worktree 中执行 %@，部署到已连接的 iPhone"
+          }
+        }
+      }
+    },
+    "Runs in the task's worktree when you choose Install on iPhone. %@ is replaced with the device build directory. Leave empty to turn Install on iPhone off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Runs in the task's worktree when you choose Install on iPhone. %@ is replaced with the device build directory. Leave empty to turn Install on iPhone off."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点「真机安装」时在任务的 Worktree 中运行。%@ 会替换为真机构建目录。留空则关闭真机安装。"
           }
         }
       }
@@ -8864,6 +9000,23 @@
         }
       }
     },
+    "Flags code comments, TODO markers and lint or type suppressions that a change adds, and tells agents to write none. Applies at every level. When off, agents follow the comment style of the surrounding code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flags code comments, TODO markers and lint or type suppressions that a change adds, and tells agents to write none. Applies at every level. When off, agents follow the comment style of the surrounding code."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标出改动中新增的代码注释、TODO 标记和 lint 或类型检查豁免，并要求 Agent 一律不写。所有级别都生效。关闭时，Agent 沿用周围代码的注释风格。"
+          }
+        }
+      }
+    },
     "Focus %@ tab in Rex (k9 session)": {
       "extractionState": "manual",
       "localizations": {
@@ -10195,23 +10348,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "K9 服务"
-          }
-        }
-      }
-    },
-    "K9 checks the clone and its origin when you save, and starts syncing this repository's open pull requests and issues on the next poll.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "K9 checks the clone and its origin when you save, and starts syncing this repository's open pull requests and issues on the next poll."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "保存时 K9 会检查本地克隆及其 origin，并在下一次轮询时开始同步这个仓库未关闭的 PR 和 Issue。"
           }
         }
       }
@@ -15578,23 +15714,6 @@
         }
       }
     },
-    "Run `make install` in this task's worktree to deploy to connected iPhone": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run `make install` in this task's worktree to deploy to connected iPhone"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在该任务的 Worktree 中执行 `make install` 并部署到已连接的 iPhone"
-          }
-        }
-      }
-    },
     "Run directory does not exist for %@": {
       "extractionState": "manual",
       "localizations": {
@@ -16340,6 +16459,23 @@
         }
       }
     },
+    "Show Notices": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Notices"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看声明"
+          }
+        }
+      }
+    },
     "Show Original": {
       "extractionState": "manual",
       "localizations": {
@@ -16631,19 +16767,19 @@
         }
       }
     },
-    "Simulator verification completed, but hardware-dependent behavior should be verified on a real iPhone via `make install` from the task worktree.": {
+    "Simulator verification completed, but hardware-dependent behavior should be verified on a real iPhone.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Simulator verification completed, but hardware-dependent behavior should be verified on a real iPhone via `make install` from the task worktree."
+            "value": "Simulator verification completed, but hardware-dependent behavior should be verified on a real iPhone."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "模拟器验证已完成，但涉及真机硬件的行为建议通过该任务 Worktree 执行 `make install` 在真机 iPhone 上复核。"
+            "value": "模拟器验证已完成，但涉及真机硬件的行为建议在真机 iPhone 上复核。"
           }
         }
       }
@@ -16756,6 +16892,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "方案与效果"
+          }
+        }
+      }
+    },
+    "Source Code": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source Code"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "源代码"
           }
         }
       }
@@ -18544,6 +18697,23 @@
         }
       }
     },
+    "To install from K9, set a device install command for this repository in Settings › Projects.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To install from K9, set a device install command for this repository in Settings › Projects."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如需从 K9 真机安装，请在 设置 › 项目 中为这个仓库设置真机安装命令。"
+          }
+        }
+      }
+    },
     "Today": {
       "extractionState": "manual",
       "localizations": {
@@ -18887,19 +19057,19 @@
         }
       }
     },
-    "Uses K9's iOS prompts, which are written for the Heeler app: Simulator builds, screenshots and Heeler's make targets.": {
+    "Uses K9's iOS prompts: Simulator builds, UI checks and screenshots, with the build and test commands the repository documents.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uses K9's iOS prompts, which are written for the Heeler app: Simulator builds, screenshots and Heeler's make targets."
+            "value": "Uses K9's iOS prompts: Simulator builds, UI checks and screenshots, with the build and test commands the repository documents."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用 K9 的 iOS 提示词。这些提示词是为 Heeler 应用编写的：模拟器构建、截图以及 Heeler 的 make 目标。"
+            "value": "使用 K9 的 iOS 提示词：在模拟器上构建、检查界面并截图，构建和测试命令以仓库自己的文档为准。"
           }
         }
       }
@@ -20525,6 +20695,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "注释规范扫描"
+          }
+        }
+      }
+    },
+    "Comment Hygiene Gate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comment Hygiene Gate"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "注释规范门禁"
           }
         }
       }
@@ -23328,6 +23515,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "K9 在 Rex 标签页里运行、用来写代码的命令。"
+          }
+        }
+      }
+    },
+    "This build of K9 doesn't include the third-party notices. Release builds do.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This build of K9 doesn't include the third-party notices. Release builds do."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 K9 构建没有附带第三方声明，正式发布版才有。"
           }
         }
       }
@@ -29064,6 +29268,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "每月预算（美元）"
+          }
+        }
+      }
+    },
+    "Third-Party Notices": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Third-Party Notices"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第三方声明"
           }
         }
       }

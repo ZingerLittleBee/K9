@@ -11,7 +11,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
-import { resolveDeviceDerivedPath, resolveSimBuildFlags, resolveSimDerivedPath } from "./config";
+import {
+  DEVICE_DERIVED_PATH_TOKEN,
+  resolveDeviceDerivedPath,
+  resolveSimBuildFlags,
+  resolveSimDerivedPath,
+} from "./config";
 import type { K9Database } from "./db";
 import {
   appendDecisionEntry,
@@ -28,6 +33,7 @@ import {
 } from "./disk-audit";
 import {
   hasSensitiveBuildFiles,
+  isChineseReportLanguage,
   ISSUE_BRIEF_PROMPT_VERSION,
   regenerateDraftComment,
   screenPRDiff,
@@ -116,6 +122,7 @@ import {
   parseRelatedPRs,
   renderAdhocPromptFile,
   renderPromptFile,
+  shellQuote,
 } from "./prompts";
 import {
   distillLessons,
@@ -384,8 +391,22 @@ function iosPromptPaths(config: RepoScopedConfig, simUdid: string | null) {
     simDerivedPath:
       config.build_cache.enabled && simUdid ? resolveSimDerivedPath(config, simUdid) : "build/DerivedData-simulator",
     simBuildFlags: resolveSimBuildFlags(config),
-    deviceDerivedPath: config.build_cache.enabled ? resolveDeviceDerivedPath(config) : "build/DerivedData-device",
+    deviceDerivedPath: deviceDerivedPath(config),
   };
+}
+
+function deviceDerivedPath(config: K9Config): string {
+  return config.build_cache.enabled ? resolveDeviceDerivedPath(config) : "build/DerivedData-device";
+}
+
+function deviceInstallCommand(config: RepoScopedConfig): string | null {
+  const template = config.current_repo.device_install_command;
+  if (config.platform !== "ios" || !template) {
+    return null;
+  }
+  return template.includes(DEVICE_DERIVED_PATH_TOKEN)
+    ? template.replaceAll(DEVICE_DERIVED_PATH_TOKEN, shellQuote(deviceDerivedPath(config)))
+    : template;
 }
 
 const IPAD_TASK_PATTERN =
@@ -396,8 +417,7 @@ function requiredSimulatorFamily(task: TaskRecord): SimulatorFamily {
 }
 
 function draftPRHoldReason(config: K9Config): string {
-  const lang = (config.report_language || "zh-CN").toLowerCase();
-  if (lang.startsWith("zh")) {
+  if (isChineseReportLanguage(config.report_language)) {
     return "草稿 PR，作者尚未标记为 Ready for Review，转正后将自动唤醒。";
   }
   return "Draft PR (not yet Ready for Review); will auto-wake when ready.";
@@ -426,8 +446,7 @@ async function fetchPRChanges(
 
 function unscreenedPRDecision(config: K9Config, fetchError: string): PRScreenDecision {
   const detail = fetchError.replace(/\s+/g, " ").slice(0, 160);
-  const lang = (config.report_language || "zh-CN").toLowerCase();
-  const reason = lang.startsWith("zh")
+  const reason = isChineseReportLanguage(config.report_language)
     ? `K9 连续 ${PR_DIFF_FETCH_DELAYS_MS.length} 次没能从 GitHub 拉到这个 PR 的 diff（${detail}），所以没有做预筛，也无法确认是否改动了构建脚本。PR 本身未被判定有问题，批准后会照常在本地 worktree 验证。`
     : `K9 could not fetch this PR's diff from GitHub in ${PR_DIFF_FETCH_DELAYS_MS.length} attempts (${detail}), so it was not pre-screened and build-script changes could not be ruled out. Nothing was found wrong with the PR itself; approving runs the usual local verification.`;
   return {
@@ -451,8 +470,7 @@ function isSelfAuthoredPR(config: K9Config, author?: string | null): boolean {
 }
 
 function selfPRTrackingSummary(config: K9Config, isDraft: boolean): string {
-  const lang = (config.report_language || "zh-CN").toLowerCase();
-  if (lang.startsWith("zh")) {
+  if (isChineseReportLanguage(config.report_language)) {
     return isDraft
       ? "维护者本人创建的 Draft PR，仅显示并同步 CI 与冲突，不自动处理。"
       : "维护者本人创建的 PR，仅显示并同步 CI 与冲突，不自动处理。";
@@ -596,7 +614,7 @@ function raiseReportedRisk(config: K9Config, result: RunResult, floor: RiskFloor
   if (!card || !floor || riskRank(floor.level) <= riskRank(card.risk_level)) {
     return false;
   }
-  const isZh = (config.report_language || "zh-CN").toLowerCase().startsWith("zh");
+  const isZh = isChineseReportLanguage(config.report_language);
   const reported = card.risk_level || (isZh ? "未填写" : "unset");
   const [firstFile] = floor.sensitiveFiles;
   const moreFiles = floor.sensitiveFiles.length - 1;
@@ -792,8 +810,11 @@ function refreshTaskDecisionBrief(
   const runResult = explicitResult ?? latestRecordedResult(taskId);
   const reviewThreads = parseJsonSafe<ReviewThreadSummary[]>(task.review_threads_json, []);
   const ciChecks = parseJsonSafe<CICheckItem[]>(task.ci_checks_json, []);
-  const slopReport = parseJsonSafe<CommentSlopReport | null>(task.comment_slop_json, null);
-  const decisions = readDecisionLog(runDir);
+  const commentGate = config.autonomy.comment_gate;
+  const slopReport = commentGate ? parseJsonSafe<CommentSlopReport | null>(task.comment_slop_json, null) : null;
+  const decisions = readDecisionLog(runDir).filter(
+    (entry) => commentGate || !entry.decision.startsWith("comment-slop:")
+  );
   try {
     const brief = buildKetchupBriefing({
       task,
@@ -818,9 +839,20 @@ function refreshTaskDecisionBrief(
   } catch {}
 }
 
+let decisionBriefsCommentGate: boolean | null = null;
+
 export function refreshDecisionBriefs(config: K9Config, db: K9Database, includeArchived = false): void {
   for (const task of db.listTasks(includeArchived)) {
     refreshTaskDecisionBrief(config, db, task.id);
+  }
+  if (includeArchived) {
+    decisionBriefsCommentGate = config.autonomy.comment_gate;
+  }
+}
+
+export function syncDecisionBriefsToCommentGate(config: K9Config, db: K9Database): void {
+  if (decisionBriefsCommentGate !== null && decisionBriefsCommentGate !== config.autonomy.comment_gate) {
+    refreshDecisionBriefs(config, db, true);
   }
 }
 
@@ -3197,9 +3229,9 @@ const INPUT_PROMPT_PATTERNS: Array<{ re: RegExp; label: string; explicitPermissi
 const INFERRED_PHASE_RULES: Array<{ re: RegExp; percent: number; step: string }> = [
   { re: /\b(mv|rename|wrote|writing)\b[^\n]*result\.json/i, percent: 95, step: "Writing final result.json" },
   { re: /git commit|make generate/i, percent: 85, step: "Applying fixes and committing locally" },
-  { re: /sim-driver\.py|simctl io.*screenshot/i, percent: 70, step: "Driving Simulator and capturing screenshots" },
-  { re: /make sim-id|xcodebuild|simctl install|simctl launch/i, percent: 45, step: "Building and installing on Simulator" },
-  { re: /check-invariants|check-localizations|check-lint|check-test-membership/i, percent: 30, step: "Running repository checks" },
+  { re: /\bsim[-_]?driver\b|simctl io.*(?:screenshot|recordVideo)/i, percent: 70, step: "Driving Simulator and capturing screenshots" },
+  { re: /\bmake sim(?:-[\w-]+)?\b|xcodebuild|xcodegen generate|tuist generate|simctl install|simctl launch/i, percent: 45, step: "Building and installing on Simulator" },
+  { re: /\bcheck[-_][\w-]+\.(?:py|sh)\b|\bmake (?:check|lint|test)|swiftlint|swiftformat|swift-format|\bswift test\b/i, percent: 30, step: "Running repository checks" },
   { re: /gh pr diff|git diff/i, percent: 15, step: "Reviewing diff and codebase" },
 ];
 
@@ -4175,12 +4207,15 @@ function readGateFixCycle(db: K9Database, taskId: string): GateFixCycle {
 }
 
 function collectGateFixFindings(
+  config: K9Config,
   db: K9Database,
   task: TaskRecord,
   change: ChangeIdentity,
   stage: GateFixStage
 ): GateFixFindings {
-  const slopReport = parseJsonSafe<CommentSlopReport | null>(task.comment_slop_json, null);
+  const slopReport = config.autonomy.comment_gate
+    ? parseJsonSafe<CommentSlopReport | null>(task.comment_slop_json, null)
+    : null;
   const slop =
     slopReport && !slopReport.passed
       ? slopReport.findings.filter((finding) => finding.severity === "must_kill")
@@ -4264,7 +4299,7 @@ async function queueGateFix(
   if (stage === "cleanup" && cycle.cleanups > 0) {
     return false;
   }
-  const findings = collectGateFixFindings(db, task, change, stage);
+  const findings = collectGateFixFindings(config, db, task, change, stage);
   if (findings.slop.length === 0 && !findings.verifierSummary && findings.interrogate.length === 0) {
     return false;
   }
@@ -4434,12 +4469,11 @@ function issuePRContent(db: K9Database, task: TaskRecord): { title: string; body
   if (task.number <= 0 && body) {
     body = body.replace(/^Closes\s+#0\s*\n*/i, "").trim();
   }
-  const prefix = task.kind === "issue_feature" || task.kind === "feature_eval" ? "feat" : "fix";
   const closesLine = task.number > 0 ? `Closes #${task.number}` : "";
   const fallbackDetail =
     detail || (task.number <= 0 ? (task.issue_body || "").trim().slice(0, 1200) : "");
   return {
-    title: title || `${prefix}: ${task.title}`,
+    title: title || task.title,
     body: body || [closesLine, fallbackDetail].filter(Boolean).join("\n\n"),
   };
 }
@@ -4471,14 +4505,17 @@ async function autoShipApprovedFeatureEval(
   const head = (change.headSha || "").slice(0, 7);
   const { title, body } = issuePRContent(db, task);
   const draft = approvedEvalAutoPRDraft(db, task.id);
-  recordTaskDecision(task.id, {
-    phase: "autonomy",
-    decision: "auto-ship:create-pr",
-    why: "Approved feature evaluation finished implementation, so K9 automatically opened its pull request",
-    evidence: `head=${head} verdict=${evidenceVerdict} draft=${draft} title=${title}`,
-    result: "queued",
-  });
   try {
+    if (await holdAutoPRForGateLoosening(config, db, task, log)) {
+      return false;
+    }
+    recordTaskDecision(task.id, {
+      phase: "autonomy",
+      decision: "auto-ship:create-pr",
+      why: "Approved feature evaluation finished implementation, so K9 automatically opened its pull request",
+      evidence: `head=${head} verdict=${evidenceVerdict} draft=${draft} title=${title}`,
+      result: "queued",
+    });
     const created = await createPRFromIssueAction(config, db, task.id, { title, body, draft, log });
     log(`Opened PR #${created.pr_number} for approved feature evaluation ${task.id}`);
     return true;
@@ -4586,14 +4623,17 @@ async function shipAfterGates(
     return;
   }
   const { title, body } = issuePRContent(db, task);
-  recordTaskDecision(task.id, {
-    phase: "autonomy",
-    decision: "auto-ship:create-pr",
-    why: "Quality gates passed on the issue fix, so K9 opened its pull request",
-    evidence: `head=${head} verdict=${verified?.verdict || "docs-only"} title=${title}`,
-    result: "queued",
-  });
   try {
+    if (await holdAutoPRForGateLoosening(config, db, task, log)) {
+      return;
+    }
+    recordTaskDecision(task.id, {
+      phase: "autonomy",
+      decision: "auto-ship:create-pr",
+      why: "Quality gates passed on the issue fix, so K9 opened its pull request",
+      evidence: `head=${head} verdict=${verified?.verdict || "docs-only"} title=${title}`,
+      result: "queued",
+    });
     const created = await createPRFromIssueAction(config, db, task.id, { title, body, log });
     log(`Opened PR #${created.pr_number} for ${task.id} after its quality gates passed`);
   } catch (err) {
@@ -4838,7 +4878,10 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           currentRunKind: runKind,
           currentResult: result,
         });
-        const reportPath = renderHtmlReport(task, result, { currentRunKind: runKind });
+        const reportPath = renderHtmlReport(task, result, {
+          currentRunKind: runKind,
+          deviceInstallCommand: deviceInstallCommand(config),
+        });
 
         try {
           const finalTail = await captureRexTaskTail(
@@ -4886,10 +4929,14 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           completionPatch.head_sha = runHeadSha;
         }
         if (worktreePath) {
-          try {
-            const slop = await scanDiffForCommentSlop(worktreePath, baseRef);
-            completionPatch.comment_slop_json = JSON.stringify(slop);
-          } catch {}
+          if (config.autonomy.comment_gate) {
+            try {
+              const slop = await scanDiffForCommentSlop(worktreePath, baseRef);
+              completionPatch.comment_slop_json = JSON.stringify(slop);
+            } catch {}
+          } else {
+            completionPatch.comment_slop_json = null;
+          }
           completionPatch.risk_floor = riskFloor?.level ?? null;
         }
         if (reapSuperseded(db, task.id, runId, log)) {
@@ -5588,7 +5635,7 @@ function autoArchiveSummary(
   reason: Exclude<ArchiveReason, "manual" | "skipped" | "rejected">,
   detail?: string
 ): string {
-  const isZh = (config.report_language || "zh-CN").toLowerCase().startsWith("zh");
+  const isZh = isChineseReportLanguage(config.report_language);
   switch (reason) {
     case "merged_k9":
       return isZh
@@ -5659,7 +5706,7 @@ async function settleIssuesLinkedToPR(
   log: LogFn
 ): Promise<void> {
   const config = requireRepoScope(cfg, "settleIssuesLinkedToPR");
-  const isZh = (config.report_language || "zh-CN").toLowerCase().startsWith("zh");
+  const isZh = isChineseReportLanguage(config.report_language);
   const restoredLocalTasks: TaskRecord[] = [];
   for (const issue of db.listTasksLinkedToPR(config.repo_key, prNumber)) {
     if (!taskMatchesRepo(issue, config.current_repo)) {
@@ -5807,11 +5854,13 @@ async function linkIssuesToOpenPRs(
     }
     const link = { linked_pr_number: pr.number, linked_pr_url: pr.url };
     const author = pr.author?.login || "unknown";
+    const prTask = pollRepoTask(config, db, prTaskId(config, pr.number), log);
+    const prFollowed = Boolean(prTask.task) && !prTask.skip && prTask.task?.status !== "archived";
     const started =
       K9_WORKING_STATUSES.has(task.status) ||
       task.status === "fix_ready_for_pr" ||
       db.listRuns(task.id, { kind: "implement" }).length > 0;
-    if (started) {
+    if (started || !prFollowed) {
       db.updateTask(task.id, link);
       recordTaskDecision(task.id, {
         phase: "triage",
@@ -5973,11 +6022,56 @@ async function runAutoBabysitIfEligible(
   }
 }
 
+const POLL_LIST_LIMIT = 50;
+const REPO_BASELINE_REMOVAL_GRACE_MS = 60 * 60 * 1000;
+
+function reconcileRepoBaselines(cfg: K9Config, db: K9Database, log: LogFn): void {
+  const repos = new Map(listRepos(cfg).map((repo) => [repo.key, repo]));
+  const legacy = db.adoptPendingRepoBaselines([...repos.values()])?.filter((key) => repos.has(key)) ?? [];
+  if (legacy.length > 0) {
+    log(`Kept automatic handling of every open PR and issue for repositories K9 already knew: ${legacy.join(", ")}`);
+  }
+  const now = new Date().toISOString();
+  for (const row of db.listRepoBaselines()) {
+    const repo = repos.get(row.repo_key);
+    if (!repo) {
+      db.markRepoBaselineMissing(row.repo_key, now);
+      continue;
+    }
+    const absentMs =
+      row.missing_since !== null && row.missing_until !== null
+        ? Date.parse(row.missing_until) - Date.parse(row.missing_since)
+        : 0;
+    if (absentMs >= REPO_BASELINE_REMOVAL_GRACE_MS) {
+      db.deleteRepoBaseline(row.repo_key);
+      log(
+        `Repository ${row.repo_key} was out of the configuration from ${row.missing_since} to ${row.missing_until}; it gets a new baseline`
+      );
+    } else if (row.repo !== null && !sameRepoSlug(row.repo, repo.repo)) {
+      db.deleteRepoBaseline(row.repo_key);
+      log(`Repository ${row.repo_key} now points at ${repo.repo} instead of ${row.repo}; it gets a new baseline`);
+    } else if (row.missing_since !== null || row.repo === null) {
+      db.markRepoBaselineSeen(row.repo_key, repo.repo);
+    }
+  }
+}
+
+function describeLeftAlone(count: { listed: number; left: number } | null, noun: string): string {
+  if (!count) {
+    return `an unknown number of open ${noun}s (listing failed)`;
+  }
+  if (count.listed >= POLL_LIST_LIMIT) {
+    return `${count.left}+ open ${noun}s`;
+  }
+  return `${count.left} open ${noun}${count.left === 1 ? "" : "s"}`;
+}
+
 export async function pollGitHubNewItems(
   cfg: K9Config,
   db: K9Database,
   log: LogFn = () => {}
 ): Promise<void> {
+  reconcileRepoBaselines(cfg, db, log);
   if (!cfg.auto_poll_github) {
     return;
   }
@@ -6010,10 +6104,21 @@ export async function pollGitHubNewItems(
 }
 
 async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log: LogFn): Promise<void> {
+  const known = db.getRepoBaseline(config.repo_key);
+  const baselineAt = known ? known.baseline_at : new Date(Math.floor(Date.now() / 1000) * 1000).toISOString();
+  if (!known) {
+    db.createRepoBaseline(config.repo_key, config.repo, baselineAt);
+  }
+  const cutoff = baselineAt === null ? null : Date.parse(baselineAt);
+  const predatesBaseline = (createdAt?: string) => cutoff !== null && !(Date.parse(createdAt || "") >= cutoff);
+  let prCount: { listed: number; left: number } | null = null;
+  let issueCount: { listed: number; left: number } | null = null;
   let openPRs: GitHubPR[] | null = null;
   try {
-    const prs = await listOpenPRs(config.repo, 50);
+    const prs = await listOpenPRs(config.repo, POLL_LIST_LIMIT);
     openPRs = prs;
+    const tally = { listed: prs.length, left: 0 };
+    prCount = tally;
     if (prs.length > 0) {
       await fetchOriginBranch(config.repo_path, config.base_branch);
     }
@@ -6021,6 +6126,10 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
       const taskId = prTaskId(config, pr.number);
       const { task: existing, skip } = pollRepoTask(config, db, taskId, log);
       if (skip) {
+        continue;
+      }
+      if (!existing && predatesBaseline(pr.createdAt)) {
+        tally.left += 1;
         continue;
       }
       const ci = await resolvePRCIStatus(config.repo, pr);
@@ -6202,11 +6311,17 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
   }
 
   try {
-    const issues = await listOpenIssues(config.repo, 50);
+    const issues = await listOpenIssues(config.repo, POLL_LIST_LIMIT);
+    const tally = { listed: issues.length, left: 0 };
+    issueCount = tally;
     for (const issue of issues) {
       const taskId = issueTaskId(config, issue.number);
       const { task: existing, skip } = pollRepoTask(config, db, taskId, log);
       if (skip) {
+        continue;
+      }
+      if (!existing && predatesBaseline(issue.createdAt)) {
+        tally.left += 1;
         continue;
       }
       if (existing?.status === "on_hold") {
@@ -6249,6 +6364,12 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
     } catch (err) {
       log(`Issue-PR link error (${config.repo_key}): ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  if (!known) {
+    log(
+      `New repository ${config.repo_key} (${config.repo}): baseline ${baselineAt}. K9 handles only PRs and issues created after it automatically and left ${describeLeftAlone(prCount, "PR")} and ${describeLeftAlone(issueCount, "issue")} alone. Enqueue one with "k9 pr <number> --repo ${config.repo_key}", "k9 issue <number> --repo ${config.repo_key}" or Enqueue in the app`
+    );
   }
 }
 
@@ -6365,8 +6486,7 @@ export async function archiveTaskAction(
     db.updateTask(taskId, { followup_messages_json: failedFollowupJson });
   }
   db.setTaskAutoMerge(taskId, null, null);
-  const lang = (config.report_language || "zh-CN").toLowerCase();
-  const defaultSummary = lang.startsWith("zh")
+  const defaultSummary = isChineseReportLanguage(config.report_language)
     ? "已手动归档（未关闭 GitHub 条目）"
     : "Manually archived (GitHub item left open)";
   const trimmedReason = reason?.trim() || "";
@@ -6405,10 +6525,9 @@ export function unarchiveTaskAction(
     : task.kind === "feature_eval"
       ? "needs_review"
       : "needs_decision";
-  const lang = (config.report_language || "zh-CN").toLowerCase();
   const nextSummary = restoreTracking
     ? selfPRTrackingSummary(config, false)
-    : lang.startsWith("zh")
+    : isChineseReportLanguage(config.report_language)
       ? "已取消归档，等待处理"
       : "Restored from archive";
   const evalRestorePatch: Partial<TaskRecord> =
@@ -6644,7 +6763,9 @@ export async function refreshDecisionSummaryAction(
   writeFileSync(tmpPath, `${JSON.stringify(updatedResult, null, 2)}\n`, "utf8");
   renameSync(tmpPath, resultPath);
 
-  const reportPath = renderHtmlReport(task, updatedResult);
+  const reportPath = renderHtmlReport(task, updatedResult, {
+    deviceInstallCommand: deviceInstallCommand(config),
+  });
   const nextSummary = (problemSolved || problemAndImpact || task.summary || "").slice(0, 220);
   const updatedTask = db.updateTask(taskId, {
     summary: nextSummary,
@@ -6854,7 +6975,9 @@ export async function createPRFromIssueAction(
       }
     }
     if (rewrittenResult) {
-      prReportPath = renderHtmlReport(prTaskBase, rewrittenResult);
+      prReportPath = renderHtmlReport(prTaskBase, rewrittenResult, {
+        deviceInstallCommand: deviceInstallCommand(config),
+      });
     }
     if (!prReportPath && existsSync(join(issueRunDir, "index.html"))) {
       copyFileSync(join(issueRunDir, "index.html"), join(prRunDir, "index.html"));
@@ -7677,6 +7800,44 @@ async function pushAgentFixes(
   return { pushed: pushRes.pushed, pushedSha: pushRes.pushedSha, held };
 }
 
+function describeGateLoosening(held: GateLooseningFinding[]): string {
+  const listed = held
+    .slice(0, 4)
+    .map((finding) => `${finding.kind} in ${finding.file} (${finding.rule})`)
+    .join("; ");
+  return `${listed}${held.length > 4 ? ` (+${held.length - 4} more)` : ""}`;
+}
+
+async function holdAutoPRForGateLoosening(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  log: LogFn
+): Promise<boolean> {
+  if (!task.worktree_path || !existsSync(task.worktree_path)) {
+    return false;
+  }
+  const held = await scanDiffForGateLoosening(task.worktree_path, resolveBaseRef(task), "HEAD");
+  if (held.length === 0) {
+    return false;
+  }
+  const message = `Auto-PR held: the agent's commits loosen a gate: ${describeGateLoosening(held)}`;
+  recordTaskDecision(task.id, {
+    phase: "quality-gate",
+    decision: "push-held:gate-loosening",
+    why: message,
+    evidence: `findings=${held.length}`,
+    result: "held",
+  });
+  if (config.notifications.macos_popup) {
+    notifyMacOS(`K9 · PR Held (${task.id})`, message.slice(0, 200), task.title);
+  }
+  log(`${task.id}: ${message}`);
+  db.updateTask(task.id, { last_error: message.slice(0, 400) });
+  refreshTaskDecisionBrief(config, db, task.id);
+  return true;
+}
+
 function holdPushForGateLoosening(
   config: K9Config,
   db: K9Database,
@@ -7684,13 +7845,7 @@ function holdPushForGateLoosening(
   held: GateLooseningFinding[],
   log: LogFn
 ): Partial<TaskRecord> {
-  const listed = held
-    .slice(0, 4)
-    .map((finding) => `${finding.kind} in ${finding.file} (${finding.rule})`)
-    .join("; ");
-  const message = `Push held: the agent's unpushed commits loosen a gate: ${listed}${
-    held.length > 4 ? ` (+${held.length - 4} more)` : ""
-  }`;
+  const message = `Push held: the agent's unpushed commits loosen a gate: ${describeGateLoosening(held)}`;
   db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
   if (task.auto_merge_method) {
     autoMergeBranchUpdateAttempts.delete(task.id);
@@ -9413,6 +9568,11 @@ export async function installOnDeviceAction(
       `Install on device is only available for iOS repositories; "${config.repo_key}" is ${config.platform}`
     );
   }
+  if (!config.current_repo.device_install_command) {
+    throw new Error(
+      `Repository "${config.repo_key}" has no device install command. Set one in Settings › Projects, or add device_install_command to [projects.${config.project.id}.repos.${config.repo_key}] in config.toml`
+    );
+  }
   if (!task.worktree_path || !existsSync(task.worktree_path)) {
     throw new Error(`Worktree not found for ${taskId}; rerun task to recreate worktree`);
   }
@@ -9424,16 +9584,10 @@ export async function installOnDeviceAction(
 
   installingDeviceInFlight = taskId;
   try {
-    const makeArgs = ["make", "install"];
-    if (config.build_cache.enabled) {
-      const deviceDerived = resolveDeviceDerivedPath(config);
-      makeArgs.push(`DERIVED=${deviceDerived}`);
-      log(`Installing ${taskId} on physical iOS device (make install DERIVED=${deviceDerived})...`);
-    } else {
-      log(`Installing ${taskId} on physical iOS device (make install)...`);
-    }
+    const command = deviceInstallCommand(config)!;
+    log(`Installing ${taskId} on physical iOS device (${command})...`);
 
-    const res = await runCommand(makeArgs, {
+    const res = await runCommand(["/bin/sh", "-c", command], {
       cwd: task.worktree_path,
       timeoutMs: 240000,
     });
@@ -9447,23 +9601,27 @@ export async function installOnDeviceAction(
       .join("\n");
 
     if (res.exitCode !== 0) {
-      log(`make install failed for ${taskId} (exit ${res.exitCode})`);
+      log(`Device install command failed for ${taskId} (exit ${res.exitCode})`);
       if (res.exitCode === 124) {
-        throw new Error("make install timed out after 240s; unlock your iPhone and check USB/Wi-Fi connection.");
+        throw new Error(
+          "Device install command timed out after 240s; unlock your iPhone and check USB/Wi-Fi connection."
+        );
       }
       if (/no connected|no eligible|unable to find a destination|not connected/i.test(combined)) {
         throw new Error("No unlocked physical iPhone detected. Connect and unlock your device, then retry.");
       }
       if (/locked|passcode/i.test(combined)) {
-        throw new Error("Physical iPhone appears locked. Unlock your device and retry make install.");
+        throw new Error("Physical iPhone appears locked. Unlock your device and retry.");
       }
       const shortErr = tailLines.split("\n").slice(-6).join(" | ");
-      throw new Error(`make install failed (exit ${res.exitCode}): ${shortErr || "unknown build/install error"}`);
+      throw new Error(
+        `Device install command failed (exit ${res.exitCode}): ${shortErr || "unknown build/install error"}`
+      );
     }
 
     log(`Installed ${taskId} on physical iOS device`);
     if (config.notifications.macos_popup) {
-      notifyMacOS(`K9 · Installed ${taskId}`, "make install succeeded on iPhone", task.title);
+      notifyMacOS(`K9 · Installed ${taskId}`, "Installed on iPhone", task.title);
     }
     return { output: tailLines };
   } finally {
@@ -10136,10 +10294,12 @@ export async function enqueueLocalBranchAction(
   assertLocalBranchOwnsTaskId(config, db, taskId, cleanBranch, renamedFrom);
   const inspected = await inspectLocalBranch(config, cleanBranch);
   let slopJson: string | null = null;
-  try {
-    const slop = await scanDiffForCommentSlop(inspected.worktreePath, `origin/${config.base_branch}`);
-    slopJson = JSON.stringify(slop);
-  } catch {}
+  if (config.autonomy.comment_gate) {
+    try {
+      const slop = await scanDiffForCommentSlop(inspected.worktreePath, `origin/${config.base_branch}`);
+      slopJson = JSON.stringify(slop);
+    } catch {}
+  }
   assertLocalBranchOwnsTaskId(config, db, taskId, cleanBranch, renamedFrom);
 
   db.closeOpenRuns(taskId);
@@ -10196,6 +10356,11 @@ export async function scanCommentSlopAction(
   taskId: string,
   log: LogFn = () => {}
 ): Promise<{ task: TaskRecord; report: CommentSlopReport }> {
+  if (!cfg.autonomy.comment_gate) {
+    throw new Error(
+      "The comment gate is off. Turn it on in Settings > Autonomy, or set comment_gate = true under [autonomy] in config.toml"
+    );
+  }
   const task = db.getTask(taskId);
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
@@ -10221,7 +10386,7 @@ export async function scanCommentSlopAction(
   return { task: db.getTask(taskId) || task, report };
 }
 
-export function runReflectAction(db: K9Database, log: LogFn = () => {}): ReflectReport {
+export function runReflectAction(config: K9Config, db: K9Database, log: LogFn = () => {}): ReflectReport {
   const allTasks = db.listTasks(true);
   const enriched = allTasks.map((t) => {
     const resultPath = getResultPath(t.id);
@@ -10245,18 +10410,22 @@ export function runReflectAction(db: K9Database, log: LogFn = () => {}): Reflect
     tasks: enriched,
     runsDir: RUNS_DIR,
     lessonsPath: LESSONS_PATH,
+    commentGate: config.autonomy.comment_gate,
   });
   log(`Distilled ${report.summary.totalLessons} recurring lesson(s) across ${report.tasksAnalyzed} task(s)`);
   return report;
 }
 
-export function getReflectLessonsAction(db: K9Database): ReflectReport {
+export function getReflectLessonsAction(config: K9Config, db: K9Database): ReflectReport {
   if (existsSync(LESSONS_PATH)) {
     try {
-      return JSON.parse(readFileSync(LESSONS_PATH, "utf8")) as ReflectReport;
+      const cached = JSON.parse(readFileSync(LESSONS_PATH, "utf8")) as ReflectReport;
+      if (cached.commentGate === config.autonomy.comment_gate) {
+        return cached;
+      }
     } catch {}
   }
-  return runReflectAction(db);
+  return runReflectAction(config, db);
 }
 
 export interface AdhocTaskSpec {

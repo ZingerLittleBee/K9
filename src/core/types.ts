@@ -157,6 +157,7 @@ export interface AutonomyConfig {
   auto_advance_reproduced_issue: boolean;
   auto_verify_after_qa: boolean;
   auto_interrogate_high_risk: boolean;
+  comment_gate: boolean;
   auto_fix_gate_findings: boolean;
   auto_ship_after_gates: boolean;
   require_independent_verifier: boolean;
@@ -189,6 +190,7 @@ export interface RepoConfig {
   description: string;
   platform: RepoPlatform;
   legacy_task_ids: boolean;
+  device_install_command: string;
 }
 
 export interface ProjectConfig {
@@ -256,6 +258,7 @@ export interface RepoSummary {
   description: string;
   platform: RepoPlatform;
   legacy_task_ids: boolean;
+  device_install_command: string;
   label_suffix: string;
 }
 
@@ -511,6 +514,15 @@ export interface SimulatorLease {
   family: SimulatorFamily | null;
   task_id: string | null;
   leased_at: string | null;
+}
+
+export interface RepoBaselineRecord {
+  repo_key: string;
+  repo: string | null;
+  baseline_at: string | null;
+  created_at: string;
+  missing_since: string | null;
+  missing_until: string | null;
 }
 
 export type ScreenshotPhase = "before" | "after";

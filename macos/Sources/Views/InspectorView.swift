@@ -454,7 +454,7 @@ struct InspectorView: View {
                         }
                     } label: {
                         K9MetaTag(
-                            text: sim.name.replacingOccurrences(of: "Heeler ", with: ""),
+                            text: sim.name,
                             symbolName: "iphone"
                         )
                     }
@@ -2741,6 +2741,7 @@ struct InspectorView: View {
 
     private func physicalDeviceBanner(task: TaskRecord, hasWorktree: Bool) -> some View {
         let isInstalling = store.installingTaskId == task.id
+        let installCommand = task.repoDeviceInstallCommand
 
         return HStack(alignment: .center, spacing: 11) {
             K9SheetHeaderIcon(
@@ -2752,35 +2753,43 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Physical Device Verification Recommended")
                     .font(.system(size: 12.5, weight: .bold))
-                Text("Simulator verification completed, but hardware-dependent behavior should be verified on a real iPhone via `make install` from the task worktree.")
+                Text("Simulator verification completed, but hardware-dependent behavior should be verified on a real iPhone.")
                     .font(.system(size: 12))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if installCommand.isEmpty {
+                    Text("To install from K9, set a device install command for this repository in Settings › Projects.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             Spacer(minLength: 8)
 
-            Button {
-                Task { await store.installOnDevice(task) }
-            } label: {
-                K9ActionButtonLabel(
-                    title: String(localized: "Install on iPhone"),
-                    symbolName: "iphone.and.arrow.forward",
-                    iconSize: 11.5,
-                    fontSize: 11.5,
-                    weight: .semibold,
-                    isLoading: isInstalling
+            if !installCommand.isEmpty {
+                Button {
+                    Task { await store.installOnDevice(task) }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Install on iPhone"),
+                        symbolName: "iphone.and.arrow.forward",
+                        iconSize: 11.5,
+                        fontSize: 11.5,
+                        weight: .semibold,
+                        isLoading: isInstalling
+                    )
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(!hasWorktree || !store.connectionState.isConnected || store.isPerformingAction)
+                .help(
+                    hasWorktree
+                        ? String(localized: "Run \(installCommand) in this task's worktree to deploy to a connected iPhone")
+                        : String(localized: "Worktree not available on disk")
                 )
             }
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
-            .fixedSize(horizontal: true, vertical: false)
-            .disabled(!hasWorktree || !store.connectionState.isConnected || store.isPerformingAction)
-            .help(
-                hasWorktree
-                    ? String(localized: "Run `make install` in this task's worktree to deploy to connected iPhone")
-                    : String(localized: "Worktree not available on disk")
-            )
         }
         .padding(12)
         .background(
@@ -4079,9 +4088,7 @@ struct InspectorView: View {
     }
 
     private func makeCreatePRContext(task: TaskRecord, artifacts: TaskArtifacts) -> CreatePRContext {
-        let isFeature = task.kind == .issueFeature || task.isFeatureEval
-        let defaultTitle = nonEmpty(artifacts.runResult?.prTitle)
-            ?? "\(isFeature ? "feat" : "fix"): \(task.title)"
+        let defaultTitle = nonEmpty(artifacts.runResult?.prTitle) ?? task.title
         let fallbackDetail = nonEmpty(artifacts.decisionCard?.solutionSummary)
             ?? nonEmpty(task.summary)
             ?? ""

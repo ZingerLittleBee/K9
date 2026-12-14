@@ -77,15 +77,14 @@ export function selectPoolSimulators(config: K9Config, allDevices: SimDevice[]):
 
   if (selected.length === 0) {
     const phones = allDevices.filter((d) => /iphone/i.test(d.name));
-    const preferred = phones.filter((d) => /heeler/i.test(d.name));
-    for (const device of (preferred.length > 0 ? preferred : phones).slice(0, Math.max(2, config.max_concurrency))) {
+    for (const device of phones.slice(0, Math.max(2, config.max_concurrency))) {
       select(device, "auto");
     }
   }
 
   if (!selected.some((d) => d.family === "ipad")) {
     const tablets = allDevices.filter((d) => /ipad/i.test(d.name) && familyOf(d) === "ipad" && !seen.has(d.udid));
-    const tablet = tablets.find((d) => /heeler/i.test(d.name)) || tablets[0];
+    const tablet = tablets[0];
     if (tablet) {
       select(tablet, "auto");
     }

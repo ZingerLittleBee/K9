@@ -14,6 +14,7 @@ import type {
   MergeableStatus,
   OpenRunSummary,
   RelatedPRRecord,
+  RepoBaselineRecord,
   RunKind,
   RunRecord,
   RunRequester,
@@ -37,6 +38,8 @@ const API_USAGE_TOTALS_SQL = `
   COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
   COALESCE(SUM(cache_write_tokens), 0) AS cache_write_tokens
 `;
+
+const REPO_BASELINE_ADOPTION_META = "repo_baseline_adoption";
 
 const TASK_ORDER_SQL = `
   ORDER BY
@@ -294,6 +297,40 @@ export class K9Database {
           finished_at = COALESCE(finished_at, updated_at)
       WHERE status = 'pr_created';
     `);
+
+    this.migrateRepoBaselines();
+  }
+
+  private migrateRepoBaselines(): void {
+    this.db
+      .transaction(() => {
+        if (this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'repo_baselines'").get()) {
+          return;
+        }
+        this.db.exec(`
+          CREATE TABLE repo_baselines (
+            repo_key TEXT PRIMARY KEY,
+            repo TEXT,
+            baseline_at TEXT,
+            created_at TEXT NOT NULL,
+            missing_since TEXT,
+            missing_until TEXT
+          );
+        `);
+        const used =
+          Boolean(this.db.query("SELECT 1 FROM tasks LIMIT 1").get()) || this.getMeta("last_tick_at") !== null;
+        if (!used) {
+          return;
+        }
+        const now = new Date().toISOString();
+        this.db
+          .query(
+            "INSERT INTO repo_baselines (repo_key, created_at) SELECT DISTINCT repo_key, ? FROM tasks WHERE repo_key IS NOT NULL"
+          )
+          .run(now);
+        this.setMeta(REPO_BASELINE_ADOPTION_META, now);
+      })
+      .immediate();
   }
 
   private assertColumn(table: string, column: string): void {
@@ -326,6 +363,55 @@ export class K9Database {
       .query("SELECT url FROM tasks WHERE repo_key IS NULL AND status != 'archived'")
       .all() as Array<{ url: string }>;
     return rows.map((row) => row.url);
+  }
+
+  listRepoBaselines(): RepoBaselineRecord[] {
+    return this.db.query("SELECT * FROM repo_baselines ORDER BY repo_key").all() as RepoBaselineRecord[];
+  }
+
+  getRepoBaseline(repoKey: string): RepoBaselineRecord | null {
+    return this.db.query("SELECT * FROM repo_baselines WHERE repo_key = ?").get(repoKey) as RepoBaselineRecord | null;
+  }
+
+  createRepoBaseline(repoKey: string, repo: string, baselineAt: string | null): void {
+    this.db
+      .query("INSERT OR IGNORE INTO repo_baselines (repo_key, repo, baseline_at, created_at) VALUES (?, ?, ?, ?)")
+      .run(repoKey, repo, baselineAt, new Date().toISOString());
+  }
+
+  adoptPendingRepoBaselines(repos: Array<{ key: string; repo: string }>): string[] | null {
+    return this.db
+      .transaction(() => {
+        if (this.getMeta(REPO_BASELINE_ADOPTION_META) === null) {
+          return null;
+        }
+        for (const repo of repos) {
+          this.createRepoBaseline(repo.key, repo.repo, null);
+        }
+        this.deleteMeta(REPO_BASELINE_ADOPTION_META);
+        return this.listRepoBaselines()
+          .filter((row) => row.baseline_at === null)
+          .map((row) => row.repo_key);
+      })
+      .immediate();
+  }
+
+  markRepoBaselineSeen(repoKey: string, repo: string): void {
+    this.db
+      .query("UPDATE repo_baselines SET repo = ?, missing_since = NULL, missing_until = NULL WHERE repo_key = ?")
+      .run(repo, repoKey);
+  }
+
+  markRepoBaselineMissing(repoKey: string, at: string): void {
+    this.db
+      .query(
+        "UPDATE repo_baselines SET missing_since = COALESCE(missing_since, ?), missing_until = ? WHERE repo_key = ?"
+      )
+      .run(at, at, repoKey);
+  }
+
+  deleteRepoBaseline(repoKey: string): void {
+    this.db.query("DELETE FROM repo_baselines WHERE repo_key = ?").run(repoKey);
   }
 
   close(): void {

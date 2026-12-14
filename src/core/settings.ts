@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { agentBudgetBlocked, resolveAgentModel } from "./agent-model";
 import {
   DEFAULT_RISK_CONFIG,
+  deviceInstallCommandProblem,
   loadConfig,
   resolveSecret,
   writeConfigEdits,
@@ -178,6 +179,7 @@ export interface SettingsPayload {
 export interface SettingsEffects {
   decisionBriefs: boolean;
   simulatorPool: boolean;
+  tick: boolean;
 }
 
 export interface BuildSettingsOptions {
@@ -247,6 +249,7 @@ const AUTONOMY_FLAGS = [
   "auto_advance_reproduced_issue",
   "auto_verify_after_qa",
   "auto_interrogate_high_risk",
+  "comment_gate",
   "auto_fix_gate_findings",
   "auto_ship_after_gates",
   "require_independent_verifier",
@@ -255,7 +258,7 @@ const AUTONOMY_FLAGS = [
 const ENTRY_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/;
 const ENV_NAME_PATTERN = /^[A-Z_][A-Z0-9_]*$/;
 const GITHUB_LOGIN_PATTERN = /^[A-Za-z0-9-]{1,39}$/;
-const NO_EFFECTS: SettingsEffects = { decisionBriefs: false, simulatorPool: false };
+const NO_EFFECTS: SettingsEffects = { decisionBriefs: false, simulatorPool: false, tick: false };
 const EMPTY_SIMULATOR_CATALOG: SimulatorCatalog = { devices: [], deviceTypes: [], runtimes: [] };
 
 function simulatorCatalogKey(catalog: SimulatorCatalog): string {
@@ -1020,6 +1023,7 @@ function applySettingsChanges(rawChanges: unknown, log: LogFn): SettingsEffects 
       (key) => key === "report_language" || key.startsWith("autonomy.") || key.startsWith("risk.")
     ),
     simulatorPool: keys.some((key) => key === "max_concurrency" || key.startsWith("simulators.")),
+    tick: false,
   };
 }
 
@@ -1198,7 +1202,7 @@ function upsertEngine(payload: Payload, log: LogFn): SettingsEffects {
   }
   writeConfigEdits(edits, removedTables);
   logEdits(edits, removedTables, log);
-  return { decisionBriefs, simulatorPool: false };
+  return { decisionBriefs, simulatorPool: false, tick: false };
 }
 
 function removeEngine(payload: Payload, log: LogFn): SettingsEffects {
@@ -1225,7 +1229,7 @@ function removeEngine(payload: Payload, log: LogFn): SettingsEffects {
   const removedTables = [`executor.engines.${name}`];
   writeConfigEdits(edits, removedTables);
   logEdits(edits, removedTables, log);
-  return { decisionBriefs: verifierChanged, simulatorPool: false };
+  return { decisionBriefs: verifierChanged, simulatorPool: false, tick: false };
 }
 
 async function createSimulator(payload: Payload, log: LogFn): Promise<SettingsEffects> {
@@ -1278,12 +1282,13 @@ async function createSimulator(payload: Payload, log: LogFn): Promise<SettingsEf
   }
   writeConfigEdits(edits);
   logEdits(edits, [], log);
-  return { decisionBriefs: false, simulatorPool: true };
+  return { decisionBriefs: false, simulatorPool: true, tick: false };
 }
 
 const NAME_LIMIT = 60;
 const ROLE_LIMIT = 60;
 const DESCRIPTION_LIMIT = 300;
+const COMMAND_LIMIT = 500;
 
 function slugField(payload: Payload, field: string, label: string): string {
   const value = payloadText(payload, field);
@@ -1297,6 +1302,18 @@ function lineField(payload: Payload, field: string, limit: number, label: string
   const value = payloadText(payload, field).replace(/\s+/g, " ");
   if (value.length > limit) {
     throw new Error(`${label} can be at most ${limit} characters`);
+  }
+  return value;
+}
+
+function deviceInstallCommandField(payload: Payload): string {
+  const value = payloadText(payload, "device_install_command");
+  if (value.length > COMMAND_LIMIT) {
+    throw new Error(`Device install command can be at most ${COMMAND_LIMIT} characters`);
+  }
+  const problem = deviceInstallCommandProblem(value);
+  if (problem) {
+    throw new Error(problem);
   }
   return value;
 }
@@ -1483,6 +1500,7 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
     create || has("description")
       ? lineField(payload, "description", DESCRIPTION_LIMIT, "Repository description")
       : null;
+  const installCommand = has("device_install_command") ? deviceInstallCommandField(payload) : null;
 
   const current = create ? null : findRepo(before, key);
   const probePath = repoPath ?? (repoText && current ? collapseHome(current.repo_path) : null);
@@ -1561,6 +1579,9 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
   const own = fields.flatMap(([field, value]): ConfigEdit[] =>
     value === null ? [] : [{ section, key: field, value }]
   );
+  if (installCommand !== null && (installCommand || !create)) {
+    own.push({ section, key: "device_install_command", value: installCommand || null });
+  }
 
   const removedTables: string[] = [];
   const prefix = legacyMaterializationEdits(config);
@@ -1571,7 +1592,7 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
   backupLegacyConfig(config);
   writeConfigEdits(edits, removedTables);
   logEdits(edits, removedTables, log);
-  return NO_EFFECTS;
+  return { ...NO_EFFECTS, tick: existing === null || !sameRepoSlug(existing.repo, slug) };
 }
 
 function removeRepo(payload: Payload, log: LogFn, db: K9Database): SettingsEffects {

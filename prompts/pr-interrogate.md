@@ -23,15 +23,15 @@ K9 does not trust the `output` you paste. After you finish, K9 itself runs each 
 
 - exit **non-zero while the defect exists** and exit `0` once it is fixed. A failing test invocation already behaves this way. Invert search commands that succeed when they match, e.g. `! rg -q 'try!' Sources/Example.swift`.
 - be one self-contained, deterministic shell command that finishes within 5 minutes without network access, a simulator, credentials, or interactive input.
-- depend only on files that exist in `{{WORKTREE_PATH}}` when you finish. You MAY add repro scripts or failing tests there (for example `k9-repro/case-1.sh`), because the checkout is thrown away afterwards.
+- depend only on files that exist in `{{WORKTREE_PATH}}` when you finish. You MAY add repro scripts or failing tests there (for example `k9-repro/case-1.sh`), because the checkout is thrown away afterwards. Checkouts of other repositories are not a stable input: a command must not read them.
 
 A finding whose command exits `0`, times out, or cannot run is discarded, and K9 decides the final status from the surviving findings. At most 12 findings are re-run, so list the most severe first.
 
 ## Workflow
 
-1. Inspect `git diff {{BASE_REF}}...HEAD` and surrounding callers/callees in `{{WORKTREE_PATH}}`.
+1. Read the repository's own instructions (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, whichever exist), then inspect `git diff {{BASE_REF}}...HEAD` and surrounding callers/callees in `{{WORKTREE_PATH}}`.
 2. Hunt for concrete, high-signal defects:
-   - Broken edge cases, nil/force-unwrap crashes, concurrency/actor isolation bugs, state desyncs, missing localization keys, leaked resources, or security flaws. Comment and lint-suppression hygiene is scanned by K9 separately; do not report it.
+   - Broken edge cases, nil/force-unwrap crashes, concurrency/actor isolation bugs, state desyncs, missing localization keys, leaked resources, or security flaws. Code comments and lint suppressions are out of scope for this review; do not report them.
 3. For every suspected defect, write and run a command that follows the evidence rule above. Drop any suspicion you cannot turn into such a command.
 4. Never modify the files under review to manufacture a failure, never commit, and never push.
 

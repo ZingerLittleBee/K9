@@ -40,12 +40,12 @@ Example milestones: `30` (reading code & context), `85` (writing response).
 ## Workflow (Lightweight & Strictly Read-Only)
 
 - **DO NOT** modify any repository files, create commits, or open branches.
-- **DO NOT** run builds (`xcodebuild`, `swift build`, `make sim-id`), test suites, simulators, or servers. If hands-on testing or prototyping is needed, note that in `needs_hands_on_test` and `hands_on_test_plan` so the maintainer can trigger manual hands-on testing.
+- **DO NOT** run builds (`xcodebuild`, `swift build`, or the repository's build targets), test suites, simulators, or servers. If hands-on testing or prototyping is needed, note that in `needs_hands_on_test` and `hands_on_test_plan` so the maintainer can trigger manual hands-on testing.
 - **DO NOT** push to GitHub or post comments.
 
 1. Inspect EVERY attached image path listed under "Attached Images & Screenshots" first if any exist.
-2. Account for any `OPEN` or `MERGED` PRs listed under `## Related Pull Requests` above and current `origin/main` code; explicitly cite those PR number(s) and recommend `reject` (already implemented) or `defer` (in-progress PR) when they already satisfy the requirement so the maintainer avoids duplicate implementation.
-3. Read relevant source files in `{{WORKTREE_PATH}}` to answer the maintainer's follow-up concretely with exact file paths, tradeoffs, risks, and refined design options.
+2. Account for any `OPEN` or `MERGED` PRs listed under `## Related Pull Requests` above and current `origin/main` code (or the repository's default branch); explicitly cite those PR number(s) and recommend `reject` (already implemented) or `defer` (in-progress PR) when they already satisfy the requirement so the maintainer avoids duplicate implementation.
+3. Read the repository's own instructions (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, whichever exist) and the relevant source files in `{{WORKTREE_PATH}}` to answer the maintainer's follow-up concretely with exact file paths, tradeoffs, risks, and refined design options.
 4. Update your evaluation (`recommendation`, `needs_hands_on_test`, `hands_on_test_plan`, `decision_card`, `details_markdown`) whenever the conversation refines the scope, recommendation, or design.
 
 ## Output Contract

@@ -49,6 +49,7 @@ export interface GitHubPR {
   reviewDecision?: string | null;
   comments?: Array<{ id?: string }>;
   commentsCount: number;
+  createdAt?: string;
   closingIssuesReferences?: Array<{
     number: number;
     url?: string;
@@ -96,6 +97,7 @@ export interface GitHubIssue {
   labels: Array<{ name: string }>;
   comments?: Array<{ id?: string }>;
   commentsCount: number;
+  createdAt?: string;
 }
 
 const ALLOWED_ISSUE_LABELS = new Set([
@@ -121,7 +123,7 @@ export async function listOpenPRs(repo: string, limit = 50): Promise<GitHubPR[]>
       "--limit",
       String(limit),
       "--json",
-      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,isCrossRepository,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,comments,closingIssuesReferences",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,isCrossRepository,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,comments,closingIssuesReferences,createdAt",
     ],
     { timeoutMs: 25000 }
   );
@@ -148,7 +150,7 @@ export async function listOpenIssues(repo: string, limit = 50): Promise<GitHubIs
       "--limit",
       String(limit),
       "--json",
-      "number,title,body,url,state,author,labels,comments",
+      "number,title,body,url,state,author,labels,comments,createdAt",
     ],
     { timeoutMs: 20000 }
   );

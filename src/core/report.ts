@@ -35,11 +35,16 @@ function badgeColor(status: string): { bg: string; fg: string } {
   }
 }
 
+export interface RenderReportOptions extends ResolveDisplayScreenshotsOptions {
+  deviceInstallCommand?: string | null;
+}
+
 export function renderHtmlReport(
   task: TaskRecord,
   result: RunResult,
-  options?: ResolveDisplayScreenshotsOptions
+  options: RenderReportOptions = {}
 ): string {
+  const { deviceInstallCommand, ...screenshotOptions } = options;
   const runDir = getRunDir(task.id);
   const reportPath = join(runDir, "index.html");
   const badge = badgeColor(result.status);
@@ -47,7 +52,7 @@ export function renderHtmlReport(
   const checks = result.checks || [];
 
   const resolved = resolveDisplayScreenshots(runDir, {
-    ...options,
+    ...screenshotOptions,
     currentResult: result,
   });
   const screenshots = resolved.screenshots.map((shot) => ({
@@ -150,8 +155,12 @@ export function renderHtmlReport(
   const deviceBanner = result.needs_physical_device
     ? `<div class="banner warn">
         <strong>Physical Device Verification Recommended</strong>
-        <p>This change touches hardware-only capabilities. Install from the worktree onto a connected iPhone with:</p>
-        <pre>cd ${escapeHtml(task.worktree_path || ".")} &amp;&amp; make install</pre>
+        ${
+          deviceInstallCommand
+            ? `<p>This change touches hardware-only capabilities. Install from the worktree onto a connected iPhone with:</p>
+        <pre>cd ${escapeHtml(task.worktree_path || ".")} &amp;&amp; ${escapeHtml(deviceInstallCommand)}</pre>`
+            : `<p>This change touches hardware-only capabilities. Verify it on a connected iPhone before merging.</p>`
+        }
       </div>`
     : "";
 

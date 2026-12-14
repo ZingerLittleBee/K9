@@ -194,6 +194,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
     public var autoAdvanceReproducedIssue: Bool
     public var autoVerifyAfterQA: Bool
     public var autoInterrogateHighRisk: Bool
+    public var commentGate: Bool
     public var autoFixGateFindings: Bool
     public var autoShipAfterGates: Bool
     public var requireIndependentVerifier: Bool
@@ -207,6 +208,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         case autoAdvanceReproducedIssue = "auto_advance_reproduced_issue"
         case autoVerifyAfterQA = "auto_verify_after_qa"
         case autoInterrogateHighRisk = "auto_interrogate_high_risk"
+        case commentGate = "comment_gate"
         case autoFixGateFindings = "auto_fix_gate_findings"
         case autoShipAfterGates = "auto_ship_after_gates"
         case requireIndependentVerifier = "require_independent_verifier"
@@ -221,6 +223,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         autoAdvanceReproducedIssue: false,
         autoVerifyAfterQA: true,
         autoInterrogateHighRisk: true,
+        commentGate: false,
         autoFixGateFindings: true,
         autoShipAfterGates: true,
         requireIndependentVerifier: false,
@@ -235,6 +238,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         autoAdvanceReproducedIssue: Bool,
         autoVerifyAfterQA: Bool,
         autoInterrogateHighRisk: Bool,
+        commentGate: Bool,
         autoFixGateFindings: Bool,
         autoShipAfterGates: Bool,
         requireIndependentVerifier: Bool,
@@ -247,6 +251,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         self.autoAdvanceReproducedIssue = autoAdvanceReproducedIssue
         self.autoVerifyAfterQA = autoVerifyAfterQA
         self.autoInterrogateHighRisk = autoInterrogateHighRisk
+        self.commentGate = commentGate
         self.autoFixGateFindings = autoFixGateFindings
         self.autoShipAfterGates = autoShipAfterGates
         self.requireIndependentVerifier = requireIndependentVerifier
@@ -262,6 +267,7 @@ public struct AutonomyConfig: Codable, Hashable, Sendable {
         autoAdvanceReproducedIssue = (try? container.decodeIfPresent(Bool.self, forKey: .autoAdvanceReproducedIssue)) ?? false
         autoVerifyAfterQA = (try? container.decodeIfPresent(Bool.self, forKey: .autoVerifyAfterQA)) ?? true
         autoInterrogateHighRisk = (try? container.decodeIfPresent(Bool.self, forKey: .autoInterrogateHighRisk)) ?? true
+        commentGate = (try? container.decodeIfPresent(Bool.self, forKey: .commentGate)) ?? false
         autoFixGateFindings = (try? container.decodeIfPresent(Bool.self, forKey: .autoFixGateFindings)) ?? true
         autoShipAfterGates = (try? container.decodeIfPresent(Bool.self, forKey: .autoShipAfterGates)) ?? true
         requireIndependentVerifier = (try? container.decodeIfPresent(Bool.self, forKey: .requireIndependentVerifier)) ?? false
@@ -1599,6 +1605,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public var repoPlatform: String = "ios"
     public var repoBaseBranch: String = "main"
     public var repoSlug: String = ""
+    public var repoDeviceInstallCommand: String = ""
     public var projectId: String? = nil
     public var repoConfigured: Bool = true
 
@@ -2029,6 +2036,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         copy.repoPlatform = repo?.platform ?? "ios"
         copy.repoBaseBranch = repo?.baseBranch ?? "main"
         copy.repoSlug = repo?.repo ?? ""
+        copy.repoDeviceInstallCommand = repo?.deviceInstallCommand ?? ""
         copy.projectId = repo?.projectId
         copy.repoConfigured = repo != nil
         return copy
@@ -3148,6 +3156,7 @@ public struct RepoSummary: Codable, Identifiable, Hashable, Sendable {
     public let description: String
     public let platform: String
     public let legacyTaskIds: Bool
+    public let deviceInstallCommand: String
     public let labelSuffix: String
     public let openTaskCount: Int?
     public let repoPathOk: Bool?
@@ -3167,6 +3176,7 @@ public struct RepoSummary: Codable, Identifiable, Hashable, Sendable {
         case description
         case platform
         case legacyTaskIds = "legacy_task_ids"
+        case deviceInstallCommand = "device_install_command"
         case labelSuffix = "label_suffix"
         case openTaskCount = "open_task_count"
         case repoPathOk = "repo_path_ok"
@@ -3189,6 +3199,7 @@ public struct RepoSummary: Codable, Identifiable, Hashable, Sendable {
         let platformText = text(.platform)
         platform = platformText.isEmpty ? "generic" : platformText
         legacyTaskIds = (try? container.decodeIfPresent(Bool.self, forKey: .legacyTaskIds)) ?? false
+        deviceInstallCommand = text(.deviceInstallCommand)
         labelSuffix = text(.labelSuffix)
         openTaskCount = try? container.decodeIfPresent(Int.self, forKey: .openTaskCount)
         repoPathOk = try? container.decodeIfPresent(Bool.self, forKey: .repoPathOk)

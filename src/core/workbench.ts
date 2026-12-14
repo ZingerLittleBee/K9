@@ -42,6 +42,7 @@ import {
   runIndependentVerifyAction,
   runInterrogateAction,
   scanCommentSlopAction,
+  syncDecisionBriefsToCommentGate,
   testEvaluationAction,
   unholdTaskAction,
 } from "./engine";
@@ -593,8 +594,8 @@ function taskLabel(task: TaskRecord): string {
   return task.id;
 }
 
-function compactTask(task: TaskRecord): Record<string, unknown> {
-  const slop = parseJson<{ mustKillCount?: number }>(task.comment_slop_json);
+function compactTask(config: K9Config, task: TaskRecord): Record<string, unknown> {
+  const slop = config.autonomy.comment_gate ? parseJson<{ mustKillCount?: number }>(task.comment_slop_json) : null;
   const relatedPRs = parseRelatedPRs(task.related_prs_json);
   const active = ACTIVE_STATUSES.has(task.status);
   return prune({
@@ -660,7 +661,7 @@ function requireTask(db: K9Database, input: Record<string, unknown>): TaskRecord
   const task = db.getTask(taskId);
   if (!task) {
     throw new Error(
-      `Task ${taskId} not found. Task ids look like pr-1185, issue-989, local-<branch>, or the same followed by @<repository> (pr-12@heeler-api). Find ids with list_tasks`
+      `Task ${taskId} not found. Task ids look like pr-1185, issue-989, local-<branch>, or the same followed by @<repository> (pr-12@api). Find ids with list_tasks`
     );
   }
   return task;
@@ -748,7 +749,7 @@ async function overview(ctx: ToolContext): Promise<unknown> {
     in_progress: tasks
       .filter((task) => ACTIVE_STATUSES.has(task.status))
       .map((task) => ({
-        ...compactTask(task),
+        ...compactTask(config, task),
         open_runs: openRuns.filter((run) => run.task_id === task.id).map((run) => `${run.kind}:${run.status}`),
       })),
     waiting_on_maintainer: tasks.filter((task) => WAITING_STATUSES.has(task.status)).map(briefTask),
@@ -783,16 +784,19 @@ function listTasks({ host, config }: ToolContext, input: Record<string, unknown>
     }
     return true;
   });
-  return { total: matches.length, tasks: matches.slice(0, limit).map(compactTask) };
+  return { total: matches.length, tasks: matches.slice(0, limit).map((task) => compactTask(config, task)) };
 }
 
 function taskDetail({ host, config }: ToolContext, input: Record<string, unknown>): unknown {
+  syncDecisionBriefsToCommentGate(config, host.db);
   const task = requireTask(host.db, input);
-  const slop = parseJson<{
-    passed?: boolean;
-    mustKillCount?: number;
-    findings?: Array<{ file: string; line: number; rule: string; snippet: string }>;
-  }>(task.comment_slop_json);
+  const slop = config.autonomy.comment_gate
+    ? parseJson<{
+        passed?: boolean;
+        mustKillCount?: number;
+        findings?: Array<{ file: string; line: number; rule: string; snippet: string }>;
+      }>(task.comment_slop_json)
+    : null;
   const interrogate = parseJson<{
     summary?: string;
     findings?: Array<{ severity?: string; title: string; file?: string; line?: number; recommendation?: string }>;
@@ -800,7 +804,7 @@ function taskDetail({ host, config }: ToolContext, input: Record<string, unknown
   const followups = parseJson<Array<{ role: string; content: string; status?: string }>>(task.followup_messages_json);
   const checks = parseJson<Array<{ name: string; status: string; conclusion: string | null }>>(task.ci_checks_json);
   return prune({
-    ...compactTask(task),
+    ...compactTask(config, task),
     repository: (() => {
       const repo = task.repo_key ? findRepo(config, task.repo_key) : null;
       return repo
@@ -906,6 +910,7 @@ function taskDetail({ host, config }: ToolContext, input: Record<string, unknown
       ?.slice(-4)
       .map((message) => prune({ role: message.role, status: message.status, text: clip(message.content, 300) })),
     decision_log: readDecisionLog(getRunDir(task.id))
+      .filter((entry) => config.autonomy.comment_gate || !entry.decision.startsWith("comment-slop:"))
       .slice(-8)
       .map((entry) => `[${entry.phase}] ${entry.decision}: ${clip(entry.result || entry.why, 200) ?? ""}`),
     pending_drafts: host.db
@@ -1250,7 +1255,7 @@ export function watchTaskForSession(db: K9Database, sessionId: string, taskId: s
 
 const TASK_ID_PROPERTY = {
   type: "string",
-  description: "Task id exactly as tools return it, e.g. pr-1185, issue-989@heeler-api or local-<branch>",
+  description: "Task id exactly as tools return it, e.g. pr-1185, issue-989@api or local-<branch>",
 };
 
 function taskSchema(extra: Record<string, unknown> = {}, required: string[] = []): Record<string, unknown> {
@@ -1505,10 +1510,10 @@ const TOOLS: ToolHandler[] = [
       "Monitor a task that is queued or running. K9 posts a [K9 event] message to this conversation when it finishes, fails, stalls or waits for input. Work you dispatch with the other tools is monitored without this.",
     parameters: taskSchema(),
     mutates: false,
-    run: async (input, { host, sessionId }) => {
+    run: async (input, { host, config, sessionId }) => {
       const task = requireTask(host.db, input);
       const watching = watchTaskForSession(host.db, sessionId, task.id, "watch_task");
-      return { monitoring: watching, task: compactTask(task) };
+      return { monitoring: watching, task: compactTask(config, task) };
     },
   },
   {
@@ -1520,6 +1525,7 @@ const TOOLS: ToolHandler[] = [
     dispatches: true,
     run: async (input, ctx) =>
       compactTask(
+        ctx.config,
         await enqueuePR(toolRepo(ctx, input), ctx.host.db, requireNumber(input), {
           requestedBy: "k9_agent",
           log: ctx.host.log,
@@ -1579,7 +1585,7 @@ const TOOLS: ToolHandler[] = [
         url: created.url,
         title: created.title,
         enqueued: Boolean(created.task),
-        task: created.task ? compactTask(created.task) : undefined,
+        task: created.task ? compactTask(ctx.config, created.task) : undefined,
       });
     },
   },
@@ -1623,7 +1629,7 @@ const TOOLS: ToolHandler[] = [
         },
         host.log
       );
-      return compactTask(task);
+      return compactTask(ctx.config, task);
     },
   },
   {
@@ -1644,6 +1650,7 @@ const TOOLS: ToolHandler[] = [
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
+        config,
         await approveEvaluationAction(config, host.db, requireTask(host.db, input).id, {
           guidance: optionalString(input, "guidance"),
           preferredEngine: optionalAgentCli(input),
@@ -1665,6 +1672,7 @@ const TOOLS: ToolHandler[] = [
     mutates: true,
     run: async (input, { host, config }) =>
       compactTask(
+        config,
         await rejectEvaluationAction(
           config,
           host.db,
@@ -1690,6 +1698,7 @@ const TOOLS: ToolHandler[] = [
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
+        config,
         await testEvaluationAction(config, host.db, requireTask(host.db, input).id, {
           guidance: optionalString(input, "guidance"),
           preferredEngine: optionalAgentCli(input),
@@ -1750,7 +1759,7 @@ const TOOLS: ToolHandler[] = [
       return {
         branch: dispatched.branch,
         worktree_path: dispatched.worktreePath,
-        task: compactTask(dispatched.task),
+        task: compactTask(ctx.config, dispatched.task),
       };
     },
   },
@@ -1763,6 +1772,7 @@ const TOOLS: ToolHandler[] = [
     dispatches: true,
     run: async (input, ctx) =>
       compactTask(
+        ctx.config,
         await enqueueIssue(toolRepo(ctx, input), ctx.host.db, requireNumber(input), {
           requestedBy: "k9_agent",
           log: ctx.host.log,
@@ -1793,6 +1803,7 @@ const TOOLS: ToolHandler[] = [
         throw new Error("branch is required");
       }
       return compactTask(
+        ctx.config,
         await enqueueLocalBranchAction(toolRepo(ctx, input), host.db, branch, {
           preferredEngine: optionalString(input, "agent_cli"),
           guidance: optionalString(input, "guidance"),
@@ -1815,6 +1826,7 @@ const TOOLS: ToolHandler[] = [
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
+        config,
         await fixPRCIAction(config, host.db, requireTask(host.db, input).id, {
           guidance: optionalString(input, "guidance"),
           preferredEngine: optionalString(input, "agent_cli"),
@@ -1838,7 +1850,7 @@ const TOOLS: ToolHandler[] = [
       return {
         approved_count: result.approvedCount,
         run_ids: result.runIds,
-        task: compactTask(result.task),
+        task: compactTask(config, result.task),
       };
     },
   },
@@ -1851,6 +1863,7 @@ const TOOLS: ToolHandler[] = [
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
+        config,
         await approveTaskForExecution(config, host.db, requireTask(host.db, input).id, {
           requestedBy: "k9_agent",
           log: host.log,
@@ -1868,6 +1881,7 @@ const TOOLS: ToolHandler[] = [
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
+        config,
         await implementIssueAction(config, host.db, requireTask(host.db, input).id, {
           guidance: optionalString(input, "guidance"),
           requestedBy: "k9_agent",
@@ -1883,6 +1897,7 @@ const TOOLS: ToolHandler[] = [
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
+        config,
         await rerunTaskAction(config, host.db, requireTask(host.db, input).id, { requestedBy: "k9_agent", log: host.log })
       ),
   },
@@ -1898,6 +1913,7 @@ const TOOLS: ToolHandler[] = [
     dispatches: true,
     run: async (input, { host, config, sessionId }) =>
       compactTask(
+        config,
         await followupTaskAction(config, host.db, requireTask(host.db, input).id, {
           message: optionalString(input, "message") ?? "",
           attachments: resolveWorkbenchImagePaths(sessionId, optionalStringArray(input, "image_paths") ?? []),
@@ -1914,6 +1930,7 @@ const TOOLS: ToolHandler[] = [
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
+        config,
         await runIndependentVerifyAction(config, host.db, requireTask(host.db, input).id, {
           requestedBy: "k9_agent",
           log: host.log,
@@ -1928,6 +1945,7 @@ const TOOLS: ToolHandler[] = [
     dispatches: true,
     run: async (input, { host, config }) =>
       compactTask(
+        config,
         await runInterrogateAction(config, host.db, requireTask(host.db, input).id, {
           requestedBy: "k9_agent",
           log: host.log,
@@ -1949,7 +1967,8 @@ const TOOLS: ToolHandler[] = [
     description: "Kill the running agent of a task and cancel its open runs.",
     parameters: taskSchema(),
     mutates: true,
-    run: async (input, { host }) => compactTask(await killTaskSession(host.db, requireTask(host.db, input).id, host.log)),
+    run: async (input, { host, config }) =>
+      compactTask(config, await killTaskSession(host.db, requireTask(host.db, input).id, host.log)),
   },
   {
     name: "hold_task",
@@ -1959,6 +1978,7 @@ const TOOLS: ToolHandler[] = [
     mutates: true,
     run: async (input, { host, config }) =>
       compactTask(
+        config,
         await holdTaskAction(config, host.db, requireTask(host.db, input).id, optionalString(input, "reason"), host.log)
       ),
   },
@@ -1967,7 +1987,8 @@ const TOOLS: ToolHandler[] = [
     description: "Take a task off hold and restore its previous status.",
     parameters: taskSchema(),
     mutates: true,
-    run: async (input, { host }) => compactTask(unholdTaskAction(host.db, requireTask(host.db, input).id, host.log)),
+    run: async (input, { host, config }) =>
+      compactTask(config, unholdTaskAction(host.db, requireTask(host.db, input).id, host.log)),
   },
   {
     name: "archive_task",
@@ -1977,6 +1998,7 @@ const TOOLS: ToolHandler[] = [
     mutates: true,
     run: async (input, { host, config }) =>
       compactTask(
+        config,
         await archiveTaskAction(config, host.db, requireTask(host.db, input).id, optionalString(input, "reason"), host.log)
       ),
   },
@@ -2135,7 +2157,8 @@ async function executeTool(
 }
 
 function agentTools(ctx: ToolContext): AgentTool<any, ToolDetails>[] {
-  return TOOLS.map((tool) => ({
+  const tools = ctx.config.autonomy.comment_gate ? TOOLS : TOOLS.filter((tool) => tool.name !== "scan_comments");
+  return tools.map((tool) => ({
     name: tool.name,
     label: tool.name,
     description: tool.description,
@@ -2191,7 +2214,7 @@ function buildSystemPrompt(config: K9Config, project: ProjectConfig | null): str
     "What you can do:",
     "- Investigate proactively with read-only tools: get_overview, get_project_context, list_tasks, get_task, read_logs, capture_rex_tail, list_ci_runs, get_ci_run_details, read_repo_file, search_repo and run_git_read.",
     "- Feature Evaluation workflow: when the maintainer shares a new feature idea, requirement, or existing issue to evaluate before implementing, use create_feature_eval (no GitHub issue is required). It runs a lightweight read-only evaluation automatically. Use send_followup to discuss/refine an evaluation, test_evaluation ONLY when the maintainer explicitly asks for manual hands-on testing, reject_evaluation with an explicit reason to archive rejected ideas, and approve_evaluation ONLY when the maintainer explicitly approves implementing and auto-creating a PR. Always check related_prs (and linked_pr) on Feature Evaluation items before recommending or approving implementation: if any related PR is OPEN or MERGED, warn the maintainer clearly with the existing PR number(s) and state(s) to avoid duplicate implementation (suggest reject_evaluation if already covered, or reviewing the existing PR instead), and never pass force: true to approve_evaluation unless the maintainer explicitly confirms after being warned.",
-    "- Dispatch and steer coding agents: use dispatch_adhoc whenever the maintainer wants an agent (agy, claude or codex) spun up in a Rex window and worktree for investigations, refactors, fixes or experiments without requiring a GitHub issue; use enqueue_local_branch for an existing local branch; use enqueue_pr, enqueue_issue, start_task, implement_issue, fix_pr_ci, rerun_task, send_followup, run_verify, run_interrogate and scan_comments for tracked tasks.",
+    `- Dispatch and steer coding agents: use dispatch_adhoc whenever the maintainer wants an agent (agy, claude or codex) spun up in a Rex window and worktree for investigations, refactors, fixes or experiments without requiring a GitHub issue; use enqueue_local_branch for an existing local branch; use enqueue_pr, enqueue_issue, start_task, implement_issue, fix_pr_ci, rerun_task, send_followup, run_verify, ${config.autonomy.comment_gate ? "run_interrogate and scan_comments" : "and run_interrogate"} for tracked tasks.`,
     "- Take scoped GitHub actions when asked: use create_issue to open a GitHub issue (and enqueue or implement it in the same flow when requested), and approve_pr_workflows as a manual fallback for approving awaiting GitHub Actions runs on a PR (K9 automatically approves awaiting workflows whenever a PR enters active handling, CI fix loops, or armed auto-merge).",
     "- Monitor work automatically: K9 watches every task you dispatch work to (create_feature_eval, approve_evaluation, test_evaluation, create_issue when enqueued, dispatch_adhoc, enqueue_local_branch, fix_pr_ci, enqueue_pr, enqueue_issue, start_task, implement_issue, rerun_task, send_followup, run_verify, run_interrogate) and any task passed to watch_task. When a watched task finishes, fails, stalls or waits for input, K9 posts a [K9 event] message here and gives you a turn to report back.",
     "",
@@ -2207,7 +2230,7 @@ function buildSystemPrompt(config: K9Config, project: ProjectConfig | null): str
     "- Only high-blast-radius external GitHub mutations stay with the maintainer and the app buttons: merging PRs (Merge PR), closing PRs or issues (Close), publishing public PR or issue comments (Approve & Publish), creating PRs (Create PR) and pushing branches.",
     "- After you dispatch work, say in one line what started (task id, branch or engine) and that you will report back when it finishes. Do not poll a running task with repeated tool calls.",
     "- When a [K9 event] arrives, report the outcome in a few lines: what the run did, the result or verdict, and the next step for the maintainer. Read get_task or capture_rex_tail only when the event lacks what you need. Do not start new work unless the maintainer asked for it.",
-    '- Mention a task as PR #1185 or Issue #989, or by its task id for local tasks, together with its status. When a task row has "ref", write that exact text instead (for example PR #12 @heeler-api): the part after @ is the repository.',
+    '- Mention a task as PR #1185 or Issue #989, or by its task id for local tasks, together with its status. When a task row has "ref", write that exact text instead (for example PR #12 @api): the part after @ is the repository.',
     "- After an action, say in one line what changed. When a tool fails, say so with its exact error.",
     "- Keep replies short: the answer first, then concise bullets with exact file paths, run ids or timings. Use plain Markdown without tables.",
     `- Write in ${describeReportLanguage(config.report_language)}. Keep ids, branch names, commands and code as they are.`,
@@ -2601,7 +2624,8 @@ async function deliverMessage(
       ...(displayImages.length > 0 ? { images: displayImages } : {}),
     })
   );
-  const context = attached.map((task) => JSON.stringify(compactTask(task)));
+  const attachConfig = attached.length > 0 ? loadConfig() : null;
+  const context = attachConfig ? attached.map((task) => JSON.stringify(compactTask(attachConfig, task))) : [];
   const content = [
     text,
     describeWorkbenchImages(displayImages),
@@ -2658,7 +2682,7 @@ function buildEvent(
   const lines = [
     `[K9 event] ${summary}.`,
     `You have been watching ${watch.task_id} since ${watch.since}, after ${watch.tool}. Event time: ${new Date().toISOString()}.`,
-    task ? `Task: ${JSON.stringify(compactTask(task))}` : "The task was removed from K9.",
+    task ? `Task: ${JSON.stringify(compactTask(loadConfig(), task))}` : "The task was removed from K9.",
     code === "needs_input" && task?.live_activity ? `Live activity: ${clip(task.live_activity, 600)}` : "",
     runs.length > 0
       ? `Runs since then: ${JSON.stringify(

@@ -10,6 +10,7 @@ export interface DemoRepo {
   platform: "ios" | "generic";
   legacy: boolean;
   baseBranch: string;
+  deviceInstallCommand?: string;
 }
 
 export interface DemoProject {
@@ -33,6 +34,7 @@ export const PROJECTS: DemoProject[] = [
         platform: "ios",
         legacy: true,
         baseBranch: "main",
+        deviceInstallCommand: "make install DERIVED={{DEVICE_DERIVED_PATH}}",
       },
       {
         key: "sprout-api",
@@ -228,6 +230,7 @@ export function demoConfigToml(home: string): string {
     "auto_advance_reproduced_issue = false",
     "auto_verify_after_qa = true",
     "auto_interrogate_high_risk = true",
+    "comment_gate = true",
     "auto_fix_gate_findings = true",
     "auto_ship_after_gates = false",
     "require_independent_verifier = false",
@@ -290,6 +293,7 @@ export function demoConfigToml(home: string): string {
       lines.push(`description = ${tomlString(repo.description)}`);
       lines.push(`platform = ${tomlString(repo.platform)}`);
       if (repo.legacy) lines.push("legacy_task_ids = true");
+      if (repo.deviceInstallCommand) lines.push(`device_install_command = ${tomlString(repo.deviceInstallCommand)}`);
     }
   }
   return `${lines.join("\n")}\n`;

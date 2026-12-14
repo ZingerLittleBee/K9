@@ -30,7 +30,7 @@ Report progress at each milestone via:
 
 1. Inspect the actual source code and diff in `{{WORKTREE_PATH}}` for every unresolved review thread above.
 2. Classify each thread into exactly one action:
-   - `"fix"`: The comment identifies a genuine bug, edge case, invariant violation, or meaningful improvement. Implement the minimal clean fix locally (ZERO code comments, ZERO lint/type suppressions, regenerate generated files only with the repository's documented command) and verify it locally.
+   - `"fix"`: The comment identifies a genuine bug, edge case, invariant violation, or meaningful improvement. Implement the minimal clean fix locally, regenerate generated files only with the repository's documented command, and verify it locally. {{CODE_COMMENT_RULE}}
    - `"dismiss"`: The comment is a false positive (especially from automated bots like Bugbot/CodeRabbit/Copilot), outdated, or contradicts project architecture/invariants. Draft a concise, factual English reply citing the exact code/behavior explaining why no change is needed.
    - `"ask"`: The comment raises a genuine product/architecture tradeoff or ambiguity requiring human maintainer judgment. Do NOT guess; note what the maintainer should decide.
    - Default to `"ask"` for any comment about security, authentication/authorization, data loss or migration, concurrency, or anything the reviewer marked high severity, unless you can prove with a concrete failing-then-passing check that your fix is correct. Never `"dismiss"` such a comment on reasoning alone.
@@ -39,7 +39,7 @@ Report progress at each milestone via:
    - Read the repository's own instructions first (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, whichever exist): they are the source of truth for setup, build, lint, test, and style. If they name no command, use the task runner (`Makefile`, `package.json` scripts, `justfile`) and the CI workflow in `.github/workflows/`. Do not guess a toolchain and do not reuse commands from another repository.
    - Run the relevant deterministic checks (build, lint, type check, and the tests that cover the changed code).
    - If behavior changed, verify it for real (a targeted test run, a script or CLI call, or a request against a locally started service).
-   - Commit locally on `{{BRANCH_NAME}}` using Conventional Commits (no AI trailers).
+   - Commit locally on `{{BRANCH_NAME}}`, following the repository's commit message convention (check `git log`): imperative subject under 72 characters, NO AI attribution trailers.
 4. NEVER push to GitHub, NEVER merge, and NEVER post GitHub review replies directly. Record every planned thread reply/resolution in `thread_actions` in `result.json` so K9 can execute or surface them safely.
 5. K9 pushes your fix commits first and only then posts the `"fix"` replies, appending the pushed commit SHA itself. Describe what changed in the reply and do not mention commits, SHAs, or "latest commit".
 

@@ -2735,7 +2735,7 @@ struct ScreenshotLightboxSheet: View {
                                 Image(systemName: "iphone")
                                     .font(.system(size: 10.5, weight: .medium))
                                     .frame(height: 14, alignment: .center)
-                                Text(simName.replacingOccurrences(of: "Heeler ", with: ""))
+                                Text(simName)
                                     .font(.system(size: 11, weight: .medium))
                                     .lineLimit(1)
                                     .truncationMode(.tail)

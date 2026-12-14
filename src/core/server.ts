@@ -58,6 +58,7 @@ import {
   setTaskAutonomyAction,
   shipStackAction,
   skipTaskAction,
+  syncDecisionBriefsToCommentGate,
   syncSimulatorPool,
   testEvaluationAction,
   triageReviewThreadsAction,
@@ -194,6 +195,7 @@ export async function runServerDaemon(): Promise<void> {
   const subscribers = new Set<net.Socket>();
   let paused = false;
   let ticking = false;
+  let tickRequested = false;
   let monitoring = false;
   let checkingAutoMerge = false;
   let briefingIssues = false;
@@ -341,6 +343,7 @@ export async function runServerDaemon(): Promise<void> {
       ...idFormProblems(cfg, db.idFormsByRepo(), db.unassignedOpenTaskUrls()).map((problem) => problem.message),
     ];
     noteConfigProblems(configProblems);
+    syncDecisionBriefsToCommentGate(cfg, db);
     const allTasks = db.listTasks(true);
     const archivedCount = allTasks.filter((t) => t.status === "archived").length;
     return {
@@ -365,7 +368,7 @@ export async function runServerDaemon(): Promise<void> {
       project_draft_provider: resolveAgentProviderLabel(cfg),
       config_problems: configProblems,
       autonomy: cfg.autonomy,
-      tasks: allTasks,
+      tasks: cfg.autonomy.comment_gate ? allTasks : allTasks.map((task) => ({ ...task, comment_slop_json: null })),
       open_runs: db.listOpenRuns(),
       archived_count: archivedCount,
       drafts: db.listDrafts("pending"),
@@ -420,6 +423,18 @@ export async function runServerDaemon(): Promise<void> {
       broadcastSnapshot();
     }
     void executeIssueBriefs();
+    if (tickRequested) {
+      tickRequested = false;
+      void executeTick();
+    }
+  };
+
+  const requestTick = () => {
+    if (ticking) {
+      tickRequested = true;
+      return;
+    }
+    void executeTick();
   };
 
   const executeIssueBriefs = async () => {
@@ -490,6 +505,9 @@ export async function runServerDaemon(): Promise<void> {
     if (DEMO_MODE) return;
     if (effects.decisionBriefs) {
       refreshDecisionBriefs(loadConfig(), db);
+    }
+    if (effects.tick) {
+      requestTick();
     }
     if (effects.simulatorPool) {
       const cfg = loadConfig();
@@ -1384,7 +1402,7 @@ export async function runServerDaemon(): Promise<void> {
               break;
             }
             case "get_reflect_lessons": {
-              const report = getReflectLessonsAction(db);
+              const report = getReflectLessonsAction(loadConfig(), db);
               sendResp(true, { report });
               break;
             }
@@ -1403,7 +1421,7 @@ export async function runServerDaemon(): Promise<void> {
               break;
             }
             case "run_reflect": {
-              const report = runReflectAction(db, log);
+              const report = runReflectAction(loadConfig(), db, log);
               sendResp(true, { report });
               break;
             }

@@ -304,7 +304,6 @@ struct SidebarView: View {
     }
 
     private func simulatorRow(_ sim: SimulatorLease) -> some View {
-        let friendlyName = sim.name.replacingOccurrences(of: "Heeler ", with: "")
         let shortId = String(sim.udid.prefix(8))
         let dotColor: Color = sim.isBusy ? K9Hue.blue.symbolColor : K9Hue.green.symbolColor
         let isHovered = hoveredSimulatorId == sim.id
@@ -322,7 +321,7 @@ struct SidebarView: View {
                     .frame(width: 18, alignment: .center)
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(friendlyName)
+                    Text(sim.name)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(isActive ? Color.primary : Color.primary.opacity(0.88))
                         .lineLimit(1)

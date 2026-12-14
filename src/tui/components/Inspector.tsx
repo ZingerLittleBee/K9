@@ -140,7 +140,7 @@ export function Inspector(props: {
       : task.status === "needs_decision"
         ? { color: "magenta" as const, text: "◆ Decision: [y] approve & run in Rex · [x] skip/archive · [o] report" }
         : task.needs_device === 1
-          ? { color: "yellow" as const, text: `▲ Device Check: cd ${task.worktree_path || "."} && make install` }
+          ? { color: "yellow" as const, text: "▲ Device Check: verify on a real device before merging" }
           : null;
 
   let linesUsed = 2 + metaLines.length + (showProgress ? 1 : 0) + (showLiveLine ? 1 : 0) + reportReserved;

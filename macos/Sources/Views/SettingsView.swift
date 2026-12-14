@@ -86,6 +86,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
     case updates
     case commandLineTool
     case dataLocation
+    case acknowledgements
 
     var section: SettingsSection {
         switch self {
@@ -97,7 +98,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .engines, .engineFallback: return .engines
         case .simulatorPool, .buildCache: return .simulators
         case .terminalFont, .terminalCursor, .terminalColors, .terminalPadding: return .terminal
-        case .updates, .commandLineTool, .dataLocation: return .app
+        case .updates, .commandLineTool, .dataLocation, .acknowledgements: return .app
         }
     }
 
@@ -129,6 +130,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .updates: return String(localized: "Updates")
         case .commandLineTool: return String(localized: "Command Line Tool")
         case .dataLocation: return String(localized: "Data Location")
+        case .acknowledgements: return String(localized: "Acknowledgements")
         }
     }
 
@@ -160,6 +162,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .updates: return "arrow.down.circle"
         case .commandLineTool: return "apple.terminal"
         case .dataLocation: return "house"
+        case .acknowledgements: return "doc.text"
         }
     }
 }
@@ -700,7 +703,9 @@ struct SettingsView: View {
         case .terminal:
             kinds = [.terminalFont, .terminalCursor, .terminalColors, .terminalPadding]
         case .app:
-            kinds = settings == nil ? [.updates, .commandLineTool] : [.updates, .commandLineTool, .dataLocation]
+            kinds = settings == nil
+                ? [.updates, .commandLineTool, .acknowledgements]
+                : [.updates, .commandLineTool, .dataLocation, .acknowledgements]
         }
         return kinds.filter { filter.card($0) }
     }
@@ -756,6 +761,8 @@ struct SettingsView: View {
             updatesCard(filter)
         case .commandLineTool:
             commandLineToolCard(filter)
+        case .acknowledgements:
+            acknowledgementsCard(filter)
         default:
             if let settings = store.settings {
                 settingsCard(kind, settings, filter)
@@ -1084,10 +1091,10 @@ struct SettingsView: View {
                 row("reportLanguage", filter) {
                     segmented(
                         "report_language",
-                        settings.values.reportLanguage,
+                        settings.values.reportLanguage.lowercased().hasPrefix("zh") ? "zh-CN" : "en",
                         options: [
-                            SettingsOption(value: "zh-CN", title: "简体中文"),
-                            SettingsOption(value: "en", title: "English")
+                            SettingsOption(value: "en", title: "English"),
+                            SettingsOption(value: "zh-CN", title: "简体中文")
                         ],
                         row: "reportLanguage",
                         in: filter
@@ -1354,6 +1361,11 @@ struct SettingsView: View {
             if filter.row("interrogate") {
                 row("interrogate", filter) {
                     toggle("autonomy.auto_interrogate_high_risk", autonomy.autoInterrogateHighRisk, row: "interrogate", in: filter)
+                }
+            }
+            if filter.row("commentGate") {
+                row("commentGate", filter) {
+                    toggle("autonomy.comment_gate", autonomy.commentGate, row: "commentGate", in: filter)
                 }
             }
             if filter.row("fixGate") {
@@ -1804,7 +1816,7 @@ struct SettingsView: View {
                 }
             }
         } note: {
-            Text("Checked simulators are assigned to tasks. When max concurrency is higher than the number of iPhones, extra tasks wait for a simulator. If none are checked or none of the checked ones can be found, K9 uses simulators with both iPhone and Heeler in the name, or any iPhone-named simulator if there are none, up to max concurrency (at least 2).")
+            Text("Checked simulators are assigned to tasks. When max concurrency is higher than the number of iPhones, extra tasks wait for a simulator. If none are checked or none of the checked ones can be found, K9 uses simulators with iPhone in the name, up to max concurrency (at least 2).")
         }
     }
 
@@ -2228,6 +2240,39 @@ struct SettingsView: View {
         }
     }
 
+    private func acknowledgementsCard(_ filter: SettingsFilter) -> some View {
+        SettingsCard(kind: .acknowledgements) {
+            if filter.row("thirdPartyNotices") {
+                row("thirdPartyNotices", filter) {
+                    SettingsActionButton(
+                        title: String(localized: "Show Notices"),
+                        symbolName: "doc.text",
+                        isEnabled: K9Acknowledgements.noticesURL != nil
+                    ) {
+                        K9Acknowledgements.openNotices()
+                    }
+                }
+            }
+            if filter.row("sourceCode") {
+                row("sourceCode", filter) {
+                    SettingsActionButton(
+                        title: String(localized: "Open on GitHub"),
+                        symbolName: "arrow.up.forward.square"
+                    ) {
+                        K9Acknowledgements.openRepository()
+                    }
+                }
+            }
+        }
+    }
+
+    private var thirdPartyNoticesDetail: String {
+        if K9Acknowledgements.noticesURL == nil {
+            return String(localized: "This build of K9 doesn't include the third-party notices. Release builds do.")
+        }
+        return String(localized: "Licenses and notices for Ghostty, Sparkle, Bun and the other open source software K9 includes.")
+    }
+
     private var appVersionDetail: String {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
@@ -2362,6 +2407,16 @@ struct SettingsView: View {
             commandLineToolDetail,
             ["cli", "terminal", "PATH", K9CommandLineTool.linkPath, String(localized: "Install Command Line Tool…")]
         )
+        add(
+            "thirdPartyNotices", .acknowledgements, String(localized: "Third-Party Notices"),
+            thirdPartyNoticesDetail,
+            ["license", "licenses", "notices", "credits", "acknowledgements", "open source", "LGPL", "Ghostty", "Sparkle", "Bun", String(localized: "Show Notices")]
+        )
+        add(
+            "sourceCode", .acknowledgements, String(localized: "Source Code"),
+            String(localized: "K9 is open source under the MIT License."),
+            ["github", "source", "repository", "license", "MIT", K9Acknowledgements.repositoryURL.absoluteString]
+        )
 
         guard let settings else { return entries }
         let values = settings.values
@@ -2480,6 +2535,11 @@ struct SettingsView: View {
             "interrogate", .gates, String(localized: "Auto-Interrogate Medium/High Risk"),
             String(localized: "When a change is medium or high risk, K9 dispatches an adversarial review automatically."),
             ["autonomy.auto_interrogate_high_risk"]
+        )
+        add(
+            "commentGate", .gates, String(localized: "Comment Hygiene Gate"),
+            String(localized: "Flags code comments, TODO markers and lint or type suppressions that a change adds, and tells agents to write none. Applies at every level. When off, agents follow the comment style of the surrounding code."),
+            ["autonomy.comment_gate"]
         )
         add(
             "fixGate", .gates, String(localized: "Auto-Fix Quality Gate Findings"),

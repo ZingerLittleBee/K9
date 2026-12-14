@@ -53,6 +53,7 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   auto_advance_reproduced_issue: false,
   auto_verify_after_qa: true,
   auto_interrogate_high_risk: true,
+  comment_gate: false,
   auto_fix_gate_findings: true,
   auto_ship_after_gates: true,
   require_independent_verifier: false,
@@ -75,12 +76,14 @@ export const DEFAULT_RISK_CONFIG: RiskConfig = {
   high_changed_lines: 1500,
 };
 
+export const DEFAULT_REPORT_LANGUAGE = "en";
+
 const DEFAULT_CONFIG_TOML = `max_concurrency = 2
 poll_interval_seconds = 120
 stall_timeout_minutes = 30
 draft_only = true
 auto_poll_github = true
-report_language = "zh-CN"
+report_language = "${DEFAULT_REPORT_LANGUAGE}"
 
 [notifications]
 macos_popup = true
@@ -95,6 +98,7 @@ auto_triage_review_threads = true
 auto_advance_reproduced_issue = false
 auto_verify_after_qa = true
 auto_interrogate_high_risk = true
+comment_gate = false
 auto_fix_gate_findings = true
 auto_ship_after_gates = true
 require_independent_verifier = false
@@ -173,6 +177,18 @@ type RawTable = Record<string, unknown>;
 
 const REPO_FIELD_KEYS = ["repo", "repo_path", "worktree_root", "base_branch"] as const;
 
+export const DEVICE_DERIVED_PATH_TOKEN = "{{DEVICE_DERIVED_PATH}}";
+
+export function deviceInstallCommandProblem(command: string): string | null {
+  if (/[\r\n]/.test(command)) {
+    return "device_install_command must be a single line";
+  }
+  const unknown = command.match(/\{\{[^{}]*\}\}/g)?.find((token) => token !== DEVICE_DERIVED_PATH_TOKEN);
+  return unknown
+    ? `device_install_command supports only the ${DEVICE_DERIVED_PATH_TOKEN} placeholder, not ${unknown}`
+    : null;
+}
+
 function isTable(value: unknown): value is RawTable {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -226,6 +242,15 @@ function normalizeRepo(
   } else if (raw.platform !== undefined) {
     problems.push(`${where}: platform must be "ios" or "generic"; using ${fallbackPlatform}`);
   }
+  let deviceInstallCommand = rawText(raw.device_install_command);
+  const commandProblem =
+    raw.device_install_command !== undefined && typeof raw.device_install_command !== "string"
+      ? "device_install_command must be a string"
+      : deviceInstallCommandProblem(deviceInstallCommand);
+  if (commandProblem) {
+    problems.push(`${where}: ${commandProblem}; device install turned off`);
+    deviceInstallCommand = "";
+  }
   return {
     key,
     project_id: projectId,
@@ -237,6 +262,7 @@ function normalizeRepo(
     description: rawText(raw.description),
     platform,
     legacy_task_ids: legacyLayout || raw.legacy_task_ids === true,
+    device_install_command: deviceInstallCommand,
   };
 }
 
@@ -449,6 +475,10 @@ export function loadConfig(): K9Config {
       parsed.autonomy?.auto_interrogate_high_risk !== undefined
         ? parsed.autonomy.auto_interrogate_high_risk === true
         : DEFAULT_AUTONOMY_CONFIG.auto_interrogate_high_risk,
+    comment_gate:
+      parsed.autonomy?.comment_gate !== undefined
+        ? parsed.autonomy.comment_gate === true
+        : DEFAULT_AUTONOMY_CONFIG.comment_gate,
     auto_fix_gate_findings:
       parsed.autonomy?.auto_fix_gate_findings !== undefined
         ? parsed.autonomy.auto_fix_gate_findings === true
@@ -484,7 +514,7 @@ export function loadConfig(): K9Config {
     report_language:
       typeof parsed.report_language === "string" && parsed.report_language.trim()
         ? parsed.report_language.trim()
-        : "zh-CN",
+        : DEFAULT_REPORT_LANGUAGE,
     notifications: {
       macos_popup: parsed.notifications?.macos_popup !== false,
     },

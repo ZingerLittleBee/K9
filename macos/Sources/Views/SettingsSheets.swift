@@ -1136,6 +1136,8 @@ struct ProjectEditorSheet: View {
 }
 
 struct RepoEditorSheet: View {
+    private static let deviceDerivedPathToken = "{{DEVICE_DERIVED_PATH}}"
+
     @Bindable var store: K9Store
     let project: ProjectSummary
     let repo: RepoSummary?
@@ -1151,6 +1153,7 @@ struct RepoEditorSheet: View {
     @State private var summary: String
     @State private var baseBranch: String
     @State private var worktreeRoot: String
+    @State private var deviceInstallCommand: String
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
 
@@ -1166,6 +1169,7 @@ struct RepoEditorSheet: View {
         _summary = State(initialValue: repo?.description ?? "")
         _baseBranch = State(initialValue: repo?.baseBranch ?? "")
         _worktreeRoot = State(initialValue: repo?.worktreeRoot ?? "")
+        _deviceInstallCommand = State(initialValue: repo?.deviceInstallCommand ?? "")
     }
 
     private func trimmed(_ value: String) -> String {
@@ -1183,7 +1187,7 @@ struct RepoEditorSheet: View {
 
     private var platformHint: String {
         platform == "ios"
-            ? String(localized: "Uses K9's iOS prompts, which are written for the Heeler app: Simulator builds, screenshots and Heeler's make targets.")
+            ? String(localized: "Uses K9's iOS prompts: Simulator builds, UI checks and screenshots, with the build and test commands the repository documents.")
             : String(localized: "Command-line builds and tests. No simulator.")
     }
 
@@ -1200,8 +1204,9 @@ struct RepoEditorSheet: View {
         let summaryText = trimmed(summary)
         let baseText = trimmed(baseBranch)
         let worktreeText = trimmed(worktreeRoot)
+        let installText = trimmed(deviceInstallCommand)
         guard let repo else {
-            return [
+            var created = [
                 "repo_path": repoPath,
                 "repo": slugText,
                 "platform": platform,
@@ -1210,6 +1215,10 @@ struct RepoEditorSheet: View {
                 "base_branch": baseText,
                 "worktree_root": worktreeText
             ]
+            if platform == "ios" {
+                created["device_install_command"] = installText
+            }
+            return created
         }
         var changed: [String: String] = [:]
         if repoPath != repo.repoPath {
@@ -1232,6 +1241,9 @@ struct RepoEditorSheet: View {
         }
         if worktreeText != repo.worktreeRoot {
             changed["worktree_root"] = worktreeText
+        }
+        if platform == "ios", installText != repo.deviceInstallCommand {
+            changed["device_install_command"] = installText
         }
         return changed
     }
@@ -1302,6 +1314,17 @@ struct RepoEditorSheet: View {
                 .fixedSize()
             }
 
+            if platform == "ios" {
+                SettingsSheetField(
+                    title: String(localized: "Device Install Command"),
+                    hint: String(localized: "Runs in the task's worktree when you choose Install on iPhone. \(Self.deviceDerivedPathToken) is replaced with the device build directory. Leave empty to turn Install on iPhone off.")
+                ) {
+                    TextField("", text: $deviceInstallCommand)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5, design: .monospaced))
+                }
+            }
+
             HStack(alignment: .top, spacing: 12) {
                 SettingsSheetField(title: String(localized: "Role")) {
                     TextField("", text: $role)
@@ -1332,10 +1355,14 @@ struct RepoEditorSheet: View {
                 }
             }
 
-            Text("K9 checks the clone and its origin when you save, and starts syncing this repository's open pull requests and issues on the next poll.")
-                .font(.system(size: 11))
-                .foregroundStyle(K9TextColor.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(
+                repo == nil
+                    ? String(localized: "K9 checks the clone and its origin when you save, then polls the repository right away. It handles pull requests and issues opened from then on; enqueue older ones yourself.")
+                    : String(localized: "K9 checks the clone and its origin when you save.")
+            )
+            .font(.system(size: 11))
+            .foregroundStyle(K9TextColor.tertiary)
+            .fixedSize(horizontal: false, vertical: true)
 
             if let submitError {
                 SettingsSheetError(message: submitError)

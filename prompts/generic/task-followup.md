@@ -37,11 +37,11 @@ Example milestones: `15` (inspecting attached images & code), `50` (applying req
 2. **Read the maintainer's message and prior findings carefully** so you understand the exact question or requested fix in full context.
 3. **Decide and execute cleanly:**
    - **If the maintainer asks for code or behavior changes:**
-     1. Implement the requested changes cleanly in `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}` (follow the repository's own instructions in `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md` or `README.md`; write ZERO code comments; regenerate generated files only with the repository's documented command).
+     1. Implement the requested changes cleanly in `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}`. Follow the repository's own instructions in `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md` or `README.md`, and regenerate generated files only with the repository's documented command. {{CODE_COMMENT_RULE}}
      2. Run the repository's deterministic checks: build, lint or format check, type check, and the tests that cover the change. Prefer the exact commands of the CI workflow. Install dependencies only when a check needs them, with the package manager and lockfile the repository already uses.
      3. Verify the changed behavior for real with the cheapest method that gives real evidence: a targeted test run, a script or CLI call, a request against a locally started service, or an inspection of the build output. Cover at least one edge case or failure path. Other K9 tasks run on this Mac at the same time: use a free port and task-specific temporary resources, and stop every process you started.
      4. Record every command as one entry in `checks`: the exact command as `name`, whether it passed, and one line of decisive output in `notes`. A check that cannot run locally (missing service, secret, or platform) is not a pass: say so in `notes` and list it in `decision_card.unverified_gaps`.
-     5. Commit your changes locally on `{{BRANCH_NAME}}` using Conventional Commits (imperative, lowercase subject under 72 characters; NO AI attribution trailers; NEVER push or merge!).
+     5. Commit your changes locally on `{{BRANCH_NAME}}`, following the repository's commit message convention (check `git log`): imperative subject under 72 characters, NO AI attribution trailers (NEVER push or merge!).
    - **If the maintainer is asking a question or clarification without requesting code changes:**
      1. Inspect the attached images and relevant code thoroughly.
      2. Answer directly and concretely with evidence in `{{REPORT_LANGUAGE}}` inside `reply`, `decision_card.solution_summary`, `summary`, and `details_markdown`. Do NOT make unnecessary code edits or commits.
@@ -55,7 +55,7 @@ You MUST include a clear, direct `"reply"` string field in `result.json` written
 Write all human-facing explanation fields (`reply`, `summary`, `decision_card.problem_solved`, `decision_card.solution_summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
 Keep `fixes_applied_by_agent` preserving all prior fixes and appending any new ones you applied in this follow-up.
 Keep `checks` listing the commands of this follow-up.
-If this task is an Issue with local commits ahead of `{{BASE_REF}}` ready for a PR, include concise English `pr_title` and `pr_body` and set `status: "fix_ready_for_pr"`.
+If this task is an Issue with local commits ahead of `{{BASE_REF}}` ready for a PR, include concise English `pr_title` (an imperative title under 72 characters in the repository's PR title style) and `pr_body` and set `status: "fix_ready_for_pr"`.
 
 When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}` with this JSON schema:
 

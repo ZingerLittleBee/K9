@@ -31,7 +31,7 @@ A finding whose command exits `0`, times out, or cannot run is discarded, and K9
 
 1. Inspect `git diff {{BASE_REF}}...HEAD` and surrounding callers/callees in `{{WORKTREE_PATH}}`.
 2. Hunt for concrete, high-signal defects:
-   - Broken edge cases, unhandled null, undefined or error paths, race conditions, state or cache desyncs, injection or authorization flaws, data loss on migration, leaked resources, or contract breaks against callers. Comment and lint-suppression hygiene is scanned by K9 separately; do not report it.
+   - Broken edge cases, unhandled null, undefined or error paths, race conditions, state or cache desyncs, injection or authorization flaws, data loss on migration, leaked resources, or contract breaks against callers. Code comments and lint suppressions are out of scope for this review; do not report them.
 3. For every suspected defect, write and run a command that follows the evidence rule above. Drop any suspicion you cannot turn into such a command.
 4. Never modify the files under review to manufacture a failure, never commit, and never push.
 

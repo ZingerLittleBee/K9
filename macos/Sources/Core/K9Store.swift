@@ -3784,6 +3784,9 @@ public final class K9Store {
         }
         let finishedWorkbenchTurns = trackFinishedWorkbenchTurns(incoming)
         projectDraftCenter.observe(incoming, store: self)
+        if reflectReport != nil, let previous = snapshot, previous.autonomy.commentGate != incoming.autonomy.commentGate {
+            Task { [weak self] in await self?.loadReflectLessons() }
+        }
         snapshot = incoming
         if allTasks != incoming.tasks {
             allTasks = incoming.tasks
@@ -4625,7 +4628,6 @@ public final class K9Store {
                 || $0.name.lowercased().contains("e2e")
                 || $0.name.lowercased().contains("simulator")
                 || $0.name.lowercased().contains("suite")
-                || $0.name.lowercased().contains("sim-id")
         }
         let orderedChecks = prioritizedChecks + passedChecks.filter { candidate in
             !prioritizedChecks.contains(where: { $0.id == candidate.id })

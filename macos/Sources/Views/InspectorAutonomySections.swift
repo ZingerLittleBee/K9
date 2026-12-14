@@ -954,7 +954,8 @@ struct QualityGatesCardView: View {
             return (String(localized: "Needs Attention"), concern.tone, concern.symbolName)
         }
         let verifierPassed = verdict == .pass || verdict == .passNotes
-        if slop?.passed == true && verifierPassed {
+        let commentsPassed = !store.autonomyConfig.commentGate || slop?.passed == true
+        if commentsPassed && verifierPassed {
             return (String(localized: "All Passed"), .green, "checkmark.seal.fill")
         }
         return (String(localized: "Auto Gates"), .gray, "sparkles")
@@ -976,8 +977,10 @@ struct QualityGatesCardView: View {
             )
         } content: {
             VStack(alignment: .leading, spacing: 0) {
-                commentHygieneRow
-                Divider().padding(.leading, 38)
+                if store.autonomyConfig.commentGate {
+                    commentHygieneRow
+                    Divider().padding(.leading, 38)
+                }
                 independentVerifyRow
                 Divider().padding(.leading, 38)
                 interrogateRow

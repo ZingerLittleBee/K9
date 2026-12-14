@@ -402,10 +402,7 @@ struct K9LiveSimulatorPanel: View {
     }
 
     private var displayName: String {
-        if let name = activeLease?.name {
-            return name.replacingOccurrences(of: "Heeler ", with: "")
-        }
-        return String(udid.prefix(8))
+        activeLease?.name ?? String(udid.prefix(8))
     }
 
     private var aspectRatio: CGFloat {
@@ -570,7 +567,6 @@ struct K9LiveSimulatorPanel: View {
     private var simulatorPickerPopover: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(store.simulators) { sim in
-                let friendly = sim.name.replacingOccurrences(of: "Heeler ", with: "")
                 let isSelected = sim.udid.caseInsensitiveCompare(udid) == .orderedSame
                 Button {
                     showDevicePicker = false
@@ -581,7 +577,7 @@ struct K9LiveSimulatorPanel: View {
                             .fill(sim.isBusy ? K9Hue.blue.symbolColor : K9Hue.green.symbolColor)
                             .frame(width: 6.5, height: 6.5)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(friendly)
+                            Text(sim.name)
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
