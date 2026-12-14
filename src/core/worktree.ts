@@ -335,18 +335,41 @@ export async function isAncestorCommit(gitPath: string, ancestor: string, descen
   return res.exitCode === 0 ? true : res.exitCode === 1 ? false : null;
 }
 
+async function hasCommitObject(gitPath: string, sha: string): Promise<boolean> {
+  const res = await runCommand(["git", "-C", gitPath, "cat-file", "-e", `${sha}^{commit}`], { timeoutMs: 10000 });
+  return res.exitCode === 0;
+}
+
+async function rebaseDropBoundary(worktreePath: string, base: string, dropUpTo: string): Promise<string | null> {
+  if (!(await hasCommitObject(worktreePath, dropUpTo))) {
+    await fetchOriginCommit(worktreePath, dropUpTo);
+    if (!(await hasCommitObject(worktreePath, dropUpTo))) {
+      return null;
+    }
+  }
+  const mergeBaseRes = await runCommand(["git", "-C", worktreePath, "merge-base", "HEAD", base], {
+    timeoutMs: 15000,
+  });
+  const mergeBase = mergeBaseRes.stdout.trim();
+  if (mergeBaseRes.exitCode !== 0 || !mergeBase) {
+    return null;
+  }
+  return (await isAncestorCommit(worktreePath, mergeBase, dropUpTo)) === true ? dropUpTo : null;
+}
+
 export async function rebaseWorktreeOnto(
   worktreePath: string,
   baseRef: string,
   dropUpTo: string | null = null
-): Promise<{ ok: boolean; conflicting: boolean; headSha: string | null; error?: string }> {
+): Promise<{ ok: boolean; conflicting: boolean; headSha: string | null; dropped: string | null; error?: string }> {
   const base = requireBaseRef(baseRef, "rebaseWorktreeOnto");
   const remoteBranch = base.startsWith("origin/") ? base.slice("origin/".length) : base;
   await fetchOriginBranch(worktreePath, remoteBranch);
 
+  const dropped = dropUpTo ? await rebaseDropBoundary(worktreePath, base, dropUpTo) : null;
   const rebaseRes = await runCommand(
-    dropUpTo
-      ? ["git", "-C", worktreePath, "rebase", "--onto", base, dropUpTo]
+    dropped
+      ? ["git", "-C", worktreePath, "rebase", "--onto", base, dropped]
       : ["git", "-C", worktreePath, "rebase", base],
     { timeoutMs: 60000 }
   );
@@ -354,12 +377,12 @@ export async function rebaseWorktreeOnto(
     await runCommand(["git", "-C", worktreePath, "rebase", "--abort"], { timeoutMs: 15000 });
     const detail = rebaseRes.stderr.trim() || rebaseRes.stdout.trim() || `exit ${rebaseRes.exitCode}`;
     const conflicting = /CONFLICT|could not apply|merge conflict/i.test(detail);
-    return { ok: false, conflicting, headSha: null, error: detail };
+    return { ok: false, conflicting, headSha: null, dropped, error: detail };
   }
 
   const shaRes = await runCommand(["git", "-C", worktreePath, "rev-parse", "HEAD"], { timeoutMs: 10000 });
   const headSha = shaRes.exitCode === 0 ? shaRes.stdout.trim() : null;
-  return { ok: true, conflicting: false, headSha };
+  return { ok: true, conflicting: false, headSha, dropped };
 }
 
 type MoveWorktreeResult =
@@ -371,10 +394,19 @@ type MoveWorktreeResult =
       error: string;
     };
 
+async function wasGitHubHead(gitPath: string, remoteBranch: string, sha: string): Promise<boolean> {
+  const res = await runCommand(
+    ["git", "-C", gitPath, "reflog", "show", "--format=%H", `refs/remotes/origin/${remoteBranch}`, "--"],
+    { timeoutMs: 15000 }
+  );
+  return res.exitCode === 0 && res.stdout.split("\n").some((line) => line.trim() === sha);
+}
+
 export async function moveWorktreeToHead(
   worktreePath: string,
   branchName: string,
-  headSha: string
+  headSha: string,
+  github: { remoteBranch: string; knownHeads: Array<string | null> }
 ): Promise<MoveWorktreeResult> {
   const detailOf = (res: { exitCode: number; stdout: string; stderr: string }): string =>
     res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
@@ -394,7 +426,19 @@ export async function moveWorktreeToHead(
     ["git", "-C", worktreePath, "rev-parse", "--verify", "--quiet", `${syncedRef(branchName)}^{commit}`],
     { timeoutMs: 10000 }
   );
-  const marker = markerRes.exitCode === 0 ? markerRes.stdout.trim() : "";
+  let marker = markerRes.exitCode === 0 ? markerRes.stdout.trim() : "";
+  if (!marker) {
+    const headRes = await runCommand(["git", "-C", worktreePath, "rev-parse", "HEAD"], { timeoutMs: 10000 });
+    const worktreeHead = headRes.exitCode === 0 ? headRes.stdout.trim() : "";
+    const syncedAtHead =
+      isCommitSha(worktreeHead) &&
+      (github.knownHeads.includes(worktreeHead) ||
+        (await wasGitHubHead(worktreePath, github.remoteBranch, worktreeHead)));
+    if (syncedAtHead) {
+      await markWorktreeSynced(worktreePath, branchName, worktreeHead);
+      marker = worktreeHead;
+    }
+  }
   const countRes = await runCommand(
     marker
       ? ["git", "-C", worktreePath, "rev-list", "--count", "HEAD", "--not", headSha, marker]

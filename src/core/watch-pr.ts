@@ -109,7 +109,6 @@ export interface PreMergeRebaseOptions {
   isCrossRepository?: boolean;
   remoteHeadSha?: string | null;
   knownMergeTreeClean?: boolean | null;
-  worktreeBusy?: string | null;
 }
 
 export interface PreMergeRebaseAssessment {
@@ -781,10 +780,6 @@ export async function evaluatePreMergeRebase(
       requestedBaseRef,
       "PR originates from a fork repository; skipping local pre-merge rebase"
     );
-  }
-
-  if (options.worktreeBusy) {
-    return skipResult(requestedBaseRef, `${options.worktreeBusy}; skipping local pre-merge rebase`);
   }
 
   const remoteHeadSha = options.remoteHeadSha?.trim() || null;
