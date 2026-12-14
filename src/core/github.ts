@@ -87,6 +87,7 @@ export interface PRBaseState {
   baseRefName: string;
   headRefOid: string | null;
   mergeCommit: string | null;
+  mergedAt: string | null;
   isCrossRepository: boolean;
 }
 
@@ -1078,7 +1079,7 @@ export async function readPRBaseState(repo: string, prNumber: number): Promise<P
       "--repo",
       repo,
       "--json",
-      "state,baseRefName,headRefOid,mergeCommit,isCrossRepository",
+      "state,baseRefName,headRefOid,mergeCommit,mergedAt,isCrossRepository",
     ],
     { timeoutMs: 20000 }
   );
@@ -1090,6 +1091,7 @@ export async function readPRBaseState(repo: string, prNumber: number): Promise<P
     baseRefName?: string;
     headRefOid?: string | null;
     mergeCommit?: { oid?: string | null } | null;
+    mergedAt?: string | null;
     isCrossRepository?: boolean | null;
   };
   return {
@@ -1097,6 +1099,7 @@ export async function readPRBaseState(repo: string, prNumber: number): Promise<P
     baseRefName: parsed.baseRefName || "",
     headRefOid: parsed.headRefOid || null,
     mergeCommit: parsed.mergeCommit?.oid || null,
+    mergedAt: parsed.mergedAt || null,
     isCrossRepository: Boolean(parsed.isCrossRepository),
   };
 }
