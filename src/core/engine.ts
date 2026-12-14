@@ -7777,7 +7777,7 @@ export async function createPRFromIssueAction(
 type BaseSource =
   | { kind: "branch"; base: string }
   | { kind: "commit"; base: string; sha: string; parentNumber: number }
-  | { kind: "none"; base: string; reason: string };
+  | { kind: "none"; base: string; reason: string; failed: boolean };
 
 type BaseParent = { number: number; author: string; tracked: TaskRecord | null };
 
@@ -7843,20 +7843,24 @@ async function resolveBaseSource(
   if (base === config.base_branch) {
     return { kind: "branch", base };
   }
-  const none = (reason: string): BaseSource => ({ kind: "none", base, reason });
+  let protectionError: string | null = null;
   try {
     if (await isProtectedBranchCached(config.repo, base)) {
       return { kind: "branch", base };
     }
   } catch (err) {
     const detail = compactDetail(err instanceof Error ? err.message : String(err));
-    return none(`K9 could not check whether ${base} is protected on GitHub (${detail})`);
+    protectionError = `K9 could not check whether ${base} is protected on GitHub (${detail})`;
   }
+  const none = (reason: string, failed = false): BaseSource =>
+    protectionError
+      ? { kind: "none", base, reason: protectionError, failed: true }
+      : { kind: "none", base, reason, failed };
   let parent: BaseParent | null;
   try {
     parent = await openBaseParent(config, db, task, base);
   } catch (err) {
-    return none(err instanceof Error ? err.message : String(err));
+    return none(err instanceof Error ? err.message : String(err), true);
   }
   if (!parent) {
     return none(
@@ -7888,7 +7892,8 @@ async function resolveBaseSource(
     : await fetchOriginCommit(config.repo_path, acceptedSha);
   if (!fetched.ok) {
     return none(
-      `K9 could not fetch commit ${shortSha(acceptedSha)} of PR #${parent.number} that it accepted (${compactDetail(fetched.error)})`
+      `K9 could not fetch commit ${shortSha(acceptedSha)} of PR #${parent.number} that it accepted (${compactDetail(fetched.error)})`,
+      true
     );
   }
   return { kind: "commit", base, sha: acceptedSha, parentNumber: parent.number };
@@ -7914,6 +7919,7 @@ async function resolveConflictRoundTarget(
     kind: "none",
     base: target.base,
     reason: `this PR already contains commit ${shortSha(target.sha)} of PR #${target.parentNumber}, the newest one K9 accepted, and PR #${target.parentNumber}'s newer commits are not accepted by K9 yet`,
+    failed: false,
   };
 }
 
@@ -11228,17 +11234,20 @@ async function trustedRebaseBase(
     why,
     evidence,
   });
+  const failed = (decision: string, why: string, evidence: string): RebaseBase => ({
+    ok: false,
+    decision,
+    result: "failed",
+    why,
+    evidence,
+  });
+  const nothing = (none: Extract<BaseSource, { kind: "none" }>, evidence: string): RebaseBase =>
+    none.failed ? failed("base-check-failed", none.reason, evidence) : blocked(none.reason, evidence);
   const tip = await fetchOriginHead(config.repo_path, base);
   if (!tip.ok) {
     return source.kind === "none"
-      ? blocked(source.reason, `base=${base}`)
-      : {
-          ok: false,
-          decision: "base-fetch-failed",
-          result: "failed",
-          why: `K9 could not fetch ${base} (${compactDetail(tip.error)})`,
-          evidence: `base=${base}`,
-        };
+      ? nothing(source, `base=${base}`)
+      : failed("base-fetch-failed", `K9 could not fetch ${base} (${compactDetail(tip.error)})`, `base=${base}`);
   }
   if (source.kind === "branch") {
     return { ok: true, sha: tip.sha };
@@ -11247,7 +11256,7 @@ async function trustedRebaseBase(
     return { ok: true, sha: tip.sha };
   }
   if (source.kind === "none") {
-    return blocked(source.reason, `base=${base} tip=${shortSha(tip.sha)}`);
+    return nothing(source, `base=${base} tip=${shortSha(tip.sha)}`);
   }
   const parent = `PR #${source.parentNumber}`;
   const evidence = `base=${base} tip=${shortSha(tip.sha)} parent=#${source.parentNumber} accepted=${shortSha(source.sha)} landed=${shortSha(landedHead) || "none"}`;
@@ -11261,13 +11270,11 @@ async function trustedRebaseBase(
     }
   } catch (err) {
     const detail = compactDetail(err instanceof Error ? err.message : String(err));
-    return {
-      ok: false,
-      decision: "base-check-failed",
-      result: "failed",
-      why: `K9 could not check whether ${base}, the branch of ${parent}, has commits it has not accepted (${detail})`,
-      evidence,
-    };
+    return failed(
+      "base-check-failed",
+      `K9 could not check whether ${base}, the branch of ${parent}, has commits it has not accepted (${detail})`,
+      evidence
+    );
   }
   return blocked(
     `${base}, the branch of ${parent}, is at ${shortSha(tip.sha)}, which has newer commits than ${shortSha(source.sha)}, the commit of ${parent} that K9 accepted, and K9 has not accepted them to run on this Mac`,
