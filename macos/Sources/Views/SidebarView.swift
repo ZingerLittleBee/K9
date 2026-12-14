@@ -30,7 +30,9 @@ struct SidebarView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     queuesSection
-                    simulatorsSection
+                    if store.scopeHasIOSRepo {
+                        simulatorsSection
+                    }
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 14)

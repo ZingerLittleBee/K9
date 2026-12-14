@@ -375,6 +375,14 @@ public final class K9Store {
     public var showsProjectSwitcher: Bool { projects.count >= 2 }
     public var scopeProject: ProjectSummary? { projects.first { $0.id == projectScopeId } }
     public var scopeRepos: [RepoSummary] { scopeProject?.repos ?? allRepos }
+    public var hasIOSRepo: Bool { allRepos.contains(where: \.isIOS) }
+
+    public var scopeHasIOSRepo: Bool {
+        if let repoFilterKey {
+            return allRepos.first { $0.key == repoFilterKey }?.isIOS ?? false
+        }
+        return scopeRepos.contains(where: \.isIOS)
+    }
 
     public var scopeTitle: String? {
         if let project = scopeProject {
@@ -901,6 +909,7 @@ public final class K9Store {
         storeScopeId(id)
         recomputeScopedLists()
         clearWorkbenchSelectionIfOutOfScope()
+        closeSimulatorIfOutOfScope()
     }
 
     public func setProjectScope(_ id: String?) {
@@ -914,6 +923,7 @@ public final class K9Store {
         guard key != repoFilterKey else { return }
         repoFilterKey = key
         recomputeScopedLists()
+        closeSimulatorIfOutOfScope()
         adjustSelectionQuietly { ensureValidSelection() }
     }
 
@@ -1110,6 +1120,12 @@ public final class K9Store {
 
     public func closeSimulator() {
         activeSimulatorUdid = nil
+    }
+
+    private func closeSimulatorIfOutOfScope() {
+        if !scopeHasIOSRepo {
+            activeSimulatorUdid = nil
+        }
     }
 
     public func jumpToTaskDetail(_ task: TaskRecord) {

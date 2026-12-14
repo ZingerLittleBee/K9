@@ -477,7 +477,7 @@ struct ContentView: View {
                     }
                 )
 
-                if !store.simulators.isEmpty {
+                if store.scopeHasIOSRepo && !store.simulators.isEmpty {
                     let preferredUdid = activeInspectorTask?.simulatorUdid ?? store.simulators.first?.udid
                     let isSimOpen = store.activeSimulatorUdid != nil
                     Button {
