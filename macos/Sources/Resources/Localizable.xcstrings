@@ -2937,19 +2937,19 @@
         }
       }
     },
-    "At Autopilot, CI fixes, review triage and advancing reproduced issues are always on. At Manual, none of this group runs.": {
+    "At Autopilot, CI fixes, review triage, advancing reproduced issues and following up on new issue comments are always on. At Manual, none of this group runs.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "At Autopilot, CI fixes, review triage and advancing reproduced issues are always on. At Manual, none of this group runs."
+            "value": "At Autopilot, CI fixes, review triage, advancing reproduced issues and following up on new issue comments are always on. At Manual, none of this group runs."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "全自动级别下，修 CI、分诊评论和推进已复现 Issue 始终开启；手动级别下这一组都不执行。"
+            "value": "全自动级别下，修 CI、分诊评论、推进已复现 Issue 和跟进 Issue 新评论始终开启；手动级别下这一组都不执行。"
           }
         }
       }
@@ -20444,6 +20444,23 @@
         }
       }
     },
+    "Follow Up on New Issue Comments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow Up on New Issue Comments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟进 Issue 新评论"
+          }
+        }
+      }
+    },
     "Auto-Fix CI & Merge Conflicts": {
       "localizations": {
         "en": {
@@ -25783,6 +25800,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bug 复现成功且还没有已验证的修复时，自动开始实现。"
+          }
+        }
+      }
+    },
+    "When someone else comments on an issue that is waiting for you, K9 picks it up: an evaluated feature request is re-assessed with the comment, and an issue waiting for more information is triaged again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When someone else comments on an issue that is waiting for you, K9 picks it up: an evaluated feature request is re-assessed with the comment, and an issue waiting for more information is triaged again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待你处理的 Issue 收到他人的新评论时，K9 会主动跟进：已评估的需求会结合评论重新评估，等待补充信息的 Issue 会重新分诊。"
           }
         }
       }

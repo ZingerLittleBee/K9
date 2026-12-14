@@ -1338,6 +1338,7 @@ struct SettingsView: View {
         let showTriage = filter.row("autoTriage")
         let showReplies = filter.row("publishReplies")
         let showAdvance = filter.row("autoAdvance")
+        let showCommentFollowup = filter.row("commentFollowup")
         return SettingsCard(kind: .advance) {
             if showCI {
                 row("autoFixCI", filter) {
@@ -1368,8 +1369,16 @@ struct SettingsView: View {
                     toggle("autonomy.auto_advance_reproduced_issue", autonomy.autoAdvanceReproducedIssue, row: "autoAdvance", in: filter)
                 }
             }
+            if showCommentFollowup {
+                if showCI || showTriage || showReplies || showAdvance {
+                    SettingsRowDivider()
+                }
+                row("commentFollowup", filter) {
+                    toggle("autonomy.auto_followup_issue_comments", autonomy.autoFollowupIssueComments, row: "commentFollowup", in: filter)
+                }
+            }
         } note: {
-            Text("At Autopilot, CI fixes, review triage and advancing reproduced issues are always on. At Manual, none of this group runs.")
+            Text("At Autopilot, CI fixes, review triage, advancing reproduced issues and following up on new issue comments are always on. At Manual, none of this group runs.")
         }
     }
 
@@ -2217,6 +2226,11 @@ struct SettingsView: View {
             "autoAdvance", .advance, String(localized: "Auto-Advance Reproduced Issues"),
             String(localized: "When a bug is reproduced and has no verified fix yet, K9 starts implementing it automatically."),
             ["autonomy.auto_advance_reproduced_issue"]
+        )
+        add(
+            "commentFollowup", .advance, String(localized: "Follow Up on New Issue Comments"),
+            String(localized: "When someone else comments on an issue that is waiting for you, K9 picks it up: an evaluated feature request is re-assessed with the comment, and an issue waiting for more information is triaged again."),
+            ["autonomy.auto_followup_issue_comments"]
         )
         add(
             "verifyAfterQA", .gates, String(localized: "Auto-Verify After QA"),
