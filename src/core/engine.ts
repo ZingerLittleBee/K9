@@ -3571,11 +3571,15 @@ async function dispatchQueuedTasksOnce(
                             : "issue-feature.md";
       let mergeConflictSummary = "";
       let conflictMergeStep = "(none)";
+      let baselineSource: BaseSource | null = null;
       if (task.kind === "pr") {
         baseRef = await fetchPRRunBase(config, db, task, prForDispatch, log);
         const current = db.getTask(task.id) || task;
+        if (BASELINE_TEMPLATES.has(templateName)) {
+          baselineSource = await resolveBaseSource(config, db, current, baseRef.slice("origin/".length));
+        }
         if (templateName === "pr-fix-ci.md") {
-          const target = await resolveConflictRoundTarget(config, db, current);
+          const target = await resolveConflictRoundTarget(config, db, current, baselineSource ?? undefined);
           const attempt = request.ci_fix_attempt ?? current.ci_fix_attempt;
           const refusal = conflictRoundRefusal(current, target, attempt, current.ci_status === "failing");
           if (refusal) {
@@ -3594,7 +3598,9 @@ async function dispatchQueuedTasksOnce(
           request.guidance = maintainerGuidance;
           db.updateRun(run.id, { request_json: JSON.stringify(request) });
         } else if (templateName === "pr-qa.md") {
-          conflictMergeStep = conflictMergeInstruction(await resolveConflictRoundTarget(config, db, current));
+          conflictMergeStep = conflictMergeInstruction(
+            await resolveConflictRoundTarget(config, db, current, baselineSource ?? undefined)
+          );
         }
       }
       mergeConflictSummary ||= `No merge conflicts with ${baseRef}.`;
@@ -3703,6 +3709,7 @@ async function dispatchQueuedTasksOnce(
                 BRANCH_NAME: effectiveBranchName,
                 BASE_REF: baseRef,
                 BASE_BRANCH: baseRef.replace(/^(origin\/|refs\/heads\/)/, ""),
+                ...baselineBuildVars(baselineSource, baseRef, agentWorktreePath),
                 EXISTING_FIX_REF: effectiveExistingFixRef,
                 EXISTING_FIX_RUN_RULE: existingFixRule,
                 RELATED_PRS: formatRelatedPRs(taskRelatedPRs),
@@ -8727,9 +8734,10 @@ async function resolveBaseSource(
 async function resolveConflictRoundTarget(
   config: RepoScopedConfig,
   db: K9Database,
-  task: TaskRecord
+  task: TaskRecord,
+  source?: BaseSource
 ): Promise<BaseSource> {
-  const target = await resolveBaseSource(config, db, task);
+  const target = source ?? (await resolveBaseSource(config, db, task));
   const head = task.head_sha;
   if (target.kind !== "commit" || !head) {
     return target;
@@ -8745,6 +8753,28 @@ async function resolveConflictRoundTarget(
     base: target.base,
     reason: `this PR already contains commit ${shortSha(target.sha)} of PR #${target.parentNumber}, the newest one K9 accepted, and PR #${target.parentNumber}'s newer commits are not accepted by K9 yet`,
     failed: false,
+  };
+}
+
+const BASELINE_TEMPLATES = new Set(["pr-qa.md", "pr-verify.md", "pr-fix-ci.md", "task-followup.md"]);
+
+function baselineBuildVars(
+  source: BaseSource | null,
+  baseRef: string,
+  worktreePath: string
+): { BASELINE_REF: string; BASELINE_RULE: string } {
+  if (!source || source.kind === "branch") {
+    return { BASELINE_REF: baseRef, BASELINE_RULE: "" };
+  }
+  if (source.kind === "commit") {
+    return {
+      BASELINE_REF: source.sha,
+      BASELINE_RULE: `K9 accepted only commit \`${shortSha(source.sha)}\` of PR #${source.parentNumber}, whose branch \`${source.base}\` is this PR's base, to run on this Mac, so use that commit and never \`origin/${source.base}\` or a newer commit of it: `,
+    };
+  }
+  return {
+    BASELINE_REF: "<accepted base commit>",
+    BASELINE_RULE: `skip this step in this run, because ${source.reason.replace(/[.\s]+$/, "")}. Do not create a scratch worktree, and do not check out, install, build or serve any commit other than the one in \`${worktreePath}\`. Use only the before shots listed in \`Existing Screenshot Evidence\`, and when an existing screen or page has none, set \`baseline_skip_reason\` to give this reason. The rest of this entry applies only to a run where K9 accepted the base, so do not follow it in this run: `,
   };
 }
 
