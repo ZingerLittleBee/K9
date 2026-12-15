@@ -43,13 +43,28 @@ Projects and their repositories are tables in the same file, described in [Proje
 
 | Key | Meaning |
 |---|---|
-| `type` | `anthropic`, `gemini`, or `openai` (any OpenAI-compatible `/chat/completions` endpoint) |
+| `type` | `anthropic`, `gemini`, or `openai` (any OpenAI-compatible `/chat/completions` endpoint, or ChatGPT with `auth = "subscription"`) |
 | `model` | Model id, required |
-| `api_key_env` | Name of the variable that holds the key, read from `.env` or the environment |
+| `auth` | Optional. `subscription` for a channel that uses your ChatGPT sign-in instead of a key (see below). Without it, or with `api_key`, the channel uses an API key. |
+| `api_key_env` | Name of the variable that holds the key, read from `.env` or the environment. Required for an API-key channel. |
 | `base_url` | Optional. For `anthropic`, the full Messages URL (for example `https://proxy.example.com/v1/messages`); for `openai`, the base before `/chat/completions` (for example `https://llm.example.com/v1`); for `gemini`, the base before `/models/<model>:generateContent` |
 | `monthly_budget_usd`, `*_usd_per_mtok` | See [API provider billing](api-billing.md) |
 
-The K9 Agent runs on `anthropic` and `gemini` channels. A channel is skipped when its key is missing or its budget is used up.
+A channel is ready when its key is set, or for a subscription channel, when you are signed in. A channel that is not ready, or whose budget is used up, is skipped. `k9 doctor` and `k9 config` show each channel's readiness, for example `missing secret ANTHROPIC_API_KEY` or `not signed in to ChatGPT (run "k9 login")`. The K9 Agent runs on `anthropic` and `gemini` API-key channels and on subscription channels; an `openai` API-key channel cannot run it.
+
+**Sign in with ChatGPT.** A subscription channel calls OpenAI with the ChatGPT credential that `k9 login`, the Setup Guide, or the Subscriptions card in Settings > API Providers stores in `auth.json`. It needs a ChatGPT Plus or Pro plan, and its calls draw on that plan instead of being billed per token ([API provider billing](api-billing.md)).
+
+```toml
+[dispatcher.providers.chatgpt]
+type = "openai"
+auth = "subscription"
+model = "gpt-6.1-sol"
+```
+
+- **Fields**: `auth = "subscription"` works only with `type = "openai"`. A subscription channel has no `api_key_env`, `base_url`, `monthly_budget_usd`, or `*_usd_per_mtok`: Settings refuses them, and switching an existing channel to ChatGPT Sign-In removes them. `model` must be a model that Sign in with ChatGPT offers; otherwise calls through the channel fail with `model <id> is not available with Sign in with ChatGPT`.
+- **Signing in**: K9 opens the sign-in page in your browser and receives the result on port 1455 of this Mac, so one sign-in runs at a time. When the browser cannot reach this Mac, paste the final redirect URL instead. After a sign-in, K9 reuses the first subscription channel in `config.toml`, or creates `chatgpt` (`chatgpt-2`, `chatgpt-3`, and so on when that name is taken) with model `gpt-6.1-sol`. It makes the channel active when you ask it to or when the active channel is not ready, and the previous active channel moves into `fallback_providers`.
+- **Signing out**: `k9 logout` or Sign Out in Settings removes the credential and keeps the channel, which is skipped until you sign in again. A running server notices a sign-in or sign-out from the CLI right away.
+- **Other subscriptions**: ChatGPT is the only subscription K9 supports. Claude Pro or Max sign-in is not offered, because Anthropic's terms forbid it in third-party apps, so Anthropic channels always use an API key. A subscription channel never falls back to an `OPENAI_API_KEY` from `.env` or the environment.
 
 **`[executor]`**: `active_engine`, `fallback_engines` (tried in order when the active engine's command is missing or Rex cannot open its tab, and by automatic retries), `effort` (default `high`, passed to the agent as `--effort`), and one `[executor.engines.<name>]` table per agent CLI with `command`, `args`, and `prompt_mode` (`positional` appends the prompt, `flag_i` passes it with `-i`). The default config defines `agy` and `claude`, both with `--dangerously-skip-permissions`.
 
@@ -62,7 +77,9 @@ The K9 Agent runs on `anthropic` and `gemini` channels. A channel is skipped whe
 | Path | Contents |
 |---|---|
 | `config.toml` | The configuration above |
-| `.env` | API keys (mode 600). Never passed to agent runs. |
+| `.env` | API keys (mode 600). A key you save in K9.app, in the Setup Guide or a channel's editor, replaces that variable's line here and keeps every other line. Never passed to agent runs. |
+| `auth.json` | The ChatGPT sign-in credential (mode 600), written by `k9 login`, the Setup Guide, and Settings > API Providers. Created at the first sign-in. Never passed to agent runs. |
+| `installation-id` | A random id for this K9 installation (mode 600), created at the first sign-in and sent as the device id whenever you sign in with ChatGPT |
 | `state.db` | Tasks, runs, drafts, Simulator leases, repository baselines, K9 Agent sessions, and the API usage ledger |
 | `projects/<id>/PROJECT.md` | Shared project documents |
 | `runs/<task_id>/` | `PROMPT.md`, `result.json`, `progress.json`, screenshots, attachments, earlier runs under `history/`, and the `index.html` report |
