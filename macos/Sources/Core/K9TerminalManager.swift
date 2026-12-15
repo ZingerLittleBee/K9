@@ -439,8 +439,11 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         case .custom:
             return K9TerminalThemes.customTheme(for: appearance)
         case .rex:
-            if let theme = remoteTheme ?? lastRexTheme {
-                return theme.terminalTheme
+            if let remoteTheme, !remoteTheme.isBuiltIn {
+                return remoteTheme.terminalTheme
+            }
+            if let lastRexTheme, !lastRexTheme.isBuiltIn {
+                return lastRexTheme.terminalTheme
             }
             return K9TerminalThemes.builtInTheme
         }
@@ -494,7 +497,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
             remoteTheme = theme
             applyColors()
         }
-        if status.themeIsPristine, reportedRexTheme != theme {
+        if status.themeIsPristine, !theme.isBuiltIn, reportedRexTheme != theme {
             reportedRexTheme = theme
             onRexTheme?(theme)
         }
@@ -888,7 +891,7 @@ public final class K9TerminalManager {
     }
 
     private func noteRexTheme(_ theme: RexTerminalTheme) {
-        guard theme != lastRexTheme else { return }
+        guard !theme.isBuiltIn, theme != lastRexTheme else { return }
         lastRexTheme = theme
         if let data = try? JSONEncoder().encode(theme) {
             UserDefaults.standard.set(data, forKey: Self.lastRexThemeDefaultsKey)
@@ -899,8 +902,11 @@ public final class K9TerminalManager {
     }
 
     private static func loadLastRexTheme() -> RexTerminalTheme? {
-        guard let data = UserDefaults.standard.data(forKey: lastRexThemeDefaultsKey) else { return nil }
-        return try? JSONDecoder().decode(RexTerminalTheme.self, from: data)
+        guard let data = UserDefaults.standard.data(forKey: lastRexThemeDefaultsKey),
+              let theme = try? JSONDecoder().decode(RexTerminalTheme.self, from: data),
+              !theme.isBuiltIn
+        else { return nil }
+        return theme
     }
 
     private func observeAppAppearance() {
