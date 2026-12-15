@@ -9527,6 +9527,148 @@ export function unholdTaskAction(
   return updated;
 }
 
+async function mergeRemotePRHeadIntoFixes(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  worktreePath: string,
+  remoteHead: string,
+  headRefName: string,
+  log: LogFn
+): Promise<void> {
+  const refuse = (why: string): Error =>
+    new Error(
+      `PR #${task.number}'s branch ${headRefName} has commits on GitHub up to ${shortSha(remoteHead)} that the local fix commits do not include, so K9 did not push: ${why}`
+    );
+  if (!(await hasCommitObject(worktreePath, remoteHead))) {
+    const fetched = await fetchOriginCommit(config.repo_path, remoteHead);
+    if (!fetched.ok) {
+      throw refuse(`K9 could not fetch ${shortSha(remoteHead)} (${compactDetail(fetched.error)})`);
+    }
+  }
+  if (
+    (await isAncestorCommit(worktreePath, remoteHead, "HEAD")) === true ||
+    (await isAncestorCommit(worktreePath, "HEAD", remoteHead)) === true
+  ) {
+    return;
+  }
+
+  const baseBranch = resolveBaseRef(task).slice("origin/".length);
+  const source = await resolveBaseSource(config, db, task, baseBranch);
+  let baseTip: string | null = null;
+  if (source.kind === "commit") {
+    baseTip = source.sha;
+  } else if (source.kind === "branch") {
+    const fetchedBase = await fetchOriginHead(config.repo_path, baseBranch);
+    if (!fetchedBase.ok) {
+      throw refuse(`K9 could not fetch ${baseBranch} (${compactDetail(fetchedBase.error)})`);
+    }
+    baseTip = fetchedBase.sha;
+  }
+
+  const listRes = await runCommand(
+    [
+      "git",
+      "-C",
+      worktreePath,
+      "rev-list",
+      "--topo-order",
+      "--reverse",
+      "--parents",
+      remoteHead,
+      "--not",
+      "HEAD",
+      ...(baseTip ? [baseTip] : []),
+    ],
+    { timeoutMs: 20000 }
+  );
+  if (listRes.exitCode !== 0) {
+    throw refuse(`K9 could not list them (${compactDetail(listRes.stderr || listRes.stdout)})`);
+  }
+  const unscreened = `review them, then rerun the PR from its current head`;
+  const merges = listRes.stdout
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .filter((parts) => parts[0]);
+  for (const [sha, ...parents] of merges) {
+    if (parents.length !== 2) {
+      throw refuse(
+        `${shortSha(sha)} is a new commit, not a merge of ${baseBranch}, and K9 has not screened it; ${unscreened}`
+      );
+    }
+    const cleanRes = await runCommand(
+      ["git", "-C", worktreePath, "merge-tree", "--write-tree", parents[0], parents[1]],
+      { timeoutMs: 30000 }
+    );
+    const treeRes = await runCommand(
+      ["git", "-C", worktreePath, "rev-parse", "--verify", "--quiet", `${sha}^{tree}`],
+      { timeoutMs: 10000 }
+    );
+    const cleanTree = cleanRes.exitCode === 0 ? cleanRes.stdout.split("\n")[0].trim() : "";
+    if (!cleanTree || treeRes.exitCode !== 0 || treeRes.stdout.trim() !== cleanTree) {
+      throw refuse(
+        `the merge ${shortSha(sha)} is not a clean merge of its parents, so it may carry changes K9 has not screened; ${unscreened}`
+      );
+    }
+  }
+
+  const headRes = await runCommand(["git", "-C", worktreePath, "rev-parse", "HEAD"], { timeoutMs: 10000 });
+  const localHead = headRes.exitCode === 0 ? headRes.stdout.trim() : "";
+  if (!isCommitSha(localHead)) {
+    throw refuse(`K9 could not read the worktree HEAD (${compactDetail(headRes.stderr || headRes.stdout)})`);
+  }
+  const mergeRes = await runCommand(
+    ["git", "-C", worktreePath, "merge-tree", "--write-tree", localHead, remoteHead],
+    { timeoutMs: 30000 }
+  );
+  const mergedTree = mergeRes.exitCode === 0 ? mergeRes.stdout.split("\n")[0].trim() : "";
+  if (!mergedTree) {
+    throw refuse(
+      mergeRes.exitCode === 1
+        ? `merging them into the local fix commits conflicts; resolve it in Rex, then push again`
+        : `git merge-tree failed (${compactDetail(mergeRes.stderr || mergeRes.stdout)})`
+    );
+  }
+  const commitRes = await runCommand(
+    [
+      "git",
+      "-C",
+      worktreePath,
+      "commit-tree",
+      mergedTree,
+      "-p",
+      localHead,
+      "-p",
+      remoteHead,
+      "-m",
+      `Merge branch '${headRefName}' from GitHub`,
+    ],
+    { timeoutMs: 15000 }
+  );
+  const mergeSha = commitRes.exitCode === 0 ? commitRes.stdout.trim() : "";
+  if (!isCommitSha(mergeSha)) {
+    throw refuse(`K9 could not record the merge (${compactDetail(commitRes.stderr || commitRes.stdout)})`);
+  }
+  const moveRes = await runCommand(["git", "-C", worktreePath, "reset", "--keep", mergeSha], {
+    timeoutMs: 20000,
+  });
+  if (moveRes.exitCode !== 0) {
+    throw refuse(
+      `K9 could not move the worktree to the merge ${shortSha(mergeSha)} (${compactDetail(moveRes.stderr || moveRes.stdout)})`
+    );
+  }
+  recordTaskDecision(task.id, {
+    phase: "push",
+    decision: "merged-remote-head",
+    why: `GitHub's branch ${headRefName} had moved to ${shortSha(remoteHead)} with only merges of ${baseBranch}, so K9 merged it into the local fix commits before pushing`,
+    evidence: `local=${shortSha(localHead)} remote=${shortSha(remoteHead)} merge=${shortSha(mergeSha)} remoteMerges=${merges.length}`,
+    result: "merged",
+  });
+  log(
+    `Merged ${shortSha(remoteHead)} from ${headRefName} into the local fixes of ${task.id} (${shortSha(mergeSha)}); it adds only merges of ${baseBranch}`
+  );
+}
+
 async function pushPRWorktreeFixes(
   cfg: K9Config,
   db: K9Database,
@@ -9557,13 +9699,14 @@ async function pushPRWorktreeFixes(
     aheadCount =
       rebasedAheadRes.exitCode === 0 ? Number(rebasedAheadRes.stdout.trim() || "1") || 1 : 1;
   } else {
+    await mergeRemotePRHeadIntoFixes(config, db, task, task.worktree_path, target.headRefOid, target.headRefName, log);
     const aheadRes = await runCommand(
       ["git", "-C", task.worktree_path, "rev-list", "--count", "--first-parent", `${target.headRefOid}..HEAD`],
       { timeoutMs: 15000 }
     );
     if (aheadRes.exitCode !== 0) {
       throw new Error(
-        `PR #${task.number} head (${target.headRefOid.slice(0, 7)}) is not an ancestor of local HEAD; rerun before pushing fixes.`
+        `Could not count the local fix commits of PR #${task.number} on top of its head ${shortSha(target.headRefOid)}: ${compactDetail(aheadRes.stderr || aheadRes.stdout)}`
       );
     }
     aheadCount = Number(aheadRes.stdout.trim() || "0");
