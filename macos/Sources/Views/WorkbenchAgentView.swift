@@ -1877,7 +1877,7 @@ struct WorkbenchAgentView: View {
             case "empty": return String(localized: "The agent returned no reply")
             case "refused": return String(localized: "The model declined this request. Rephrase it, or start a new conversation.")
             case "stopped": return String(localized: "Stopped.")
-            case "step_limit": return String(localized: "Paused after 12 tool steps. Send a message to let it continue.")
+            case "step_limit": return String(localized: "Paused after many rounds of tool calls. Send a message to let it continue.")
             case "truncated": return String(localized: "The reply was cut off at the output limit.")
             default: return message.text
             }

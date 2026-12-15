@@ -27517,18 +27517,19 @@
         }
       }
     },
-    "Paused after 12 tool steps. Send a message to let it continue.": {
+    "Paused after many rounds of tool calls. Send a message to let it continue.": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Paused after 12 tool steps. Send a message to let it continue."
+            "value": "Paused after many rounds of tool calls. Send a message to let it continue."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已连续调用 12 次工具，先停在这里。发一条消息让它继续。"
+            "value": "已连续进行多轮工具调用，先停在这里。发一条消息让它继续。"
           }
         }
       }

@@ -26,6 +26,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - K9.app no longer fails to load a run result whose check has a phase it does not know.
 - A run that fails to launch is recorded in the task's decision log and notifies you (`[notifications] macos_popup`). Runs other than follow-ups are retried with a delay, up to the task's retry limit, instead of failing the task at once, and a reproduced issue whose fix run never started is advanced again after a follow-up.
 - A server started from source no longer fails a run when a prompt template uses a placeholder it does not provide yet: it renders the template it read at startup and logs that it needs a restart.
+- The Workbench notice shown when the K9 Agent pauses after a long run of tool calls no longer says it stopped after 12 tool steps, which did not match the actual limit.
 
 ## [0.1.0] - 2026-12-15
 
