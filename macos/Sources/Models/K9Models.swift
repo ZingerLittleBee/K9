@@ -3576,6 +3576,7 @@ public struct ApiUsageTotals: Codable, Hashable, Sendable {
     public var costUsd: Double
     public var calls: Int
     public var unpricedCalls: Int
+    public var subscriptionCalls: Int
     public var inputTokens: Int
     public var outputTokens: Int
     public var cacheReadTokens: Int
@@ -3585,6 +3586,7 @@ public struct ApiUsageTotals: Codable, Hashable, Sendable {
         case costUsd = "cost_usd"
         case calls
         case unpricedCalls = "unpriced_calls"
+        case subscriptionCalls = "subscription_calls"
         case inputTokens = "input_tokens"
         case outputTokens = "output_tokens"
         case cacheReadTokens = "cache_read_tokens"
@@ -3595,6 +3597,7 @@ public struct ApiUsageTotals: Codable, Hashable, Sendable {
         costUsd: Double = 0,
         calls: Int = 0,
         unpricedCalls: Int = 0,
+        subscriptionCalls: Int = 0,
         inputTokens: Int = 0,
         outputTokens: Int = 0,
         cacheReadTokens: Int = 0,
@@ -3603,6 +3606,7 @@ public struct ApiUsageTotals: Codable, Hashable, Sendable {
         self.costUsd = costUsd
         self.calls = calls
         self.unpricedCalls = unpricedCalls
+        self.subscriptionCalls = subscriptionCalls
         self.inputTokens = inputTokens
         self.outputTokens = outputTokens
         self.cacheReadTokens = cacheReadTokens
@@ -3614,6 +3618,7 @@ public struct ApiUsageTotals: Codable, Hashable, Sendable {
         costUsd = (try? container.decodeIfPresent(Double.self, forKey: .costUsd)) ?? 0
         calls = (try? container.decodeIfPresent(Int.self, forKey: .calls)) ?? 0
         unpricedCalls = (try? container.decodeIfPresent(Int.self, forKey: .unpricedCalls)) ?? 0
+        subscriptionCalls = (try? container.decodeIfPresent(Int.self, forKey: .subscriptionCalls)) ?? 0
         inputTokens = (try? container.decodeIfPresent(Int.self, forKey: .inputTokens)) ?? 0
         outputTokens = (try? container.decodeIfPresent(Int.self, forKey: .outputTokens)) ?? 0
         cacheReadTokens = (try? container.decodeIfPresent(Int.self, forKey: .cacheReadTokens)) ?? 0
@@ -3626,8 +3631,15 @@ public struct ApiUsageTotals: Codable, Hashable, Sendable {
         calls > 0 && unpricedCalls >= calls
     }
 
+    public var isFullySubscription: Bool {
+        calls > 0 && subscriptionCalls >= calls
+    }
+
     public var costLabel: String {
-        isFullyUnpriced ? String(localized: "\(calls) API calls") : K9Formatter.usd(costUsd)
+        if isFullySubscription {
+            return String(localized: "Subscription")
+        }
+        return isFullyUnpriced ? String(localized: "\(calls) API calls") : K9Formatter.usd(costUsd)
     }
 
     public var breakdownText: String {
@@ -3640,6 +3652,9 @@ public struct ApiUsageTotals: Codable, Hashable, Sendable {
         ]
         if unpricedCalls > 0 {
             lines.append(String(localized: "Calls Without a Price: \(unpricedCalls.formatted())"))
+        }
+        if subscriptionCalls > 0 {
+            lines.append(String(localized: "Subscription Calls: \(subscriptionCalls.formatted())"))
         }
         return lines.joined(separator: "\n")
     }
@@ -3760,6 +3775,7 @@ public struct ApiUsagePurposeTotal: Codable, Hashable, Sendable, Identifiable {
     public var purpose: String
     public var costUsd: Double
     public var calls: Int
+    public var subscriptionCalls: Int
 
     public var id: String { purpose }
 
@@ -3767,6 +3783,7 @@ public struct ApiUsagePurposeTotal: Codable, Hashable, Sendable, Identifiable {
         case purpose
         case costUsd = "cost_usd"
         case calls
+        case subscriptionCalls = "subscription_calls"
     }
 
     public init(from decoder: Decoder) throws {
@@ -3774,6 +3791,11 @@ public struct ApiUsagePurposeTotal: Codable, Hashable, Sendable, Identifiable {
         purpose = try container.decode(String.self, forKey: .purpose)
         costUsd = (try? container.decodeIfPresent(Double.self, forKey: .costUsd)) ?? 0
         calls = (try? container.decodeIfPresent(Int.self, forKey: .calls)) ?? 0
+        subscriptionCalls = (try? container.decodeIfPresent(Int.self, forKey: .subscriptionCalls)) ?? 0
+    }
+
+    public var isFullySubscription: Bool {
+        calls > 0 && subscriptionCalls >= calls
     }
 }
 
@@ -3870,6 +3892,7 @@ public struct ApiUsageEntry: Codable, Hashable, Sendable, Identifiable {
             costUsd: costUsd ?? 0,
             calls: 1,
             unpricedCalls: costUsd == nil ? 1 : 0,
+            subscriptionCalls: isSubscription ? 1 : 0,
             inputTokens: inputTokens,
             outputTokens: outputTokens,
             cacheReadTokens: cacheReadTokens,
@@ -4028,6 +4051,7 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
     public var documentInlineLimit: Int?
     public var apiUsage: ApiUsageReport?
     public var agentModelBudgetBlocked: Bool?
+    public var agentModelProblem: String?
     public var subscriptions: [SettingsSubscription]
     public var environment: SetupEnvironment?
 
@@ -4050,6 +4074,7 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
         case documentInlineLimit = "document_inline_limit"
         case apiUsage = "api_usage"
         case agentModelBudgetBlocked = "agent_model_budget_blocked"
+        case agentModelProblem = "agent_model_problem"
         case subscriptions
         case environment
     }
@@ -4074,6 +4099,7 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
         documentInlineLimit = try? container.decodeIfPresent(Int.self, forKey: .documentInlineLimit)
         apiUsage = try? container.decodeIfPresent(ApiUsageReport.self, forKey: .apiUsage)
         agentModelBudgetBlocked = try? container.decodeIfPresent(Bool.self, forKey: .agentModelBudgetBlocked)
+        agentModelProblem = (try? container.decodeIfPresent(String.self, forKey: .agentModelProblem)).flatMap { $0.isEmpty ? nil : $0 }
         subscriptions = (try? container.decodeIfPresent(K9LossyArray<SettingsSubscription>.self, forKey: .subscriptions))?.elements ?? []
         environment = try? container.decodeIfPresent(SetupEnvironment.self, forKey: .environment)
     }
@@ -4094,6 +4120,15 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
     public var hasRepository: Bool {
         guard let projects else { return !values.repo.isEmpty }
         return projects.contains { !$0.repos.isEmpty }
+    }
+
+    public func providerOrderUses(_ subscription: SettingsSubscription) -> Bool {
+        let order = [values.activeProvider] + values.fallbackProviders
+        return subscription.channels.contains { order.contains($0) }
+    }
+
+    public func canUseSubscription(_ subscription: SettingsSubscription) -> Bool {
+        subscription.signedIn && !providerOrderUses(subscription)
     }
 
     public func subscription(for provider: SettingsProvider) -> SettingsSubscription? {
@@ -4237,6 +4272,7 @@ public struct SettingsSubscription: Codable, Hashable, Sendable, Identifiable {
     public var account: String?
     public var expiresAt: String?
     public var channels: [String]
+    public var problem: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -4248,6 +4284,7 @@ public struct SettingsSubscription: Codable, Hashable, Sendable, Identifiable {
         case account
         case expiresAt = "expires_at"
         case channels
+        case problem
     }
 
     public init(from decoder: Decoder) throws {
@@ -4261,6 +4298,7 @@ public struct SettingsSubscription: Codable, Hashable, Sendable, Identifiable {
         account = try? container.decodeIfPresent(String.self, forKey: .account)
         expiresAt = try? container.decodeIfPresent(String.self, forKey: .expiresAt)
         channels = (try? container.decodeIfPresent([String].self, forKey: .channels)) ?? []
+        problem = (try? container.decodeIfPresent(String.self, forKey: .problem)).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     public var localizedLabel: String {
@@ -4584,7 +4622,7 @@ public struct SettingsRuntime: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-public enum IpcAction: String, Codable, Sendable {
+public enum IpcAction: String, Codable, Sendable, CaseIterable {
     case ping = "ping"
     case status = "status"
     case subscribe = "subscribe"
@@ -4678,6 +4716,7 @@ public enum IpcAction: String, Codable, Sendable {
     case subscriptionLoginCancel = "subscription_login_cancel"
     case subscriptionLoginGet = "subscription_login_get"
     case subscriptionLogout = "subscription_logout"
+    case subscriptionUse = "subscription_use"
     case providerTest = "provider_test"
     case environmentCheck = "environment_check"
     case shutdown = "shutdown"
@@ -4796,6 +4835,10 @@ public struct IpcEvent: Decodable, Sendable {
     public let data: JSONValue?
     public let snapshot: ServerSnapshot?
     public let message: String?
+
+    func replacingError(_ error: String) -> IpcEvent {
+        IpcEvent(type: type, id: id, ok: ok, error: error, data: data, snapshot: snapshot, message: message)
+    }
 }
 
 public struct K9NavigationLocation: Hashable, Sendable {
@@ -4912,6 +4955,11 @@ public enum K9FilterMode: String, CaseIterable, Identifiable, Hashable, Sendable
             return task.status == .archived
         }
     }
+}
+
+public struct K9OutdatedServer: Equatable, Sendable {
+    public let executable: String?
+    public let stillOutdatedAfterRestart: Bool
 }
 
 public enum K9ConnectionState: String, Equatable, Sendable {

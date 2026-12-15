@@ -61,6 +61,7 @@ export function emptyApiUsageTotals(): ApiUsageTotals {
     cost_usd: 0,
     calls: 0,
     unpriced_calls: 0,
+    subscription_calls: 0,
     input_tokens: 0,
     output_tokens: 0,
     cache_read_tokens: 0,

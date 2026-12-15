@@ -3,6 +3,8 @@ import SwiftUI
 struct ProjectDocumentDraftPanel: View {
     @Binding var notes: String
     let provider: String?
+    let missingProviderText: String
+    let missingProviderHelp: String
     let readableRepos: [RepoSummary]
     let missingRepos: [RepoSummary]
     let modeLine: String
@@ -71,10 +73,11 @@ struct ProjectDocumentDraftPanel: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(K9Hue.amber.symbolColor)
-                Text(String(localized: "No model connected"))
+                Text(missingProviderText)
                     .font(.system(size: 11))
                     .foregroundStyle(K9Hue.amber.textColor)
                     .lineLimit(1)
+                    .help(missingProviderHelp)
             }
             Spacer(minLength: 0)
         }

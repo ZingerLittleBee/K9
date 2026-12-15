@@ -346,6 +346,11 @@ struct SetupConnectStep: View {
         store.settings?.providers.first { $0.type == model.keyProvider && !$0.isSubscription }
     }
 
+    private var agentModelUnavailable: Bool {
+        guard let settings = store.settings, settings.hasReadyChannel else { return false }
+        return (settings.agentModel ?? "").isEmpty && settings.agentModelBudgetBlocked != true
+    }
+
     private var keyEnvName: String {
         keyChannel?.apiKeyEnv ?? ProviderEditorSheet.defaultKeyEnv(for: model.keyProvider)
     }
@@ -365,7 +370,12 @@ struct SetupConnectStep: View {
                 message: String(localized: "K9 calls a model for quick decisions: screening PRs, triaging issues, writing summaries, and the K9 Agent chat. Coding agents keep their own sign-in.")
             )
             if let channel = connectedChannel {
-                connectedRow(channel)
+                VStack(alignment: .leading, spacing: 8) {
+                    connectedRow(channel)
+                    if agentModelUnavailable {
+                        agentModelNote
+                    }
+                }
             }
             if let subscriptionId {
                 SetupCard {
@@ -431,6 +441,36 @@ struct SetupConnectStep: View {
             RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
                 .strokeBorder(K9Hue.green.baseColor.opacity(0.28), lineWidth: 0.75)
         )
+    }
+
+    private var agentModelNote: some View {
+        HStack(alignment: .top, spacing: 7) {
+            K9LineAlignedIcon(
+                symbolName: "exclamationmark.triangle.fill",
+                color: K9Hue.amber.symbolColor,
+                iconSize: 11.5,
+                boxWidth: 15,
+                lineHeight: 16
+            )
+            if let problem = store.settings?.agentModelProblem {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("The K9 Agent can't run on its channel's current model. Change the model in Settings › API Providers.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: problem)
+                        .font(.system(size: 11))
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+            } else {
+                Text("The K9 Agent runs only on an Anthropic or Gemini API key or a ChatGPT sign-in. Add one below to use it.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     private var apiKeyCard: some View {

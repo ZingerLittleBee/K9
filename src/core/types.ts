@@ -55,6 +55,7 @@ export interface ApiUsageTotals {
   cost_usd: number;
   calls: number;
   unpriced_calls: number;
+  subscription_calls: number;
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens: number;
@@ -96,6 +97,7 @@ export interface ApiUsagePurposeTotal {
   purpose: ApiUsagePurpose;
   cost_usd: number;
   calls: number;
+  subscription_calls: number;
 }
 
 export interface ApiUsageReport {
@@ -911,109 +913,115 @@ export interface ServerSnapshot {
   workbench: WorkbenchState;
 }
 
+export const IPC_ACTIONS = [
+  "ping",
+  "status",
+  "subscribe",
+  "tick",
+  "gc",
+  "pause",
+  "resume",
+  "enqueue_pr",
+  "enqueue_issue",
+  "dispatch_task",
+  "rerun_task",
+  "kill_task",
+  "capture_rex",
+  "focus_rex",
+  "report_progress",
+  "skip_task",
+  "hold_task",
+  "unhold_task",
+  "archive_task",
+  "unarchive_task",
+  "cycle_provider",
+  "cycle_engine",
+  "set_provider",
+  "set_engine",
+  "approve_draft",
+  "dismiss_draft",
+  "regenerate_draft",
+  "refresh_decision_summary",
+  "implement_issue",
+  "create_pr_from_issue",
+  "create_feature_eval",
+  "approve_evaluation",
+  "reject_evaluation",
+  "test_evaluation",
+  "followup_task",
+  "get_task_conversation",
+  "get_followup_transcript",
+  "fix_ci",
+  "cancel_fix_ci",
+  "approve_pr_workflows",
+  "merge_pr",
+  "cancel_auto_merge",
+  "close_task",
+  "install_on_device",
+  "preview_start",
+  "preview_stop",
+  "preview_status",
+  "babysit_pr",
+  "reply_review_thread",
+  "triage_review_threads",
+  "set_task_autonomy",
+  "run_independent_verify",
+  "run_interrogate",
+  "get_decision_log",
+  "restack_stack",
+  "ship_stack",
+  "audit_disk",
+  "clean_disk",
+  "enqueue_local_branch",
+  "create_issue",
+  "dispatch_adhoc",
+  "scan_comment_slop",
+  "get_reflect_lessons",
+  "run_reflect",
+  "workbench_send",
+  "workbench_get_session",
+  "workbench_stop",
+  "workbench_archive",
+  "workbench_unarchive",
+  "workbench_rename",
+  "settings_get",
+  "settings_set",
+  "settings_upsert_provider",
+  "settings_remove_provider",
+  "settings_upsert_engine",
+  "settings_remove_engine",
+  "settings_create_simulator",
+  "settings_upsert_project",
+  "settings_remove_project",
+  "settings_upsert_repo",
+  "settings_remove_repo",
+  "settings_set_secret",
+  "subscription_login_start",
+  "subscription_login_respond",
+  "subscription_login_cancel",
+  "subscription_login_get",
+  "subscription_logout",
+  "subscription_use",
+  "provider_test",
+  "environment_check",
+  "get_project_document",
+  "set_project_document",
+  "draft_project_document",
+  "get_project_document_draft",
+  "stop_project_document_draft",
+  "dismiss_project_document_draft",
+  "get_api_usage",
+  "get_task_api_usage",
+  "get_task_comments",
+  "set_comments_read",
+  "shutdown",
+] as const;
+
+export type IpcAction = (typeof IPC_ACTIONS)[number];
+
 export interface IpcRequest {
   id: string;
-  action:
-    | "ping"
-    | "status"
-    | "subscribe"
-    | "tick"
-    | "gc"
-    | "pause"
-    | "resume"
-    | "enqueue_pr"
-    | "enqueue_issue"
-    | "dispatch_task"
-    | "rerun_task"
-    | "kill_task"
-    | "capture_rex"
-    | "focus_rex"
-    | "report_progress"
-    | "skip_task"
-    | "hold_task"
-    | "unhold_task"
-    | "archive_task"
-    | "unarchive_task"
-    | "cycle_provider"
-    | "cycle_engine"
-    | "set_provider"
-    | "set_engine"
-    | "approve_draft"
-    | "dismiss_draft"
-    | "regenerate_draft"
-    | "refresh_decision_summary"
-    | "implement_issue"
-    | "create_pr_from_issue"
-    | "create_feature_eval"
-    | "approve_evaluation"
-    | "reject_evaluation"
-    | "test_evaluation"
-    | "followup_task"
-    | "get_task_conversation"
-    | "get_followup_transcript"
-    | "fix_ci"
-    | "cancel_fix_ci"
-    | "approve_pr_workflows"
-    | "merge_pr"
-    | "cancel_auto_merge"
-    | "close_task"
-    | "install_on_device"
-    | "preview_start"
-    | "preview_stop"
-    | "preview_status"
-    | "babysit_pr"
-    | "reply_review_thread"
-    | "triage_review_threads"
-    | "set_task_autonomy"
-    | "run_independent_verify"
-    | "run_interrogate"
-    | "get_decision_log"
-    | "restack_stack"
-    | "ship_stack"
-    | "audit_disk"
-    | "clean_disk"
-    | "enqueue_local_branch"
-    | "create_issue"
-    | "dispatch_adhoc"
-    | "scan_comment_slop"
-    | "get_reflect_lessons"
-    | "run_reflect"
-    | "workbench_send"
-    | "workbench_get_session"
-    | "workbench_stop"
-    | "workbench_archive"
-    | "workbench_unarchive"
-    | "workbench_rename"
-    | "settings_get"
-    | "settings_set"
-    | "settings_upsert_provider"
-    | "settings_remove_provider"
-    | "settings_upsert_engine"
-    | "settings_remove_engine"
-    | "settings_create_simulator"
-    | "settings_upsert_project"
-    | "settings_remove_project"
-    | "settings_upsert_repo"
-    | "settings_remove_repo"
-    | "settings_set_secret"
-    | "subscription_login_start"
-    | "subscription_login_respond"
-    | "subscription_login_cancel"
-    | "subscription_login_get"
-    | "subscription_logout"
-    | "provider_test"
-    | "environment_check"
-    | "get_project_document"
-    | "set_project_document"
-    | "draft_project_document"
-    | "get_project_document_draft"
-    | "stop_project_document_draft"
-    | "dismiss_project_document_draft"
-    | "get_api_usage"
-    | "get_task_api_usage"
-    | "get_task_comments"
-    | "set_comments_read"
-    | "shutdown";
+  action: IpcAction;
   payload?: Record<string, unknown>;
 }
 

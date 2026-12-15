@@ -218,6 +218,8 @@ struct ProjectDocumentEditor: View {
                 ProjectDocumentDraftPanel(
                     notes: draftNotes,
                     provider: store.projectDraftProvider,
+                    missingProviderText: store.agentModelMissingText,
+                    missingProviderHelp: store.agentModelMissingHelp,
                     readableRepos: readableRepos,
                     missingRepos: missingRepos,
                     modeLine: draftModeLine,

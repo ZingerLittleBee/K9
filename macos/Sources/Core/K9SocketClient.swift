@@ -47,6 +47,13 @@ public struct K9ServerInfo: Decodable, Sendable {
     public let version: String?
     public let standalone: Bool?
     public let executable: String?
+    public let actions: [String]?
+
+    public var missingActions: [IpcAction] {
+        guard let actions else { return IpcAction.allCases }
+        let supported = Set(actions)
+        return IpcAction.allCases.filter { !supported.contains($0.rawValue) }
+    }
 }
 
 public enum K9StreamEvent: Sendable {
@@ -236,7 +243,7 @@ public final class K9SocketClient: @unchecked Sendable {
                                 if let event = try? decoder.decode(IpcEvent.self, from: lineData),
                                    event.type == .response,
                                    event.id == requestId {
-                                    finish(.success(event))
+                                    finish(.success(Self.explainingUnknownAction(event)))
                                     return
                                 }
                             }
@@ -272,7 +279,14 @@ public final class K9SocketClient: @unchecked Sendable {
         guard let response = try? await send(action: .ping, timeoutSeconds: 1.5), response.ok == true else {
             return nil
         }
-        return response.data?.decoded(as: K9ServerInfo.self) ?? K9ServerInfo(version: nil, standalone: nil, executable: nil)
+        return response.data?.decoded(as: K9ServerInfo.self) ?? K9ServerInfo(version: nil, standalone: nil, executable: nil, actions: nil)
+    }
+
+    static func explainingUnknownAction(_ event: IpcEvent) -> IpcEvent {
+        guard event.ok == false, let error = event.error, error.hasPrefix("Unknown action: ") else {
+            return event
+        }
+        return event.replacingError(String(localized: "The K9 server is older than this app and can't do this yet. Restart the K9 server to load the current version."))
     }
 
     public func isServerAlive() async -> Bool {

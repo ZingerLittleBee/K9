@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { AuthOperationOptions, Credential, CredentialInfo, CredentialStore } from "@earendil-works/pi-ai";
-import { AUTH_PATH, INSTALLATION_ID_PATH } from "./paths";
+import { AUTH_PATH, INSTALLATION_ID_PATH, collapseHome } from "./paths";
 
 const LOCK_STALE_MS = 30_000;
 const LOCK_WAIT_MS = 60_000;
@@ -31,6 +31,12 @@ export interface CredentialSummary {
   signed_in: boolean;
   expires_at: string | null;
   account: string | null;
+  problem: string | null;
+}
+
+export interface CredentialPeek {
+  credential: Credential | undefined;
+  problem: string | null;
 }
 
 function isMissing(error: unknown): boolean {
@@ -87,11 +93,20 @@ export class FileCredentialStore implements CredentialStore {
     }, options?.signal);
   }
 
-  peekSync(providerId: string): Credential | undefined {
+  peekSync(providerId: string): CredentialPeek {
     try {
-      return this.entry(this.load(), providerId);
-    } catch {
-      return undefined;
+      return { credential: this.entry(this.load(), providerId), problem: null };
+    } catch (error) {
+      return { credential: undefined, problem: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  problemSync(): string | null {
+    try {
+      this.load();
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
     }
   }
 
@@ -158,6 +173,7 @@ export class FileCredentialStore implements CredentialStore {
   }
 
   private load(): CredentialMap {
+    const shown = collapseHome(this.path);
     let text: string;
     try {
       text = readFileSync(this.path, "utf8");
@@ -165,16 +181,17 @@ export class FileCredentialStore implements CredentialStore {
       if (isMissing(error)) {
         return {};
       }
-      throw error;
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      throw new Error(`${shown} could not be read${code ? ` (${code})` : ""}. Fix or delete it, then sign in again`);
     }
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
     } catch {
-      throw new Error(`${this.path} is not valid JSON. Fix or delete it, then sign in again`);
+      throw new Error(`${shown} is not valid JSON. Fix or delete it, then sign in again`);
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error(`${this.path} must hold a JSON object. Fix or delete it, then sign in again`);
+      throw new Error(`${shown} must hold a JSON object. Fix or delete it, then sign in again`);
     }
     return parsed as CredentialMap;
   }
@@ -204,10 +221,6 @@ export class FileCredentialStore implements CredentialStore {
 
 export const credentialStore = new FileCredentialStore(AUTH_PATH);
 
-export function hasCredentialSync(piProviderId: string): boolean {
-  return credentialStore.peekSync(piProviderId) !== undefined;
-}
-
 function tokenAccount(token: unknown): string | null {
   if (typeof token !== "string") {
     return null;
@@ -229,18 +242,19 @@ function tokenAccount(token: unknown): string | null {
 }
 
 export function credentialSummarySync(piProviderId: string): CredentialSummary {
-  const credential = credentialStore.peekSync(piProviderId);
+  const { credential, problem } = credentialStore.peekSync(piProviderId);
   if (!credential) {
-    return { signed_in: false, expires_at: null, account: null };
+    return { signed_in: false, expires_at: null, account: null, problem };
   }
   if (credential.type !== "oauth") {
-    return { signed_in: true, expires_at: null, account: null };
+    return { signed_in: true, expires_at: null, account: null, problem: null };
   }
   const expires = Number(credential.expires);
   return {
     signed_in: true,
     expires_at: Number.isFinite(expires) && expires > 0 ? new Date(expires).toISOString() : null,
     account: tokenAccount(credential.access),
+    problem: null,
   };
 }
 

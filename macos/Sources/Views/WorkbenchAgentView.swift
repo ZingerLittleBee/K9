@@ -684,7 +684,7 @@ struct WorkbenchAgentView: View {
                 metaSeparator
                 if let usage = session.usage, usage.calls > 0 {
                     Text(verbatim: usage.costLabel)
-                        .font(.system(size: 10.5, design: .monospaced))
+                        .font(.system(size: 10.5, design: usage.isFullySubscription ? .default : .monospaced))
                         .help(usage.breakdownText)
                     metaSeparator
                 }
@@ -699,12 +699,10 @@ struct WorkbenchAgentView: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(K9Hue.amber.symbolColor)
-                if store.workbench.providerBudgetBlocked == true {
-                    Text(String(localized: "Every K9 Agent provider reached its monthly budget"))
-                        .foregroundStyle(K9Hue.amber.textColor)
-                } else {
-                    Text(String(localized: "No model connected"))
-                        .foregroundStyle(K9Hue.amber.textColor)
+                Text(store.agentModelMissingText)
+                    .foregroundStyle(K9Hue.amber.textColor)
+                    .help(store.agentModelMissingHelp)
+                if store.workbench.providerBudgetBlocked != true {
                     Button {
                         store.openSetupGuide(at: .connectModel)
                     } label: {

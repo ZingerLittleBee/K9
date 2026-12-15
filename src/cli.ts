@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AuthInteraction, AuthPrompt } from "@earendil-works/pi-ai";
 import {
+  defaultConfig,
   ensureK9Home,
   loadConfig,
   resolveDeviceDerivedPath,
@@ -269,11 +270,21 @@ function printCheck(mark: string, title: string, detail: string | null, fix: str
 }
 
 async function runDoctor(): Promise<void> {
-  const cfg = loadConfig();
+  let cfg: K9Config | null = null;
+  let configError: string | null = null;
+  try {
+    cfg = loadConfig();
+  } catch (err) {
+    configError = err instanceof Error ? err.message : String(err);
+  }
   console.log("Checked from this terminal; K9.app starts its server with your login shell's environment.");
   console.log("");
-  const environment = await runEnvironmentCheck(cfg);
   let missing = 0;
+  if (configError !== null) {
+    missing += 1;
+    printCheck("✗", "config.toml", `${collapseHome(CONFIG_PATH)} could not be read: ${configError}`, null, null);
+  }
+  const environment = await runEnvironmentCheck(cfg ?? defaultConfig());
   for (const check of environment.checks) {
     if (check.required && check.status === "missing") {
       missing += 1;
@@ -281,6 +292,12 @@ async function runDoctor(): Promise<void> {
     printCheck(CHECK_MARKS[check.status], check.title, check.detail, check.fix, check.link);
   }
   console.log("");
+  if (cfg === null) {
+    console.log("API channels and repositories are checked once config.toml can be read.");
+    console.log("");
+    console.log(`${missing} required item(s) missing.`);
+    process.exit(1);
+  }
   console.log("API channel:");
   const lines = channelLines(cfg);
   if (lines.length === 0) {
@@ -366,6 +383,11 @@ async function runLogin(args: string[]): Promise<void> {
     process.exit(1);
   }
   const def = subscriptionArgs(args, "Usage: k9 login [chatgpt] [--activate]", ["--activate"]);
+  const storeProblem = credentialStore.problemSync();
+  if (storeProblem) {
+    console.error(`Sign-in failed: ${storeProblem}`);
+    process.exit(1);
+  }
   const control = loginControl();
   const onInterrupt = () => {
     if (control.cancelled()) {
@@ -441,7 +463,12 @@ async function runLogout(args: string[]): Promise<void> {
     process.exit(1);
   }
   const def = subscriptionArgs(args, "Usage: k9 logout [chatgpt]", []);
-  await credentialStore.delete(def.pi_provider);
+  try {
+    await credentialStore.delete(def.pi_provider);
+  } catch (err) {
+    console.error(`Sign-out failed: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
   console.log(`Signed out of ${def.label}.`);
 }
 

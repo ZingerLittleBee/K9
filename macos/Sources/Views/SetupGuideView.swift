@@ -113,6 +113,12 @@ struct SetupGuideView: View {
                 .fill(K9Surface.columnSeam(colorScheme))
                 .frame(width: 0.5)
             VStack(spacing: 0) {
+                if isConnected, let outdated = store.outdatedServer {
+                    OutdatedServerBanner(store: store, outdated: outdated)
+                    Rectangle()
+                        .fill(K9Surface.columnSeam(colorScheme))
+                        .frame(height: 0.5)
+                }
                 ZStack(alignment: .topLeading) {
                     stepContent
                         .id(step)

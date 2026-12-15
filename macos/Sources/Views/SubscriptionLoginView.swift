@@ -42,7 +42,9 @@ struct SubscriptionLoginPanel: View {
     @State private var isStarting = false
     @State private var isCancelling = false
     @State private var isAnswering = false
+    @State private var isSwitching = false
     @State private var actionError: String?
+    @State private var switchError: String?
     @State private var promptError: String?
     @State private var showsManualEntry = false
     @State private var answer = ""
@@ -90,6 +92,11 @@ struct SubscriptionLoginPanel: View {
 
     private var canStart: Bool {
         store.connectionState.isConnected && !isStarting
+    }
+
+    private var canSwitch: Bool {
+        guard let subscription, let settings = store.settings else { return false }
+        return settings.canUseSubscription(subscription)
     }
 
     var body: some View {
@@ -154,13 +161,11 @@ struct SubscriptionLoginPanel: View {
     private var phaseContent: some View {
         switch phase {
         case .idle:
-            EmptyView()
+            if let problem = subscription?.problem {
+                SettingsSheetError(message: problem)
+            }
         case .signedIn(let account):
-            statusLine(
-                symbolName: "checkmark.circle.fill",
-                hue: .green,
-                text: account.map { String(localized: "Signed in as \($0)") } ?? String(localized: "Signed In")
-            )
+            signedInView(account)
         case .running(let flow):
             runningView(flow)
         case .succeeded(let flow):
@@ -178,6 +183,38 @@ struct SubscriptionLoginPanel: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(K9Hue.red.baseColor.opacity(0.08))
             )
+        }
+    }
+
+    private func signedInView(_ account: String?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
+                statusLine(
+                    symbolName: "checkmark.circle.fill",
+                    hue: .green,
+                    text: account.map { String(localized: "Signed in as \($0)") } ?? String(localized: "Signed In")
+                )
+                if canSwitch {
+                    Spacer(minLength: 8)
+                    Button(action: useSubscription) {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Use ChatGPT"),
+                            symbolName: "checkmark.circle",
+                            iconSize: 11.5,
+                            fontSize: 12,
+                            weight: .semibold,
+                            isLoading: isSwitching
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .fixedSize()
+                    .disabled(!store.connectionState.isConnected || isSwitching)
+                    .help(String(localized: "Make the ChatGPT channel active. The current channel moves to the fallback order."))
+                }
+            }
+            if canSwitch, let switchError {
+                SettingsSheetError(message: switchError)
+            }
         }
     }
 
@@ -360,6 +397,19 @@ struct SubscriptionLoginPanel: View {
                 flowId = started.flowId
             } else {
                 actionError = settingsConsumeError(store, fallback: String(localized: "Couldn't start the sign-in."))
+            }
+        }
+    }
+
+    private func useSubscription() {
+        guard store.connectionState.isConnected, !isSwitching else { return }
+        switchError = nil
+        isSwitching = true
+        Task {
+            let ok = await store.useSubscription(subscriptionId)
+            isSwitching = false
+            if !ok {
+                switchError = settingsConsumeError(store, fallback: String(localized: "Couldn't switch to ChatGPT."))
             }
         }
     }

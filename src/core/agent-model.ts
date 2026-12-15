@@ -66,8 +66,34 @@ export function agentProviderLabel(config: K9Config): string | null {
   }
 }
 
+interface AgentModelScan {
+  choice: AgentModelChoice | null;
+  skipped: string[];
+  problems: string[];
+}
+
+export function agentModelProblem(config: K9Config): string | null {
+  try {
+    const scan = scanAgentModels(config);
+    return scan.choice || scan.problems.length === 0 ? null : scan.problems.join("; ");
+  } catch {
+    return null;
+  }
+}
+
 export function resolveAgentModel(config: K9Config): AgentModelChoice {
+  const scan = scanAgentModels(config);
+  if (scan.choice) {
+    return scan.choice;
+  }
+  throw new Error(
+    `The K9 agent needs an Anthropic or Gemini API key or a ChatGPT sign-in (${scan.skipped.join(" | ") || "none configured"})`
+  );
+}
+
+function scanAgentModels(config: K9Config): AgentModelScan {
   const skipped: string[] = [];
+  const problems: string[] = [];
   for (const name of getProviderOrder(config)) {
     const provider = config.dispatcher.providers[name];
     const readiness = channelReadiness(provider);
@@ -95,18 +121,16 @@ export function resolveAgentModel(config: K9Config): AgentModelChoice {
     }
     const model = catalogModel(providerId, provider, subscription);
     if (!model) {
-      skipped.push(
-        subscription
-          ? `${name}: model ${provider.model} is not available with Sign in with ${subscription.label}`
-          : `${name}: no ${providerId} models available`
-      );
+      const reason = subscription
+        ? `${name}: model ${provider.model} is not available with Sign in with ${subscription.label}`
+        : `${name}: no ${providerId} models available`;
+      skipped.push(reason);
+      problems.push(reason);
       continue;
     }
-    return { name, provider, model, apiKey, thinkingLevel: config.dispatcher.effort };
+    return { choice: { name, provider, model, apiKey, thinkingLevel: config.dispatcher.effort }, skipped, problems };
   }
-  throw new Error(
-    `The K9 agent needs an Anthropic or Gemini API key or a ChatGPT sign-in (${skipped.join(" | ") || "none configured"})`
-  );
+  return { choice: null, skipped, problems };
 }
 
 function recordAgentUsage(

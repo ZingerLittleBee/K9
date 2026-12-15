@@ -101,6 +101,7 @@ public final class K9Store {
         }
     }
     public var noticeMessage: String?
+    public var outdatedServer: K9OutdatedServer?
     public var errorMessage: String?
     public var isSidebarCollapsed: Bool = false
     public private(set) var navigationBackStack: [K9NavigationLocation] = []
@@ -219,6 +220,7 @@ public final class K9Store {
 
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var didRestartOutdatedServer = false
+    @ObservationIgnored private var restartedForOutdatedServer = false
     @ObservationIgnored private var settingsMutationGeneration = 0
     @ObservationIgnored private var needsSettingsReload = false
     @ObservationIgnored private var isRefreshingSettings = false
@@ -886,6 +888,9 @@ public final class K9Store {
             Self.logger.notice("Restarting K9 server running from \(serverExecutable, privacy: .public) to use \(bundledExecutable, privacy: .public)")
             let serverApp = Self.appBundlePath(ofHelper: serverExecutable)
             notice = String(localized: "Restarting the K9 server: it was started from another copy of K9 at \(serverApp).")
+        } else if !server.missingActions.isEmpty {
+            Self.logger.notice("Restarting K9 server that lacks \(server.missingActions.count) actions this app uses")
+            notice = String(localized: "Restarting the K9 server: it is older than this app.")
         } else {
             return
         }
@@ -899,6 +904,29 @@ public final class K9Store {
             connectionState = .serverStopped
             errorMessage = error.localizedDescription
         }
+    }
+
+    private func checkServerCompatibility() async {
+        guard let server = await client.ping() else { return }
+        let missing = server.missingActions
+        guard !missing.isEmpty else {
+            outdatedServer = nil
+            restartedForOutdatedServer = false
+            return
+        }
+        let executable = server.executable ?? "unknown"
+        let names = missing.map(\.rawValue).joined(separator: ", ")
+        Self.logger.notice("K9 server at \(executable, privacy: .public) lacks actions this app uses: \(names, privacy: .public)")
+        outdatedServer = K9OutdatedServer(
+            executable: server.executable,
+            stillOutdatedAfterRestart: restartedForOutdatedServer
+        )
+    }
+
+    public func restartOutdatedServer() async {
+        restartedForOutdatedServer = true
+        outdatedServer = nil
+        await restartServer()
     }
 
     private static func resolvedPath(_ path: String) -> String? {
@@ -4054,6 +4082,7 @@ public final class K9Store {
             errorMessage = nil
             noticeMessage = String(localized: "Connected to K9 server")
             triggerSettingsLoad()
+            Task { [weak self] in await self?.checkServerCompatibility() }
         case .snapshot(let incoming):
             if connectionState != .connected {
                 connectionState = .connected
@@ -4071,9 +4100,11 @@ public final class K9Store {
             }
         case .serverShutdown(let reason):
             connectionState = .serverStopped
+            outdatedServer = nil
             noticeMessage = reason
         case .serverStopped:
             connectionState = .serverStopped
+            outdatedServer = nil
         case .disconnected(let reason):
             if connectionState != .serverStopped {
                 connectionState = .disconnected

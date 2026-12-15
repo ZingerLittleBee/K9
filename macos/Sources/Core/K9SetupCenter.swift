@@ -159,6 +159,26 @@ extension K9Store {
         settings?.hasReadyChannel ?? setupCenter.apiChannelReady
     }
 
+    public var agentModelMissingText: String {
+        if workbench.providerBudgetBlocked == true {
+            return String(localized: "Every K9 Agent provider reached its monthly budget")
+        }
+        if settings?.agentModelProblem != nil {
+            return String(localized: "K9 Agent can't use its channel's model")
+        }
+        if setupHasReadyChannel {
+            return String(localized: "K9 Agent needs Anthropic, Gemini or ChatGPT")
+        }
+        return String(localized: "No model connected")
+    }
+
+    public var agentModelMissingHelp: String {
+        guard workbench.providerBudgetBlocked != true, let problem = settings?.agentModelProblem else {
+            return agentModelMissingText
+        }
+        return String(localized: "\(problem). Change the model in Settings › API Providers.")
+    }
+
     public var setupHasRepository: Bool {
         if let settings {
             return settings.hasRepository
@@ -249,6 +269,15 @@ extension K9Store {
             action: .subscriptionLogout,
             payload: ["subscription": .string(id)],
             failureMessage: String(localized: "Couldn't sign out.")
+        )
+    }
+
+    @discardableResult
+    public func useSubscription(_ id: String) async -> Bool {
+        await sendSettingsMutation(
+            action: .subscriptionUse,
+            payload: ["subscription": .string(id)],
+            failureMessage: String(localized: "Couldn't switch to ChatGPT.")
         )
     }
 

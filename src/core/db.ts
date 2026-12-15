@@ -35,6 +35,7 @@ const API_USAGE_TOTALS_SQL = `
   COALESCE(SUM(cost_usd), 0) AS cost_usd,
   COUNT(*) AS calls,
   COALESCE(SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END), 0) AS unpriced_calls,
+  COALESCE(SUM(CASE WHEN price_source = 'subscription' THEN 1 ELSE 0 END), 0) AS subscription_calls,
   COALESCE(SUM(input_tokens), 0) AS input_tokens,
   COALESCE(SUM(output_tokens), 0) AS output_tokens,
   COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
@@ -599,7 +600,8 @@ export class K9Database {
   apiUsagePurposes(since: string): ApiUsagePurposeTotal[] {
     return this.db
       .query(
-        `SELECT purpose, COALESCE(SUM(cost_usd), 0) AS cost_usd, COUNT(*) AS calls
+        `SELECT purpose, COALESCE(SUM(cost_usd), 0) AS cost_usd, COUNT(*) AS calls,
+                COALESCE(SUM(CASE WHEN price_source = 'subscription' THEN 1 ELSE 0 END), 0) AS subscription_calls
          FROM api_usage WHERE created_at >= ? GROUP BY purpose ORDER BY cost_usd DESC, purpose`
       )
       .all(since) as ApiUsagePurposeTotal[];

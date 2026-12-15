@@ -32673,6 +32673,261 @@
           }
         }
       }
+    },
+    "%@. Change the model in Settings › API Providers.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@. Change the model in Settings › API Providers."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@。请在 设置 › API 通道 中更换模型。"
+          }
+        }
+      }
+    },
+    "Couldn't switch to ChatGPT.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't switch to ChatGPT."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法切换到 ChatGPT。"
+          }
+        }
+      }
+    },
+    "K9 Agent can't use its channel's model": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 Agent can't use its channel's model"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 Agent 无法使用通道当前的模型"
+          }
+        }
+      }
+    },
+    "K9 Agent needs Anthropic, Gemini or ChatGPT": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 Agent needs Anthropic, Gemini or ChatGPT"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 Agent 需要 Anthropic、Gemini 或 ChatGPT"
+          }
+        }
+      }
+    },
+    "Make the ChatGPT channel active. The current channel moves to the fallback order.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make the ChatGPT channel active. The current channel moves to the fallback order."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把 ChatGPT 通道设为当前通道，原来的通道移入备用顺序。"
+          }
+        }
+      }
+    },
+    "Model Not Available": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model Not Available"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型不可用"
+          }
+        }
+      }
+    },
+    "Restart K9 Server": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart K9 Server"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重启 K9 服务"
+          }
+        }
+      }
+    },
+    "Restarting the K9 server: it is older than this app.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restarting the K9 server: it is older than this app."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重启 K9 服务：它比这个 app 旧。"
+          }
+        }
+      }
+    },
+    "Subscription Calls: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subscription Calls: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "订阅调用：%@"
+          }
+        }
+      }
+    },
+    "The K9 Agent can't run on its channel's current model. Change the model in Settings › API Providers.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The K9 Agent can't run on its channel's current model. Change the model in Settings › API Providers."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 Agent 无法使用通道当前的模型运行。请在 设置 › API 通道 中更换模型。"
+          }
+        }
+      }
+    },
+    "The K9 Agent runs only on an Anthropic or Gemini API key or a ChatGPT sign-in. Add one below to use it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The K9 Agent runs only on an Anthropic or Gemini API key or a ChatGPT sign-in. Add one below to use it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 Agent 只能使用 Anthropic 或 Gemini 的 API key，或 ChatGPT 登录。要使用它，请在下方添加其中一种。"
+          }
+        }
+      }
+    },
+    "The K9 server is older than this app and can't do this yet. Restart the K9 server to load the current version.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The K9 server is older than this app and can't do this yet. Restart the K9 server to load the current version."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 服务比这个 app 旧，暂时做不了这件事。重启 K9 服务即可加载当前版本。"
+          }
+        }
+      }
+    },
+    "The K9 server is older than this app, so some actions fail. Restart it to load the current version.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The K9 server is older than this app, so some actions fail. Restart it to load the current version."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 服务比这个 app 旧，部分操作会失败。重启服务即可加载当前版本。"
+          }
+        }
+      }
+    },
+    "The K9 server started from %@ is still older than this app. Update that copy of k9 or put a newer one first on your PATH, then restart.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The K9 server started from %@ is still older than this app. Update that copy of k9 or put a newer one first on your PATH, then restart."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 %@ 启动的 K9 服务仍比这个 app 旧。请更新这份 k9，或把更新的 k9 放到 PATH 最前面，然后重启。"
+          }
+        }
+      }
+    },
+    "Use ChatGPT": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use ChatGPT"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 ChatGPT"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
