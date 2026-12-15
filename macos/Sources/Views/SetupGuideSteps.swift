@@ -699,6 +699,29 @@ struct SetupRepositoryStep: View {
                 .fixedSize()
                 .disabled(model.isAddingRepository)
             }
+            SettingsSheetField(
+                title: String(localized: "Workflow"),
+                hint: model.githubSync
+                    ? String(localized: "Polls GitHub pull requests and issues.")
+                    : String(localized: "Local workflow only. No GitHub polling; dispatch tasks with ⌘N or Workbench.")
+            ) {
+                Picker("", selection: Binding(
+                    get: { model.githubSync },
+                    set: { newValue in
+                        model.githubSync = newValue
+                        model.didUserEditWorkflow = true
+                    }
+                )) {
+                    Text("GitHub Sync")
+                        .tag(true)
+                    Text("Local Workflow")
+                        .tag(false)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(model.isAddingRepository)
+            }
             if let error = model.repositoryError {
                 SettingsSheetError(message: error)
             }
@@ -729,6 +752,9 @@ struct SetupRepositoryStep: View {
         model.repoPathError = nil
         model.repositoryError = nil
         model.repoPath = chosen
+        if !model.didUserEditWorkflow {
+            model.githubSync = SettingsGitOriginHelper.inferGitHubSync(repoPath: chosen)
+        }
         let folder = (SettingsPath.expanded(chosen) as NSString).lastPathComponent
         if model.projectName.isEmpty || model.projectName == model.autoProjectName {
             model.projectName = folder

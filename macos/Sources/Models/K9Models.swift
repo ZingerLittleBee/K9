@@ -1620,6 +1620,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public var repoPreviewCommand: String = ""
     public var projectId: String? = nil
     public var repoConfigured: Bool = true
+    public var repoGitHubSync: Bool = true
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1924,9 +1925,16 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         status == .archived && archiveReason == "rejected"
     }
 
+    public var isMergedLocally: Bool {
+        status == .archived && archiveReason == "merged_local"
+    }
+
     public var resolvedArchiveReasonText: String? {
         if let note = archiveNote?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
             return note
+        }
+        if isMergedLocally {
+            return String(localized: "Merged locally")
         }
         if let reason = archiveReason?.trimmingCharacters(in: .whitespacesAndNewlines),
            !reason.isEmpty,
@@ -1947,7 +1955,8 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         "pr_merged",
         "pr_closed",
         "issue_closed",
-        "linked_pr_merged"
+        "linked_pr_merged",
+        "merged_local"
     ]
 
     public var baseTaskId: String {
@@ -2067,6 +2076,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         copy.repoPreviewCommand = repo?.previewCommand ?? ""
         copy.projectId = repo?.projectId
         copy.repoConfigured = repo != nil
+        copy.repoGitHubSync = repo?.githubSync ?? true
         return copy
     }
 
@@ -2163,6 +2173,9 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         if isRejected {
             return String(localized: "rejected")
         }
+        if isMergedLocally {
+            return String(localized: "merged")
+        }
         if isFeatureEval, let stage = evalStageEnum {
             if status == .running || status == .queued {
                 return stage.shortLabel
@@ -2196,6 +2209,9 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public func effectiveStatusDisplayLabel(hasAheadCommits: Bool) -> String {
         if isRejected {
             return String(localized: "Rejected")
+        }
+        if isMergedLocally {
+            return String(localized: "Merged locally")
         }
         if isFeatureEval, let stage = evalStageEnum {
             if status == .running || status == .queued {
@@ -2645,6 +2661,22 @@ public enum PRMergeMethod: String, Codable, CaseIterable, Identifiable, Hashable
         case .merge: return String(localized: "Merge")
         case .squash: return String(localized: "Squash")
         case .rebase: return String(localized: "Rebase")
+        }
+    }
+}
+
+public enum LocalMergeMethod: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case squash = "squash"
+    case merge = "merge"
+    case rebase = "rebase"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .squash: return String(localized: "Squash")
+        case .merge: return String(localized: "Merge Commit")
+        case .rebase: return String(localized: "Rebase & FF")
         }
     }
 }
@@ -3241,6 +3273,7 @@ public struct RepoSummary: Codable, Identifiable, Hashable, Sendable {
     public let role: String
     public let description: String
     public let platform: String
+    public let githubSync: Bool
     public let legacyTaskIds: Bool
     public let deviceInstallCommand: String
     public let previewCommand: String
@@ -3263,6 +3296,7 @@ public struct RepoSummary: Codable, Identifiable, Hashable, Sendable {
         case role
         case description
         case platform
+        case githubSync = "github_sync"
         case legacyTaskIds = "legacy_task_ids"
         case deviceInstallCommand = "device_install_command"
         case previewCommand = "preview_command"
@@ -3287,6 +3321,7 @@ public struct RepoSummary: Codable, Identifiable, Hashable, Sendable {
         description = text(.description)
         let platformText = text(.platform)
         platform = platformText.isEmpty ? "generic" : platformText
+        githubSync = (try? container.decodeIfPresent(Bool.self, forKey: .githubSync)) ?? true
         legacyTaskIds = (try? container.decodeIfPresent(Bool.self, forKey: .legacyTaskIds)) ?? false
         deviceInstallCommand = text(.deviceInstallCommand)
         previewCommand = text(.previewCommand)
@@ -4690,6 +4725,7 @@ public enum IpcAction: String, Codable, Sendable, CaseIterable {
     case cancelFixCi = "cancel_fix_ci"
     case approvePrWorkflows = "approve_pr_workflows"
     case mergePr = "merge_pr"
+    case mergeLocalTask = "merge_local_task"
     case cancelAutoMerge = "cancel_auto_merge"
     case closeTask = "close_task"
     case installOnDevice = "install_on_device"
@@ -4706,6 +4742,7 @@ public enum IpcAction: String, Codable, Sendable, CaseIterable {
     case auditDisk = "audit_disk"
     case cleanDisk = "clean_disk"
     case enqueueLocalBranch = "enqueue_local_branch"
+    case dispatchAdhoc = "dispatch_adhoc"
     case scanCommentSlop = "scan_comment_slop"
     case getReflectLessons = "get_reflect_lessons"
     case runReflect = "run_reflect"

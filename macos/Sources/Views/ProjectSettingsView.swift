@@ -253,6 +253,9 @@ struct ProjectSettingsView: View {
                 style: .badge
             )
         ]
+        if !repo.githubSync {
+            chips.append(SettingsChip(text: String(localized: "Local workflow"), tone: .gray))
+        }
         if !repo.role.isEmpty {
             chips.append(SettingsChip(text: repo.role, tone: .gray))
         }

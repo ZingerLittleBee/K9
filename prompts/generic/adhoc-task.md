@@ -28,7 +28,7 @@ Report progress at each milestone via:
    - Implement the changes cleanly. {{CODE_COMMENT_RULE}}
    - Verify the affected behavior with relevant checks or commands.
    - Commit your changes locally on `{{BRANCH_NAME}}`, following the repository's commit message convention (check `git log`): imperative subject under 72 characters, NO AI attribution trailers.
-   - Do NOT push to GitHub and do NOT open a Pull Request unless the task instructions explicitly ask you to.
+   - Do NOT push to the remote and do NOT open a Pull Request or Merge Request unless the task instructions explicitly ask you to.
 4. If the task is an investigation, diagnosis, profiling, or audit that does not require code changes:
    - Do NOT make unnecessary edits or empty commits.
    - Collect concrete evidence (file paths, commands, timings, logs, root cause, and actionable recommendations) for your report.

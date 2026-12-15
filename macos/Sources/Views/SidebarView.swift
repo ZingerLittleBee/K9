@@ -79,7 +79,7 @@ struct SidebarView: View {
                 scopeTitleText
             }
             Spacer(minLength: 4)
-            if store.serverPaused == true {
+            if store.scopeHasGitHubRepo && store.serverPaused == true {
                 Text("Paused")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(K9Hue.amber.textColor)
@@ -202,7 +202,7 @@ struct SidebarView: View {
 
     private var queuesSection: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(K9Tab.allCases.filter { $0 != .settings }) { tab in
+            ForEach(K9Tab.allCases.filter { $0 != .settings && store.isTabVisible($0) }) { tab in
                 tabRow(tab)
             }
         }

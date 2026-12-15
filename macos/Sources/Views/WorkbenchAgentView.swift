@@ -107,6 +107,43 @@ struct WorkbenchSuggestion: Identifiable {
             )
         ]
     }
+
+    static var localDispatch: [WorkbenchSuggestion] {
+        [
+            WorkbenchSuggestion(
+                id: "task",
+                title: String(localized: "Dispatch a task: "),
+                subtitle: String(localized: "Start an ad-hoc implementation run on a fresh branch"),
+                symbolName: "paperplane",
+                hue: .purple,
+                sendsImmediately: false
+            ),
+            WorkbenchSuggestion(
+                id: "eval",
+                title: String(localized: "Evaluate a feature: "),
+                subtitle: String(localized: "Run a read-only evaluation before implementing"),
+                symbolName: "lightbulb.max",
+                hue: .amber,
+                sendsImmediately: false
+            ),
+            WorkbenchSuggestion(
+                id: "local",
+                title: String(localized: "Review local branch "),
+                subtitle: String(localized: "Run verification and quality gates on a branch"),
+                symbolName: "arrow.triangle.branch",
+                hue: .blue,
+                sendsImmediately: false
+            ),
+            WorkbenchSuggestion(
+                id: "merge-local",
+                title: String(localized: "Merge task "),
+                subtitle: String(localized: "Merge a verified local branch into its base branch"),
+                symbolName: "arrow.triangle.merge",
+                hue: .green,
+                sendsImmediately: false
+            )
+        ]
+    }
 }
 
 enum WorkbenchFormat {
@@ -118,6 +155,7 @@ enum WorkbenchFormat {
         "approve_evaluation", "reject_evaluation", "test_evaluation", "dispatch_adhoc",
         "fix_pr_ci", "cancel_fix_ci", "approve_pr_workflows", "mark_comments_read",
         "publish_draft", "regenerate_draft", "dismiss_draft", "create_pr", "merge_pr",
+        "merge_local_task",
         "cancel_auto_merge", "close_task", "babysit_pr", "triage_review_threads",
         "reply_review_thread", "restack_stack", "ship_stack", "start_preview", "stop_preview",
         "install_on_device", "run_gc", "clean_disk", "update_settings", "upsert_project",
@@ -219,6 +257,7 @@ enum WorkbenchFormat {
         case "dismiss_draft": return String(localized: "Dismiss draft")
         case "create_pr": return String(localized: "Create PR")
         case "merge_pr": return String(localized: "Merge PR")
+        case "merge_local_task": return String(localized: "Merge locally")
         case "cancel_auto_merge": return String(localized: "Cancel auto-merge")
         case "babysit_pr": return String(localized: "Babysit PR")
         case "triage_review_threads": return String(localized: "Triage review threads")
@@ -294,7 +333,7 @@ enum WorkbenchFormat {
         case "get_task_comments": return "text.bubble"
         case "mark_comments_read": return "checkmark.bubble"
         case "get_followup_history": return "clock"
-        case "merge_pr": return "arrow.triangle.merge"
+        case "merge_pr", "merge_local_task": return "arrow.triangle.merge"
         case "triage_review_threads": return "bubble.left.and.bubble.right"
         case "reply_review_thread": return "arrowshape.turn.up.left"
         case "restack_stack": return "square.3.layers.3d"
@@ -984,7 +1023,10 @@ struct WorkbenchAgentView: View {
             }
             snapshotStrip
             suggestionSection(String(localized: "Inspect"), WorkbenchSuggestion.inspect)
-            suggestionSection(String(localized: "Dispatch"), WorkbenchSuggestion.dispatch)
+            suggestionSection(
+                String(localized: "Dispatch"),
+                store.scopeHasGitHubRepo ? WorkbenchSuggestion.dispatch : WorkbenchSuggestion.localDispatch
+            )
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 28)

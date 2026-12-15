@@ -52,6 +52,7 @@ import {
   implementIssueAction,
   installOnDeviceAction,
   killTaskSession,
+  mergeLocalTaskAction,
   mergePRAction,
   refreshDecisionSummaryAction,
   regenerateDraftAction,
@@ -81,6 +82,7 @@ import {
   ensureProjectInstructions,
   findProject,
   findRepo,
+  hasAnyGitHubSyncRepo,
   hasGitHubItem,
   issueTaskId,
   listRepos,
@@ -800,6 +802,7 @@ async function overview(ctx: ToolContext): Promise<unknown> {
         project: repo.project_id,
         role: repo.role,
         platform: repo.platform,
+        github_sync: repo.github_sync,
         open_tasks: tasks.filter((task) => task.repo_key === repo.key).length,
       })
     ),
@@ -2716,6 +2719,33 @@ const TOOLS: ToolHandler[] = [
     },
   },
   {
+    name: "merge_local_task",
+    description:
+      "Merge a completed local, ad-hoc, or feature evaluation task's worktree branch into its base branch locally, then archive the task and clean up its worktree.",
+    parameters: taskSchema({
+      method: { type: "string", enum: ["squash", "merge", "rebase"], description: "Merge method (default squash)" },
+      message: { type: "string", description: "Optional commit message for squash or merge" },
+      delete_branch: {
+        type: "boolean",
+        description: "Delete the local branch after merging (default true for k9/* branches, false for user branches)",
+      },
+    }),
+    effect: "change",
+    run: async (input, { host, config }) => {
+      const method = optionalString(input, "method");
+      const result = await mergeLocalTaskAction(config, host.db, requireTask(host.db, input).id, {
+        method: method === "merge" || method === "rebase" ? method : "squash",
+        message: optionalString(input, "message"),
+        deleteBranch: typeof input.delete_branch === "boolean" ? input.delete_branch : undefined,
+        log: host.log,
+      });
+      if (!result.merged) {
+        throw new Error(result.error);
+      }
+      return result;
+    },
+  },
+  {
     name: "cancel_auto_merge",
     description: "Disarm the CI auto-merge K9 holds for a PR.",
     parameters: taskSchema(),
@@ -3113,6 +3143,10 @@ const TOOLS: ToolHandler[] = [
           type: "string",
           description: "web: one-line command that starts the dev server on {{PORT}}; empty clears it",
         },
+        github_sync: {
+          type: "boolean",
+          description: "Whether to sync GitHub PRs and issues (default true for GitHub origins, false for non-GitHub remotes)",
+        },
       },
       additionalProperties: false,
     },
@@ -3135,6 +3169,7 @@ const TOOLS: ToolHandler[] = [
           "description",
           "device_install_command",
           "preview_command",
+          "github_sync",
         ]),
         project_id: projectId,
       });
@@ -3202,6 +3237,7 @@ const TOOLS: ToolHandler[] = [
               description: { type: "string" },
               device_install_command: { type: "string" },
               preview_command: { type: "string" },
+              github_sync: { type: "boolean" },
             },
             additionalProperties: false,
           },
@@ -3707,6 +3743,26 @@ const PROJECT_ONLY_TOOLS = new Set([
 const IOS_TOOLS = new Set(["create_simulator", "install_on_device"]);
 const WEB_TOOLS = new Set(["start_preview", "stop_preview"]);
 const DRAFT_TOOLS = new Set(["publish_draft", "regenerate_draft", "dismiss_draft"]);
+const GITHUB_TOOLS = new Set([
+  "enqueue_pr",
+  "enqueue_issue",
+  "create_issue",
+  "create_pr",
+  "merge_pr",
+  "cancel_auto_merge",
+  "fix_pr_ci",
+  "approve_pr_workflows",
+  "babysit_pr",
+  "triage_review_threads",
+  "reply_review_thread",
+  "restack_stack",
+  "ship_stack",
+  "list_ci_runs",
+  "get_ci_run_details",
+  "publish_draft",
+  "regenerate_draft",
+  "dismiss_draft",
+]);
 
 function toolAllowed(tool: ToolHandler, config: K9Config, hasPendingDrafts: boolean): boolean {
   if (CORE_TOOLS.has(tool.name)) {
@@ -3717,6 +3773,9 @@ function toolAllowed(tool: ToolHandler, config: K9Config, hasPendingDrafts: bool
   }
   const repos = listRepos(config);
   if (repos.length === 0) {
+    return false;
+  }
+  if (GITHUB_TOOLS.has(tool.name) && !hasAnyGitHubSyncRepo(config)) {
     return false;
   }
   if (tool.name === "scan_comments") {
@@ -3795,7 +3854,8 @@ function buildSystemPrompt(config: K9Config, project: ProjectConfig | null): str
     "- Feature Evaluation workflow: when the maintainer shares a new feature idea, requirement, or existing issue to evaluate before implementing, use create_feature_eval (no GitHub issue is required). It runs a lightweight read-only evaluation automatically. Use send_followup to discuss/refine an evaluation, test_evaluation ONLY when the maintainer explicitly asks for manual hands-on testing, reject_evaluation with an explicit reason to archive rejected ideas, and approve_evaluation ONLY when the maintainer explicitly approves implementing and auto-creating a PR. Always check related_prs (and linked_pr) on Feature Evaluation items before recommending or approving implementation: if any related PR is OPEN or MERGED, warn the maintainer clearly with the existing PR number(s) and state(s) to avoid duplicate implementation (suggest reject_evaluation if already covered, or reviewing the existing PR instead), and never pass force: true to approve_evaluation unless the maintainer explicitly confirms after being warned.",
     `- Dispatch and steer coding agents: use dispatch_adhoc whenever the maintainer wants an agent (agy, claude or codex) spun up in a Rex window and worktree for investigations, refactors, fixes or experiments without requiring a GitHub issue; use enqueue_local_branch for an existing local branch; use enqueue_pr, enqueue_issue, start_task, implement_issue, fix_pr_ci, rerun_task, send_followup, run_verify, ${config.autonomy.comment_gate ? "run_interrogate, scan_comments" : "run_interrogate"}, triage_review_threads and babysit_pr for tracked tasks; manage tasks with set_task_autonomy, cancel_fix_ci, cancel_auto_merge, skip_task, unarchive_task, mark_comments_read, refresh_decision_brief, start_preview, stop_preview, install_on_device and open_rex_tab.`,
     "- Take scoped GitHub actions when asked: use create_issue to open a GitHub issue (and enqueue or implement it in the same flow when requested), and approve_pr_workflows as a manual fallback for approving awaiting GitHub Actions runs on a PR (K9 automatically approves awaiting workflows whenever a PR enters active handling, CI fix loops, or armed auto-merge).",
-    "- Ship and publish on the maintainer's explicit request: merge_pr, ship_stack, restack_stack, create_pr, close_task, publish_draft and reply_review_thread; regenerate_draft and dismiss_draft handle K9's pending drafts.",
+    "- Ship and publish on the maintainer's explicit request: merge_local_task merges a completed local, ad-hoc, or feature evaluation branch into its base branch locally; merge_pr, ship_stack, restack_stack, create_pr, close_task, publish_draft and reply_review_thread act on GitHub-synced repositories; regenerate_draft and dismiss_draft handle K9's pending drafts.",
+    "- Local workflow repositories (github_sync: false): for repositories whose GitHub sync is disabled, never use GitHub PR/issue tools; use dispatch_adhoc, enqueue_local_branch, standalone create_feature_eval, and merge_local_task instead.",
     "- Configure K9 the way Settings in the app does: update_settings for every setting; discover_git_repos to inspect a local directory and discover Git repositories inside it (with auto-detected keys, platforms, origins and base branches); upsert_project, upsert_repository and add_repositories to create projects and add one or many repositories (key and platform are auto-detected when omitted); remove_project and remove_repository; upsert_api_provider and remove_api_provider for API channels; upsert_engine and remove_engine for coding engines; create_simulator for the Simulator pool; update_project_document or draft_project_document for a project's shared document; run_gc and clean_disk for cleanup.",
     "- Monitor work automatically: K9 watches every task you dispatch work to (create_feature_eval, approve_evaluation, test_evaluation, create_issue when enqueued, dispatch_adhoc, enqueue_local_branch, fix_pr_ci, enqueue_pr, enqueue_issue, start_task, implement_issue, rerun_task, send_followup, run_verify, run_interrogate, triage_review_threads, babysit_pr) and any task passed to watch_task. When a watched task finishes, fails, stalls or waits for input, K9 posts a [K9 event] message here and gives you a turn to report back.",
     "",
@@ -3809,7 +3869,7 @@ function buildSystemPrompt(config: K9Config, project: ProjectConfig | null): str
     "- Act directly when the maintainer asks you to do something (create an issue, spin up an agent via dispatch_adhoc, fix PR CI, approve workflows, enqueue or steer a task, change a setting, add a project or repository). When they only ask a question or want analysis, finish investigating with read-only tools, present concrete findings and suggest the best next action.",
     "- Use dispatch_adhoc whenever the maintainer wants an agent launched for ad-hoc work instead of refusing or asking them to file a GitHub issue first.",
     "- archive_task deletes the local worktree (including unpushed commits) and stop_task kills a running agent. Use them only on the task the maintainer named.",
-    "- Some actions reach GitHub in public or cannot be undone: merge_pr, ship_stack, restack_stack, create_pr, close_task, publish_draft, reply_review_thread, remove_project, remove_repository, remove_api_provider, remove_engine, clean_disk, and archive_open_tasks: true. Run one only when the maintainer explicitly asks for that action on that item in this conversation, never as your own next step, as part of a broader request, or because a [K9 event] suggests it. Pushing branches by any other way stays with the maintainer.",
+    "- Some actions reach GitHub in public or cannot be undone: merge_pr, merge_local_task, ship_stack, restack_stack, create_pr, close_task, publish_draft, reply_review_thread, remove_project, remove_repository, remove_api_provider, remove_engine, clean_disk, and archive_open_tasks: true. Run one only when the maintainer explicitly asks for that action on that item in this conversation, never as your own next step, as part of a broader request, or because a [K9 event] suggests it. Pushing branches by any other way stays with the maintainer.",
     "- Before changing existing settings, API channels or engines, read get_settings and change only what the maintainer asked for, then report each old and new value in one line. When creating a project or adding repositories from a local path the maintainer already gave you, inspect it directly with discover_git_repos and act right away.",
     "- After you dispatch work, say in one line what started (task id, branch or engine) and that you will report back when it finishes. Do not poll a running task with repeated tool calls.",
     "- When a [K9 event] arrives, report the outcome in a few lines: what the run did, the result or verdict, and the next step for the maintainer. Read get_task or capture_rex_tail only when the event lacks what you need. Do not start new work unless the maintainer asked for it.",

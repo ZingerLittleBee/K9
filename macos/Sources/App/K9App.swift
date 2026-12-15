@@ -75,7 +75,11 @@ struct K9App: App {
             }
 
             CommandGroup(replacing: .newItem) {
-                Button("Enqueue PR or Issue...") {
+                Button(
+                    store.scopeHasGitHubRepo
+                        ? String(localized: "New Task or Enqueue...")
+                        : String(localized: "New Task...")
+                ) {
                     isEnqueueSheetPresented = true
                 }
                 .keyboardShortcut("n", modifiers: [.command])
@@ -193,13 +197,13 @@ struct K9App: App {
                     Task { await store.syncNow() }
                 }
                 .keyboardShortcut("r", modifiers: [.command])
-                .disabled(!store.connectionState.isConnected)
+                .disabled(!store.connectionState.isConnected || !store.anyRepoHasGitHubSync)
 
                 Button(store.serverPaused == true ? String(localized: "Resume Polling") : String(localized: "Pause Polling")) {
                     Task { await store.togglePausePolling() }
                 }
                 .keyboardShortcut("p", modifiers: [.command])
-                .disabled(!store.connectionState.isConnected)
+                .disabled(!store.connectionState.isConnected || !store.anyRepoHasGitHubSync)
 
                 Button("Run Garbage Collection") {
                     Task { await store.runGC() }

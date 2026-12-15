@@ -1526,6 +1526,15 @@ struct CreatePRContext: Identifiable, Equatable {
     let branchName: String
 }
 
+struct MergeLocalContext: Identifiable, Equatable {
+    let id = UUID()
+    let task: TaskRecord
+    let decisionCard: DecisionCard?
+    let diffSummary: WorktreeDiffSummary?
+    let defaultMessage: String
+    let branchName: String
+}
+
 struct K9FlowLayout: Layout {
     var spacing: CGFloat = 6
     var lineSpacing: CGFloat = 6

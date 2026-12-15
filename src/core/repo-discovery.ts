@@ -22,6 +22,7 @@ export interface DiscoveredGitRepo {
   repo: string | null;
   base_branch: string;
   platform: RepoPlatform;
+  github_sync: boolean;
   already_configured: boolean;
   configured_key: string | null;
   configured_project_id: string | null;
@@ -289,16 +290,40 @@ async function gitQuery(repoPath: string, args: string[]): Promise<string | null
   }
 }
 
-export function parseOriginSlug(originUrl: string): string | null {
-  const cleaned = originUrl.trim().replace(/\/+$/, "").replace(/\.git$/, "");
+function parseOriginUrl(originUrl: string): { host: string; path: string } | null {
+  const cleaned = originUrl.trim().replace(/\/+$/, "").replace(/\.git$/i, "").replace(/\/+$/, "");
   if (!cleaned) {
     return null;
   }
-  const parts = cleaned.split(/[\/:]/).filter(Boolean);
-  if (parts.length < 2) {
+  if (cleaned.includes("://")) {
+    const schemeMatch = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/(?:[^@/\s]+@)?([^/:\s]+)(?::\d+)?\/(.+)$/.exec(cleaned);
+    return schemeMatch ? { host: schemeMatch[1].toLowerCase(), path: schemeMatch[2] } : null;
+  }
+  const scpMatch = /^(?:[^@/\s]+@)?([A-Za-z0-9.-]+):\/?(.+)$/.exec(cleaned);
+  if (scpMatch) {
+    return { host: scpMatch[1].toLowerCase(), path: scpMatch[2] };
+  }
+  return null;
+}
+
+export function isGitHubOriginUrl(originUrl: string): boolean {
+  const parsed = parseOriginUrl(originUrl);
+  if (!parsed) {
+    return false;
+  }
+  return parsed.host === "github.com" || parsed.host.endsWith(".github.com");
+}
+
+export function parseOriginSlug(originUrl: string): string | null {
+  const parsed = parseOriginUrl(originUrl);
+  if (!parsed) {
     return null;
   }
-  const candidate = parts.slice(-2).join("/");
+  const segments = parsed.path.split("/").filter(Boolean);
+  if (segments.length < 2) {
+    return null;
+  }
+  const candidate = parsed.host === "github.com" ? segments.join("/") : `${parsed.host}/${segments.join("/")}`;
   return REPO_SLUG_PATTERN.test(candidate) ? candidate : null;
 }
 
@@ -483,6 +508,7 @@ export async function discoverGitRepos(
         detectGitBaseBranch(realPath),
       ]);
       const platform = inferRepositoryPlatform(realPath);
+      const github_sync = origin_url ? isGitHubOriginUrl(origin_url) : false;
       const existing = findConfiguredMatch(realPath, repo, configured);
       const suggested_key = existing ? existing.key : slugifyRepositoryKey(name);
       let skip_reason: string | null = null;
@@ -491,7 +517,7 @@ export async function discoverGitRepos(
       } else if (!origin_url) {
         skip_reason = "No origin remote configured";
       } else if (!repo) {
-        skip_reason = "Origin remote does not contain a valid owner/name slug";
+        skip_reason = "Origin remote does not contain a valid repository slug";
       }
       return {
         path: lexicalPath,
@@ -501,6 +527,7 @@ export async function discoverGitRepos(
         repo,
         base_branch,
         platform,
+        github_sync,
         already_configured: existing !== null,
         configured_key: existing?.key ?? null,
         configured_project_id: existing?.project_id ?? null,

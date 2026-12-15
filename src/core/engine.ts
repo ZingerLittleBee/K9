@@ -107,6 +107,7 @@ import {
   guardInstanceConfig,
   hasGitHubItem,
   idFormProblems,
+  isGitHubSyncEnabled,
   issueTaskId,
   legacyRepo,
   listRepos,
@@ -217,6 +218,7 @@ import {
 } from "./watch-pr";
 import {
   checkWorktreeMergeability,
+  deleteLocalBranch,
   fetchOriginBranch,
   fetchOriginCommit,
   fetchOriginHead,
@@ -226,6 +228,7 @@ import {
   isCommitSha,
   isPathInsideWorktreeRoot,
   markWorktreeSynced,
+  mergeLocalBranchIntoBase,
   moveWorktreeToHead,
   prepareIssueWorktree,
   preparePRWorktree,
@@ -234,7 +237,9 @@ import {
   readRemoteBranchTip,
   rebaseWorktreeOnto,
   removeWorktree,
+  resolveBaseStartRef,
   slugifyBranchName,
+  type LocalMergeMethod,
   type WorktreeInfo,
 } from "./worktree";
 
@@ -332,6 +337,14 @@ function assertIdFormAllowsNewTasks(config: RepoScopedConfig, db: K9Database): v
   );
   if (problem) {
     throw new Error(problem.message);
+  }
+}
+
+function assertGitHubSyncEnabled(config: RepoScopedConfig): void {
+  if (!isGitHubSyncEnabled(config)) {
+    throw new Error(
+      `GitHub sync is disabled for repository "${config.repo_key}". Use ad-hoc tasks, local branches, or standalone evaluations instead.`
+    );
   }
 }
 
@@ -1275,6 +1288,9 @@ async function syncPRWatchMetadata(
 
 function syncAllPRStacks(cfg: K9Config, db: K9Database): void {
   for (const config of repoScopes(cfg)) {
+    if (!isGitHubSyncEnabled(config)) {
+      continue;
+    }
     const activePRs = db
       .listTasksForRepo(config.repo_key)
       .filter((t) => t.kind === "pr" && Boolean(t.head_ref_name) && taskMatchesRepo(t, config.current_repo));
@@ -1390,6 +1406,7 @@ export async function enqueuePR(
   options: EnqueuePROptions = {}
 ): Promise<TaskRecord> {
   const config = requireRepoScope(cfg, "enqueuePR");
+  assertGitHubSyncEnabled(config);
   assertIdFormAllowsNewTasks(config, db);
   const log = options.log || (() => {});
   const pr = await getPR(config.repo, prNumber);
@@ -1950,6 +1967,7 @@ export async function enqueueIssue(
   options: { preferredEngine?: string | null; force?: boolean; requestedBy?: RunRequester; log?: LogFn } = {}
 ): Promise<TaskRecord> {
   const config = requireRepoScope(cfg, "enqueueIssue");
+  assertGitHubSyncEnabled(config);
   assertIdFormAllowsNewTasks(config, db);
   const log = options.log || (() => {});
   const issue = await getIssue(config.repo, issueNumber);
@@ -5288,7 +5306,10 @@ async function autoShipApprovedFeatureEval(
   evidenceVerdict: string,
   log: LogFn
 ): Promise<boolean> {
+  const scoped = tryScopeConfigForTask(config, task);
   if (
+    !scoped ||
+    !isGitHubSyncEnabled(scoped) ||
     task.kind !== "feature_eval" ||
     task.eval_auto_pr !== 1 ||
     db.nextPendingRun(task.id) ||
@@ -5335,7 +5356,9 @@ async function shipAfterGates(
   change: ChangeIdentity,
   log: LogFn
 ): Promise<void> {
-  const approvedEvalAutoPR = task.kind === "feature_eval" && task.eval_auto_pr === 1;
+  const scoped = tryScopeConfigForTask(config, task);
+  const githubSync = scoped ? isGitHubSyncEnabled(scoped) : false;
+  const approvedEvalAutoPR = task.kind === "feature_eval" && task.eval_auto_pr === 1 && githubSync;
   if (approvedEvalAutoPR) {
     if (
       task.ci_fix_loop_active === 1 ||
@@ -5413,7 +5436,7 @@ async function shipAfterGates(
     }
     return;
   }
-  if (task.kind === "local") {
+  if (task.kind === "local" || !githubSync) {
     return;
   }
   const { title, body } = issuePRContent(db, task);
@@ -6468,6 +6491,10 @@ function autoArchiveSummary(
         : `Linked PR #${detail || ""} merged; archived automatically`;
     case "handed_to_pr":
       return isZh ? `已交给 PR #${detail || ""} 处理` : `Handed off to PR #${detail || ""}`;
+    case "merged_local":
+      return isZh
+        ? `已本地合并${detail ? `（${detail}）` : ""}，已归档并清理`
+        : `Merged locally${detail ? ` (${detail})` : ""}`;
   }
 }
 
@@ -6955,7 +6982,11 @@ const POLL_LIST_LIMIT = 50;
 const REPO_BASELINE_REMOVAL_GRACE_MS = 60 * 60 * 1000;
 
 function reconcileRepoBaselines(cfg: K9Config, db: K9Database, log: LogFn): void {
-  const repos = new Map(listRepos(cfg).map((repo) => [repo.key, repo]));
+  const repos = new Map(
+    listRepos(cfg)
+      .filter((repo) => isGitHubSyncEnabled(repo))
+      .map((repo) => [repo.key, repo])
+  );
   const legacy = db.adoptPendingRepoBaselines([...repos.values()])?.filter((key) => repos.has(key)) ?? [];
   if (legacy.length > 0) {
     log(`Kept automatic handling of every open PR and issue for repositories K9 already knew: ${legacy.join(", ")}`);
@@ -7016,6 +7047,9 @@ export async function pollGitHubNewItems(
     }
   }
   for (const config of repoScopes(cfg)) {
+    if (!isGitHubSyncEnabled(config)) {
+      continue;
+    }
     const reason = paused.get(config.repo_key);
     if (reason) {
       if (!idFormPausedLogged.has(config.repo_key)) {
@@ -7770,6 +7804,7 @@ export async function createPRFromIssueAction(
     throw new Error(`Task ${taskId} not found`);
   }
   const config = scopeConfigForTask(cfg, task);
+  assertGitHubSyncEnabled(config);
   assertIdFormAllowsNewTasks(config, db);
   if (task.kind === "pr") {
     throw new Error(`Task ${taskId} is already a pull request`);
@@ -13347,14 +13382,10 @@ async function prepareAdhocWorktree(
   branchName: string,
   worktreeDirName: string,
   baseBranch: string
-): Promise<{ worktreePath: string; branchName: string; headSha: string | null }> {
+): Promise<{ worktreePath: string; branchName: string; headSha: string | null; baseRef: string }> {
   const config = requireRepoScope(cfg, "prepareAdhocWorktree");
   const cleanBase = baseBranch.startsWith("origin/") ? baseBranch.slice("origin/".length) : baseBranch;
-  const baseRef = `origin/${cleanBase}`;
-  const fetched = await fetchOriginBranch(config.repo_path, cleanBase);
-  if (!fetched) {
-    throw new Error(`Failed to fetch ${baseRef} in ${config.repo_path}`);
-  }
+  const startRef = await resolveBaseStartRef(config.repo_path, cleanBase);
 
   mkdirSync(config.worktree_root, { recursive: true });
   const worktreePath = join(config.worktree_root, worktreeDirName);
@@ -13363,7 +13394,7 @@ async function prepareAdhocWorktree(
   }
 
   const addRes = await runCommand(
-    ["git", "-C", config.repo_path, "worktree", "add", "--force", "-B", branchName, worktreePath, baseRef],
+    ["git", "-C", config.repo_path, "worktree", "add", "--force", "-B", branchName, worktreePath, startRef],
     { timeoutMs: 30000 }
   );
   if (addRes.exitCode !== 0) {
@@ -13382,7 +13413,7 @@ async function prepareAdhocWorktree(
 
   const shaRes = await runCommand(["git", "-C", worktreePath, "rev-parse", "HEAD"], { timeoutMs: 10000 });
   const headSha = shaRes.exitCode === 0 ? shaRes.stdout.trim() || null : null;
-  return { worktreePath, branchName, headSha };
+  return { worktreePath, branchName, headSha, baseRef: startRef };
 }
 
 async function nextAdhocSequence(cfg: K9Config, db: K9Database, slug: string): Promise<number> {
@@ -13443,6 +13474,7 @@ export async function createIssueAction(
   log: LogFn = () => {}
 ): Promise<CreateIssueActionResult> {
   const config = requireRepoScope(cfg, "createIssueAction");
+  assertGitHubSyncEnabled(config);
   const shouldImplement = opts.implement === true;
   const shouldEnqueue = opts.enqueue !== false || shouldImplement;
   if (shouldEnqueue) {
@@ -13530,7 +13562,7 @@ export async function createIssueAction(
 export interface DispatchAdhocTaskOptions {
   title: string;
   instructions: string;
-  agentCli?: AgentCli;
+  agentCli?: string;
   baseBranch?: string;
   needSimulator?: boolean;
   imagePaths?: string[];
@@ -13567,7 +13599,6 @@ export async function dispatchAdhocTaskAction(
 
   const rawBase = (opts.baseBranch || config.base_branch).trim() || config.base_branch;
   const baseBranch = rawBase.startsWith("origin/") ? rawBase.slice("origin/".length) : rawBase;
-  const baseRef = `origin/${baseBranch}`;
   const slug = slugifyBranchName(title).slice(0, 32) || "task";
   const num = await nextAdhocSequence(config, db, slug);
   const taskId = adhocTaskId(config, slug, num);
@@ -13582,6 +13613,7 @@ export async function dispatchAdhocTaskAction(
   const chosenEngine = preferredEngine || config.executor.active_engine;
 
   const wt = await prepareAdhocWorktree(config, branchName, worktreeDirName, baseBranch);
+  const baseRef = wt.baseRef;
   const imageFiles = validatedImages.map((validated) => materializeUserFollowupAttachment(runDir, validated).path);
   const instructions =
     imageFiles.length > 0
@@ -13844,6 +13876,7 @@ export async function createFeatureEvalAction(
   let relatedPRs: RelatedPRRecord[] | null = null;
 
   if (opts.issueNumber !== undefined && opts.issueNumber !== null) {
+    assertGitHubSyncEnabled(config);
     const num = Number(opts.issueNumber);
     if (!Number.isInteger(num) || num <= 0) {
       throw new Error("issue_number must be a positive GitHub issue number");
@@ -13970,7 +14003,8 @@ export async function approveEvaluationAction(
     throw new Error(`Task ${taskId} is archived; restore it before approving`);
   }
   const config = scopeConfigForTask(cfg, task);
-  if (task.number > 0) {
+  const autoPR = isGitHubSyncEnabled(config);
+  if (task.number > 0 && autoPR) {
     await refreshTaskRelatedPRs(config, db, task, log);
   }
   const currentTask = db.getTask(taskId) || task;
@@ -13997,15 +14031,21 @@ export async function approveEvaluationAction(
   recordTaskDecision(taskId, {
     phase: "triage",
     decision: "approve-evaluation",
-    why: "Maintainer approved feature evaluation for automatic implementation and PR creation",
-    evidence: `engine=${nextEngine} draft=${draft} force=${options.force === true}`,
+    why: autoPR
+      ? "Maintainer approved feature evaluation for automatic implementation and PR creation"
+      : "Maintainer approved feature evaluation for local implementation",
+    evidence: `engine=${nextEngine} draft=${draft} auto_pr=${autoPR} force=${options.force === true}`,
     result: "queued",
   });
-  log(`Approved feature evaluation ${taskId} -> implementing with auto-PR (${nextEngine})`);
+  log(
+    autoPR
+      ? `Approved feature evaluation ${taskId} -> implementing with auto-PR (${nextEngine})`
+      : `Approved feature evaluation ${taskId} -> implementing locally (${nextEngine})`
+  );
 
   const busy = currentTask.status === "running" || currentTask.status === "awaiting_input";
   if (busy) {
-    db.updateTask(taskId, { eval_auto_pr: 1 });
+    db.updateTask(taskId, { eval_auto_pr: autoPR ? 1 : 0 });
   }
   return requestRun(config, db, db.getTask(taskId) || currentTask, {
     kind: "implement",
@@ -14016,7 +14056,7 @@ export async function approveEvaluationAction(
     taskPatch: {
       engine: nextEngine,
       eval_stage: "implementing",
-      eval_auto_pr: 1,
+      eval_auto_pr: autoPR ? 1 : 0,
       screenshot_count: 0,
     },
     log,
@@ -14119,4 +14159,142 @@ export async function testEvaluationAction(
     },
     log,
   });
+}
+
+export interface MergeLocalTaskOptions {
+  method?: LocalMergeMethod;
+  message?: string;
+  deleteBranch?: boolean;
+  log?: LogFn;
+}
+
+export type MergeLocalTaskResult =
+  | {
+      task_id: string;
+      merged: true;
+      base_branch: string;
+      branch_name: string;
+      commit_sha: string;
+      method: LocalMergeMethod;
+      branch_deleted: boolean;
+    }
+  | {
+      task_id: string;
+      merged: false;
+      base_branch: string;
+      branch_name: string;
+      commit_sha: null;
+      method: LocalMergeMethod;
+      branch_deleted: false;
+      error: string;
+      conflict_files: string[];
+    };
+
+export async function mergeLocalTaskAction(
+  cfg: K9Config,
+  db: K9Database,
+  taskId: string,
+  options: MergeLocalTaskOptions = {}
+): Promise<MergeLocalTaskResult> {
+  const log = options.log || (() => {});
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  if (task.kind === "pr") {
+    throw new Error(`Task ${taskId} is a pull request; use Merge PR instead`);
+  }
+  if (task.status === "archived") {
+    throw new Error(`Task ${taskId} is already archived`);
+  }
+  if (task.status === "running" || task.status === "awaiting_input") {
+    throw new Error(`Task ${taskId} is currently running; stop it before merging`);
+  }
+  if (mergingTaskIds.has(taskId)) {
+    throw new Error(`Task ${taskId} is already being merged`);
+  }
+
+  const config = scopeConfigForTask(cfg, task);
+  if (!task.worktree_path || !existsSync(task.worktree_path)) {
+    throw new Error(`Worktree not found for ${taskId}`);
+  }
+  const branchName = task.branch_name || evalDefaultBranchName(task);
+  const baseBranch = (task.base_branch || config.base_branch).replace(/^origin\//, "").replace(/^refs\/heads\//, "");
+  const method: LocalMergeMethod =
+    options.method === "merge" || options.method === "rebase" ? options.method : "squash";
+  const message = options.message?.trim() || issuePRContent(db, task).title || task.title;
+  const wantDeleteBranch = options.deleteBranch !== undefined ? options.deleteBranch : branchName.startsWith("k9/");
+
+  mergingTaskIds.add(taskId);
+  try {
+    const result = await mergeLocalBranchIntoBase({
+      repoPath: config.repo_path,
+      taskWorktreePath: task.worktree_path,
+      taskBranch: branchName,
+      baseBranch,
+      method,
+      message,
+    });
+    if (!result.merged) {
+      return {
+        task_id: taskId,
+        merged: false,
+        base_branch: baseBranch,
+        branch_name: branchName,
+        commit_sha: null,
+        method,
+        branch_deleted: false,
+        error: result.error,
+        conflict_files: result.conflictFiles ?? [],
+      };
+    }
+
+    const short = result.commitSha.slice(0, 7);
+    const archiveDetail = `${baseBranch} @ ${short}, ${method}`;
+    const note = `Merged ${branchName} into ${baseBranch} (${method}, ${short})`;
+    if (!wantDeleteBranch && branchName.startsWith("k9/")) {
+      db.updateTask(taskId, { branch_name: null });
+    }
+    await cleanupAndArchiveTask(
+      config,
+      db,
+      task,
+      { ...autoArchive(config, "merged_local", archiveDetail), note },
+      log
+    );
+
+    let branchDeleted = false;
+    if (wantDeleteBranch) {
+      if (branchName.startsWith("k9/")) {
+        const stillExists = await runCommand(
+          ["git", "-C", config.repo_path, "rev-parse", "--verify", "--quiet", `refs/heads/${branchName}`],
+          { timeoutMs: 10000 }
+        );
+        branchDeleted = stillExists.exitCode !== 0 || (await deleteLocalBranch(config.repo_path, branchName));
+      } else {
+        branchDeleted = await deleteLocalBranch(config.repo_path, branchName);
+      }
+    }
+
+    recordTaskDecision(taskId, {
+      phase: "merge",
+      decision: `merged-local:${method}`,
+      why: `Merged ${branchName} into ${baseBranch}`,
+      evidence: `commit=${short} method=${method} branch_deleted=${branchDeleted}`,
+      result: "merged_local",
+    });
+    log(`Merged ${taskId} (${branchName}) into ${baseBranch} at ${short} (${method})`);
+
+    return {
+      task_id: taskId,
+      merged: true,
+      base_branch: baseBranch,
+      branch_name: branchName,
+      commit_sha: result.commitSha,
+      method,
+      branch_deleted: branchDeleted,
+    };
+  } finally {
+    mergingTaskIds.delete(taskId);
+  }
 }

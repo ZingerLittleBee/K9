@@ -8,6 +8,10 @@ struct EnqueueTaskSheet: View {
     @State private var targetKind: EnqueueKind = .pr
     @State private var numberText: String = ""
     @State private var branchText: String = ""
+    @State private var taskTitleText: String = ""
+    @State private var taskInstructionsText: String = ""
+    @State private var taskBaseBranchText: String = ""
+    @State private var taskNeedsSimulator: Bool = false
     @State private var evalTitleText: String = ""
     @State private var evalDescriptionText: String = ""
     @State private var guidanceText: String = ""
@@ -19,6 +23,7 @@ struct EnqueueTaskSheet: View {
     enum EnqueueKind: String, CaseIterable, Identifiable {
         case pr
         case issue
+        case task
         case featureEval
         case local
         var id: String { rawValue }
@@ -26,6 +31,7 @@ struct EnqueueTaskSheet: View {
             switch self {
             case .pr: return String(localized: "Pull Request")
             case .issue: return String(localized: "Issue")
+            case .task: return String(localized: "Task")
             case .featureEval: return String(localized: "Feature Eval")
             case .local: return String(localized: "Local Branch")
             }
@@ -34,19 +40,23 @@ struct EnqueueTaskSheet: View {
 
     init(store: K9Store, initialTab: K9Tab) {
         self.store = store
+        let defaultKey = store.defaultEnqueueRepoKey
+        let initialRepo = defaultKey.flatMap { key in store.allRepos.first { $0.key == key } }
+            ?? (store.scopeRepos.count == 1 ? store.scopeRepos[0] : nil)
+        let githubSync = initialRepo?.githubSync ?? store.scopeHasGitHubRepo
         let initial: EnqueueKind
         switch initialTab {
         case .issues:
-            initial = .issue
+            initial = githubSync ? .issue : .task
         case .evaluations:
             initial = .featureEval
         case .local:
-            initial = .local
+            initial = githubSync ? .local : .task
         default:
-            initial = .pr
+            initial = githubSync ? .pr : .task
         }
         _targetKind = State(initialValue: initial)
-        _repoKey = State(initialValue: store.defaultEnqueueRepoKey)
+        _repoKey = State(initialValue: defaultKey)
     }
 
     private var showsRepoPicker: Bool {
@@ -55,6 +65,23 @@ struct EnqueueTaskSheet: View {
 
     private var isRepoKeyValid: Bool {
         store.allRepos.contains { $0.key == repoKey }
+    }
+
+    private var selectedRepo: RepoSummary? {
+        if let repoKey, let match = store.allRepos.first(where: { $0.key == repoKey }) {
+            return match
+        }
+        return store.scopeRepos.count == 1 ? store.scopeRepos[0] : nil
+    }
+
+    private var selectedRepoGitHubSync: Bool {
+        selectedRepo?.githubSync ?? store.scopeHasGitHubRepo
+    }
+
+    private var availableKinds: [EnqueueKind] {
+        selectedRepoGitHubSync
+            ? [.pr, .issue, .task, .featureEval, .local]
+            : [.task, .featureEval, .local]
     }
 
     private var repoPickerProjects: [ProjectSummary] {
@@ -87,19 +114,23 @@ struct EnqueueTaskSheet: View {
                 K9BrandGlyph(size: 30)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(
-                        targetKind == .local
-                            ? String(localized: "Enqueue Local Branch")
-                            : (targetKind == .featureEval
-                                ? String(localized: "New Feature Evaluation")
-                                : String(localized: "Enqueue PR or Issue"))
+                        targetKind == .task
+                            ? String(localized: "New Task")
+                            : (targetKind == .local
+                                ? String(localized: "Enqueue Local Branch")
+                                : (targetKind == .featureEval
+                                    ? String(localized: "New Feature Evaluation")
+                                    : String(localized: "Enqueue PR or Issue")))
                     )
                     .font(K9Type.heroTitle)
                     Text(
-                        targetKind == .local
-                            ? localBranchSubtitle
-                            : (targetKind == .featureEval
-                                ? String(localized: "Run a lightweight read-only evaluation on a new idea or GitHub issue before deciding to implement.")
-                                : String(localized: "Fetch from GitHub and run through K9's verification pipeline."))
+                        targetKind == .task
+                            ? String(localized: "Dispatch Rex on a fresh local branch to implement, verify, and commit locally.")
+                            : (targetKind == .local
+                                ? localBranchSubtitle
+                                : (targetKind == .featureEval
+                                    ? String(localized: "Run a lightweight read-only evaluation on a new idea or GitHub issue before deciding to implement.")
+                                    : String(localized: "Fetch from GitHub and run through K9's verification pipeline.")))
                     )
                     .font(K9Type.subhead)
                     .foregroundStyle(K9TextColor.secondary)
@@ -110,7 +141,7 @@ struct EnqueueTaskSheet: View {
             }
 
             Picker("Type", selection: $targetKind) {
-                ForEach(EnqueueKind.allCases) { kind in
+                ForEach(availableKinds) { kind in
                     Text(kind.title).tag(kind)
                 }
             }
@@ -146,11 +177,77 @@ struct EnqueueTaskSheet: View {
                         if validationError != nil {
                             validationError = nil
                         }
+                        if !availableKinds.contains(targetKind) {
+                            targetKind = .task
+                        }
+                        if selectedRepo?.isIOS != true {
+                            taskNeedsSimulator = false
+                        }
                     }
                 }
             }
 
-            if targetKind == .local {
+            if targetKind == .task {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Task Title")
+                        .font(K9Type.subhead)
+                    TextField("e.g. Fix login validation edge cases", text: $taskTitleText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(K9Type.body)
+                        .onChange(of: taskTitleText) {
+                            if validationError != nil {
+                                validationError = nil
+                            }
+                        }
+                        .onSubmit { submit() }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Instructions")
+                        .font(K9Type.subhead)
+                    TextEditor(text: $taskInstructionsText)
+                        .font(K9Type.body)
+                        .frame(minHeight: 86, maxHeight: 140)
+                        .padding(5)
+                        .scrollContentBackground(.hidden)
+                        .background(
+                            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                                .fill(Color(nsColor: .textBackgroundColor))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.8), lineWidth: 0.5)
+                        )
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Base Branch (Optional)")
+                        .font(K9Type.subhead)
+                    TextField(selectedRepo?.baseBranch ?? "main", text: $taskBaseBranchText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 13, design: .monospaced))
+                        .onSubmit { submit() }
+                }
+
+                if selectedRepo?.isIOS == true {
+                    HStack(alignment: .center, spacing: 8) {
+                        K9Checkbox(
+                            isOn: $taskNeedsSimulator,
+                            isDisabled: isSubmitting,
+                            accessibilityTitle: String(localized: "Lease an iOS Simulator for this task")
+                        )
+                        Text("Lease an iOS Simulator for this task")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.primary)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if !isSubmitting {
+                                    taskNeedsSimulator.toggle()
+                                }
+                            }
+                    }
+                }
+            } else if targetKind == .local {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Local Git Branch")
                         .font(K9Type.subhead)
@@ -206,18 +303,20 @@ struct EnqueueTaskSheet: View {
                         )
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("GitHub Issue Number (Optional)")
-                        .font(K9Type.subhead)
-                    TextField("Leave empty for a standalone idea, or e.g. 1162", text: $numberText)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 13, design: .monospaced))
-                        .onChange(of: numberText) {
-                            if validationError != nil {
-                                validationError = nil
+                if selectedRepoGitHubSync {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("GitHub Issue Number (Optional)")
+                            .font(K9Type.subhead)
+                        TextField("Leave empty for a standalone idea, or e.g. 1162", text: $numberText)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 13, design: .monospaced))
+                            .onChange(of: numberText) {
+                                if validationError != nil {
+                                    validationError = nil
+                                }
                             }
-                        }
-                        .onSubmit { submit() }
+                            .onSubmit { submit() }
+                    }
                 }
             } else {
                 VStack(alignment: .leading, spacing: 6) {
@@ -276,8 +375,8 @@ struct EnqueueTaskSheet: View {
                     submit()
                 } label: {
                     K9ActionButtonLabel(
-                        title: String(localized: "Enqueue"),
-                        symbolName: "plus.circle.fill",
+                        title: targetKind == .task ? String(localized: "Dispatch Task") : String(localized: "Enqueue"),
+                        symbolName: targetKind == .task ? "paperplane.fill" : "plus.circle.fill",
                         iconSize: 11.5,
                         fontSize: 12,
                         weight: .semibold,
@@ -291,7 +390,7 @@ struct EnqueueTaskSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(width: 500)
     }
 
     private var parsedNumber: Int? {
@@ -311,6 +410,35 @@ struct EnqueueTaskSheet: View {
             return
         }
         let engineOverride = selectedEngine.isEmpty ? nil : selectedEngine
+        if targetKind == .task {
+            let trimmedTitle = taskTitleText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedTitle.isEmpty else {
+                validationError = String(localized: "Enter a task title.")
+                return
+            }
+            let trimmedInstructions = taskInstructionsText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedBase = taskBaseBranchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            validationError = nil
+            isSubmitting = true
+            Task {
+                let taskId = await store.dispatchAdhocTask(
+                    title: trimmedTitle,
+                    instructions: trimmedInstructions,
+                    repoKey: repoKey,
+                    engine: engineOverride,
+                    baseBranch: trimmedBase.isEmpty ? nil : trimmedBase,
+                    needSimulator: selectedRepo?.isIOS == true ? taskNeedsSimulator : false
+                )
+                isSubmitting = false
+                if taskId != nil {
+                    dismiss()
+                } else {
+                    validationError = store.errorMessage ?? String(localized: "Failed to dispatch task \(trimmedTitle).")
+                }
+            }
+            return
+        }
+
         if targetKind == .local {
             let trimmedBranch = branchText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedBranch.isEmpty else {
@@ -340,14 +468,16 @@ struct EnqueueTaskSheet: View {
         if targetKind == .featureEval {
             let trimmedTitle = evalTitleText.trimmingCharacters(in: .whitespacesAndNewlines)
             let trimmedDescription = evalDescriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
-            let rawNumber = numberText.trimmingCharacters(in: .whitespacesAndNewlines)
-            let issueNum = parsedNumber
+            let rawNumber = selectedRepoGitHubSync ? numberText.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+            let issueNum = selectedRepoGitHubSync ? parsedNumber : nil
             if !rawNumber.isEmpty && issueNum == nil {
                 validationError = String(localized: "Enter a valid positive Issue number or leave it blank.")
                 return
             }
             guard !trimmedTitle.isEmpty || issueNum != nil else {
-                validationError = String(localized: "Enter a feature title or a GitHub issue number.")
+                validationError = selectedRepoGitHubSync
+                    ? String(localized: "Enter a feature title or a GitHub issue number.")
+                    : String(localized: "Enter a feature title.")
                 return
             }
             validationError = nil
@@ -1328,6 +1458,296 @@ struct CreatePRSheet: View {
                         ? String(localized: "Failed to create PR for Issue #\(String(context.task.number)).")
                         : String(localized: "Failed to create PR for \(context.task.displayBadgeTag).")
                 )
+            }
+        }
+    }
+}
+
+struct MergeLocalTaskSheet: View {
+    @Bindable var store: K9Store
+    let context: MergeLocalContext
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var method: LocalMergeMethod = .squash
+    @State private var commitMessage: String
+    @State private var deleteBranch: Bool
+    @State private var submitError: String?
+
+    private let bannerHorizontalPadding: CGFloat = 12
+    private let bannerVerticalPadding: CGFloat = 10
+    private let bannerLeadingWidth: CGFloat = 16
+    private let bannerSpacing: CGFloat = 10
+    private let bannerLineHeight: CGFloat = 17
+
+    init(store: K9Store, context: MergeLocalContext) {
+        self.store = store
+        self.context = context
+        _commitMessage = State(initialValue: context.defaultMessage)
+        _deleteBranch = State(initialValue: context.branchName.hasPrefix("k9/"))
+    }
+
+    private var isSubmitting: Bool {
+        store.mergingLocalTaskId == context.task.id
+    }
+
+    private var commitsToShow: [String] {
+        context.diffSummary?.aheadCommits ?? []
+    }
+
+    private var canOpenRex: Bool {
+        context.task.worktreePath != nil || context.task.rexSessionId != nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            K9SheetHeader(
+                symbolName: "arrow.triangle.merge",
+                color: K9Hue.green.symbolColor,
+                title: String(localized: "Merge into \(context.task.effectiveBaseBranch)"),
+                onClose: { dismiss() }
+            ) {
+                Text(verbatim: "\(context.branchName) → \(context.task.effectiveBaseBranch)")
+                    .font(K9Type.code)
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
+            }
+
+            HStack(alignment: .center, spacing: 6) {
+                if let card = context.decisionCard {
+                    K9StatusBadge(
+                        text: card.verdict.displayLabel,
+                        tone: card.verdict.tone,
+                        symbolName: card.verdict.symbolName
+                    )
+                    K9StatusBadge(
+                        text: card.riskLevel.displayLabel,
+                        tone: card.riskLevel.tone,
+                        style: .subtleDot
+                    )
+                }
+                if let stat = context.diffSummary?.statLabel {
+                    K9MetaTag(text: stat, symbolName: "doc.badge.plus", monospaced: true)
+                }
+                if !commitsToShow.isEmpty {
+                    K9MetaTag(
+                        text: commitsToShow.count == 1
+                            ? String(localized: "1 commit")
+                            : String(localized: "\(String(commitsToShow.count)) commits"),
+                        symbolName: "arrow.up",
+                        hue: .purple
+                    )
+                }
+                Spacer()
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Merge Method")
+                    .font(.system(size: 12, weight: .semibold))
+                Picker("Merge Method", selection: $method) {
+                    ForEach(LocalMergeMethod.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(isSubmitting)
+            }
+
+            if method != .rebase {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Commit Message")
+                        .font(.system(size: 12, weight: .semibold))
+                    TextField("Commit message", text: $commitMessage)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color(nsColor: .controlBackgroundColor))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.75), lineWidth: 0.5)
+                        )
+                        .disabled(isSubmitting)
+                }
+            }
+
+            if !commitsToShow.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Local Commits to Merge")
+                        .font(.system(size: 12, weight: .semibold))
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(commitsToShow.enumerated()), id: \.offset) { idx, item in
+                                HStack(alignment: .top, spacing: 8) {
+                                    Text(String(idx + 1))
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .foregroundStyle(K9Hue.purple.textColor)
+                                        .frame(width: 16, height: 16, alignment: .center)
+                                        .background(Circle().fill(Color(nsColor: .systemPurple).opacity(0.15)))
+                                        .frame(width: 18, height: bannerLineHeight, alignment: .center)
+                                    Text(item)
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .foregroundStyle(.primary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, bannerHorizontalPadding)
+                        .padding(.vertical, bannerVerticalPadding)
+                    }
+                    .frame(maxHeight: 110)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(nsColor: .controlBackgroundColor))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
+                    )
+                }
+            }
+
+            HStack(alignment: .top, spacing: bannerSpacing) {
+                K9Checkbox(
+                    isOn: $deleteBranch,
+                    boxWidth: bannerLeadingWidth,
+                    lineHeight: bannerLineHeight,
+                    isDisabled: isSubmitting,
+                    accessibilityTitle: String(localized: "Delete branch after merge")
+                )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Delete branch after merge")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(minHeight: bannerLineHeight, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if !isSubmitting {
+                                deleteBranch.toggle()
+                            }
+                        }
+                    Text("K9 merges into \(context.task.effectiveBaseBranch) locally, cleans up the worktree and Rex tab, and archives this task.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, bannerHorizontalPadding)
+            .padding(.vertical, bannerVerticalPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.6))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
+            )
+
+            if let submitError {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: bannerSpacing) {
+                        K9LineAlignedIcon(
+                            symbolName: "exclamationmark.triangle.fill",
+                            color: K9Hue.red.symbolColor,
+                            iconSize: 13,
+                            boxWidth: bannerLeadingWidth,
+                            lineHeight: bannerLineHeight
+                        )
+                        Text(submitError)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(K9Hue.red.textColor)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if canOpenRex {
+                        HStack {
+                            Spacer()
+                            Button {
+                                store.openInRex(for: context.task)
+                                dismiss()
+                            } label: {
+                                K9ActionButtonLabel(
+                                    title: String(localized: "Open in Rex"),
+                                    symbolName: "terminal",
+                                    iconSize: 11,
+                                    fontSize: 11.5
+                                )
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+                .padding(.horizontal, bannerHorizontalPadding)
+                .padding(.vertical, bannerVerticalPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(K9Hue.red.softFillColor.opacity(0.55))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(K9Hue.red.borderColor.opacity(0.6), lineWidth: 0.5)
+                )
+            }
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .disabled(isSubmitting)
+
+                Button {
+                    submit()
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Merge Locally"),
+                        symbolName: "arrow.triangle.merge",
+                        iconSize: 11.5,
+                        fontSize: 12,
+                        weight: .semibold,
+                        isLoading: isSubmitting
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(K9Hue.green.solidFillColor)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(isSubmitting || !store.connectionState.isConnected)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 540)
+    }
+
+    private func submit() {
+        submitError = nil
+        let outgoingMessage = method == .rebase ? nil : commitMessage
+        Task {
+            let result = await store.mergeLocalTask(
+                taskId: context.task.id,
+                method: method,
+                message: outgoingMessage,
+                deleteBranch: deleteBranch
+            )
+            if result.ok {
+                dismiss()
+            } else {
+                submitError = result.error ?? String(localized: "Failed to merge \(context.branchName) into \(context.task.effectiveBaseBranch).")
             }
         }
     }

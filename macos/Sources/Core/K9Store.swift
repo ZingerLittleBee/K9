@@ -120,6 +120,7 @@ public final class K9Store {
     public private(set) var refreshingSummaryTaskId: String?
     public private(set) var implementingTaskId: String?
     public private(set) var creatingPRTaskId: String?
+    public private(set) var mergingLocalTaskId: String?
     public private(set) var approvingEvaluationTaskId: String?
     public private(set) var rejectingEvaluationTaskId: String?
     public private(set) var testingEvaluationTaskId: String?
@@ -392,6 +393,23 @@ public final class K9Store {
 
     public var scopeHasIOSRepo: Bool { scopeHasRepo(where: \.isIOS) }
     public var scopeHasWebRepo: Bool { scopeHasRepo(where: \.isWeb) }
+    public var scopeHasGitHubRepo: Bool { !isProjectAware || scopeHasRepo(where: \.githubSync) }
+    public var anyRepoHasGitHubSync: Bool { !isProjectAware || allRepos.contains(where: \.githubSync) }
+    public var hasOpenPRTasksInScope: Bool { tasks.contains { $0.kind == .pr && $0.status != .archived } }
+    public var hasOpenIssueTasksInScope: Bool { tasks.contains { $0.isIssue && $0.status != .archived } }
+
+    public func isTabVisible(_ tab: K9Tab) -> Bool {
+        switch tab {
+        case .prs:
+            return scopeHasGitHubRepo || hasOpenPRTasksInScope
+        case .issues:
+            return scopeHasGitHubRepo || hasOpenIssueTasksInScope
+        case .inbox:
+            return scopeHasGitHubRepo || inboxCount > 0
+        case .workbench, .inProgress, .evaluations, .local, .liveRex, .runtime, .settings:
+            return true
+        }
+    }
 
     private func scopeHasRepo(where matches: (RepoSummary) -> Bool) -> Bool {
         if let repoFilterKey {
@@ -1036,7 +1054,7 @@ public final class K9Store {
         setProjectScope(showsProjectSwitcher ? repo.projectId : nil)
         setRepoFilter(scopeRepos.count > 1 ? key : nil)
         filterMode = .active
-        selectedTab = .prs
+        selectedTab = repo.githubSync ? .prs : .local
     }
 
     public func toggleSidebar() {
@@ -1473,6 +1491,7 @@ public final class K9Store {
             applySnapshot(updated)
         }
         let taskId = response.data?["task"]?["id"]?.stringValue
+            ?? response.data?["task_id"]?.stringValue
         if let task = taskId.flatMap(task(for:)) {
             jumpToTaskDetail(task)
         } else {
@@ -1626,6 +1645,140 @@ public final class K9Store {
         } catch {
             errorMessage = error.localizedDescription
             return false
+        }
+    }
+
+    @discardableResult
+    public func dispatchAdhocTask(
+        title: String,
+        instructions: String,
+        repoKey: String? = nil,
+        engine: String? = nil,
+        baseBranch: String? = nil,
+        needSimulator: Bool = false
+    ) async -> String? {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedInstructions = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return nil }
+        let effectiveInstructions = trimmedInstructions.isEmpty ? trimmedTitle : trimmedInstructions
+        var payload: [String: JSONValue] = [
+            "title": .string(trimmedTitle),
+            "instructions": .string(effectiveInstructions)
+        ]
+        if isProjectAware, let repoKey {
+            payload["repo"] = .string(repoKey)
+        }
+        if let engine, !engine.isEmpty {
+            payload["engine"] = .string(engine)
+        }
+        if let baseBranch {
+            let trimmedBase = baseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedBase.isEmpty {
+                payload["base_branch"] = .string(trimmedBase)
+            }
+        }
+        if needSimulator {
+            payload["need_simulator"] = .bool(true)
+        }
+
+        errorMessage = nil
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Dispatching task \(trimmedTitle)...")
+        defer {
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .dispatchAdhoc,
+                payload: payload,
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                finishEnqueue(
+                    response,
+                    tab: .local,
+                    label: trimmedTitle,
+                    repoKey: repoKey,
+                    notice: String(localized: "Dispatched task \(trimmedTitle)")
+                )
+                return response.data?["task_id"]?.stringValue
+                    ?? response.data?["task"]?["id"]?.stringValue
+                    ?? ""
+            } else {
+                errorMessage = response.error ?? String(localized: "Failed to dispatch task \(trimmedTitle)")
+                return nil
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func mergeLocalTask(
+        taskId: String,
+        method: LocalMergeMethod = .squash,
+        message: String? = nil,
+        deleteBranch: Bool? = nil
+    ) async -> (ok: Bool, error: String?, commitSha: String?) {
+        var payload: [String: JSONValue] = [
+            "task_id": .string(taskId),
+            "method": .string(method.rawValue)
+        ]
+        if let message {
+            let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedMessage.isEmpty {
+                payload["message"] = .string(trimmedMessage)
+            }
+        }
+        if let deleteBranch {
+            payload["delete_branch"] = .bool(deleteBranch)
+        }
+
+        errorMessage = nil
+        mergingLocalTaskId = taskId
+        isPerformingAction = true
+        activeActionLabel = String(localized: "Merging \(taskId) locally...")
+        defer {
+            mergingLocalTaskId = nil
+            isPerformingAction = false
+            activeActionLabel = nil
+        }
+
+        do {
+            let response = try await client.send(
+                action: .mergeLocalTask,
+                payload: payload,
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true {
+                diffLoadingSignatures.removeAll()
+                diffSummaryByTaskId.removeAll()
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                if let current = selectedTask {
+                    scheduleWorktreeDiffLoadIfNeeded(for: current)
+                }
+                let commitSha = response.data?["commit_sha"]?.stringValue
+                let baseBranch = response.data?["base_branch"]?.stringValue ?? "main"
+                if let commitSha, !commitSha.isEmpty {
+                    let shortSha = String(commitSha.prefix(7))
+                    noticeMessage = String(localized: "Merged into \(baseBranch) (\(shortSha))")
+                } else {
+                    noticeMessage = String(localized: "Merged into \(baseBranch)")
+                }
+                return (true, nil, commitSha)
+            } else {
+                let messageText = response.error ?? String(localized: "Failed to merge \(taskId) locally")
+                errorMessage = messageText
+                return (false, messageText, nil)
+            }
+        } catch {
+            let messageText = error.localizedDescription
+            errorMessage = messageText
+            return (false, messageText, nil)
         }
     }
 
@@ -3631,8 +3784,8 @@ public final class K9Store {
     }
 
     @discardableResult
-    public func upsertRepo(projectId: String, key: String, create: Bool, fields: [String: String]) async -> Bool {
-        var payload: [String: JSONValue] = fields.mapValues { JSONValue.string($0) }
+    public func upsertRepo(projectId: String, key: String, create: Bool, fields: [String: JSONValue]) async -> Bool {
+        var payload: [String: JSONValue] = fields
         payload["project_id"] = .string(projectId)
         payload["key"] = .string(key)
         if create {
@@ -4154,6 +4307,14 @@ public final class K9Store {
             snapshot = incoming
         }
         syncSnapshotSlices(from: incoming)
+        let newlyMergedLocally = incoming.tasks.contains { incomingTask in
+            incomingTask.isMergedLocally
+                && allTasks.first(where: { $0.id == incomingTask.id })?.isMergedLocally != true
+        }
+        if newlyMergedLocally {
+            diffLoadingSignatures.removeAll()
+            diffSummaryByTaskId.removeAll()
+        }
         if allTasks != incoming.tasks {
             allTasks = incoming.tasks
         }
@@ -4179,6 +4340,9 @@ public final class K9Store {
         reconcileWorkbenchStreams(against: incoming)
         if selectedTab.showsTaskList || selectedTab == .workbench {
             refreshVisibleTaskArtifactsIfNeeded()
+            if newlyMergedLocally, let current = selectedTask {
+                scheduleWorktreeDiffLoadIfNeeded(for: current)
+            }
         }
     }
 
@@ -4396,6 +4560,10 @@ public final class K9Store {
     }
 
     private func ensureValidSelection() {
+        if !isTabVisible(selectedTab) {
+            selectedTab = .local
+            return
+        }
         switch selectedTab {
         case .inProgress:
             keepTaskSelection(within: inProgressTasks)
@@ -4916,8 +5084,10 @@ public final class K9Store {
               !worktreePath.isEmpty else {
             return
         }
-        let diffBase = task.baseRef
-        let sig = "\(task.id)|\(worktreePath)|\(task.updatedAt)|\(task.headSha ?? "")|\(diffBase)"
+        let baseBranch = task.effectiveBaseBranch
+        let isPR = task.isPR
+        let repoGitHubSync = task.repoGitHubSync
+        let sig = "\(task.id)|\(worktreePath)|\(task.updatedAt)|\(task.headSha ?? "")|\(baseBranch)|\(repoGitHubSync)"
         if diffLoadingSignatures.contains(sig) {
             return
         }
@@ -4927,7 +5097,13 @@ public final class K9Store {
         let headSha = task.headSha
         Task.detached(priority: .utility) { [weak self] in
             guard FileManager.default.fileExists(atPath: worktreePath) else { return }
-            let summary = Self.computeWorktreeDiffSummary(worktreePath: worktreePath, headSha: headSha, diffBase: diffBase)
+            let summary = Self.computeWorktreeDiffSummary(
+                worktreePath: worktreePath,
+                headSha: headSha,
+                baseBranch: baseBranch,
+                isPR: isPR,
+                repoGitHubSync: repoGitHubSync
+            )
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 if let summary {
@@ -4958,11 +5134,50 @@ public final class K9Store {
         }
     }
 
+    private nonisolated static func resolveDiffBaseRef(
+        in worktreePath: String,
+        baseBranch: String,
+        isPR: Bool,
+        repoGitHubSync: Bool
+    ) -> String {
+        let localRef = "refs/heads/\(baseBranch)"
+        let remoteRef = "refs/remotes/origin/\(baseBranch)"
+        let localSha = runGit(in: worktreePath, args: ["rev-parse", "--verify", "--quiet", localRef])?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let remoteSha = runGit(in: worktreePath, args: ["rev-parse", "--verify", "--quiet", remoteRef])?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if isPR, repoGitHubSync, remoteSha != nil {
+            return remoteRef
+        }
+        if let localSha, let remoteSha {
+            if localSha != remoteSha,
+               runGit(in: worktreePath, args: ["merge-base", "--is-ancestor", localRef, remoteRef]) != nil {
+                return remoteRef
+            }
+            return localRef
+        }
+        if localSha != nil {
+            return localRef
+        }
+        if remoteSha != nil {
+            return remoteRef
+        }
+        return "origin/\(baseBranch)"
+    }
+
     private nonisolated static func computeWorktreeDiffSummary(
         worktreePath: String,
         headSha: String?,
-        diffBase: String
+        baseBranch: String,
+        isPR: Bool,
+        repoGitHubSync: Bool
     ) -> WorktreeDiffSummary? {
+        let diffBase = resolveDiffBaseRef(
+            in: worktreePath,
+            baseBranch: baseBranch,
+            isPR: isPR,
+            repoGitHubSync: repoGitHubSync
+        )
         let numstat = runGit(in: worktreePath, args: ["diff", "--numstat", "\(diffBase)...HEAD"])
             ?? runGit(in: worktreePath, args: ["diff", "--numstat", "FETCH_HEAD...HEAD"])
 

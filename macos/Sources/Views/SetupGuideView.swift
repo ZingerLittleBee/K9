@@ -26,6 +26,8 @@ final class SetupGuideModel {
     var projectName = ""
     var autoProjectName = ""
     var platform = "generic"
+    var githubSync = true
+    var didUserEditWorkflow = false
     var isAddingRepository = false
     var repositoryError: String?
     var showsRepositoryForm = false
@@ -63,6 +65,8 @@ final class SetupGuideModel {
         projectName = ""
         autoProjectName = ""
         platform = "generic"
+        githubSync = true
+        didUserEditWorkflow = false
         repositoryError = nil
         showsRepositoryForm = false
     }
@@ -254,7 +258,7 @@ struct SetupGuideView: View {
         case .ready:
             primaryButton(String(localized: "Start Using K9"), symbolName: "checkmark") {
                 store.finishSetupGuide()
-                store.selectTab(.prs)
+                store.selectTab(store.scopeHasGitHubRepo ? .prs : .local)
             }
         }
     }
@@ -314,6 +318,7 @@ struct SetupGuideView: View {
         let name = model.projectName.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = uniqueRepoKey(for: path)
         let platform = model.platform
+        let githubSync = model.githubSync
         model.repositoryError = nil
         model.isAddingRepository = true
         Task {
@@ -325,20 +330,21 @@ struct SetupGuideView: View {
                     return
                 }
             }
-            var fields = [
-                "repo_path": path,
-                "repo": "",
-                "platform": platform,
-                "role": "",
-                "description": "",
-                "base_branch": "",
-                "worktree_root": ""
+            var fields: [String: JSONValue] = [
+                "repo_path": .string(path),
+                "repo": .string(""),
+                "platform": .string(platform),
+                "github_sync": .bool(githubSync),
+                "role": .string(""),
+                "description": .string(""),
+                "base_branch": .string(""),
+                "worktree_root": .string("")
             ]
             if platform == "ios" {
-                fields["device_install_command"] = ""
+                fields["device_install_command"] = .string("")
             }
             if platform == "web" {
-                fields["preview_command"] = ""
+                fields["preview_command"] = .string("")
             }
             let added = await store.upsertRepo(projectId: projectId, key: key, create: true, fields: fields)
             model.isAddingRepository = false

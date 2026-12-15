@@ -33,6 +33,7 @@ import {
   RUNS_DIR,
   SOURCE_ROOT,
   collapseHome,
+  expandHome,
 } from "./core/paths";
 import {
   PROJECT_DOCUMENT_INLINE_LIMIT,
@@ -83,6 +84,10 @@ Usage:
   k9 pr <number> [--repo KEY] [--engine NAME]  Screen and enqueue PR verification and takeover workflow
   k9 issue <number> [--repo KEY] [--engine N]  Screen and enqueue issue triage / bug repro
   k9 local <branch> [--repo KEY] [--engine N]  Enqueue a local git branch for Pre-PR verification
+  k9 task <title> [instructions] [--instructions TEXT] [--instructions-file PATH] [--repo KEY] [--engine NAME] [--base BRANCH] [--simulator]
+                                  Dispatch an ad-hoc task in a fresh worktree (alias: k9 adhoc)
+  k9 merge-local <task_id> [--method squash|merge|rebase] [--message TEXT] [--delete-branch]
+                                  Merge a completed local/ad-hoc/evaluation branch into base_branch
   k9 projects                     List projects, repositories and shared document paths
   k9 babysit <task_id>            Run tier-major babysit step on a PR task
   k9 run <task_id> [--engine N]   Approve a needs_decision/on_hold task to run in Rex
@@ -119,6 +124,46 @@ function flagValueOrExit(args: string[], flag: string): string | null {
     process.exit(1);
   }
   return value;
+}
+
+function parseCommandArgs(
+  args: string[],
+  valueFlags: readonly string[],
+  boolFlags: readonly string[],
+  freeTextFlags: readonly string[] = []
+): { positionals: string[]; values: Map<string, string>; flags: Set<string> } {
+  const positionals: string[] = [];
+  const values = new Map<string, string>();
+  const flags = new Set<string>();
+  const valueSet = new Set(valueFlags);
+  const boolSet = new Set(boolFlags);
+  const freeTextSet = new Set(freeTextFlags);
+  let afterDoubleDash = false;
+  for (let i = 1; i < args.length; i++) {
+    const token = args[i];
+    if (!afterDoubleDash && token === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (!afterDoubleDash && token.startsWith("--")) {
+      if (boolSet.has(token)) {
+        flags.add(token);
+        continue;
+      }
+      if (valueSet.has(token)) {
+        const next = args[i + 1];
+        if (next === undefined || (!freeTextSet.has(token) && (!next || next.startsWith("--")))) {
+          throw new Error(`${token} needs a value`);
+        }
+        values.set(token, next);
+        i += 1;
+        continue;
+      }
+      throw new Error(`Unknown option: ${token}`);
+    }
+    positionals.push(token);
+  }
+  return { positionals, values, flags };
 }
 
 const DEMO_USAGE = `Usage: k9 demo [--home PATH] [--app] [--lang CODE]
@@ -211,7 +256,7 @@ function printProjects(cfg: K9Config): void {
     const slugWidth = Math.max(0, ...project.repos.map((repo) => repo.repo.length));
     for (const repo of project.repos) {
       console.log(
-        `  ${repo.key.padEnd(keyWidth)}  ${repo.repo.padEnd(slugWidth)}  ${repo.platform.padEnd(7)}  ${repo.base_branch}  ${collapseHome(repo.repo_path)}${repo.role ? `  [${repo.role}]` : ""}${repo.legacy_task_ids ? "  (legacy task ids)" : ""}`
+        `  ${repo.key.padEnd(keyWidth)}  ${repo.repo.padEnd(slugWidth)}  ${repo.platform.padEnd(7)}  ${repo.base_branch}  ${collapseHome(repo.repo_path)}${repo.role ? `  [${repo.role}]` : ""}${!repo.github_sync ? "  (local workflow)" : ""}${repo.legacy_task_ids ? "  (legacy task ids)" : ""}`
       );
       console.log(`  ${" ".repeat(keyWidth)}  worktrees: ${collapseHome(repo.worktree_root)}`);
     }
@@ -694,6 +739,175 @@ async function main(): Promise<void> {
     }
     const taskId = (res.data as { task?: { id?: string } })?.task?.id || "";
     console.log(`Enqueued local branch ${branch} in ${target.repo_key} (${taskId})`);
+    return;
+  }
+
+  if (cmd === "task" || cmd === "adhoc") {
+    const usage =
+      "Usage: k9 task <title> [instructions] [--instructions TEXT] [--instructions-file PATH] [--repo KEY] [--engine NAME] [--base BRANCH] [--simulator]";
+    if (args.includes("-h") || args.includes("--help")) {
+      console.log(usage);
+      return;
+    }
+    let parsed: { positionals: string[]; values: Map<string, string>; flags: Set<string> };
+    try {
+      parsed = parseCommandArgs(
+        args,
+        ["--instructions", "--instructions-file", "--repo", "--engine", "--base"],
+        ["--simulator"],
+        ["--instructions"]
+      );
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      console.error(usage);
+      process.exit(1);
+    }
+    const title = (parsed.positionals[0] || "").trim();
+    if (!title || parsed.positionals.length > 2) {
+      console.error(usage);
+      process.exit(1);
+    }
+    const positionalInstructions = (parsed.positionals[1] || "").trim();
+    const flagInstructions = parsed.values.get("--instructions")?.trim() ?? "";
+    const instructionsFile = parsed.values.get("--instructions-file")?.trim() ?? "";
+    const sources = [
+      Boolean(positionalInstructions),
+      parsed.values.has("--instructions"),
+      Boolean(instructionsFile),
+    ].filter(Boolean).length;
+    if (sources > 1) {
+      console.error("Pass instructions via only one of positional text, --instructions, or --instructions-file");
+      process.exit(1);
+    }
+    let instructions = title;
+    if (instructionsFile) {
+      const filePath = expandHome(instructionsFile);
+      try {
+        instructions = readFileSync(filePath, "utf8").trim();
+      } catch (err) {
+        console.error(`Failed to read instructions file ${instructionsFile}: ${err instanceof Error ? err.message : String(err)}`);
+        process.exit(1);
+      }
+      if (!instructions) {
+        console.error(`Instructions file ${instructionsFile} is empty`);
+        process.exit(1);
+      }
+    } else if (parsed.values.has("--instructions")) {
+      if (!flagInstructions) {
+        console.error("--instructions cannot be empty");
+        process.exit(1);
+      }
+      instructions = flagInstructions;
+    } else if (positionalInstructions) {
+      instructions = positionalInstructions;
+    }
+    const engine = parsed.values.get("--engine");
+    const baseBranch = parsed.values.get("--base");
+    const needSimulator = parsed.flags.has("--simulator");
+    const repoFlag = parsed.values.get("--repo");
+    const target = cliRepoOrExit(repoFlag ? [cmd, "--repo", repoFlag] : [cmd]);
+    await startServerDetached();
+    const res = await sendIpcRequest(
+      "dispatch_adhoc",
+      {
+        title,
+        instructions,
+        repo: target.repo_key,
+        ...(engine ? { engine } : {}),
+        ...(baseBranch ? { base_branch: baseBranch } : {}),
+        ...(needSimulator ? { need_simulator: true } : {}),
+      },
+      60000
+    );
+    if (!res.ok) {
+      console.error(`Failed to dispatch task in ${target.repo_key}: ${res.error}`);
+      process.exit(1);
+    }
+    const data = res.data as
+      | {
+          task?: { id?: string; branch_name?: string | null; worktree_path?: string | null };
+          branch?: string;
+          worktreePath?: string;
+        }
+      | undefined;
+    const taskId = data?.task?.id || "";
+    const branch = data?.branch || data?.task?.branch_name || "";
+    const worktreePath = data?.worktreePath || data?.task?.worktree_path || "";
+    console.log(`Dispatched task in ${target.repo_key}: ${taskId}`);
+    if (branch) {
+      console.log(`Branch: ${branch}`);
+    }
+    if (worktreePath) {
+      console.log(`Worktree: ${collapseHome(worktreePath)}`);
+    }
+    return;
+  }
+
+  if (cmd === "merge-local") {
+    const usage =
+      "Usage: k9 merge-local <task_id> [--method squash|merge|rebase] [--message TEXT] [--delete-branch]";
+    if (args.includes("-h") || args.includes("--help")) {
+      console.log(usage);
+      return;
+    }
+    let parsed: { positionals: string[]; values: Map<string, string>; flags: Set<string> };
+    try {
+      parsed = parseCommandArgs(args, ["--method", "--message"], ["--delete-branch"], ["--message"]);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      console.error(usage);
+      process.exit(1);
+    }
+    const taskId = (parsed.positionals[0] || "").trim();
+    if (!taskId || parsed.positionals.length > 1) {
+      console.error(usage);
+      process.exit(1);
+    }
+    const method = parsed.values.get("--method");
+    if (method && method !== "squash" && method !== "merge" && method !== "rebase") {
+      console.error(`Invalid --method "${method}". Use squash, merge, or rebase`);
+      process.exit(1);
+    }
+    const message = parsed.values.get("--message");
+    const deleteBranch = parsed.flags.has("--delete-branch");
+    await startServerDetached();
+    const res = await sendIpcRequest(
+      "merge_local_task",
+      {
+        task_id: taskId,
+        ...(method ? { method } : {}),
+        ...(message ? { message } : {}),
+        ...(deleteBranch ? { delete_branch: true } : {}),
+      },
+      60000
+    );
+    const data = res.data as
+      | {
+          merged?: boolean;
+          base_branch?: string;
+          branch_name?: string;
+          commit_sha?: string;
+          method?: string;
+          branch_deleted?: boolean;
+          error?: string;
+          conflict_files?: string[];
+        }
+      | undefined;
+    if (!res.ok || data?.merged === false) {
+      console.error(`Failed to merge ${taskId}: ${res.error || data?.error || "merge failed"}`);
+      if (Array.isArray(data?.conflict_files) && data.conflict_files.length > 0) {
+        console.error("Conflicting files:");
+        for (const file of data.conflict_files) {
+          console.error(`  ${file}`);
+        }
+      }
+      process.exit(1);
+    }
+    const shortSha = (data?.commit_sha || "").slice(0, 8);
+    const targetBranch = data?.base_branch || "base branch";
+    console.log(
+      `Merged ${taskId} into ${targetBranch}${shortSha ? ` (${shortSha})` : ""}${data?.method ? ` via ${data.method}` : ""}`
+    );
     return;
   }
 
