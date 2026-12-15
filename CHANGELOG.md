@@ -7,6 +7,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 ### Added
 
 - New comments from other people on tracked PRs and issues, including reviews and inline review comments, are shown in K9.app and the terminal board: an unread count on task rows, a blue dot on the Pull Requests and Issues sidebar rows, a Comments filter sorted by the latest comment, and a Comments card in the inspector. K9 refreshes them on every tick for every open item it tracks, and they count as read once you view them in the inspector or the reader.
+- The K9 Agent can do what K9.app does: merge, close and restack PRs, create a PR from a fix, publish, rewrite or dismiss drafts, reply to review threads, start previews, install on a device, and clean up disk, and it changes what Settings changes, including creating projects, adding repositories, API providers, engines and Simulators, and editing a project's shared document. It merges, closes, publishes or removes something only when you ask for that action.
 
 ## [0.1.0] - 2026-12-15
 

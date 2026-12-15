@@ -1,6 +1,6 @@
 # Projects
 
-One K9 server manages several projects. A project groups related repositories (for example an app and its backend) and owns a shared Markdown document that tells agents what the product is and how the repositories relate. Edit projects in K9.app under Settings > Projects, or as tables in `~/.k9/config.toml`:
+One K9 server manages several projects. A project groups related repositories (for example an app and its backend) and owns a shared Markdown document that tells agents what the product is and how the repositories relate. Edit projects in K9.app under Settings > Projects, by asking the K9 Agent, or as tables in `~/.k9/config.toml`:
 
 ```toml
 [projects.sprout]
