@@ -84,7 +84,7 @@ model = "gpt-6.1-sol"
 | `installation-id` | A random id for this K9 installation (mode 600), created at the first sign-in and sent as the device id whenever you sign in with ChatGPT |
 | `state.db` | Tasks, runs, drafts, Simulator leases, repository baselines, K9 Agent sessions, and the API usage ledger |
 | `projects/<id>/PROJECT.md` | Shared project documents |
-| `runs/<task_id>/` | `PROMPT.md`, `result.json`, `progress.json`, screenshots, attachments, earlier runs under `history/`, and the `index.html` report |
+| `runs/<task_id>/` | `PROMPT.md`, `result.json`, `progress.json`, screenshots, `screenshots.json` (the screenshots, before and after pairs, and checks that K9.app and the report show), attachments, earlier runs and their screenshots under `history/`, and the `index.html` report |
 | `runtime/` | `k9.sock`, `k9.pid`, and `server.log` |
 | `worktrees/<key>/` | Default worktree root for each repository |
 | `workbench/images/` | Images attached to K9 Agent sessions |

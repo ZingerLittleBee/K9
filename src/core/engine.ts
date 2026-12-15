@@ -1,4 +1,5 @@
 import {
+  constants as fsConstants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -8,9 +9,10 @@ import {
   statSync,
   symlinkSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import {
   DEVICE_DERIVED_PATH_TOKEN,
   resolveDeviceDerivedPath,
@@ -141,6 +143,8 @@ import {
   renderAdhocPromptFile,
   renderPromptFile,
   shellQuote,
+  simulatorCaptureSetup,
+  type RenderPromptOptions,
 } from "./prompts";
 import {
   distillLessons,
@@ -155,8 +159,11 @@ import { renderHtmlReport } from "./report";
 import {
   archiveAndSupersedeRunScreenshots,
   countLiveRunScreenshots,
-  resolveDisplayScreenshots,
+  describeScreenshotContext,
+  SCREENSHOT_MANIFEST_FILENAME,
+  writeScreenshotManifest,
   type ResolveDisplayScreenshotsOptions,
+  type ScreenshotManifest,
 } from "./screenshots";
 import {
   agentSessionKind,
@@ -2375,6 +2382,66 @@ function validateUserFollowupAttachment(
   };
 }
 
+function runDirShotPath(runDir: string, raw: string): string | null {
+  const root = resolve(runDir);
+  const normalized = raw.replace(/\\/g, "/");
+  const rel = posix.normalize(isAbsolute(normalized) ? relative(root, normalized).split(sep).join("/") : normalized);
+  if (!rel || isAbsolute(rel) || rel.split("/").includes("..")) {
+    return null;
+  }
+  const full = resolve(root, rel);
+  if (!full.startsWith(`${root}${sep}`)) {
+    return null;
+  }
+  try {
+    return statSync(full).isFile() ? rel : null;
+  } catch {
+    return null;
+  }
+}
+
+function checkCaption(name: unknown, notes: unknown): string | null {
+  const title = typeof name === "string" ? name.trim() : "";
+  if (!title) {
+    return null;
+  }
+  return typeof notes === "string" && notes.trim() ? `${title}: ${notes.trim()}` : title;
+}
+
+function runScreenshotCaptions(runDir: string): (rel: string) => string | null {
+  const byPath = new Map<string, string>();
+  try {
+    const manifest = JSON.parse(
+      readFileSync(join(runDir, SCREENSHOT_MANIFEST_FILENAME), "utf8")
+    ) as Partial<ScreenshotManifest>;
+    for (const shot of Array.isArray(manifest.screenshots) ? manifest.screenshots : []) {
+      const caption = checkCaption(shot?.caption, shot?.notes);
+      if (typeof shot?.path === "string" && caption) {
+        byPath.set(shot.path, caption);
+      }
+    }
+  } catch {}
+  return (rel) => {
+    const fromManifest = byPath.get(rel);
+    if (fromManifest) {
+      return fromManifest;
+    }
+    const dir = posix.dirname(rel);
+    const resultDir = dir === "." ? runDir : /^history\/[^/]+$/.test(dir) ? join(runDir, dir) : null;
+    if (!resultDir) {
+      return null;
+    }
+    const name = posix.basename(rel);
+    let caption: string | null = null;
+    for (const check of listOf(readRunResultFile(join(resultDir, "result.json"))?.checks)) {
+      if (typeof check?.screenshot === "string" && posix.basename(check.screenshot.replace(/\\/g, "/")) === name) {
+        caption = checkCaption(check.name, check.notes) ?? caption;
+      }
+    }
+    return caption;
+  };
+}
+
 function materializeUserFollowupAttachment(
   runDir: string,
   validated: ValidatedFollowupAttachment
@@ -2985,6 +3052,77 @@ function claimNextRun(db: K9Database, taskId: string): RunRecord {
   );
 }
 
+const LAUNCH_RETRY_BASE_DELAY_MS = 30_000;
+const LAUNCH_RETRY_WAKE_SLACK_MS = 1_000;
+const launchRetryNotBefore = new Map<string, { runId: number; at: number }>();
+let launchRetryWake: (() => void) | null = null;
+
+export function onLaunchRetryDue(wake: (() => void) | null): void {
+  launchRetryWake = wake;
+}
+
+function waitingForLaunchRetry(db: K9Database, taskId: string): boolean {
+  const backoff = launchRetryNotBefore.get(taskId);
+  if (!backoff) {
+    return false;
+  }
+  if (Date.now() < backoff.at && db.nextPendingRun(taskId)?.id === backoff.runId) {
+    return true;
+  }
+  launchRetryNotBefore.delete(taskId);
+  return false;
+}
+
+function scheduleLaunchRetry(
+  db: K9Database,
+  task: TaskRecord,
+  run: RunRecord,
+  message: string,
+  nextRetry: number,
+  maxRetries: number,
+  log: LogFn
+): void {
+  const delayMs = LAUNCH_RETRY_BASE_DELAY_MS * 2 ** (nextRetry - 1);
+  const wait = `${Math.round(delayMs / 1000)}s`;
+  launchRetryNotBefore.set(task.id, { runId: run.id, at: Date.now() + delayMs });
+  setTimeout(() => launchRetryWake?.(), delayMs + LAUNCH_RETRY_WAKE_SLACK_MS).unref();
+  const runRequest = parseJsonSafe<RunRequestPayload>(db.getRun(run.id)?.request_json, {});
+  db.updateRun(run.id, {
+    request_json: JSON.stringify({ ...runRequest, launch_failures: (runRequest.launch_failures || 0) + 1 }),
+  });
+  db.updateTask(task.id, {
+    retry_count: nextRetry,
+    max_retries: maxRetries,
+    last_retry_at: new Date().toISOString(),
+    last_error: message.slice(0, 240),
+    progress_step: `Launch failed; retrying (${nextRetry}/${maxRetries}) in ${wait}`,
+    summary: `Launch failed; retrying (${nextRetry}/${maxRetries}) in ${wait}: ${message.slice(0, 120)}`,
+  });
+  recordTaskDecision(task.id, {
+    phase: "dispatch",
+    decision: "launch-retry",
+    why: message,
+    evidence: `run=${run.id}:${run.kind} retry=${nextRetry}/${maxRetries} delay=${wait}`,
+    result: "retrying",
+  });
+  log(`Failed to launch ${task.id} run ${run.id}; retrying (${nextRetry}/${maxRetries}) in ${wait}: ${message}`);
+}
+
+function templateFallbackReporter(taskId: string, run: RunRecord, log: LogFn): RenderPromptOptions {
+  return {
+    onTemplateFallback: (message) => {
+      log(message);
+      recordTaskDecision(taskId, {
+        phase: "dispatch",
+        decision: "template-fallback",
+        why: message,
+        evidence: `run=${run.id}:${run.kind}`,
+        result: "startup-template",
+      });
+    },
+  };
+}
+
 function launchSuperseded(db: K9Database, taskId: string, runId: number | null): boolean {
   return db.getTask(taskId)?.status !== "queued" || (runId !== null && db.getRun(runId)?.status !== "pending");
 }
@@ -3027,7 +3165,7 @@ async function dispatchQueuedTasksOnce(
     if (!task || task.status !== "queued") {
       continue;
     }
-    if (restackingTaskIds.has(task.id)) {
+    if (restackingTaskIds.has(task.id) || waitingForLaunchRetry(db, task.id)) {
       continue;
     }
     const config = scopeTaskOrSkip(cfg, task, log);
@@ -3040,6 +3178,7 @@ async function dispatchQueuedTasksOnce(
 
     const run = claimNextRun(db, task.id);
     const request = parseJsonSafe<RunRequestPayload>(run.request_json, {});
+    const resumingInterruptedRun = (task.retry_count || 0) > (request.launch_failures || 0);
     const isFollowupMode = run.kind === "followup";
     const isThreadsMode = run.kind === "threads";
     const isVerifyMode = run.kind === "verify";
@@ -3264,7 +3403,7 @@ async function dispatchQueuedTasksOnce(
         body = pr.body || "(no description)";
         discussion = discussionSection(pr, "Pull Request");
         db.markCommentsSeen(task.id, latestCommentAt(visibleComments(pr)) || new Date().toISOString());
-        if ((task.retry_count || 0) > 0 && task.worktree_path && existsSync(task.worktree_path)) {
+        if (resumingInterruptedRun && task.worktree_path && existsSync(task.worktree_path)) {
           worktreePath = task.worktree_path;
           branchName = task.branch_name || `k9/pr-${task.number}`;
         } else {
@@ -3276,7 +3415,7 @@ async function dispatchQueuedTasksOnce(
         if (task.number > 0) {
           ({ body, discussion } = await fetchIssueForRun(config, db, task, false));
           const canReuseWorktree =
-            (task.retry_count || 0) > 0 &&
+            resumingInterruptedRun &&
             task.worktree_path &&
             existsSync(task.worktree_path) &&
             basename(task.worktree_path) !== evalTestWorktreeDir(task);
@@ -3293,7 +3432,7 @@ async function dispatchQueuedTasksOnce(
           const baseSlug = parseTaskId(task.id).base;
           const implBranch = `k9/${baseSlug}`;
           const canReuseWorktree =
-            (task.retry_count || 0) > 0 &&
+            resumingInterruptedRun &&
             task.worktree_path &&
             existsSync(task.worktree_path) &&
             basename(task.worktree_path) !== evalTestWorktreeDir(task);
@@ -3313,7 +3452,7 @@ async function dispatchQueuedTasksOnce(
         }
       } else if (task.kind === "issue_bug") {
         ({ body, discussion } = await fetchIssueForRun(config, db, task, true));
-        if ((task.retry_count || 0) > 0 && task.worktree_path && existsSync(task.worktree_path)) {
+        if (resumingInterruptedRun && task.worktree_path && existsSync(task.worktree_path)) {
           worktreePath = task.worktree_path;
           branchName = task.branch_name || `k9/issue-${task.number}`;
         } else {
@@ -3386,7 +3525,7 @@ async function dispatchQueuedTasksOnce(
       }
       mergeConflictSummary ||= `No merge conflicts with ${baseRef}.`;
 
-      if ((task.retry_count || 0) > 0) {
+      if (resumingInterruptedRun) {
         const retryNote = `Automatic recovery attempt ${task.retry_count}/${task.max_retries || 3} after an interrupted previous run (${task.last_error || "session interrupted"}). Inspect existing edits in the worktree (git status / git diff) and existing ${config.platform === "generic" ? "artifacts" : "screenshots"} in ${getRunDir(task.id)} so you continue from prior progress rather than starting over.`;
         maintainerGuidance =
           maintainerGuidance === "(none)" ? retryNote : `${retryNote}\n\n${maintainerGuidance}`;
@@ -3408,7 +3547,11 @@ async function dispatchQueuedTasksOnce(
       }
 
       const resultPath = getResultPath(task.id);
+      if (prForDispatch) {
+        shareAddressedIssueEvidence(config, db, task, prForDispatch, log);
+      }
       preservePriorResult(task.id, run);
+      const screenshotContext = describeScreenshotContext(runDir);
 
       let taskRelatedPRs = parseRelatedPRs(task.related_prs_json);
       if (
@@ -3448,61 +3591,74 @@ async function dispatchQueuedTasksOnce(
           : rawTargetLabel;
       const promptPath =
         isAdhocMode && adhocSpec
-          ? renderAdhocPromptFile(config, {
-              taskId: task.id,
-              title: task.title,
-              branchName: effectiveBranchName,
-              baseRef,
-              worktreePath: agentWorktreePath,
-              instructions:
-                maintainerGuidance !== "(none)"
-                  ? `${maintainerGuidance}\n\n${adhocSpec.instructions}`
-                  : adhocSpec.instructions,
-              engine: chosenEngine,
-              reportLanguage: config.report_language,
-              ...(iosPaths ? { simulatorUdid: simUdid, ...iosPaths } : {}),
-              ...(webPreviewVars ? { previewVars: webPreviewVars } : {}),
-            })
-          : renderPromptFile(config, task.id, templateName, {
-              TASK_ID: task.id,
-              TARGET_LABEL: targetLabel,
-              REPO: config.repo,
-              NUMBER: String(task.number),
-              PR_BODY_CLOSES_PREFIX: task.number > 0 ? `Closes #${task.number}\\n\\n` : "",
-              TITLE: task.title,
-              AUTHOR: task.author,
-              URL: task.url || "(standalone)",
-              BODY: body.slice(0, 8000) + discussion,
-              WORKTREE_PATH: agentWorktreePath,
-              BRANCH_NAME: effectiveBranchName,
-              BASE_REF: baseRef,
-              BASE_BRANCH: baseRef.replace(/^origin\//, ""),
-              EXISTING_FIX_REF: effectiveExistingFixRef,
-              EXISTING_FIX_RUN_RULE: existingFixRule,
-              RELATED_PRS: formatRelatedPRs(taskRelatedPRs),
-              ...(iosPaths
-                ? {
-                    SIMULATOR_UDID: simUdid || "NONE",
-                    SOURCE_PACKAGES_PATH: iosPaths.sourcePackagesPath,
-                    SIM_DERIVED_PATH: iosPaths.simDerivedPath,
-                    SIM_BUILD_FLAGS: iosPaths.simBuildFlags,
-                    DEVICE_DERIVED_PATH: iosPaths.deviceDerivedPath,
-                  }
-                : {}),
-              ...(webPreviewVars ?? {}),
-              RUN_DIR: runDir,
-              RESULT_PATH: resultPath,
-              ENGINE: chosenEngine,
-              REPORT_LANGUAGE: config.report_language,
-              PRIOR_FINDINGS: priorFindings.slice(0, 6000),
-              MAINTAINER_GUIDANCE: maintainerGuidance.slice(0, 2000),
-              ATTACHED_SCREENSHOTS: attachedScreenshots,
-              FOLLOWUP_MESSAGE: followupMessage.slice(0, FOLLOWUP_MESSAGE_MAX_CHARS),
-              FAILED_CI_SUMMARY: failedCISummary.slice(0, 15000),
-              MERGE_CONFLICT_SUMMARY: mergeConflictSummary.slice(0, 4000),
-              CONFLICT_MERGE_STEP: conflictMergeStep,
-              REVIEW_THREADS_SUMMARY: reviewThreadsSummary.slice(0, 15000),
-            });
+          ? renderAdhocPromptFile(
+              config,
+              {
+                taskId: task.id,
+                title: task.title,
+                branchName: effectiveBranchName,
+                baseRef,
+                worktreePath: agentWorktreePath,
+                instructions:
+                  maintainerGuidance !== "(none)"
+                    ? `${maintainerGuidance}\n\n${adhocSpec.instructions}`
+                    : adhocSpec.instructions,
+                engine: chosenEngine,
+                reportLanguage: config.report_language,
+                screenshotContext,
+                ...(iosPaths ? { simulatorUdid: simUdid, ...iosPaths } : {}),
+                ...(webPreviewVars ? { previewVars: webPreviewVars } : {}),
+              },
+              templateFallbackReporter(task.id, run, log)
+            )
+          : renderPromptFile(
+              config,
+              task.id,
+              templateName,
+              {
+                TASK_ID: task.id,
+                TARGET_LABEL: targetLabel,
+                REPO: config.repo,
+                NUMBER: String(task.number),
+                PR_BODY_CLOSES_PREFIX: task.number > 0 ? `Closes #${task.number}\\n\\n` : "",
+                TITLE: task.title,
+                AUTHOR: task.author,
+                URL: task.url || "(standalone)",
+                BODY: body.slice(0, 8000) + discussion,
+                WORKTREE_PATH: agentWorktreePath,
+                BRANCH_NAME: effectiveBranchName,
+                BASE_REF: baseRef,
+                BASE_BRANCH: baseRef.replace(/^origin\//, ""),
+                EXISTING_FIX_REF: effectiveExistingFixRef,
+                EXISTING_FIX_RUN_RULE: existingFixRule,
+                RELATED_PRS: formatRelatedPRs(taskRelatedPRs),
+                ...(iosPaths
+                  ? {
+                      SIMULATOR_UDID: simUdid || "NONE",
+                      SIMULATOR_CAPTURE_SETUP: simulatorCaptureSetup(simUdid, config.report_language),
+                      SOURCE_PACKAGES_PATH: iosPaths.sourcePackagesPath,
+                      SIM_DERIVED_PATH: iosPaths.simDerivedPath,
+                      SIM_BUILD_FLAGS: iosPaths.simBuildFlags,
+                      DEVICE_DERIVED_PATH: iosPaths.deviceDerivedPath,
+                    }
+                  : {}),
+                ...(webPreviewVars ?? {}),
+                RUN_DIR: runDir,
+                RESULT_PATH: resultPath,
+                ENGINE: chosenEngine,
+                REPORT_LANGUAGE: config.report_language,
+                PRIOR_FINDINGS: priorFindings.slice(0, 6000),
+                MAINTAINER_GUIDANCE: maintainerGuidance.slice(0, 2000),
+                ATTACHED_SCREENSHOTS: attachedScreenshots,
+                FOLLOWUP_MESSAGE: followupMessage.slice(0, FOLLOWUP_MESSAGE_MAX_CHARS),
+                FAILED_CI_SUMMARY: failedCISummary.slice(0, 15000),
+                MERGE_CONFLICT_SUMMARY: mergeConflictSummary.slice(0, 4000),
+                CONFLICT_MERGE_STEP: conflictMergeStep,
+                REVIEW_THREADS_SUMMARY: reviewThreadsSummary.slice(0, 15000),
+                SCREENSHOT_CONTEXT: screenshotContext,
+              },
+              templateFallbackReporter(task.id, run, log)
+            );
 
       const { launchConfig, preferredEngine: resolvedPreferredEngine } = resolveLaunchConfigForAgent(
         config,
@@ -3607,17 +3763,23 @@ async function dispatchQueuedTasksOnce(
             nowIso
           )
         : undefined;
+      const { launch_failures: launchFailures = 0, ...launchedRequest } = parseJsonSafe<RunRequestPayload>(
+        db.getRun(run.id)?.request_json,
+        {}
+      );
       db.updateRun(run.id, {
         status: "running",
         engine: rex.engine,
         started_at: nowIso,
-        request_json: JSON.stringify({
-          ...parseJsonSafe<RunRequestPayload>(db.getRun(run.id)?.request_json, {}),
-          agent_session: agentSession,
-        }),
+        request_json: JSON.stringify({ ...launchedRequest, agent_session: agentSession }),
       });
       launched = true;
+      const recoveredRetries =
+        launchFailures > 0
+          ? Math.max(0, (db.getTask(task.id)?.retry_count || 0) - launchFailures)
+          : null;
       db.updateTask(task.id, {
+        ...(recoveredRetries !== null ? { retry_count: recoveredRetries, last_error: null } : {}),
         status: "running",
         engine: isVerifyMode || isInterrogateMode ? task.engine : rex.engine,
         worktree_path: worktreePath,
@@ -3688,6 +3850,13 @@ async function dispatchQueuedTasksOnce(
         await skipRefusedConflictRound(config, db, task, run, request, err.message, log);
         continue;
       }
+      const current = db.getTask(task.id) || task;
+      const retries = current.retry_count || 0;
+      const maxRetries = current.max_retries || 3;
+      if (!launched && !isFollowupMode && retries < maxRetries) {
+        scheduleLaunchRetry(db, current, run, message, retries + 1, maxRetries, log);
+        continue;
+      }
       db.updateRun(run.id, { status: "failed", finished_at: new Date().toISOString() });
       db.closeOpenRuns(task.id);
       const failedFollowupJson = failPendingFollowupMessages(task.id, `Launch failed: ${message.slice(0, 180)}`);
@@ -3707,6 +3876,22 @@ async function dispatchQueuedTasksOnce(
         ...(failedFollowupJson !== undefined ? { followup_messages_json: failedFollowupJson } : {}),
         summary: `Launch failed: ${message.slice(0, 180)}`,
       });
+      recordTaskDecision(task.id, {
+        phase: "dispatch",
+        decision: "launch-failed",
+        why: message,
+        evidence: `run=${run.id}:${run.kind}${isFollowupMode ? "" : ` retries=${retries}/${maxRetries}`}`,
+        result: "failed",
+      });
+      if (!isFollowupMode && config.notifications.macos_popup) {
+        notifyMacOS(
+          `K9 · ${task.id} Launch Failed`,
+          !launched && retries >= maxRetries
+            ? `Auto-retry exhausted (${maxRetries}/${maxRetries}): ${message.slice(0, 120)}`
+            : message.slice(0, 160),
+          task.title
+        );
+      }
       log(`Failed to launch ${task.id}: ${message}`);
     }
   }
@@ -4119,6 +4304,7 @@ interface RunRequestPayload {
   need_simulator?: boolean;
   auto_pr_draft?: boolean;
   agent_session?: AgentSessionRecord;
+  launch_failures?: number;
 }
 
 function mergeFollowupRequest(
@@ -4424,6 +4610,237 @@ function archiveRunArtifacts(taskId: string, run: RunRecord, result?: RunResult 
   } catch {}
 }
 
+const EVIDENCE_IMAGE_RE = /\.(?:png|jpe?g)$/i;
+const BEFORE_EVIDENCE_IMAGE_RE = /^(?:before|repro)[-_].*\.(?:png|jpe?g)$/i;
+
+function copyFileWithoutOverwrite(src: string, dst: string): boolean {
+  if (existsSync(dst)) {
+    return false;
+  }
+  try {
+    mkdirSync(dirname(dst), { recursive: true });
+    copyFileSync(src, dst, fsConstants.COPYFILE_EXCL);
+  } catch {
+    return false;
+  }
+  try {
+    const { atime, mtime } = statSync(src);
+    utimesSync(dst, atime, mtime);
+  } catch {}
+  return true;
+}
+
+function sameFileBytes(a: string, b: string): boolean {
+  try {
+    return statSync(a).size === statSync(b).size && readFileSync(a).equals(readFileSync(b));
+  } catch {
+    return false;
+  }
+}
+
+function copyTreeWithoutOverwrite(src: string, dst: string): number {
+  let copied = 0;
+  try {
+    for (const entry of readdirSync(src, { withFileTypes: true })) {
+      const from = join(src, entry.name);
+      const to = join(dst, entry.name);
+      if (entry.isDirectory()) {
+        copied += copyTreeWithoutOverwrite(from, to);
+      } else if (entry.isFile() && copyFileWithoutOverwrite(from, to)) {
+        copied += 1;
+      }
+    }
+  } catch {}
+  return copied;
+}
+
+function listRunHistoryEntries(runDir: string): string[] {
+  try {
+    return readdirSync(join(runDir, "history"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && entry.name !== "superseded")
+      .map((entry) => entry.name)
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  } catch {
+    return [];
+  }
+}
+
+export function importRunHistory(srcRunDir: string, dstRunDir: string): number {
+  let copied = 0;
+  for (const name of listRunHistoryEntries(srcRunDir)) {
+    copied += copyTreeWithoutOverwrite(join(srcRunDir, "history", name), join(dstRunDir, "history", name));
+  }
+  return copied;
+}
+
+function listOf<T>(value: T[] | null | undefined): T[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function imageNamesFromRefs(refs: unknown[]): string[] {
+  const names = refs
+    .filter((name): name is string => typeof name === "string" && name.trim().length > 0)
+    .map((name) => posix.basename(name.trim().replace(/\\/g, "/")))
+    .filter((name) => !name.startsWith(".") && EVIDENCE_IMAGE_RE.test(name));
+  return [...new Set(names)];
+}
+
+function reproEvidenceImageNames(result: RunResult): string[] {
+  return imageNamesFromRefs([
+    ...listOf(result.screenshots),
+    ...listOf(result.checks).map((check) => check?.screenshot),
+    ...listOf(result.screenshot_pairs).map((pair) => pair?.before),
+  ]);
+}
+
+function declaredImageNames(result: RunResult): string[] {
+  return imageNamesFromRefs([
+    ...listOf(result.screenshots),
+    ...listOf(result.screenshot_pairs).flatMap((pair) => [pair?.before, pair?.after]),
+    ...listOf(result.checks).map((check) => check?.screenshot),
+  ]);
+}
+
+export function backfillLegacyHistoryImages(runDir: string): number {
+  const declaredByNewerRun = new Set<string>();
+  let copied = 0;
+  for (const name of listRunHistoryEntries(runDir)) {
+    const entryDir = join(runDir, "history", name);
+    const resultPath = join(entryDir, "result.json");
+    const result = readRunResultFile(resultPath);
+    if (!result) {
+      continue;
+    }
+    const images = declaredImageNames(result);
+    let resultMtimeMs = 0;
+    try {
+      resultMtimeMs = statSync(resultPath).mtimeMs;
+    } catch {}
+    for (const image of images) {
+      if (declaredByNewerRun.has(image) || existsSync(join(entryDir, image))) {
+        continue;
+      }
+      const src = join(runDir, image);
+      try {
+        const stats = statSync(src);
+        if (stats.isFile() && stats.mtimeMs <= resultMtimeMs && copyFileWithoutOverwrite(src, join(entryDir, image))) {
+          copied += 1;
+        }
+      } catch {}
+    }
+    for (const image of images) {
+      declaredByNewerRun.add(image);
+    }
+  }
+  return copied;
+}
+
+function readVisualReproResult(resultPath: string, imageDirs: string[]): RunResult | null {
+  const result = readRunResultFile(resultPath);
+  if (!result || result.kind !== "issue_repro" || result.visual_change === false) {
+    return null;
+  }
+  return reproEvidenceImageNames(result).some((name) => imageDirs.some((dir) => existsSync(join(dir, name))))
+    ? result
+    : null;
+}
+
+function readTrimmed(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8").trim();
+  } catch {
+    return null;
+  }
+}
+
+export function importIssueReproEvidence(issueRunDir: string, prRunDir: string): number {
+  if (!existsSync(issueRunDir)) {
+    return 0;
+  }
+  const historyResultPath = (name: string) => join(issueRunDir, "history", name, "result.json");
+  const reproHistory = listRunHistoryEntries(issueRunDir).filter((name) =>
+    readVisualReproResult(historyResultPath(name), [join(issueRunDir, "history", name), issueRunDir])
+  );
+  const reproSource = [
+    join(issueRunDir, "result-repro.json"),
+    join(issueRunDir, "result.json"),
+    ...reproHistory.map(historyResultPath),
+  ].find((path) => readVisualReproResult(path, [dirname(path), issueRunDir]));
+  const reproResult = reproSource ? readRunResultFile(reproSource) : null;
+  const reproRaw = reproSource ? readTrimmed(reproSource) : null;
+  const reproArchive =
+    reproHistory.find((name) => reproRaw !== null && readTrimmed(historyResultPath(name)) === reproRaw) ?? null;
+  const imageNames = new Set<string>(reproResult ? reproEvidenceImageNames(reproResult) : []);
+  try {
+    for (const entry of readdirSync(issueRunDir, { withFileTypes: true })) {
+      if (entry.isFile() && BEFORE_EVIDENCE_IMAGE_RE.test(entry.name)) {
+        imageNames.add(entry.name);
+      }
+    }
+  } catch {}
+  let copied = 0;
+  for (const name of imageNames) {
+    const src = join(issueRunDir, name);
+    if (existsSync(src) && copyFileWithoutOverwrite(src, join(prRunDir, name))) {
+      copied += 1;
+    }
+  }
+  for (const name of reproHistory) {
+    copied += copyTreeWithoutOverwrite(join(issueRunDir, "history", name), join(prRunDir, "history", name));
+  }
+  const reproImagesStayIntact =
+    reproResult !== null &&
+    reproEvidenceImageNames(reproResult).every((name) => {
+      if (reproArchive && existsSync(join(prRunDir, "history", reproArchive, name))) {
+        return true;
+      }
+      const dst = join(prRunDir, name);
+      return !existsSync(dst) || sameFileBytes(join(issueRunDir, name), dst);
+    });
+  if (
+    reproSource &&
+    reproImagesStayIntact &&
+    copyFileWithoutOverwrite(reproSource, join(prRunDir, "result-repro.json"))
+  ) {
+    copied += 1;
+  }
+  return copied;
+}
+
+function shareIssueEvidenceWithPR(db: K9Database, issue: TaskRecord, prTask: TaskRecord, log: LogFn): void {
+  if (
+    K9_WORKING_STATUSES.has(issue.status) ||
+    prTask.status === "running" ||
+    prTask.status === "awaiting_input"
+  ) {
+    return;
+  }
+  const copied = importIssueReproEvidence(join(RUNS_DIR, issue.id), join(RUNS_DIR, prTask.id));
+  if (copied === 0) {
+    return;
+  }
+  const count = countRunScreenshots(prTask.id);
+  if (count !== prTask.screenshot_count) {
+    db.updateTask(prTask.id, { screenshot_count: count });
+  }
+  log(`Copied ${copied} before-state evidence file(s) from ${issue.id} into ${prTask.id}`);
+}
+
+function shareAddressedIssueEvidence(
+  config: RepoScopedConfig,
+  db: K9Database,
+  prTask: TaskRecord,
+  pr: GitHubPR,
+  log: LogFn
+): void {
+  for (const issueNumber of issueNumbersAddressedByPR(config, pr)) {
+    const { task: issue, skip } = pollRepoTask(config, db, issueTaskId(config, issueNumber), log);
+    if (issue && !skip) {
+      shareIssueEvidenceWithPR(db, issue, prTask, log);
+    }
+  }
+}
+
 function preservePriorResult(taskId: string, run: RunRecord): void {
   const resultPath = getResultPath(taskId);
   if (existsSync(resultPath)) {
@@ -4521,17 +4938,11 @@ function inferProgressFromTail(
   return null;
 }
 
-export { resolveDisplayScreenshots };
-
 function countRunScreenshots(
   taskId: string,
   options?: ResolveDisplayScreenshotsOptions
 ): number {
-  const dir = join(RUNS_DIR, taskId);
-  if (!existsSync(dir)) {
-    return 0;
-  }
-  return resolveDisplayScreenshots(dir, options).all.length;
+  return writeScreenshotManifest(join(RUNS_DIR, taskId), options).all.length;
 }
 
 function countLiveTaskScreenshots(taskId: string, startedAtIso?: string | null): number {
@@ -4542,6 +4953,10 @@ function countLiveTaskScreenshots(taskId: string, startedAtIso?: string | null):
   return countLiveRunScreenshots(dir, startedAtIso);
 }
 
+function refreshScreenshotManifest(taskId: string): void {
+  writeScreenshotManifest(join(RUNS_DIR, taskId));
+}
+
 export function reconcileTaskScreenshotCounts(db: K9Database): number {
   let updated = 0;
   for (const task of db.listTasks(true)) {
@@ -4549,6 +4964,9 @@ export function reconcileTaskScreenshotCounts(db: K9Database): number {
       task.status === "running" || task.status === "awaiting_input"
         ? db.getRunningRun(task.id)
         : null;
+    if (runningRun) {
+      refreshScreenshotManifest(task.id);
+    }
     const expected = runningRun
       ? countLiveTaskScreenshots(task.id, runningRun.started_at || task.started_at)
       : countRunScreenshots(task.id);
@@ -5477,6 +5895,18 @@ async function continueAfterInterrogation(
   await shipAfterGates(config, db, task, change, log);
 }
 
+function unlaunchedImplementRequest(
+  db: K9Database,
+  taskId: string
+): { guidance: string | null; engine: string | null } | null {
+  const latest = db.listRuns(taskId, { kind: "implement" })[0];
+  if (latest?.status !== "failed") {
+    return null;
+  }
+  const request = parseJsonSafe<RunRequestPayload>(latest.request_json, {});
+  return request.agent_session ? null : { guidance: request.guidance ?? null, engine: latest.engine };
+}
+
 async function runPostRunAutonomy(
   config: K9Config,
   db: K9Database,
@@ -5505,7 +5935,10 @@ async function runPostRunAutonomy(
     return;
   }
 
-  if (task.kind === "issue_bug" && runKind === "default" && task.status === "reproduced") {
+  const reproducedIssue = task.kind === "issue_bug" && task.status === "reproduced";
+  const retriedImplement =
+    reproducedIssue && runKind === "followup" ? unlaunchedImplementRequest(db, taskId) : null;
+  if (reproducedIssue && (runKind === "default" || retriedImplement)) {
     if (
       !result?.existing_fix_verified &&
       (level === "autopilot" || config.autonomy.auto_advance_reproduced_issue)
@@ -5514,12 +5947,20 @@ async function runPostRunAutonomy(
       recordTaskDecision(taskId, {
         phase: "autonomy",
         decision: "auto-advance-issue-fix",
-        why: "Reproduced issue auto-advanced per autonomy configuration",
-        evidence: `autonomy=${level}`,
+        why:
+          runKind === "default"
+            ? "Reproduced issue auto-advanced per autonomy configuration"
+            : "Reproduced issue auto-advanced again because its last implementation run never launched",
+        evidence: `autonomy=${level} run=${runKind}`,
         result: "queued",
       });
       await requestFollowOnRun(taskId, log, () =>
-        implementIssueAction(config, db, taskId, { requestedBy: "autonomy", log })
+        implementIssueAction(config, db, taskId, {
+          requestedBy: "autonomy",
+          guidance: retriedImplement?.guidance,
+          preferredEngine: retriedImplement?.engine,
+          log,
+        })
       );
     }
     return;
@@ -5946,6 +6387,13 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
             finished_at: nowIso,
           });
           archiveRunArtifacts(task.id, run, result);
+          const archivedShotCount = countRunScreenshots(task.id, {
+            currentRunKind: runKind,
+            currentResult: result,
+          });
+          if (archivedShotCount !== shotCount) {
+            db.updateTask(task.id, { screenshot_count: archivedShotCount });
+          }
         }
         if (runKind === "interrogate") {
           const request = parseJsonSafe<RunRequestPayload>(run?.request_json, {});
@@ -6164,6 +6612,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
     );
     if (liveShotCount !== task.screenshot_count) {
       patch.screenshot_count = liveShotCount;
+      refreshScreenshotManifest(task.id);
     }
 
     const progressPath = getProgressPath(task.id);
@@ -6687,12 +7136,22 @@ async function linkIssuesToOpenPRs(
   }
   for (const [issueNumber, pr] of claims) {
     const { task, skip } = pollRepoTask(config, db, issueTaskId(config, issueNumber), log);
-    if (!task || skip || task.status === "archived" || task.linked_pr_number !== null) {
+    if (!task || skip) {
+      continue;
+    }
+    const alreadyLinked = task.linked_pr_number === pr.number;
+    if (!alreadyLinked && (task.status === "archived" || task.linked_pr_number !== null)) {
+      continue;
+    }
+    const prTask = pollRepoTask(config, db, prTaskId(config, pr.number), log);
+    if (prTask.task && !prTask.skip) {
+      shareIssueEvidenceWithPR(db, task, prTask.task, log);
+    }
+    if (alreadyLinked) {
       continue;
     }
     const link = { linked_pr_number: pr.number, linked_pr_url: pr.url };
     const author = pr.author?.login || "unknown";
-    const prTask = pollRepoTask(config, db, prTaskId(config, pr.number), log);
     const prFollowed = Boolean(prTask.task) && !prTask.skip && prTask.task?.status !== "archived";
     const started =
       K9_WORKING_STATUSES.has(task.status) ||
@@ -7922,8 +8381,14 @@ export async function createPRFromIssueAction(
   let rewrittenResult: RunResult | null = null;
 
   try {
+    importRunHistory(issueRunDir, prRunDir);
     for (const file of readdirSync(issueRunDir)) {
-      if (file === "progress.json" || file === "history" || file === "adhoc-spec.json") {
+      if (
+        file === "progress.json" ||
+        file === "history" ||
+        file === "adhoc-spec.json" ||
+        file === SCREENSHOT_MANIFEST_FILENAME
+      ) {
         continue;
       }
       const src = join(issueRunDir, file);
@@ -8508,23 +8973,8 @@ export async function followupTaskAction(
   }
 
   const runDir = getRunDir(taskId);
-  const resultPath = getResultPath(taskId);
-  const captionByFile = new Map<string, string>();
   const history = getFollowupHistory(taskId);
-
-  if (existsSync(resultPath)) {
-    try {
-      const prior = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
-      for (const check of prior.checks || []) {
-        if (check.screenshot) {
-          captionByFile.set(
-            basename(check.screenshot),
-            check.notes ? `${check.name}: ${check.notes}` : check.name
-          );
-        }
-      }
-    } catch {}
-  }
+  const captionForShot = runScreenshotCaptions(runDir);
 
   const seenAttachments = new Set<string>();
   const resolvedScreenshots: Array<{ filename: string; path: string; caption: string | null }> = [];
@@ -8541,15 +8991,13 @@ export async function followupTaskAction(
       validatedUserAttachments.push(validated);
       continue;
     }
-    const safeName = basename(trimmed);
-    if (!safeName || seenAttachments.has(safeName)) continue;
-    const fullPath = join(runDir, safeName);
-    if (!existsSync(fullPath)) continue;
-    seenAttachments.add(safeName);
+    const rel = runDirShotPath(runDir, trimmed);
+    if (!rel || seenAttachments.has(rel)) continue;
+    seenAttachments.add(rel);
     resolvedScreenshots.push({
-      filename: safeName,
-      path: resolve(fullPath),
-      caption: captionByFile.get(safeName) || null,
+      filename: rel,
+      path: resolve(runDir, rel),
+      caption: captionForShot(rel),
     });
   }
 
@@ -13692,18 +14140,23 @@ export async function dispatchAdhocTaskAction(
       const iosPaths = iosPromptPaths(config, simUdid);
       const webPreviewVars =
         config.platform === "web" ? previewPromptVars(config, await leasePreviewPort(db, taskId)) : null;
-      const promptPath = renderAdhocPromptFile(config, {
-        taskId,
-        title,
-        branchName,
-        baseRef,
-        worktreePath: wt.worktreePath,
-        instructions,
-        engine: chosenEngine,
-        reportLanguage: config.report_language,
-        ...(iosPaths ? { simulatorUdid: simUdid, ...iosPaths } : {}),
-        ...(webPreviewVars ? { previewVars: webPreviewVars } : {}),
-      });
+      const promptPath = renderAdhocPromptFile(
+        config,
+        {
+          taskId,
+          title,
+          branchName,
+          baseRef,
+          worktreePath: wt.worktreePath,
+          instructions,
+          engine: chosenEngine,
+          reportLanguage: config.report_language,
+          screenshotContext: describeScreenshotContext(getRunDir(taskId)),
+          ...(iosPaths ? { simulatorUdid: simUdid, ...iosPaths } : {}),
+          ...(webPreviewVars ? { previewVars: webPreviewVars } : {}),
+        },
+        templateFallbackReporter(taskId, run, log)
+      );
 
       const tabLabel = formatRexTabLabel("local", num, false, branchName, rexLabelSuffix(config));
       const rex = await launchRexAgent({

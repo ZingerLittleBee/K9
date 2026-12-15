@@ -4,6 +4,7 @@ import { hasGitHubItem } from "./projects";
 import { getRunDir } from "./prompts";
 import {
   resolveDisplayScreenshots,
+  type DisplayScreenshotPhase,
   type ResolveDisplayScreenshotsOptions,
 } from "./screenshots";
 import type { RunResult, TaskRecord } from "./types";
@@ -14,6 +15,10 @@ function escapeHtml(value: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function imageHref(path: string): string {
+  return escapeHtml(path.split("/").map(encodeURIComponent).join("/"));
 }
 
 function badgeColor(status: string): { bg: string; fg: string } {
@@ -55,17 +60,38 @@ export function renderHtmlReport(
     ...screenshotOptions,
     currentResult: result,
   });
-  const screenshots = resolved.screenshots.map((shot) => ({
-    label: shot.caption || shot.filename,
-    src: shot.filename,
-  }));
   const validPairs = resolved.pairs;
-  const pairedNames = new Set<string>();
+  const pairedPaths = new Set<string>();
   for (const pair of validPairs) {
-    pairedNames.add(pair.before);
-    pairedNames.add(pair.after);
+    pairedPaths.add(pair.before);
+    pairedPaths.add(pair.after);
   }
-  const unpairedScreenshots = screenshots.filter((s) => !pairedNames.has(s.src));
+  const shotByPath = new Map(resolved.screenshots.map((shot) => [shot.path, shot]));
+  const unpaired = (phase: DisplayScreenshotPhase) =>
+    resolved.screenshots.filter((shot) => shot.phase === phase && !pairedPaths.has(shot.path));
+  const shotGroups = [
+    { title: "Before", shots: unpaired("before") },
+    { title: "After", shots: unpaired("after") },
+    { title: "Other", shots: unpaired("other") },
+  ].filter((group) => group.shots.length > 0);
+  const pairFigure = (side: "Before" | "After", path: string, pairLabel: string) => {
+    const caption = shotByPath.get(path)?.caption;
+    return `<figure>
+                            <a href="${imageHref(path)}" target="_blank"><img src="${imageHref(path)}" alt="${side}: ${escapeHtml(pairLabel)}" /></a>
+                            <figcaption>${side} · ${escapeHtml(caption || path)}</figcaption>
+                          </figure>`;
+  };
+  const baselineHtml = resolved.baselineSkipReason
+    ? `<div class="banner info">
+            <strong>No Before Screenshot</strong>
+            <p>${escapeHtml(resolved.baselineSkipReason)}</p>
+          </div>`
+    : resolved.missingBaseline
+      ? `<div class="banner warn">
+            <strong>No Before Screenshot Was Captured</strong>
+            <p>These screenshots show only the state after the change, so there is no before/after comparison.</p>
+          </div>`
+      : "";
 
   const fixesHtml =
     fixes.length > 0
@@ -109,9 +135,10 @@ export function renderHtmlReport(
             )}</p>
           </div>
         </section>`
-      : validPairs.length > 0 || unpairedScreenshots.length > 0
+      : validPairs.length > 0 || shotGroups.length > 0 || baselineHtml
         ? `<section class="card">
           <h2>Simulator Screenshots</h2>
+          ${baselineHtml}
           ${
             validPairs.length > 0
               ? `<div class="pairs">
@@ -120,14 +147,8 @@ export function renderHtmlReport(
                       (p) => `<div class="pair">
                         <div class="pair-label">${escapeHtml(p.label)}</div>
                         <div class="pair-grid">
-                          <figure>
-                            <a href="${escapeHtml(p.before)}" target="_blank"><img src="${escapeHtml(p.before)}" alt="Before: ${escapeHtml(p.label)}" /></a>
-                            <figcaption>Before · ${escapeHtml(p.before)}</figcaption>
-                          </figure>
-                          <figure>
-                            <a href="${escapeHtml(p.after)}" target="_blank"><img src="${escapeHtml(p.after)}" alt="After: ${escapeHtml(p.label)}" /></a>
-                            <figcaption>After · ${escapeHtml(p.after)}</figcaption>
-                          </figure>
+                          ${pairFigure("Before", p.before, p.label)}
+                          ${pairFigure("After", p.after, p.label)}
                         </div>
                       </div>`
                     )
@@ -135,20 +156,23 @@ export function renderHtmlReport(
                 </div>`
               : ""
           }
-          ${
-            unpairedScreenshots.length > 0
-              ? `<div class="shots">
-                  ${unpairedScreenshots
-                    .map(
-                      (s) => `<figure>
-                        <a href="${escapeHtml(s.src)}" target="_blank"><img src="${escapeHtml(s.src)}" alt="${escapeHtml(s.label)}" /></a>
-                        <figcaption>${escapeHtml(s.label)}</figcaption>
-                      </figure>`
-                    )
-                    .join("")}
+          ${shotGroups
+            .map(
+              (group) => `<div class="shot-group">
+                  <h3>${validPairs.length > 0 ? `Unpaired ${group.title.toLowerCase()}` : group.title}</h3>
+                  <div class="shots">
+                    ${group.shots
+                      .map(
+                        (s) => `<figure>
+                          <a href="${imageHref(s.path)}" target="_blank"><img src="${imageHref(s.path)}" alt="${escapeHtml(s.caption || s.filename)}" /></a>
+                          <figcaption>${escapeHtml(s.caption || s.filename)}</figcaption>
+                        </figure>`
+                      )
+                      .join("")}
+                  </div>
                 </div>`
-              : ""
-          }
+            )
+            .join("")}
         </section>`
         : "";
 
@@ -201,7 +225,11 @@ export function renderHtmlReport(
     .pill.pass { background: #ecfdf3; color: #0f7b4c; }
     .pill.fail { background: #fef3f2; color: #b42318; }
     .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+    h3 { margin: 0 0 10px; font-size: 14px; color: #4b5563; }
     .pairs { display: flex; flex-direction: column; gap: 16px; margin-bottom: 16px; }
+    .shot-group { margin-bottom: 16px; }
+    .shot-group:last-child { margin-bottom: 0; }
+    .card > .banner { margin-bottom: 16px; }
     .pair { background: #f8fafc; border: 1px solid #e2e6ec; border-radius: 10px; padding: 12px; }
     .pair-label { font-size: 13px; font-weight: 600; margin-bottom: 10px; color: #161b22; }
     .pair-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

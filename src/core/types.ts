@@ -730,6 +730,7 @@ export interface RunResult {
   needs_physical_device?: boolean;
   visual_change?: boolean;
   visual_skip_reason?: string;
+  baseline_skip_reason?: string;
   screenshot_pairs?: ScreenshotPair[];
   reply?: string;
   summary: string;

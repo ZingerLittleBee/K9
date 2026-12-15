@@ -54,6 +54,7 @@ import {
   latestTaskAgentSession,
   mergeLocalTaskAction,
   mergePRAction,
+  onLaunchRetryDue,
   reapCompletedAndStalledRuns,
   reconcileTaskScreenshotCounts,
   refreshDecisionBriefs,
@@ -115,7 +116,7 @@ import {
   writeProjectInstructions,
 } from "./projects";
 import { previewSnapshots, readPreviewLogTail, reconcilePreviews, startPreview, stopPreview } from "./preview";
-import { getRexFinalLogPath, loadBundledPromptTemplates } from "./prompts";
+import { getRexFinalLogPath, snapshotPromptTemplates } from "./prompts";
 import {
   activateSubscriptionChannel,
   addReposBatch,
@@ -216,8 +217,8 @@ export async function runServerDaemon(): Promise<void> {
   if (await isServerAlive()) {
     return;
   }
-  const promptsProblem = IS_STANDALONE ? loadBundledPromptTemplates() : null;
-  if (promptsProblem) {
+  const promptsProblem = snapshotPromptTemplates();
+  if (promptsProblem && IS_STANDALONE) {
     console.error(`[${new Date().toISOString()}] K9 server cannot start: ${promptsProblem}. Reinstall K9.app to restore them.`);
     process.exit(1);
   }
@@ -335,6 +336,11 @@ export async function runServerDaemon(): Promise<void> {
 
   if (lastConfigReadError !== null) {
     log(`config.toml could not be read: ${lastConfigReadError}`);
+  }
+  if (promptsProblem) {
+    log(
+      `Prompt template snapshot unavailable: ${promptsProblem}. Prompts are read from disk without a startup fallback until the server restarts.`
+    );
   }
 
   const setPaused = (next: boolean) => {
@@ -658,6 +664,18 @@ export async function runServerDaemon(): Promise<void> {
       monitoring = false;
     }
   };
+
+  onLaunchRetryDue(() => {
+    if (DEMO_MODE || paused || shuttingDown) return;
+    const cfg = readConfig();
+    if (!cfg) return;
+    void dispatchQueuedTasks(cfg, db, log)
+      .then(refreshRexSessions)
+      .then(broadcastSnapshot)
+      .catch((err) => {
+        log(`Launch retry error: ${err instanceof Error ? err.message : String(err)}`);
+      });
+  });
 
   const executeAutoMergeWatch = async () => {
     if (DEMO_MODE || checkingAutoMerge || shuttingDown) return;

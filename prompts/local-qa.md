@@ -19,6 +19,12 @@ You are verifying a local feature/fix branch `{{BRANCH_NAME}}` in `{{REPO}}` BEF
 
 {{MAINTAINER_GUIDANCE}}
 
+## Existing Screenshot Evidence
+
+Before-state screenshots and before/after pairs that earlier runs of this task recorded, with paths relative to `{{RUN_DIR}}`. `repro-*.png` shots count as before-state evidence.
+
+{{SCREENSHOT_CONTEXT}}
+
 ## Live Progress Reporting
 
 Report progress at each milestone via:
@@ -33,6 +39,8 @@ Report progress at each milestone via:
   If `{{SOURCE_PACKAGES_PATH}}` exists, K9 has linked it into the worktree as `.ci/source-packages`: add `-clonedSourcePackagesDirPath "{{SOURCE_PACKAGES_PATH}}"` to reuse the resolved Swift packages. Never create that directory. Run tests that need a simulator with the same destination and DerivedData.
 - **Install and launch:** `xcrun simctl boot {{SIMULATOR_UDID}}` (an "already booted" error is fine), `xcrun simctl bootstatus {{SIMULATOR_UDID}} -b`, `xcrun simctl install {{SIMULATOR_UDID}} <the .app under {{SIM_DERIVED_PATH}}/Build/Products/Debug-iphonesimulator/>`, then `xcrun simctl launch --terminate-running-process {{SIMULATOR_UDID}} <bundle id>` (read the bundle id from the built app's `Info.plist`).
 - **Drive and observe:** use the repository's own UI driver, UI tests, or playbook when it has one, for example a focused XCUITest run with `xcodebuild test -destination "platform=iOS Simulator,id={{SIMULATOR_UDID}}" -only-testing:<Target>/<Class>/<method>`. Otherwise reach the screen with launch arguments, deep links (`xcrun simctl openurl {{SIMULATOR_UDID}} <url>`), or a debug or demo mode the repository documents, and read app logs with `xcrun simctl spawn {{SIMULATOR_UDID}} log show --last 5m --predicate 'process == "<executable>"'`. Capture screenshots with `xcrun simctl io {{SIMULATOR_UDID}} screenshot <path>` and inspect every capture yourself.
+- **Screenshot setup:** {{SIMULATOR_CAPTURE_SETUP}}
+- **Base build for before shots:** to shoot the state before the change, create a scratch worktree of the base with `git -C {{WORKTREE_PATH}} worktree add --detach <tmpdir> {{BASE_REF}}` (`<tmpdir>` is a new task-specific temporary directory), build it as above but with its DerivedData under `<tmpdir>`, install and launch it on `{{SIMULATOR_UDID}}`, and capture the before shots. Then run `git -C {{WORKTREE_PATH}} worktree remove --force <tmpdir>` and reinstall the build of `{{WORKTREE_PATH}}` before you capture after shots.
 - **Clean up:** use free ports and task-specific temporary directories, stop every process you started (UI drivers, local servers, log streams), and keep all captured evidence in `{{RUN_DIR}}/`.
 
 ## Workflow
@@ -48,9 +56,10 @@ Report progress at each milestone via:
      - Verify via real non-visual checks (build, unit tests, targeted runtime, log, or CLI evidence) in `checks` and `details_markdown`.
      - Set `"visual_change": false`, `"visual_skip_reason": "<1 concise sentence in {{REPORT_LANGUAGE}} explaining why no screenshot is needed and how it was verified instead>"`, `"screenshots": []`, and `"screenshot_pairs": []`.
    - **Visual / UI changes (`visual_change: true`)**:
-     - Build, install, and launch on ONLY simulator `{{SIMULATOR_UDID}}`, as described in "Build Commands & Leased Simulator" above.
-     - Exercise the affected user flows end to end (the repository's UI driver or playbook, a focused UI test, launch arguments, or deep links) and capture only screenshots that genuinely demonstrate the visual behavior or fix (`after-1.png`, `after-2.png`, ...) into `{{RUN_DIR}}/` via `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/after-1.png`.
-     - Never save unrelated lobby/setup screens as `before-N.png`. Populate `"screenshot_pairs": [{ "before": "before-1.png", "after": "after-1.png", "label": "<short description in {{REPORT_LANGUAGE}}>" }]` ONLY for genuine 1:1 same-screen, same-state pairs, and keep unpaired shots in `"screenshots"` / `checks` only.
+     - Build, install, and launch on ONLY simulator `{{SIMULATOR_UDID}}`, as described in "Build Commands & Leased Simulator" above, and apply the screenshot setup described there before the first screenshot.
+     - **Baseline before shots**: for each existing screen the branch changes, look in `Existing Screenshot Evidence` above for a before shot of that screen. When there is none, capture the base state of that SAME screen and state BEFORE you capture after shots, using a base build as described under "Base build for before shots", and save it as `{{RUN_DIR}}/before-N.png` (continue the numbering after the existing `before-*.png`) with a `checks` entry `"phase": "before"`. A brand-new screen has no before state: skip its baseline and set `"baseline_skip_reason": "<1 concise sentence in {{REPORT_LANGUAGE}} explaining why no before screenshot exists>"`.
+     - Exercise the affected user flows end to end (the repository's UI driver or playbook, a focused UI test, launch arguments, or deep links) and capture only screenshots that genuinely demonstrate the visual behavior or fix, on the same screen and flow as their before shots (`after-1.png`, `after-2.png`, ...), into `{{RUN_DIR}}/` via `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/after-1.png`. Save setup, navigation, and scratch captures under `/tmp`, never in `{{RUN_DIR}}/`.
+     - Never save unrelated lobby/setup screens as `before-N.png`. List current-run screenshots (baseline before shots included) in `"screenshots"`, and populate `"screenshot_pairs"` with one `{ "before": "<before shot>", "after": "after-N.png", "label": "<short description in {{REPORT_LANGUAGE}}>" }` entry for every after shot that has a before shot of the same screen and the same flow, where the difference is the change under test: your baseline or a shot listed in `Existing Screenshot Evidence` (write its path exactly as listed there). Note unavoidable data differences (timestamps, sample content) in the `label`. NEVER pair unrelated screens (a list or lobby with the detail screen that changed), and keep unpaired shots in `"screenshots"` / `checks` only.
 5. If a `Project Context` section is present above and the change touches something another repository of the project depends on (an API, a schema, a shared type, an event), read the other side in its checkout to check that both still fit, and report any mismatch as that section describes.
 6. Record every command as one entry in `checks`: the exact command as `name`, whether it passed, and one line of decisive output in `notes`; a Simulator flow check names the flow instead and references its screenshot. A check that cannot run locally (missing service, secret, signing identity, or physical device) is not a pass: say so in `notes` and list it in `decision_card.unverified_gaps`.
 7. If you fix any check failures or bugs, commit them cleanly locally on `{{BRANCH_NAME}}`, following the repository's commit message convention (check `git log`): imperative subject under 72 characters, NO AI attribution trailers. NEVER push to GitHub and NEVER open a PR directly.
@@ -79,7 +88,8 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "visual_change": true,
   "visual_skip_reason": "",
   "screenshots": ["after-1.png"],
-  "screenshot_pairs": [],
+  "screenshot_pairs": [{ "before": "before-1.png", "after": "after-1.png", "label": "Short description in {{REPORT_LANGUAGE}}" }],
+  "baseline_skip_reason": "",
   "summary": "Concise 1-2 sentence Pre-PR verification verdict in {{REPORT_LANGUAGE}}",
   "decision_card": {
     "verdict": "merge",
@@ -98,5 +108,6 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 }
 ```
 
+`baseline_skip_reason` is optional: leave it `""` unless you skipped the before shot of a brand-new screen.
 Valid `status` values: `"fix_ready_for_pr"`, `"needs_device"`, `"needs_review"`, `"failed"`.
 Do NOT push to GitHub and do NOT run `gh pr create`.

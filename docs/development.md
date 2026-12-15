@@ -17,7 +17,7 @@ mkdir -p ~/.local/bin
 ln -sf "$PWD/bin/k9" ~/.local/bin/k9
 ```
 
-A server started from source reads `prompts/*.md` on every agent run, so template edits apply without a restart. It reports itself as a development server, and K9.app never restarts it automatically. Debug builds don't check for updates and can't install the command-line tool. They also have no third-party notices file, so Settings > App > Acknowledgements disables Show Notices. To preview the notices a release would ship:
+A server started from source reads `prompts/*.md` on every agent run, so template edits apply without a restart. A template that uses a placeholder the running server does not provide yet is rendered from the copy the server read at startup instead, and the server log says to restart it. It reports itself as a development server, and K9.app never restarts it automatically. Debug builds don't check for updates and can't install the command-line tool. They also have no third-party notices file, so Settings > App > Acknowledgements disables Show Notices. To preview the notices a release would ship:
 
 ```bash
 bun scripts/third-party-notices.ts --version 0.1.0 --out /tmp/ThirdPartyNotices.txt
