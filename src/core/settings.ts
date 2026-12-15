@@ -1,5 +1,5 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { agentBudgetBlocked, agentModelProblem, agentProviderLabel } from "./agent-model";
 import {
   DEFAULT_RISK_CONFIG,
@@ -38,6 +38,14 @@ import {
   taskUrlSlug,
 } from "./projects";
 import {
+  detectGitBaseBranch,
+  detectGitOrigin,
+  discoverGitRepos,
+  inferRepositoryPlatform,
+  listImmediateChildGitRepos,
+  uniqueRepositoryKey,
+} from "./repo-discovery";
+import {
   familyOf,
   listAvailableSimulators,
   selectPoolSimulators,
@@ -63,6 +71,7 @@ import type {
   ProviderAuth,
   ProviderConfig,
   ProviderType,
+  RepoPlatform,
   RepoSummary,
   SelfPRMode,
   SetupEnvironment,
@@ -207,6 +216,35 @@ export interface SettingsPayload {
   document_inline_limit: number;
   api_usage: ApiUsageReport;
   environment: SetupEnvironment | null;
+}
+
+export interface BatchAddedRepo {
+  key: string;
+  repo: string;
+  repo_path: string;
+  platform: RepoPlatform;
+  base_branch: string;
+  worktree_root: string;
+}
+
+export interface BatchSkippedRepo {
+  repo_path: string;
+  key?: string;
+  repo?: string;
+  reason: string;
+}
+
+export interface BatchErrorRepo {
+  repo_path: string;
+  key?: string;
+  error: string;
+}
+
+export interface BatchAddReposResult {
+  project_id: string;
+  added: BatchAddedRepo[];
+  skipped: BatchSkippedRepo[];
+  errors: BatchErrorRepo[];
 }
 
 export interface SettingsEffects {
@@ -844,6 +882,14 @@ const repositoryPath: SettingParser = (value, config, key) => {
     throw new Error(`${path} is not a folder`);
   }
   if (!existsSync(join(expanded, ".git"))) {
+    const childRepos = listImmediateChildGitRepos(expanded);
+    if (childRepos.length > 0) {
+      const sample = childRepos.slice(0, 5).join(", ");
+      const extra = childRepos.length > 5 ? ` and ${childRepos.length - 5} more` : "";
+      throw new Error(
+        `${path} is not a Git repository, but it contains ${childRepos.length} Git repository folder(s) (${sample}${extra}). Use discover_git_repos on ${path} to inspect them, or add_repositories to add them in batch.`
+      );
+    }
     throw new Error(`${path} is not a Git repository`);
   }
   return path;
@@ -1731,55 +1777,72 @@ function removeProject(payload: Payload, log: LogFn, db: K9Database): SettingsEf
   return NO_EFFECTS;
 }
 
-async function gitOutput(path: string, args: string[]): Promise<string | null> {
-  try {
-    const res = await runCommand(["git", "-C", path, ...args], { timeoutMs: 5000 });
-    return res.exitCode === 0 ? res.stdout.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-async function checkoutOriginSlug(path: string): Promise<string | null> {
-  const url = (await gitOutput(path, ["remote", "get-url", "origin"])) ?? "";
-  const parts = url
-    .replace(/\/+$/, "")
-    .replace(/\.git$/, "")
-    .split(/[\/:]/)
-    .filter(Boolean);
-  return parts.length >= 2 ? parts.slice(-2).join("/") : null;
-}
-
-async function checkoutBaseBranch(path: string): Promise<string | null> {
-  const ref = (await gitOutput(path, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])) ?? "";
-  return ref.replace(/^origin\//, "") || null;
-}
-
 async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise<SettingsEffects> {
   if (!db) {
     throw new Error("Settings mutation needs the database");
   }
   const has = (field: string) => Object.hasOwn(payload ?? {}, field);
   const projectId = payloadText(payload, "project_id");
-  const key = slugField(payload, "key", "Repository keys");
   const create = payload?.create === true;
   const before = loadConfig();
 
   const repoText = payloadText(payload, "repo");
   const repoPath =
     create || has("repo_path") ? (repositoryPath(payload?.repo_path, before, "repo_path") as string) : null;
-  const platform =
-    create || has("platform") ? (oneOf(["ios", "web", "generic"])(payload?.platform, before, "platform") as string) : null;
+  const rawPlatform = payloadText(payload, "platform");
+  let platform: string | null = null;
+  if (rawPlatform) {
+    platform = oneOf(["ios", "web", "generic"])(rawPlatform, before, "platform") as string;
+  } else if (create && repoPath) {
+    platform = inferRepositoryPlatform(expandHome(repoPath));
+  } else if (has("platform")) {
+    platform = oneOf(["ios", "web", "generic"])(payload?.platform, before, "platform") as string;
+  }
+
+  const rawKey = payloadText(payload, "key");
+  const explicitKey = !create || rawKey ? slugField(payload, "key", "Repository keys") : null;
+  const current = !create && explicitKey ? findRepo(before, explicitKey) : null;
+  const probePath = repoPath ?? (repoText && current ? collapseHome(current.repo_path) : null);
+  const detectedOrigin = probePath ? await detectGitOrigin(expandHome(probePath)) : null;
+  const originSlug = detectedOrigin?.repo ?? null;
+  const baseText = payloadText(payload, "base_branch").replace(/^origin\//, "");
+  if (!create && has("base_branch") && !baseText) {
+    throw new Error("base_branch cannot be empty");
+  }
+  const detectedBase = probePath && create && !baseText ? await detectGitBaseBranch(expandHome(probePath)) : null;
+
+  const config = loadConfig();
+  if (!findProject(config, projectId)) {
+    throw new Error(`Unknown project: ${projectId || "(empty)"}`);
+  }
+
+  if (probePath && !originSlug) {
+    throw new Error(
+      detectedOrigin?.origin_url
+        ? `${probePath} origin remote (${detectedOrigin.origin_url}) does not contain a valid owner/name slug`
+        : `${probePath} has no origin remote`
+    );
+  }
+
+  const slugForKeyCheck = repoText || originSlug || "";
+  const key =
+    explicitKey ??
+    uniqueRepositoryKey(
+      basename(expandHome(repoPath!)),
+      new Set(listRepos(config).map((repo) => repo.key)),
+      (candidate) => {
+        const usage = db.repoKeyUsage(candidate);
+        const previous = usage.total > 0 ? taskUrlSlug(usage.sample_url) : null;
+        return Boolean(previous && slugForKeyCheck && !sameRepoSlug(previous, slugForKeyCheck));
+      }
+    );
+
   const worktreeText = payloadText(payload, "worktree_root");
   let worktreeRoot: string | null = null;
   if (create && !worktreeText) {
     worktreeRoot = collapseHome(join(WORKTREES_DIR, key));
   } else if (create || has("worktree_root")) {
     worktreeRoot = directoryPath(false)(worktreeText, before, "worktree_root") as string;
-  }
-  const baseText = payloadText(payload, "base_branch").replace(/^origin\//, "");
-  if (!create && has("base_branch") && !baseText) {
-    throw new Error("base_branch cannot be empty");
   }
   const role = create || has("role") ? lineField(payload, "role", ROLE_LIMIT, "Role") : null;
   const description =
@@ -1789,15 +1852,6 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
   const installCommand = has("device_install_command") ? deviceInstallCommandField(payload) : null;
   const previewCommand = has("preview_command") ? previewCommandField(payload) : null;
 
-  const current = create ? null : findRepo(before, key);
-  const probePath = repoPath ?? (repoText && current ? collapseHome(current.repo_path) : null);
-  const originSlug = probePath ? await checkoutOriginSlug(expandHome(probePath)) : null;
-  const detectedBase = probePath && create && !baseText ? await checkoutBaseBranch(expandHome(probePath)) : null;
-
-  const config = loadConfig();
-  if (!findProject(config, projectId)) {
-    throw new Error(`Unknown project: ${projectId || "(empty)"}`);
-  }
   const found = findRepo(config, key);
   if (create && found) {
     throw new Error(`Repository key ${key} is already used in project ${found.project_id}`);
@@ -1806,9 +1860,6 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
     throw new Error(`Unknown repository: ${key} in project ${projectId}`);
   }
   const existing = create ? null : found;
-  if (probePath && !originSlug) {
-    throw new Error(`${probePath} has no origin remote`);
-  }
   const slug = repoText || (existing ? existing.repo : originSlug) || "";
   if (!REPO_SLUG_PATTERN.test(slug)) {
     throw new Error("Enter the GitHub repository as owner/name");
@@ -1883,6 +1934,296 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
   writeConfigEdits(edits, removedTables);
   logEdits(edits, removedTables, log);
   return { ...NO_EFFECTS, tick: existing === null || !sameRepoSlug(existing.repo, slug) };
+}
+
+export async function addReposBatch(
+  payload: Payload,
+  log: LogFn,
+  db: K9Database
+): Promise<{ effects: SettingsEffects; result: BatchAddReposResult }> {
+  if (!db) {
+    throw new Error("Settings mutation needs the database");
+  }
+  const config = loadConfig();
+  const projectId = payloadText(payload, "project_id");
+  if (!findProject(config, projectId)) {
+    throw new Error(`Unknown project: ${projectId || "(empty)"}`);
+  }
+
+  const added: BatchAddedRepo[] = [];
+  const skipped: BatchSkippedRepo[] = [];
+  const errors: BatchErrorRepo[] = [];
+
+  const rawItems = Array.isArray(payload?.repositories) ? payload.repositories : [];
+  const parentPath = payloadText(payload, "parent_path");
+  const candidates: Array<Record<string, unknown>> = [];
+
+  if (rawItems.length > 0) {
+    for (const item of rawItems) {
+      if (item && typeof item === "object" && !Array.isArray(item)) {
+        candidates.push(item as Record<string, unknown>);
+      } else if (typeof item === "string" && item.trim()) {
+        candidates.push({ repo_path: item.trim() });
+      }
+    }
+  } else if (parentPath) {
+    const maxDepth =
+      typeof payload?.max_depth === "number" && Number.isFinite(payload.max_depth) ? payload.max_depth : undefined;
+    const discovered = await discoverGitRepos(parentPath, config, { maxDepth });
+    for (const entry of discovered.repositories) {
+      if (entry.already_configured) {
+        skipped.push({
+          repo_path: collapseHome(entry.path),
+          key: entry.configured_key ?? undefined,
+          repo: entry.repo ?? undefined,
+          reason: entry.skip_reason ?? "Already configured",
+        });
+        continue;
+      }
+      candidates.push({
+        repo_path: entry.path,
+        platform: entry.platform,
+        ...(entry.repo ? { repo: entry.repo } : {}),
+        base_branch: entry.base_branch,
+      });
+    }
+  } else {
+    throw new Error("Provide repositories or parent_path");
+  }
+
+  const existingRepos = listRepos(config);
+  const usedKeys = new Set(existingRepos.map((repo) => repo.key));
+  const tracked: Array<{ key: string; project_id: string; repo: string; repo_path: string; worktree_root: string }> =
+    existingRepos.map((repo) => ({
+      key: repo.key,
+      project_id: repo.project_id,
+      repo: repo.repo,
+      repo_path: resolve(expandHome(repo.repo_path)),
+      worktree_root: resolve(expandHome(repo.worktree_root)),
+    }));
+  let hasLegacy = legacyRepo(config) !== null;
+  const ownEdits: ConfigEdit[] = [];
+  const worktreeDirs: string[] = [];
+
+  for (const item of candidates) {
+    const rawPathInput =
+      typeof item.repo_path === "string" && item.repo_path.trim()
+        ? item.repo_path
+        : typeof item.path === "string"
+          ? item.path
+          : "";
+    const labelPath = rawPathInput.trim() || "(empty)";
+    const rawKey = payloadText(item, "key");
+    try {
+      const repoPath = repositoryPath(rawPathInput, config, "repo_path") as string;
+      const expandedPath = expandHome(repoPath);
+      const resolvedPath = resolve(expandedPath);
+
+      const pathOverlap = tracked.find(
+        (other) => pathsOverlap(resolvedPath, other.repo_path) || pathsOverlap(resolvedPath, other.worktree_root)
+      );
+      if (pathOverlap) {
+        skipped.push({
+          repo_path: repoPath,
+          key: pathOverlap.key,
+          repo: pathOverlap.repo,
+          reason: `Already configured as ${pathOverlap.key} in project ${pathOverlap.project_id}`,
+        });
+        continue;
+      }
+      if (isPathInside(resolvedPath, PROJECTS_DIR)) {
+        errors.push({
+          repo_path: repoPath,
+          ...(rawKey ? { key: rawKey } : {}),
+          error: `repo_path cannot be inside ${collapseHome(PROJECTS_DIR)}`,
+        });
+        continue;
+      }
+
+      const detectedOrigin = await detectGitOrigin(expandedPath);
+      const originSlug = detectedOrigin.repo;
+      const repoText = payloadText(item, "repo");
+      if (!originSlug && !repoText) {
+        errors.push({
+          repo_path: repoPath,
+          ...(rawKey ? { key: rawKey } : {}),
+          error: detectedOrigin.origin_url
+            ? `${repoPath} origin remote (${detectedOrigin.origin_url}) does not contain a valid owner/name slug`
+            : `${repoPath} has no origin remote`,
+        });
+        continue;
+      }
+      const slug = repoText || originSlug || "";
+      if (!REPO_SLUG_PATTERN.test(slug)) {
+        errors.push({
+          repo_path: repoPath,
+          ...(rawKey ? { key: rawKey } : {}),
+          error: `Invalid repository slug "${slug}" (expected owner/name)`,
+        });
+        continue;
+      }
+      if (originSlug && !sameRepoSlug(originSlug, slug)) {
+        errors.push({
+          repo_path: repoPath,
+          ...(rawKey ? { key: rawKey } : {}),
+          error: `${repoPath} tracks ${originSlug}, not ${slug}`,
+        });
+        continue;
+      }
+
+      const sameSlug = tracked.find((other) => sameRepoSlug(other.repo, slug));
+      if (sameSlug) {
+        skipped.push({
+          repo_path: repoPath,
+          key: sameSlug.key,
+          repo: slug,
+          reason: `${slug} is already configured as ${sameSlug.key} in project ${sameSlug.project_id}`,
+        });
+        continue;
+      }
+
+      const key = rawKey
+        ? slugField(item, "key", "Repository keys")
+        : uniqueRepositoryKey(basename(expandedPath), usedKeys, (candidate) => {
+            const usage = db.repoKeyUsage(candidate);
+            const previous = usage.total > 0 ? taskUrlSlug(usage.sample_url) : null;
+            return Boolean(previous && !sameRepoSlug(previous, slug));
+          });
+      if (usedKeys.has(key)) {
+        errors.push({
+          repo_path: repoPath,
+          key,
+          error: `Repository key ${key} is already used`,
+        });
+        continue;
+      }
+      const usage = db.repoKeyUsage(key);
+      const previousSlug = usage.total > 0 ? taskUrlSlug(usage.sample_url) : null;
+      if (previousSlug && !sameRepoSlug(previousSlug, slug)) {
+        errors.push({
+          repo_path: repoPath,
+          key,
+          error: `Repository key ${key} was used before by ${previousSlug} and still has ${usage.total} task(s). Choose another key`,
+        });
+        continue;
+      }
+
+      const rawPlatform = payloadText(item, "platform");
+      const platform = (
+        rawPlatform ? oneOf(["ios", "web", "generic"])(rawPlatform, config, "platform") : inferRepositoryPlatform(expandedPath)
+      ) as RepoPlatform;
+
+      const worktreeText = payloadText(item, "worktree_root");
+      const worktreeRoot = worktreeText
+        ? (directoryPath(false)(worktreeText, config, "worktree_root") as string)
+        : collapseHome(join(WORKTREES_DIR, key));
+      const resolvedWorktree = resolve(expandHome(worktreeRoot));
+      const worktreeOverlap = tracked.find(
+        (other) => pathsOverlap(resolvedWorktree, other.repo_path) || pathsOverlap(resolvedWorktree, other.worktree_root)
+      );
+      if (worktreeOverlap) {
+        errors.push({
+          repo_path: repoPath,
+          key,
+          error: `worktree_root overlaps a folder of ${worktreeOverlap.key}. Choose another folder`,
+        });
+        continue;
+      }
+      if (isPathInside(resolvedWorktree, PROJECTS_DIR)) {
+        errors.push({
+          repo_path: repoPath,
+          key,
+          error: `worktree_root cannot be inside ${collapseHome(PROJECTS_DIR)}`,
+        });
+        continue;
+      }
+
+      const baseText = payloadText(item, "base_branch").replace(/^origin\//, "");
+      const baseBranch = baseText || (await detectGitBaseBranch(expandedPath)) || "main";
+      if (!BRANCH_NAME_PATTERN.test(baseBranch)) {
+        errors.push({
+          repo_path: repoPath,
+          key,
+          error: `base_branch "${baseBranch}" is not a valid branch name`,
+        });
+        continue;
+      }
+
+      const role = lineField(item, "role", ROLE_LIMIT, "Role");
+      const description = lineField(item, "description", DESCRIPTION_LIMIT, "Repository description");
+      const installCommand = Object.hasOwn(item, "device_install_command") ? deviceInstallCommandField(item) : null;
+      const previewCommand = Object.hasOwn(item, "preview_command") ? previewCommandField(item) : null;
+
+      const legacyFlag = usage.unsuffixed > 0 && !hasLegacy;
+      if (legacyFlag) {
+        hasLegacy = true;
+      }
+
+      const section = `projects.${projectId}.repos.${key}`;
+      const fields: Array<[string, TomlValue | null]> = [
+        ["repo", slug],
+        ["repo_path", repoPath],
+        ["worktree_root", worktreeRoot],
+        ["base_branch", baseBranch],
+        ["role", role],
+        ["description", description],
+        ["platform", platform],
+        ["legacy_task_ids", legacyFlag ? true : null],
+      ];
+      for (const [field, value] of fields) {
+        if (value !== null) {
+          ownEdits.push({ section, key: field, value });
+        }
+      }
+      if (installCommand) {
+        ownEdits.push({ section, key: "device_install_command", value: installCommand });
+      }
+      if (previewCommand) {
+        ownEdits.push({ section, key: "preview_command", value: previewCommand });
+      }
+
+      usedKeys.add(key);
+      tracked.push({
+        key,
+        project_id: projectId,
+        repo: slug,
+        repo_path: resolvedPath,
+        worktree_root: resolvedWorktree,
+      });
+      worktreeDirs.push(expandHome(worktreeRoot));
+      added.push({
+        key,
+        repo: slug,
+        repo_path: repoPath,
+        platform,
+        base_branch: baseBranch,
+        worktree_root: worktreeRoot,
+      });
+    } catch (err) {
+      errors.push({
+        repo_path: labelPath,
+        ...(rawKey ? { key: rawKey } : {}),
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  if (added.length > 0) {
+    const removedTables: string[] = [];
+    const prefix = legacyMaterializationEdits(config);
+    const edits = projectEdits(prefix, ownEdits, removedTables);
+    for (const dir of worktreeDirs) {
+      mkdirSync(dir, { recursive: true });
+    }
+    backupLegacyConfig(config);
+    writeConfigEdits(edits, removedTables);
+    logEdits(edits, removedTables, log);
+  }
+
+  return {
+    effects: { ...NO_EFFECTS, tick: added.length > 0 },
+    result: { project_id: projectId, added, skipped, errors },
+  };
 }
 
 function removeRepo(payload: Payload, log: LogFn, db: K9Database): SettingsEffects {

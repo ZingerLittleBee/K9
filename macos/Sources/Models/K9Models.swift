@@ -3103,6 +3103,32 @@ public struct WorkbenchActivity: Codable, Hashable, Sendable {
     }
 }
 
+public struct WorkbenchStreamEvent: Codable, Hashable, Sendable {
+    public let sessionId: String
+    public let phase: String
+    public let text: String
+    public let thinking: String?
+    public let step: Int
+    public let persistedMessageId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case sessionId = "session_id"
+        case phase
+        case text
+        case thinking
+        case step
+        case persistedMessageId = "persisted_message_id"
+    }
+}
+
+public struct WorkbenchLiveStream: Equatable, Sendable {
+    public let phase: String
+    public let text: String
+    public let thinking: String?
+    public let step: Int
+    public let awaitingMessageId: String?
+}
+
 public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public let projectId: String?
@@ -4825,6 +4851,7 @@ public enum IpcEventType: String, Codable, Sendable {
     case shutdown
     case log
     case settingsUpdated = "settings_updated"
+    case workbenchStream = "workbench_stream"
 }
 
 public struct IpcEvent: Decodable, Sendable {
@@ -4835,9 +4862,10 @@ public struct IpcEvent: Decodable, Sendable {
     public let data: JSONValue?
     public let snapshot: ServerSnapshot?
     public let message: String?
+    public let stream: WorkbenchStreamEvent?
 
     func replacingError(_ error: String) -> IpcEvent {
-        IpcEvent(type: type, id: id, ok: ok, error: error, data: data, snapshot: snapshot, message: message)
+        IpcEvent(type: type, id: id, ok: ok, error: error, data: data, snapshot: snapshot, message: message, stream: stream)
     }
 }
 

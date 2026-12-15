@@ -16,7 +16,6 @@ import { isLocalClone } from "./projects";
 import type { K9Config, ProjectConfig, RepoScopedConfig } from "./types";
 import type { UsageContext } from "./usage";
 import {
-  REPO_PROPERTY,
   TOOL_OUTPUT_LIMIT,
   assistantText,
   convertToLlm,
@@ -24,6 +23,7 @@ import {
   encodeToolOutput,
   errorText,
   hasToolCalls,
+  listRepoFiles,
   readRepoFile,
   repoToolSpec,
   resolveRepoPath,
@@ -125,8 +125,6 @@ type ReaderToolRunner = (ctx: RepoToolContext, input: Record<string, unknown>) =
 
 const BUDGET_SPENT_MESSAGE = "K9: the tool budget for this draft is spent. Write the document now.";
 const GIT_TIMEOUT_MS = 15000;
-const LIST_MAX_ENTRIES = 300;
-const LIST_CHAR_LIMIT = 12000;
 const MATCH_LINE = /^(.*?):(\d+):/;
 const FILE_MATCH_LINE = /^(\d+):/;
 const READ_LINE = /^(\d+): /;
@@ -235,25 +233,6 @@ const DRAFT_GIT_BRANCH_VERBOSITY = new Map([
   ["--verbose", 1],
   ["-vv", 2],
 ]);
-
-const LIST_REPO_FILES_SPEC = {
-  description:
-    "List the files of one repository's main checkout that git tracks or would track (ignored files are left out), as a tree cut at the given depth. Deeper folders are summarized with their file count. Use it first to see a repository's layout.",
-  parameters: {
-    type: "object",
-    properties: {
-      path: { type: "string", description: "Optional relative subdirectory, default the repository root" },
-      depth: {
-        type: "integer",
-        minimum: 1,
-        maximum: 6,
-        description: "Directory levels to expand below path (default 2)",
-      },
-      repo: REPO_PROPERTY,
-    },
-    additionalProperties: false,
-  } as Record<string, unknown>,
-};
 
 const DRAFT_GIT_DESCRIPTION =
   "Run read-only git inspection in the main checkout of one repository. While drafting, only the subcommands log, status, branch and rev-parse are available, without patches, diffs or file contents.";
@@ -509,63 +488,9 @@ function readableRepo(ctx: RepoToolContext, input: Record<string, unknown>): Rep
   return scoped;
 }
 
-async function listRepoFiles(ctx: RepoToolContext, input: Record<string, unknown>): Promise<unknown> {
-  const scoped = readableRepo(ctx, input);
-  const { repoRoot, targetPath, relativePath } = resolveRepoPath(scoped.repo_path, stringInput(input, "path") ?? ".");
-  if (!statSync(targetPath).isDirectory()) {
-    throw new Error(`Not a directory: ${relativePath}`);
-  }
-  const depth = Math.min(6, Math.max(1, Math.floor(Number(input.depth) || 2)));
-  const res = await runCommand(
-    [
-      "git",
-      "--no-pager",
-      "--no-optional-locks",
-      "-c",
-      "core.quotepath=off",
-      "ls-files",
-      "-z",
-      "--cached",
-      "--others",
-      "--exclude-standard",
-      "--",
-      relativePath,
-    ],
-    { cwd: repoRoot, timeoutMs: GIT_TIMEOUT_MS, env: gitEnv() }
-  );
-  if (res.exitCode !== 0) {
-    throw new Error(res.stderr.trim() || `git ls-files failed with exit code ${res.exitCode}`);
-  }
-  const files = [...new Set(res.stdout.split("\0").filter(Boolean))].filter((file) => !isSecretPath(file));
-  const prefix = relativePath === "." ? "" : `${relativePath}/`;
-  const listed: string[] = [];
-  const folders = new Map<string, number>();
-  for (const file of files) {
-    const rel = prefix && file.startsWith(prefix) ? file.slice(prefix.length) : file;
-    const parts = rel.split("/");
-    if (parts.length <= depth) {
-      listed.push(rel);
-    } else {
-      const folder = parts.slice(0, depth).join("/");
-      folders.set(folder, (folders.get(folder) ?? 0) + 1);
-    }
-  }
-  const all = [
-    ...listed,
-    ...[...folders].map(([folder, count]) => `${folder}/ (${count} ${count === 1 ? "file" : "files"})`),
-  ].sort((a, b) => a.localeCompare(b));
-  const entries: string[] = [];
-  let chars = 0;
-  let truncated = false;
-  for (const entry of all) {
-    if (entries.length >= LIST_MAX_ENTRIES || chars + entry.length + 1 > LIST_CHAR_LIMIT) {
-      truncated = true;
-      break;
-    }
-    entries.push(entry);
-    chars += entry.length + 1;
-  }
-  return { repo: scoped.repo_key, path: relativePath, depth, entries, total_files: files.length, truncated };
+async function guardedListRepoFiles(ctx: RepoToolContext, input: Record<string, unknown>): Promise<unknown> {
+  readableRepo(ctx, input);
+  return listRepoFiles(ctx, input, { filter: (file) => !isSecretPath(file) });
 }
 
 async function guardedReadRepoFile(ctx: RepoToolContext, input: Record<string, unknown>): Promise<unknown> {
@@ -711,16 +636,13 @@ async function guardedRunGitRead(ctx: RepoToolContext, input: Record<string, unk
 }
 
 const READER_TOOL_RUNNERS: Record<RepoReaderToolName, ReaderToolRunner> = {
-  list_repo_files: listRepoFiles,
+  list_repo_files: guardedListRepoFiles,
   read_repo_file: guardedReadRepoFile,
   search_repo: guardedSearchRepo,
   run_git_read: guardedRunGitRead,
 };
 
 function readerToolSpec(name: RepoReaderToolName): { description: string; parameters: Record<string, unknown> } {
-  if (name === "list_repo_files") {
-    return LIST_REPO_FILES_SPEC;
-  }
   const spec = repoToolSpec(name);
   return name === "run_git_read" ? { ...spec, description: DRAFT_GIT_DESCRIPTION } : spec;
 }

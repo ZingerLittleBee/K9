@@ -158,6 +158,7 @@ public final class K9Store {
         }
     }
     public private(set) var workbenchMessagesBySessionId: [String: [WorkbenchMessage]] = [:]
+    public private(set) var workbenchStreamsBySessionId: [String: WorkbenchLiveStream] = [:]
     public private(set) var unreadWorkbenchSessionIds: Set<String> = []
     public var renamingWorkbenchSessionId: String?
     public var workbenchDrafts: [String: WorkbenchDraft] = [:]
@@ -572,6 +573,10 @@ public final class K9Store {
 
     public var selectedWorkbenchMessages: [WorkbenchMessage]? {
         selectedWorkbenchSessionId.flatMap { workbenchMessagesBySessionId[$0] }
+    }
+
+    public var selectedWorkbenchStream: WorkbenchLiveStream? {
+        selectedWorkbenchSessionId.flatMap { workbenchStreamsBySessionId[$0] }
     }
 
     public var inProgressCount: Int {
@@ -2598,6 +2603,15 @@ public final class K9Store {
             )
             if response.ok == true, let session = response.data?["session"]?.decoded(as: WorkbenchSession.self) {
                 workbenchMessagesBySessionId[sessionId] = session.messages
+                if let live = workbenchStreamsBySessionId[sessionId] {
+                    let isBusy = workbench.sessions.first(where: { $0.id == sessionId })?.busy == true
+                    if let awaitingId = live.awaitingMessageId,
+                       session.messages.contains(where: { $0.id == awaitingId }) {
+                        workbenchStreamsBySessionId.removeValue(forKey: sessionId)
+                    } else if !isBusy {
+                        workbenchStreamsBySessionId.removeValue(forKey: sessionId)
+                    }
+                }
             }
         } catch {}
         workbenchLoadedRevisions[sessionId] = revision
@@ -4093,6 +4107,8 @@ public final class K9Store {
             }
         case .settingsUpdated:
             triggerSettingsLoad()
+        case .workbenchStream(let stream):
+            applyWorkbenchStream(stream)
         case .log(let message):
             liveLogs.append(message)
             if liveLogs.count > 200 {
@@ -4101,13 +4117,16 @@ public final class K9Store {
         case .serverShutdown(let reason):
             connectionState = .serverStopped
             outdatedServer = nil
+            workbenchStreamsBySessionId.removeAll()
             noticeMessage = reason
         case .serverStopped:
             connectionState = .serverStopped
             outdatedServer = nil
+            workbenchStreamsBySessionId.removeAll()
         case .disconnected(let reason):
             if connectionState != .serverStopped {
                 connectionState = .disconnected
+                workbenchStreamsBySessionId.removeAll()
                 noticeMessage = reason
             }
         }
@@ -4157,8 +4176,52 @@ public final class K9Store {
         }
         adjustSelectionQuietly { ensureValidSelection() }
         loadSelectedWorkbenchSessionIfNeeded()
+        reconcileWorkbenchStreams(against: incoming)
         if selectedTab.showsTaskList || selectedTab == .workbench {
             refreshVisibleTaskArtifactsIfNeeded()
+        }
+    }
+
+    private func applyWorkbenchStream(_ stream: WorkbenchStreamEvent) {
+        if stream.phase == "clear" {
+            if let persistedId = stream.persistedMessageId,
+               let existing = workbenchStreamsBySessionId[stream.sessionId],
+               !existing.text.isEmpty,
+               workbenchMessagesBySessionId[stream.sessionId]?.contains(where: { $0.id == persistedId }) != true {
+                workbenchStreamsBySessionId[stream.sessionId] = WorkbenchLiveStream(
+                    phase: existing.phase,
+                    text: existing.text,
+                    thinking: existing.thinking,
+                    step: existing.step,
+                    awaitingMessageId: persistedId
+                )
+                return
+            }
+            workbenchStreamsBySessionId.removeValue(forKey: stream.sessionId)
+            return
+        }
+        workbenchStreamsBySessionId[stream.sessionId] = WorkbenchLiveStream(
+            phase: stream.phase,
+            text: stream.text,
+            thinking: stream.thinking,
+            step: stream.step,
+            awaitingMessageId: nil
+        )
+    }
+
+    private func reconcileWorkbenchStreams(against incoming: ServerSnapshot) {
+        guard !workbenchStreamsBySessionId.isEmpty else { return }
+        let sessionsById = Dictionary(uniqueKeysWithValues: incoming.workbench.sessions.map { ($0.id, $0) })
+        for sessionId in Array(workbenchStreamsBySessionId.keys) {
+            guard let session = sessionsById[sessionId] else {
+                workbenchStreamsBySessionId.removeValue(forKey: sessionId)
+                continue
+            }
+            guard !session.busy else { continue }
+            if sessionId != selectedWorkbenchSessionId
+                || (workbenchLoadedRevisions[sessionId] == session.revision && !workbenchLoadingIds.contains(sessionId)) {
+                workbenchStreamsBySessionId.removeValue(forKey: sessionId)
+            }
         }
     }
 

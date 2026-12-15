@@ -2,13 +2,27 @@ import SwiftUI
 
 struct WorkbenchActivityRow: View {
     let activity: WorkbenchActivity?
+    var isStreamingResponse: Bool = false
 
     private var isWriting: Bool {
         activity?.phase == "writing"
     }
 
+    private var isTool: Bool {
+        activity?.phase == "tool" && activity?.toolName != nil
+    }
+
     private var label: String {
-        isWriting ? String(localized: "Writing the document") : WorkbenchFormat.activityLabel(activity)
+        if isTool {
+            return WorkbenchFormat.activityLabel(activity)
+        }
+        if isWriting {
+            return String(localized: "Writing the document")
+        }
+        if isStreamingResponse {
+            return String(localized: "Responding")
+        }
+        return WorkbenchFormat.activityLabel(activity)
     }
 
     private var detailText: String? {
@@ -32,6 +46,10 @@ struct WorkbenchActivityRow: View {
                         .foregroundStyle(K9Hue.purple.symbolColor)
                 } else if isWriting {
                     Image(systemName: "square.and.pencil")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(K9Hue.purple.symbolColor)
+                } else if isStreamingResponse {
+                    Image(systemName: "text.bubble")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(K9Hue.purple.symbolColor)
                 }

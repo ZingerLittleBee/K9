@@ -62,6 +62,7 @@ public enum K9StreamEvent: Sendable {
     case snapshot(ServerSnapshot)
     case log(String)
     case settingsUpdated
+    case workbenchStream(WorkbenchStreamEvent)
     case serverShutdown(String)
     case serverStopped
     case disconnected(String)
@@ -494,6 +495,10 @@ public final class K9SocketClient: @unchecked Sendable {
                             }
                         case .settingsUpdated:
                             self.emit(.settingsUpdated)
+                        case .workbenchStream:
+                            if let stream = event.stream {
+                                self.emit(.workbenchStream(stream))
+                            }
                         case .shutdown:
                             self.streamReceivedShutdown = true
                             self.emit(.serverShutdown(event.message ?? String(localized: "K9 server stopped")))

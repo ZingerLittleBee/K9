@@ -50,6 +50,18 @@ final class WorkbenchEditorController {
         guard let textView else { return }
         replace(NSRange(location: NSMaxRange(textView.selectedRange()), length: 0), with: string)
     }
+
+    @discardableResult
+    func insertPaths(_ paths: [String], atCaret: Bool = false) -> Bool {
+        guard let textView, !paths.isEmpty else { return false }
+        let range = atCaret
+            ? textView.selectedRange()
+            : NSRange(location: NSMaxRange(textView.selectedRange()), length: 0)
+        let formatted = K9ComposerPathFormatter.spacedInsertion(for: paths, in: textView.string, range: range)
+        guard !formatted.isEmpty else { return false }
+        replace(range, with: formatted)
+        return true
+    }
 }
 
 final class WorkbenchTextView: NSTextView {
@@ -57,7 +69,9 @@ final class WorkbenchTextView: NSTextView {
     var onPasteFiles: ((NSPasteboard) -> Bool)?
     var onDropFiles: ((NSPasteboard) -> Bool)?
     var onFocusChange: ((Bool) -> Void)?
+    var onWidthChange: (() -> Void)?
     var onDropTargetChange: ((Bool) -> Void)?
+    private var lastMeasuredWidth: CGFloat = 0
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -75,6 +89,14 @@ final class WorkbenchTextView: NSTextView {
             DispatchQueue.main.async { callback?(false) }
         }
         return accepted
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if abs(newSize.width - lastMeasuredWidth) > 0.5 {
+            lastMeasuredWidth = newSize.width
+            onWidthChange?()
+        }
     }
 
     private func takesFiles(from sender: NSDraggingInfo) -> Bool {
@@ -117,8 +139,12 @@ final class WorkbenchTextView: NSTextView {
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(paste(_:)), isEditable, K9ComposerPasteboardExtractor.hasPasteableImage() {
-            return true
+        if item.action == #selector(paste(_:)), isEditable {
+            let pasteboard = NSPasteboard.general
+            if pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+                || K9ComposerPasteboardExtractor.hasPasteableImage(in: pasteboard) {
+                return true
+            }
         }
         return super.validateUserInterfaceItem(item)
     }
@@ -151,8 +177,16 @@ struct WorkbenchTextEditor: NSViewRepresentable {
     let onDropTargetChange: (Bool) -> Void
 
     static let font = NSFont.systemFont(ofSize: 13)
+    static let verticalInset: CGFloat = 3
     static let minHeight: CGFloat = 22
     static let maxHeight: CGFloat = 220
+
+    static let cjkBaselineSingleLineHeight: CGFloat = {
+        let attributes: [NSAttributedString.Key: Any] = [.font: font]
+        let latin = NSAttributedString(string: "Ag", attributes: attributes).size().height
+        let cjk = NSAttributedString(string: "中", attributes: attributes).size().height
+        return max(minHeight, ceil(max(latin, cjk) + verticalInset * 2))
+    }()
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -161,7 +195,8 @@ struct WorkbenchTextEditor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSScrollView()
         scrollView.drawsBackground = false
-        scrollView.hasVerticalScroller = true
+        scrollView.hasVerticalScroller = false
+        scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
 
@@ -173,7 +208,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         textView.font = Self.font
         textView.textColor = .labelColor
         textView.insertionPointColor = .controlAccentColor
-        textView.textContainerInset = NSSize(width: 0, height: 3)
+        textView.textContainerInset = NSSize(width: 0, height: Self.verticalInset)
         textView.textContainer?.lineFragmentPadding = 0
         textView.textContainer?.widthTracksTextView = true
         textView.isVerticallyResizable = true
@@ -186,9 +221,15 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.string = text
         textView.setAccessibilityLabel(accessibilityLabel)
+        var draggedTypes = textView.registeredDraggedTypes
+        for type in [NSPasteboard.PasteboardType.fileURL, .URL, .string] where !draggedTypes.contains(type) {
+            draggedTypes.append(type)
+        }
+        textView.registerForDraggedTypes(draggedTypes)
 
         scrollView.documentView = textView
         controller.textView = textView
+        context.coordinator.scrollView = scrollView
         context.coordinator.textView = textView
         return scrollView
     }
@@ -201,6 +242,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         textView.onPasteFiles = { coordinator.parent.onPasteFiles($0) }
         textView.onDropFiles = { coordinator.parent.onDropFiles($0) }
         textView.onFocusChange = { coordinator.parent.onFocusChange($0) }
+        textView.onWidthChange = { coordinator.recalculateHeight() }
         textView.onDropTargetChange = { coordinator.parent.onDropTargetChange($0) }
         let enabled = context.environment.isEnabled
         textView.isEditable = isEditable && enabled
@@ -221,6 +263,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: WorkbenchTextEditor
+        weak var scrollView: NSScrollView?
         weak var textView: NSTextView?
 
         init(parent: WorkbenchTextEditor) {
@@ -276,8 +319,13 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         func recalculateHeight() {
             guard let textView, let container = textView.textContainer, let layoutManager = textView.layoutManager else { return }
             layoutManager.ensureLayout(for: container)
-            let used = layoutManager.usedRect(for: container).height + textView.textContainerInset.height * 2
-            let next = min(max(ceil(used), WorkbenchTextEditor.minHeight), WorkbenchTextEditor.maxHeight)
+            let used = ceil(layoutManager.usedRect(for: container).height + textView.textContainerInset.height * 2)
+            let measured = max(used, WorkbenchTextEditor.cjkBaselineSingleLineHeight)
+            let next = min(max(measured, WorkbenchTextEditor.minHeight), WorkbenchTextEditor.maxHeight)
+            let shouldScroll = measured > WorkbenchTextEditor.maxHeight + 1
+            if let scrollView, scrollView.hasVerticalScroller != shouldScroll {
+                scrollView.hasVerticalScroller = shouldScroll
+            }
             if abs(next - parent.height) > 0.5 {
                 DispatchQueue.main.async {
                     self.parent.height = next
@@ -334,7 +382,7 @@ struct WorkbenchCommand: Identifiable {
     let action: Action
 }
 
-private enum WorkbenchDropItem: Transferable, Sendable {
+enum WorkbenchDropItem: Transferable, Sendable {
     case image(Data, suggestedName: String?)
     case file(URL)
     case text(String)
@@ -363,10 +411,9 @@ private enum WorkbenchDropItem: Transferable, Sendable {
     }
 }
 
-private enum WorkbenchFileRead {
-    case text(String)
-    case tooLarge
-    case unsupported
+struct WorkbenchDropBatch: Identifiable {
+    let id = UUID()
+    let items: [WorkbenchDropItem]
 }
 
 private enum WorkbenchComposerSuggestion: Identifiable {
@@ -387,10 +434,12 @@ struct WorkbenchComposer: View {
     let isBusy: Bool
     let history: [String]
     let focusRequest: Int
+    var externalDrop: WorkbenchDropBatch? = nil
+    var onConsumeExternalDrop: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var editorHeight: CGFloat = WorkbenchTextEditor.minHeight
+    @State private var editorHeight: CGFloat = WorkbenchTextEditor.cjkBaselineSingleLineHeight
     @State private var isFocused = false
     @State private var trigger: WorkbenchComposerTrigger?
     @State private var dismissedTrigger: WorkbenchComposerTrigger?
@@ -485,6 +534,11 @@ struct WorkbenchComposer: View {
                 controller.focus()
             }
         }
+        .onChange(of: externalDrop?.id, initial: true) {
+            guard let batch = externalDrop else { return }
+            _ = handleDrop(batch.items)
+            onConsumeExternalDrop?()
+        }
     }
 
     private var card: some View {
@@ -565,8 +619,8 @@ struct WorkbenchComposer: View {
                 onKey: handleKey,
                 onSubmit: submit,
                 onPasteText: handlePaste,
-                onPasteFiles: { receivePasteboard($0, fallsBackToText: true) },
-                onDropFiles: { receivePasteboard($0, fallsBackToText: false) },
+                onPasteFiles: { receivePasteboard($0, atCaret: true) },
+                onDropFiles: { receivePasteboard($0, atCaret: false) },
                 onFocusChange: { focused in
                     if isFocused != focused {
                         isFocused = focused
@@ -700,7 +754,7 @@ struct WorkbenchComposer: View {
         HStack(alignment: .center, spacing: 6) {
             toolbarButton(
                 symbolName: "paperclip",
-                help: String(localized: "Attach images or text files. You can also paste or drop them here.")
+                help: String(localized: "Attach images, text files, or folders. You can also paste or drop them here.")
             ) {
                 presentAttachPanel()
             }
@@ -1142,11 +1196,11 @@ struct WorkbenchComposer: View {
         return text.isEmpty ? images : "\(images) · \(text)"
     }
 
-    private func receivePasteboard(_ pasteboard: NSPasteboard, fallsBackToText: Bool) -> Bool {
+    private func receivePasteboard(_ pasteboard: NSPasteboard, atCaret: Bool) -> Bool {
         guard store.connectionState.isConnected else { return false }
         let urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
         if !urls.isEmpty {
-            return receiveFiles(urls, fallsBackToText: fallsBackToText)
+            return receiveFiles(urls, atCaret: atCaret)
         }
         let images = K9ComposerPasteboardExtractor.extractImages(from: pasteboard)
         guard !images.isEmpty else { return false }
@@ -1174,7 +1228,7 @@ struct WorkbenchComposer: View {
             receiveImages(images)
             handled = true
         }
-        if !files.isEmpty, receiveFiles(files, fallsBackToText: false) {
+        if !files.isEmpty, receiveFiles(files, atCaret: false) {
             handled = true
         }
         let text = texts.joined(separator: "\n")
@@ -1189,14 +1243,13 @@ struct WorkbenchComposer: View {
 
     private func presentAttachPanel() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image, .text, .sourceCode, .data]
         panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
         panel.canChooseFiles = true
         panel.prompt = String(localized: "Attach")
         let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, !panel.urls.isEmpty else { return }
-            _ = receiveFiles(panel.urls, fallsBackToText: false)
+            _ = receiveFiles(panel.urls, atCaret: true)
         }
         if let window = NSApp.keyWindow {
             panel.beginSheetModal(for: window, completionHandler: handleResponse)
@@ -1205,27 +1258,20 @@ struct WorkbenchComposer: View {
         }
     }
 
-    private func receiveFiles(_ urls: [URL], fallsBackToText: Bool) -> Bool {
+    private func receiveFiles(_ urls: [URL], atCaret: Bool) -> Bool {
         var images: [K9ChatImagePreparer.ImageInput] = []
         var texts: [WorkbenchAttachment] = []
-        var tooLarge: [String] = []
-        var unsupported: [String] = []
+        var paths: [String] = []
         for url in urls {
             if K9ChatImagePreparer.isSupportedImageURL(url) {
                 images.append(.fileURL(url))
                 continue
             }
-            switch Self.readTextFile(url) {
-            case .text(let text):
+            if !Self.isDirectoryOrPackage(url), let text = Self.readSmallTextFile(url) {
                 texts.append(WorkbenchAttachment(text: text, filename: url.lastPathComponent))
-            case .tooLarge:
-                tooLarge.append(url.lastPathComponent)
-            case .unsupported:
-                unsupported.append(url.lastPathComponent)
+                continue
             }
-        }
-        if images.isEmpty && texts.isEmpty && tooLarge.isEmpty && fallsBackToText {
-            return false
+            paths.append(K9ComposerPathFormatter.format(url))
         }
         if !texts.isEmpty {
             withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
@@ -1235,27 +1281,40 @@ struct WorkbenchComposer: View {
         if !images.isEmpty {
             receiveImages(images)
         }
-        if let name = tooLarge.first {
-            store.noticeMessage = String(localized: "\(name) is larger than 256 KB, so it was not attached")
-        } else if let name = unsupported.first {
-            store.noticeMessage = String(localized: "\(name) is not an image or a text file, so it was not attached")
+        if !paths.isEmpty {
+            insertPaths(paths, atCaret: atCaret)
         }
-        return true
+        return !images.isEmpty || !texts.isEmpty || !paths.isEmpty
     }
 
-    private static func readTextFile(_ url: URL) -> WorkbenchFileRead {
+    private func insertPaths(_ paths: [String], atCaret: Bool) {
+        if !controller.insertPaths(paths, atCaret: atCaret) {
+            updateDraft { draft in
+                draft.text = K9ComposerPathFormatter.appendPaths(paths, to: draft.text)
+            }
+            controller.focus()
+        }
+    }
+
+    private static func isDirectoryOrPackage(_ url: URL) -> Bool {
+        if let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]),
+           values.isDirectory == true || values.isPackage == true {
+            return true
+        }
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
+    private static func readSmallTextFile(_ url: URL) -> String? {
         guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-              values.isRegularFile == true else {
-            return .unsupported
-        }
-        if (values.fileSize ?? 0) > maxTextFileBytes {
-            return .tooLarge
-        }
-        guard let data = try? Data(contentsOf: url), !data.contains(0),
+              values.isRegularFile == true,
+              (values.fileSize ?? 0) <= maxTextFileBytes,
+              let data = try? Data(contentsOf: url),
+              !data.contains(0),
               let text = String(data: data, encoding: .utf8) else {
-            return .unsupported
+            return nil
         }
-        return .text(text)
+        return text
     }
 
     private func receiveImages(_ inputs: [K9ChatImagePreparer.ImageInput]) {
