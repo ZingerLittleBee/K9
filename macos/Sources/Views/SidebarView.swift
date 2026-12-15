@@ -29,13 +29,14 @@ struct SidebarView: View {
             }
 
             ScrollView(.vertical, showsIndicators: false) {
+                let previews = visiblePreviews
                 VStack(alignment: .leading, spacing: 18) {
                     queuesSection
                     if store.scopeHasIOSRepo {
                         simulatorsSection
                     }
-                    if store.scopeHasWebRepo {
-                        previewsSection
+                    if !previews.isEmpty {
+                        previewsSection(previews)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -341,8 +342,12 @@ struct SidebarView: View {
         }
     }
 
-    private var previewsSection: some View {
-        let previews = store.scopedPreviews
+    private var visiblePreviews: [WebPreview] {
+        guard store.scopeHasWebRepo else { return [] }
+        return store.scopedPreviews
+    }
+
+    private func previewsSection(_ previews: [WebPreview]) -> some View {
         let activeCount = previews.filter(\.isActive).count
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
@@ -350,25 +355,15 @@ struct SidebarView: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(K9TextColor.tertiary)
                 Spacer(minLength: 4)
-                if !previews.isEmpty {
-                    Text("\(String(activeCount))/\(String(previews.count))")
-                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                        .foregroundStyle(K9TextColor.tertiary)
-                }
+                Text("\(String(activeCount))/\(String(previews.count))")
+                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                    .foregroundStyle(K9TextColor.tertiary)
             }
             .padding(.horizontal, 8)
             .padding(.bottom, 2)
 
-            if previews.isEmpty {
-                Text("No previews yet")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-            } else {
-                ForEach(previews) { preview in
-                    previewRow(preview)
-                }
+            ForEach(previews) { preview in
+                previewRow(preview)
             }
         }
     }

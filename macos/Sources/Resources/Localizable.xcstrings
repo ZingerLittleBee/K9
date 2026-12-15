@@ -8382,23 +8382,6 @@
         }
       }
     },
-    "No previews yet": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No previews yet"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂无预览"
-          }
-        }
-      }
-    },
     "None of this project's repositories has a local clone. Fix the local paths in Settings › Projects.": {
       "extractionState": "manual",
       "localizations": {
