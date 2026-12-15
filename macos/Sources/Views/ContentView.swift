@@ -13,6 +13,7 @@ struct ContentView: View {
     @State private var pendingPublishDraft: DraftRecord?
     @State private var mergePRContext: MergePRContext?
     @State private var createPRContext: CreatePRContext?
+    @State private var mergeLocalContext: MergeLocalContext?
     @State private var closeTaskContext: CloseTaskContext?
     @State private var rejectEvalContext: RejectEvaluationContext?
     @State private var forceApproveEvalContext: ForceApproveEvaluationContext?
@@ -86,7 +87,7 @@ struct ContentView: View {
         var parts: [String] = [store.scopeTitle ?? shortRepoName]
         if isServerStopped {
             parts.append(String(localized: "Server Stopped"))
-        } else if store.serverPaused == true {
+        } else if store.scopeHasGitHubRepo && store.serverPaused == true {
             parts.append(String(localized: "Paused"))
         } else if let count = currentListCount {
             parts.append(
@@ -198,6 +199,11 @@ struct ContentView: View {
         }
         .sheet(item: $createPRContext) { context in
             CreatePRSheet(store: store, context: context)
+                .focusEffectDisabled()
+                .k9PreventInitialAutoFocus()
+        }
+        .sheet(item: $mergeLocalContext) { context in
+            MergeLocalTaskSheet(store: store, context: context)
                 .focusEffectDisabled()
                 .k9PreventInitialAutoFocus()
         }
@@ -411,6 +417,9 @@ struct ContentView: View {
                                     onRequestCreatePR: { context in
                                         createPRContext = context
                                     },
+                                    onRequestMergeLocal: { context in
+                                        mergeLocalContext = context
+                                    },
                                     onRequestCloseTask: { context in
                                         closeTaskContext = context
                                     },
@@ -599,34 +608,40 @@ struct ContentView: View {
                     id: "enqueue",
                     symbol: "plus",
                     disabled: !store.connectionState.isConnected,
-                    label: String(localized: "Enqueue PR or Issue"),
-                    help: String(localized: "Enqueue PR or Issue (⌘N)")
+                    label: store.scopeHasGitHubRepo
+                        ? String(localized: "New Task or Enqueue")
+                        : String(localized: "New Task"),
+                    help: store.scopeHasGitHubRepo
+                        ? String(localized: "New Task or Enqueue (⌘N)")
+                        : String(localized: "New Task (⌘N)")
                 ) {
                     isEnqueueSheetPresented = true
                 }
 
-                topIconButton(
-                    id: "sync",
-                    symbol: "arrow.clockwise",
-                    disabled: !store.connectionState.isConnected || store.isPerformingAction,
-                    label: String(localized: "Sync Now"),
-                    help: String(localized: "Sync Now with GitHub (⌘R)")
-                ) {
-                    Task { await store.syncNow() }
-                }
+                if store.scopeHasGitHubRepo {
+                    topIconButton(
+                        id: "sync",
+                        symbol: "arrow.clockwise",
+                        disabled: !store.connectionState.isConnected || store.isPerformingAction,
+                        label: String(localized: "Sync Now"),
+                        help: String(localized: "Sync Now with GitHub (⌘R)")
+                    ) {
+                        Task { await store.syncNow() }
+                    }
 
-                topIconButton(
-                    id: "pause",
-                    symbol: store.serverPaused == true ? "play.fill" : "pause.fill",
-                    disabled: !store.connectionState.isConnected || store.isPerformingAction,
-                    label: store.serverPaused == true
-                        ? String(localized: "Resume Polling")
-                        : String(localized: "Pause Polling"),
-                    help: store.serverPaused == true
-                        ? String(localized: "Resume Polling (⌘P)")
-                        : String(localized: "Pause Polling (⌘P)")
-                ) {
-                    Task { await store.togglePausePolling() }
+                    topIconButton(
+                        id: "pause",
+                        symbol: store.serverPaused == true ? "play.fill" : "pause.fill",
+                        disabled: !store.connectionState.isConnected || store.isPerformingAction,
+                        label: store.serverPaused == true
+                            ? String(localized: "Resume Polling")
+                            : String(localized: "Pause Polling"),
+                        help: store.serverPaused == true
+                            ? String(localized: "Resume Polling (⌘P)")
+                            : String(localized: "Pause Polling (⌘P)")
+                    ) {
+                        Task { await store.togglePausePolling() }
+                    }
                 }
             }
             .padding(.trailing, 12)

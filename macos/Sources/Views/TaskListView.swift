@@ -236,7 +236,9 @@ struct TaskListView: View {
                         ? String(localized: "No Tasks in \(store.filterMode.title)")
                         : String(localized: "No Matching Tasks"),
                     subtitle: store.searchQuery.isEmpty
-                        ? String(localized: "Try switching filter pills or enqueue a new PR or Issue.")
+                        ? (store.scopeHasGitHubRepo
+                            ? String(localized: "Try switching filter pills or dispatch a new task, PR, or issue.")
+                            : String(localized: "Try switching filter pills or dispatch a new task."))
                         : String(localized: "Clear the search query or switch filters to see more items.")
                 )
             } else {
@@ -1069,7 +1071,12 @@ private struct TaskRowContextMenuContent: View {
                     Task { await store.approveEvaluation(task, force: false) }
                 }
             } label: {
-                Label(String(localized: "Approve & Create PR"), systemImage: "checkmark.circle.fill")
+                Label(
+                    task.repoGitHubSync
+                        ? String(localized: "Approve & Create PR")
+                        : String(localized: "Approve & Implement"),
+                    systemImage: "checkmark.circle.fill"
+                )
             }
             .disabled(store.isPerformingAction || store.approvingEvaluationTaskId != nil || !store.connectionState.isConnected)
 

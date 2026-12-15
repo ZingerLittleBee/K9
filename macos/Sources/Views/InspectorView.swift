@@ -6,6 +6,7 @@ struct InspectorView: View {
     var onRequestPublishDraft: (DraftRecord) -> Void
     var onRequestMergePR: (MergePRContext) -> Void
     var onRequestCreatePR: (CreatePRContext) -> Void
+    var onRequestMergeLocal: (MergeLocalContext) -> Void = { _ in }
     var onRequestCloseTask: (CloseTaskContext) -> Void
     var onRequestRejectEvaluation: (RejectEvaluationContext) -> Void
     var onRequestForceApproveEvaluation: (ForceApproveEvaluationContext) -> Void
@@ -315,7 +316,10 @@ struct InspectorView: View {
                         }
                     }
 
-                    if isReadyForPR(task: task, artifacts: artifacts) {
+                    if isReadyForPR(task: task, artifacts: artifacts)
+                        || (!task.repoGitHubSync && canMergeLocally(task: task, artifacts: artifacts))
+                        || (task.isLocal && canMergeLocally(task: task, artifacts: artifacts))
+                    {
                         readyForPRBanner(task: task, artifacts: artifacts)
                     }
 
@@ -631,22 +635,29 @@ struct InspectorView: View {
 
     private func archivedBanner(task: TaskRecord) -> some View {
         let isRejected = task.isRejected
+        let isMergedLocally = task.isMergedLocally
         let reasonText = task.resolvedArchiveReasonText
             ?? (isRejected
                 ? String(localized: "No rejection reason recorded.")
-                : String(localized: "Archived out of active queues. Local worktree and Rex tab have been cleaned up."))
+                : (isMergedLocally
+                    ? String(localized: "Merged locally")
+                    : String(localized: "Archived out of active queues. Local worktree and Rex tab have been cleaned up.")))
 
         return HStack(alignment: .top, spacing: 11) {
             K9SheetHeaderIcon(
-                symbolName: isRejected ? "xmark.circle.fill" : "archivebox.fill",
-                color: isRejected ? K9Hue.red.symbolColor : K9TextColor.secondary,
+                symbolName: isRejected ? "xmark.circle.fill" : (isMergedLocally ? "checkmark.circle.fill" : "archivebox.fill"),
+                color: isRejected ? K9Hue.red.symbolColor : (isMergedLocally ? K9Hue.green.symbolColor : K9TextColor.secondary),
                 size: 32
             )
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .center, spacing: 6) {
-                    Text(isRejected ? String(localized: "Rejected & Archived") : String(localized: "Archived"))
-                        .font(.system(size: 12.5, weight: .bold))
+                    Text(
+                        isRejected
+                            ? String(localized: "Rejected & Archived")
+                            : (isMergedLocally ? String(localized: "Merged locally") : String(localized: "Archived"))
+                    )
+                    .font(.system(size: 12.5, weight: .bold))
                     if isRejected {
                         K9StatusBadge(
                             text: String(localized: "Rejection Reason"),
@@ -2096,8 +2107,13 @@ struct InspectorView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
+                let approveLabel = task.repoGitHubSync
+                    ? String(localized: "Approve & Create PR")
+                    : String(localized: "Approve & Implement")
                 TextField(
-                    "Optional implementation guidance for Approve & Create PR...",
+                    task.repoGitHubSync
+                        ? String(localized: "Optional implementation guidance for Approve & Create PR...")
+                        : String(localized: "Optional implementation guidance for Approve & Implement..."),
                     text: guidanceBinding
                 )
                 .textFieldStyle(.plain)
@@ -2124,7 +2140,7 @@ struct InspectorView: View {
                     } label: {
                         ZStack {
                             K9ActionButtonLabel(
-                                title: String(localized: "Approve & Create PR"),
+                                title: approveLabel,
                                 symbolName: "checkmark.circle.fill",
                                 iconSize: 11,
                                 fontSize: 11.5,
@@ -2140,7 +2156,7 @@ struct InspectorView: View {
                             )
                             .hidden()
                             K9ActionButtonLabel(
-                                title: isImplementing ? String(localized: "Implementing...") : String(localized: "Approve & Create PR"),
+                                title: isImplementing ? String(localized: "Implementing...") : approveLabel,
                                 symbolName: isImplementing ? "hammer.fill" : "checkmark.circle.fill",
                                 iconSize: 11,
                                 fontSize: 11.5,
@@ -2218,7 +2234,9 @@ struct InspectorView: View {
         let titleText: String = {
             switch stage {
             case .implementing:
-                return String(localized: "Implementing & Auto-PR In Progress")
+                return task.repoGitHubSync
+                    ? String(localized: "Implementing & Auto-PR In Progress")
+                    : String(localized: "Implementing Locally")
             case .testing:
                 return String(localized: "Manual Hands-on Testing In Progress")
             default:
@@ -2283,9 +2301,13 @@ struct InspectorView: View {
     private func evaluationStageSubtitle(task: TaskRecord, isRunning: Bool) -> String {
         if task.evalStageEnum == .implementing {
             if let step = nonEmpty(task.progressStep), isRunning {
-                return String(localized: "Approved for implementation & auto-PR: \(step)")
+                return task.repoGitHubSync
+                    ? String(localized: "Approved for implementation & auto-PR: \(step)")
+                    : String(localized: "Approved for local implementation: \(step)")
             }
-            return String(localized: "Approved for implementation. K9 will commit locally and create a GitHub PR automatically once complete.")
+            return task.repoGitHubSync
+                ? String(localized: "Approved for implementation. K9 will commit locally and create a GitHub PR automatically once complete.")
+                : String(localized: "Approved for implementation. K9 will implement, verify, and commit locally so you can review and merge.")
         }
         if isRunning {
             if task.evalStageEnum == .testing {
@@ -2293,7 +2315,9 @@ struct InspectorView: View {
             }
             return String(localized: "Running lightweight read-only initial evaluation (no builds, tests, or simulator).")
         }
-        return String(localized: "Review findings or chat with the Agent to refine scope. Approving dispatches implementation and creates a PR automatically; rejecting archives with your reason.")
+        return task.repoGitHubSync
+            ? String(localized: "Review findings or chat with the Agent to refine scope. Approving dispatches implementation and creates a PR automatically; rejecting archives with your reason.")
+            : String(localized: "Review findings or chat with the Agent to refine scope. Approving dispatches local implementation ready to merge; rejecting archives with your reason.")
     }
 
     private func handsOnTestBlock(task: TaskRecord, isBusy: Bool, isTesting: Bool) -> some View {
@@ -2551,18 +2575,24 @@ struct InspectorView: View {
     private func readyForPRBanner(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
         let branchLabel = nonEmpty(task.branchName) ?? (task.hasGitHubItem ? "k9/issue-\(String(task.number))" : "k9/\(task.baseTaskId)")
         let aheadCount = artifacts.diffSummary?.aheadCommits.count ?? 0
-        let autoPrError = task.isFeatureEval ? nonEmpty(task.lastError) : nil
+        let autoPrError = task.isFeatureEval && task.repoGitHubSync ? nonEmpty(task.lastError) : nil
+        let showCreatePR = task.repoGitHubSync && isReadyForPR(task: task, artifacts: artifacts)
+        let showMergeLocal = canMergeLocally(task: task, artifacts: artifacts)
 
         return HStack(alignment: .center, spacing: 11) {
             K9SheetHeaderIcon(
-                symbolName: "arrow.up.doc.fill",
+                symbolName: showCreatePR ? "arrow.up.doc.fill" : "arrow.triangle.merge",
                 color: K9Hue.green.symbolColor,
                 size: 32
             )
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("Fix Verified & Ready for PR")
-                    .font(.system(size: 12.5, weight: .bold))
+                Text(
+                    showCreatePR
+                        ? String(localized: "Fix Verified & Ready for PR")
+                        : String(localized: "Changes Ready to Merge")
+                )
+                .font(.system(size: 12.5, weight: .bold))
                 if let autoPrError {
                     Text(String(localized: "Auto-PR did not complete: \(autoPrError)"))
                         .font(.system(size: 11.5))
@@ -2589,23 +2619,62 @@ struct InspectorView: View {
 
             Spacer(minLength: 8)
 
-            Button {
-                onRequestCreatePR(makeCreatePRContext(task: task, artifacts: artifacts))
-            } label: {
-                K9ActionButtonLabel(
-                    title: String(localized: "Create PR"),
-                    symbolName: "arrow.up.doc.fill",
-                    iconSize: 11,
-                    fontSize: 11.5,
-                    weight: .semibold,
-                    isLoading: store.creatingPRTaskId == task.id
-                )
+            if showCreatePR && showMergeLocal {
+                Button {
+                    onRequestMergeLocal(makeMergeLocalContext(task: task, artifacts: artifacts))
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Merge Locally"),
+                        symbolName: "arrow.triangle.merge",
+                        iconSize: 11,
+                        fontSize: 11.5,
+                        weight: .medium,
+                        isLoading: store.mergingLocalTaskId == task.id
+                    )
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || store.mergingLocalTaskId != nil || !store.connectionState.isConnected)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(K9Hue.green.solidFillColor)
-            .controlSize(.regular)
-            .fixedSize(horizontal: true, vertical: false)
-            .disabled(store.isPerformingAction || store.creatingPRTaskId != nil || !store.connectionState.isConnected)
+
+            if showCreatePR {
+                Button {
+                    onRequestCreatePR(makeCreatePRContext(task: task, artifacts: artifacts))
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Create PR"),
+                        symbolName: "arrow.up.doc.fill",
+                        iconSize: 11,
+                        fontSize: 11.5,
+                        weight: .semibold,
+                        isLoading: store.creatingPRTaskId == task.id
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(K9Hue.green.solidFillColor)
+                .controlSize(.regular)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || store.creatingPRTaskId != nil || !store.connectionState.isConnected)
+            } else if showMergeLocal {
+                Button {
+                    onRequestMergeLocal(makeMergeLocalContext(task: task, artifacts: artifacts))
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Merge into \(task.effectiveBaseBranch)"),
+                        symbolName: "arrow.triangle.merge",
+                        iconSize: 11,
+                        fontSize: 11.5,
+                        weight: .semibold,
+                        isLoading: store.mergingLocalTaskId == task.id
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(K9Hue.green.solidFillColor)
+                .controlSize(.regular)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || store.mergingLocalTaskId != nil || !store.connectionState.isConnected)
+            }
         }
         .padding(12)
         .background(
@@ -3414,7 +3483,7 @@ struct InspectorView: View {
                 )
             }
 
-            if task.isPR || task.isIssue || task.isFeatureEval {
+            if task.isPR || task.isIssue || task.isFeatureEval || task.isLocal {
                 Button {
                     store.openInWorkbench(task)
                 } label: {
@@ -3532,13 +3601,16 @@ struct InspectorView: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(isPendingEvalRun || store.isPerformingAction || store.testingEvaluationTaskId != nil || !store.connectionState.isConnected)
 
+                let approveLabel = task.repoGitHubSync
+                    ? String(localized: "Approve & Create PR")
+                    : String(localized: "Approve & Implement")
                 if task.isRunningInRex {
                     Button(role: .destructive) {
                         Task { await store.killTask(task.id) }
                     } label: {
                         ZStack {
                             K9ActionButtonLabel(
-                                title: String(localized: "Approve & Create PR"),
+                                title: approveLabel,
                                 symbolName: "checkmark.circle.fill",
                                 iconSize: 10.5,
                                 weight: .semibold
@@ -3559,7 +3631,7 @@ struct InspectorView: View {
                             K9ActionButtonLabel(title: String(localized: "Stop Rex"), symbolName: "stop.fill", weight: .semibold)
                                 .hidden()
                             K9ActionButtonLabel(
-                                title: String(localized: "Approve & Create PR"),
+                                title: approveLabel,
                                 symbolName: "checkmark.circle.fill",
                                 iconSize: 10.5,
                                 weight: .semibold,
@@ -3643,7 +3715,7 @@ struct InspectorView: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
-            } else if isReadyForPR(task: task, artifacts: artifacts) {
+            } else if !task.repoGitHubSync && canMergeLocally(task: task, artifacts: artifacts) {
                 Button {
                     Task { await store.rerunTask(task.id) }
                 } label: {
@@ -3652,6 +3724,45 @@ struct InspectorView: View {
                 .buttonStyle(.bordered)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button {
+                    onRequestMergeLocal(makeMergeLocalContext(task: task, artifacts: artifacts))
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Merge into \(task.effectiveBaseBranch)"),
+                        symbolName: "arrow.triangle.merge",
+                        weight: .semibold,
+                        isLoading: store.mergingLocalTaskId == task.id
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(K9Hue.green.solidFillColor)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || store.mergingLocalTaskId != nil || !store.connectionState.isConnected)
+            } else if task.repoGitHubSync && isReadyForPR(task: task, artifacts: artifacts) {
+                Button {
+                    Task { await store.rerunTask(task.id) }
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                if canMergeLocally(task: task, artifacts: artifacts) {
+                    Button {
+                        onRequestMergeLocal(makeMergeLocalContext(task: task, artifacts: artifacts))
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Merge Locally"),
+                            symbolName: "arrow.triangle.merge",
+                            isLoading: store.mergingLocalTaskId == task.id
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || store.mergingLocalTaskId != nil || !store.connectionState.isConnected)
+                }
 
                 Button {
                     onRequestCreatePR(makeCreatePRContext(task: task, artifacts: artifacts))
@@ -4022,6 +4133,28 @@ struct InspectorView: View {
                     .tint(K9Hue.green.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected)
+                } else if canMergeLocally(task: task, artifacts: artifacts) {
+                    Button {
+                        Task { await store.rerunTask(task.id) }
+                    } label: {
+                        K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                    Button {
+                        onRequestMergeLocal(makeMergeLocalContext(task: task, artifacts: artifacts))
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Merge Locally"),
+                            symbolName: "arrow.triangle.merge",
+                            isLoading: store.mergingLocalTaskId == task.id
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || store.mergingLocalTaskId != nil || !store.connectionState.isConnected)
                 } else {
                     Button {
                         Task { await store.rerunTask(task.id) }
@@ -4058,6 +4191,28 @@ struct InspectorView: View {
                     .tint(K9Hue.amber.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
+                } else if canMergeLocally(task: task, artifacts: artifacts) {
+                    Button {
+                        Task { await store.rerunTask(task.id) }
+                    } label: {
+                        K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                    Button {
+                        onRequestMergeLocal(makeMergeLocalContext(task: task, artifacts: artifacts))
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Merge Locally"),
+                            symbolName: "arrow.triangle.merge",
+                            isLoading: store.mergingLocalTaskId == task.id
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || store.mergingLocalTaskId != nil || !store.connectionState.isConnected)
                 } else {
                     Button {
                         Task { await store.rerunTask(task.id) }
@@ -4136,6 +4291,31 @@ struct InspectorView: View {
         !task.isPR
             && (task.status == .fixReadyForPr
                 || (task.status == .needsDevice && artifacts.diffSummary?.hasAheadCommits == true))
+    }
+
+    private func canMergeLocally(task: TaskRecord, artifacts: TaskArtifacts) -> Bool {
+        guard !task.isPR,
+              task.status != .archived,
+              !task.isRunningInRex,
+              worktreeExists(for: task)
+        else {
+            return false
+        }
+        return artifacts.diffSummary?.hasAheadCommits == true
+            || task.status == .fixReadyForPr
+            || task.status == .readyToMerge
+    }
+
+    private func makeMergeLocalContext(task: TaskRecord, artifacts: TaskArtifacts) -> MergeLocalContext {
+        let defaultMessage = nonEmpty(artifacts.runResult?.prTitle) ?? task.title
+        let branchName = nonEmpty(task.branchName) ?? (task.hasGitHubItem ? "k9/issue-\(String(task.number))" : "k9/\(task.baseTaskId)")
+        return MergeLocalContext(
+            task: task,
+            decisionCard: artifacts.decisionCard,
+            diffSummary: artifacts.diffSummary,
+            defaultMessage: defaultMessage,
+            branchName: branchName
+        )
     }
 
     private func makeCreatePRContext(task: TaskRecord, artifacts: TaskArtifacts) -> CreatePRContext {

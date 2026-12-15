@@ -934,13 +934,24 @@ struct WorkbenchComposer: View {
             WorkbenchCommand(id: "stuck", title: String(localized: "Which tasks are stuck or failed, and why?"), symbolName: "exclamationmark.triangle", hue: .red, action: .send(String(localized: "Which tasks are stuck or failed, and why?"))),
             WorkbenchCommand(id: "decisions", title: String(localized: "What is waiting on my decision?"), symbolName: "tray.full", hue: .amber, action: .send(String(localized: "What is waiting on my decision?"))),
             WorkbenchCommand(id: "logs", title: String(localized: "Anything unusual in the recent server log?"), symbolName: "text.magnifyingglass", hue: .cyan, action: .send(String(localized: "Anything unusual in the recent server log?"))),
-            WorkbenchCommand(id: "implement", title: String(localized: "Implement Issue #"), symbolName: "hammer", hue: .purple, action: .fill(String(localized: "Implement Issue #"))),
-            WorkbenchCommand(id: "verify", title: String(localized: "Verify PR # again"), symbolName: "checkmark.seal", hue: .green, action: .fill(String(localized: "Verify PR # again"))),
-            WorkbenchCommand(id: "pause", title: String(localized: "Pause GitHub polling"), symbolName: "pause.circle", hue: .indigo, action: .fill(String(localized: "Pause GitHub polling"))),
-            WorkbenchCommand(id: "resume", title: String(localized: "Resume GitHub polling"), symbolName: "play.circle", hue: .indigo, action: .fill(String(localized: "Resume GitHub polling"))),
-            WorkbenchCommand(id: "sync", title: String(localized: "Sync with GitHub now"), symbolName: "arrow.triangle.2.circlepath", hue: .blue, action: .fill(String(localized: "Sync with GitHub now"))),
-            WorkbenchCommand(id: "new", title: String(localized: "New Conversation"), symbolName: "square.and.pencil", hue: .purple, action: .newConversation)
+            WorkbenchCommand(id: "task", title: String(localized: "Dispatch a task: "), symbolName: "paperplane", hue: .purple, action: .fill(String(localized: "Dispatch a task: ")))
         ]
+        if store.scopeHasGitHubRepo {
+            list.append(contentsOf: [
+                WorkbenchCommand(id: "implement", title: String(localized: "Implement Issue #"), symbolName: "hammer", hue: .purple, action: .fill(String(localized: "Implement Issue #"))),
+                WorkbenchCommand(id: "verify", title: String(localized: "Verify PR # again"), symbolName: "checkmark.seal", hue: .green, action: .fill(String(localized: "Verify PR # again"))),
+                WorkbenchCommand(id: "pause", title: String(localized: "Pause GitHub polling"), symbolName: "pause.circle", hue: .indigo, action: .fill(String(localized: "Pause GitHub polling"))),
+                WorkbenchCommand(id: "resume", title: String(localized: "Resume GitHub polling"), symbolName: "play.circle", hue: .indigo, action: .fill(String(localized: "Resume GitHub polling"))),
+                WorkbenchCommand(id: "sync", title: String(localized: "Sync with GitHub now"), symbolName: "arrow.triangle.2.circlepath", hue: .blue, action: .fill(String(localized: "Sync with GitHub now")))
+            ])
+        } else {
+            list.append(contentsOf: [
+                WorkbenchCommand(id: "eval", title: String(localized: "Evaluate a feature: "), symbolName: "lightbulb.max", hue: .amber, action: .fill(String(localized: "Evaluate a feature: "))),
+                WorkbenchCommand(id: "local", title: String(localized: "Review local branch "), symbolName: "arrow.triangle.branch", hue: .blue, action: .fill(String(localized: "Review local branch "))),
+                WorkbenchCommand(id: "merge", title: String(localized: "Merge task "), symbolName: "arrow.triangle.merge", hue: .green, action: .fill(String(localized: "Merge task ")))
+            ])
+        }
+        list.append(WorkbenchCommand(id: "new", title: String(localized: "New Conversation"), symbolName: "square.and.pencil", hue: .purple, action: .newConversation))
         if sessionId != nil {
             list.append(WorkbenchCommand(id: "rename", title: String(localized: "Rename this conversation"), symbolName: "pencil", hue: .blue, action: .rename))
             if !isBusy {

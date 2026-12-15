@@ -1224,6 +1224,72 @@ struct ProjectEditorSheet: View {
     }
 }
 
+enum SettingsGitOriginHelper {
+    static func inferGitHubSync(repoPath: String) -> Bool {
+        guard let url = readOriginURL(repoPath: repoPath) else { return true }
+        return isGitHubOriginURL(url)
+    }
+
+    static func isGitHubOriginURL(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return true }
+        if let parsed = URL(string: trimmed), let host = parsed.host, !host.isEmpty {
+            return host == "github.com" || host.hasSuffix(".github.com")
+        }
+        if let atIndex = trimmed.firstIndex(of: "@"), let colonIndex = trimmed.firstIndex(of: ":"), atIndex < colonIndex {
+            let host = String(trimmed[trimmed.index(after: atIndex)..<colonIndex])
+            return host == "github.com" || host.hasSuffix(".github.com")
+        }
+        return !trimmed.contains("gitlab")
+    }
+
+    static func inferGitHubSync(slug: String) -> Bool? {
+        let trimmed = slug.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return nil }
+        let parts = trimmed.split(separator: "/").map(String.init)
+        guard parts.count >= 2 else { return nil }
+        let first = parts[0]
+        if first.contains(".") {
+            return first == "github.com" || first.hasSuffix(".github.com")
+        }
+        return true
+    }
+
+    private static func readOriginURL(repoPath: String) -> String? {
+        let expanded = SettingsPath.expanded(repoPath)
+        let dotGit = (expanded as NSString).appendingPathComponent(".git")
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: dotGit, isDirectory: &isDir) else { return nil }
+        let configPath: String
+        if isDir.boolValue {
+            configPath = (dotGit as NSString).appendingPathComponent("config")
+        } else if let content = try? String(contentsOfFile: dotGit, encoding: .utf8),
+                  let line = content.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("gitdir:") }) {
+            let rel = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolved = rel.hasPrefix("/") ? rel : (expanded as NSString).appendingPathComponent(rel)
+            configPath = (resolved as NSString).appendingPathComponent("config")
+        } else {
+            return nil
+        }
+        guard let content = try? String(contentsOfFile: configPath, encoding: .utf8) else { return nil }
+        var inOrigin = false
+        for rawLine in content.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("[") {
+                inOrigin = line.lowercased() == "[remote \"origin\"]"
+                continue
+            }
+            if inOrigin {
+                let parts = line.split(separator: "=", maxSplits: 1)
+                if parts.count == 2 && parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "url" {
+                    return parts[1].trimmingCharacters(in: .whitespaces)
+                }
+            }
+        }
+        return nil
+    }
+}
+
 struct RepoEditorSheet: View {
     private static let deviceDerivedPathToken = "{{DEVICE_DERIVED_PATH}}"
     private static let previewPortToken = "{{PORT}}"
@@ -1239,6 +1305,8 @@ struct RepoEditorSheet: View {
     @State private var autoKey: String = ""
     @State private var slug: String
     @State private var platform: String
+    @State private var githubSync: Bool
+    @State private var didUserEditWorkflow: Bool = false
     @State private var role: String
     @State private var summary: String
     @State private var baseBranch: String
@@ -1256,6 +1324,7 @@ struct RepoEditorSheet: View {
         _key = State(initialValue: repo?.key ?? "")
         _slug = State(initialValue: repo?.repo ?? "")
         _platform = State(initialValue: repo?.platform ?? "generic")
+        _githubSync = State(initialValue: repo?.githubSync ?? true)
         _role = State(initialValue: repo?.role ?? "")
         _summary = State(initialValue: repo?.description ?? "")
         _baseBranch = State(initialValue: repo?.baseBranch ?? "")
@@ -1295,7 +1364,23 @@ struct RepoEditorSheet: View {
         return String(localized: "Leave empty to use \(path).")
     }
 
-    private var fields: [String: String] {
+    private var workflowHint: String {
+        githubSync
+            ? String(localized: "Polls GitHub pull requests and issues, and supports creating and merging PRs.")
+            : String(localized: "Disables GitHub polling. Dispatch local tasks, branch reviews, and standalone evaluations, then merge locally.")
+    }
+
+    private var workflowBinding: Binding<Bool> {
+        Binding(
+            get: { githubSync },
+            set: { newValue in
+                githubSync = newValue
+                didUserEditWorkflow = true
+            }
+        )
+    }
+
+    private var fields: [String: JSONValue] {
         let slugText = trimmed(slug)
         let roleText = trimmed(role)
         let summaryText = trimmed(summary)
@@ -1304,50 +1389,54 @@ struct RepoEditorSheet: View {
         let installText = trimmed(deviceInstallCommand)
         let previewText = trimmed(previewCommand)
         guard let repo else {
-            var created = [
-                "repo_path": repoPath,
-                "repo": slugText,
-                "platform": platform,
-                "role": roleText,
-                "description": summaryText,
-                "base_branch": baseText,
-                "worktree_root": worktreeText
+            var created: [String: JSONValue] = [
+                "repo_path": .string(repoPath),
+                "repo": .string(slugText),
+                "platform": .string(platform),
+                "github_sync": .bool(githubSync),
+                "role": .string(roleText),
+                "description": .string(summaryText),
+                "base_branch": .string(baseText),
+                "worktree_root": .string(worktreeText)
             ]
             if platform == "ios" {
-                created["device_install_command"] = installText
+                created["device_install_command"] = .string(installText)
             }
             if platform == "web" {
-                created["preview_command"] = previewText
+                created["preview_command"] = .string(previewText)
             }
             return created
         }
-        var changed: [String: String] = [:]
+        var changed: [String: JSONValue] = [:]
         if repoPath != repo.repoPath {
-            changed["repo_path"] = repoPath
+            changed["repo_path"] = .string(repoPath)
         }
         if !slugText.isEmpty, slugText != repo.repo {
-            changed["repo"] = slugText
+            changed["repo"] = .string(slugText)
         }
         if platform != repo.platform {
-            changed["platform"] = platform
+            changed["platform"] = .string(platform)
+        }
+        if githubSync != repo.githubSync {
+            changed["github_sync"] = .bool(githubSync)
         }
         if roleText != repo.role {
-            changed["role"] = roleText
+            changed["role"] = .string(roleText)
         }
         if summaryText != repo.description {
-            changed["description"] = summaryText
+            changed["description"] = .string(summaryText)
         }
         if baseText != repo.baseBranch {
-            changed["base_branch"] = baseText
+            changed["base_branch"] = .string(baseText)
         }
         if worktreeText != repo.worktreeRoot {
-            changed["worktree_root"] = worktreeText
+            changed["worktree_root"] = .string(worktreeText)
         }
         if platform == "ios", installText != repo.deviceInstallCommand {
-            changed["device_install_command"] = installText
+            changed["device_install_command"] = .string(installText)
         }
         if platform == "web", previewText != repo.previewCommand {
-            changed["preview_command"] = previewText
+            changed["preview_command"] = .string(previewText)
         }
         return changed
     }
@@ -1397,13 +1486,31 @@ struct RepoEditorSheet: View {
                     }
                 }
                 SettingsSheetField(
-                    title: String(localized: "GitHub Repository"),
+                    title: githubSync ? String(localized: "GitHub Repository") : String(localized: "Remote Repository"),
                     hint: repo == nil ? String(localized: "Leave empty to use the clone's origin remote.") : nil
                 ) {
                     TextField("", text: $slug)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12.5, design: .monospaced))
+                        .onChange(of: slug) { _, newValue in
+                            guard repo == nil, !didUserEditWorkflow,
+                                  let inferred = SettingsGitOriginHelper.inferGitHubSync(slug: newValue) else { return }
+                            githubSync = inferred
+                        }
                 }
+            }
+
+            SettingsSheetField(title: String(localized: "Workflow"), hint: workflowHint) {
+                Picker("", selection: workflowBinding) {
+                    Text("GitHub Sync")
+                        .tag(true)
+                    Text("Local Workflow")
+                        .tag(false)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(isSubmitting)
             }
 
             SettingsSheetField(title: String(localized: "Platform"), hint: platformHint) {
@@ -1474,7 +1581,9 @@ struct RepoEditorSheet: View {
 
             Text(
                 repo == nil
-                    ? String(localized: "K9 checks the clone and its origin when you save, then polls the repository right away. It handles pull requests and issues opened from then on; enqueue older ones yourself.")
+                    ? (githubSync
+                        ? String(localized: "K9 checks the clone and its origin when you save, then polls the repository right away. It handles pull requests and issues opened from then on; enqueue older ones yourself.")
+                        : String(localized: "K9 checks the clone and its origin when you save without polling GitHub. Dispatch tasks locally with ⌘N or Workbench."))
                     : String(localized: "K9 checks the clone and its origin when you save.")
             )
             .font(.system(size: 11))
@@ -1513,6 +1622,9 @@ struct RepoEditorSheet: View {
         }
         pathError = nil
         repoPath = chosen
+        if repo == nil, !didUserEditWorkflow {
+            githubSync = SettingsGitOriginHelper.inferGitHubSync(repoPath: chosen)
+        }
         if repo == nil, key == autoKey {
             let suggestion = SettingsSlugRule.slug(from: (chosen as NSString).lastPathComponent)
             key = suggestion
