@@ -4,6 +4,8 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-15
+
 ### Added
 
 - First public release of K9, a local macOS board and orchestrator that automates GitHub pull request and issue work, released under the MIT License.
