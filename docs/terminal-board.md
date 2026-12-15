@@ -2,13 +2,15 @@
 
 `k9` opens an Ink board with four tabs: PRs, Issues (every other task kind), Decisions & Inbox, and Runtime & Logs. A side inspector shows the selected task or draft. For side-by-side list and inspector, use a terminal at least 108 columns wide.
 
+A task with comments from other people that you have not read shows `✎` and their number in its row, and the header counts these tasks. The reader lists the latest comments right after the task's header, and they count as read once the newest one is on screen; selecting a row alone does not.
+
 | Key | Action |
 |---|---|
 | `1`–`4`, Tab | Switch tab |
 | `j`/`k`, ↑/↓ | Move the selection |
-| `f` | Cycle the filter: active, needs decision, running, ready, archived |
+| `f` | Cycle the filter: active, comments (tasks with comment activity, the most recently commented first), needs decision, running, ready, archived |
 | `/` | Search by id, title, author, status, summary, or repository |
-| `v`, Enter | Full-screen reader: summary, fixes, checks, details, draft comment |
+| `v`, Enter | Full-screen reader: comments, summary, fixes, checks, details, draft comment |
 | `l` | Live preview of the task's Rex tab |
 | `n` | Enqueue a PR or issue |
 | `y` | Run the task now |

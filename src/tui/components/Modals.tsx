@@ -111,15 +111,21 @@ export function ApproveModal(props: {
   );
 }
 
+export type ReaderLine = string | { text: string; color?: string; dim?: boolean; bold?: boolean };
+
+export function readerInnerWidth(maxWidth: number): number {
+  return Math.max(30, Math.max(40, maxWidth) - 6);
+}
+
 export function ReaderModal(props: {
   title: string;
-  lines: string[];
+  lines: ReaderLine[];
   offset: number;
   pageSize: number;
   maxWidth: number;
 }): React.ReactElement {
   const modalWidth = Math.max(40, props.maxWidth);
-  const innerWidth = Math.max(30, modalWidth - 6);
+  const innerWidth = readerInnerWidth(props.maxWidth);
   const visible = props.lines.slice(props.offset, props.offset + props.pageSize);
   const total = props.lines.length;
   const endLine = Math.min(total, props.offset + props.pageSize);
@@ -146,11 +152,14 @@ export function ReaderModal(props: {
         {visible.length === 0 ? (
           <Text dimColor>(empty)</Text>
         ) : (
-          visible.map((line, i) => (
-            <Text key={i} wrap="truncate-end">
-              {truncate(stripAnsi(line), innerWidth) || " "}
-            </Text>
-          ))
+          visible.map((line, i) => {
+            const item = typeof line === "string" ? { text: line } : line;
+            return (
+              <Text key={i} color={item.color} dimColor={item.dim} bold={item.bold} wrap="truncate-end">
+                {truncate(stripAnsi(item.text), innerWidth) || " "}
+              </Text>
+            );
+          })
         )}
       </Box>
       <Box marginTop={1}>
@@ -169,9 +178,9 @@ export function HelpModal(props: { maxWidth: number; maxHeight: number }): React
     ["1 / 2 / 3 / 4 / Tab", "Switch tabs: PRs, Issues, Decisions & Inbox, Runtime & Logs"],
     ["↑ / ↓ or j / k", "Move selection (auto-scrolls long lists)"],
     ["/", "Live search filter by ID, title, author, or status (Esc to clear)"],
-    ["f", "Cycle status filter (active / needs_decision / running / ready / archived)"],
+    ["f", "Filter: active, comments, needs_decision, running, ready, archived"],
     ["n", "Open modal to enqueue a PR or Issue number (←/→ picks the repository when several exist)"],
-    ["v or Enter", "Open scrollable full-screen reader (details, checks, draft, or Rex output)"],
+    ["v or Enter", "Open full-screen reader (details, comments, draft, or Rex output)"],
     ["l", "Toggle live Rex terminal preview inside Inspector"],
     ["y", "Approve needs_decision / on_hold / failed task and dispatch to Rex"],
     ["r", "Re-run selected task in Rex with current active engine"],

@@ -1,11 +1,25 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Text, useApp, useInput, useStdout } from "ink";
 import { existsSync } from "node:fs";
+import wrapAnsi from "wrap-ansi";
 import { subscribeToServer, type ServerSubscription } from "../core/ipc";
-import type { DraftRecord, ServerSnapshot, TaskRecord } from "../core/types";
+import type {
+  CommentActivityEntry,
+  DraftRecord,
+  ServerSnapshot,
+  TaskCommentsResponse,
+  TaskRecord,
+} from "../core/types";
 import { Header } from "./components/Header";
 import { Inspector, type InspectorTarget } from "./components/Inspector";
-import { ApproveModal, EnqueueModal, HelpModal, ReaderModal } from "./components/Modals";
+import {
+  ApproveModal,
+  EnqueueModal,
+  HelpModal,
+  ReaderModal,
+  readerInnerWidth,
+  type ReaderLine,
+} from "./components/Modals";
 import { RuntimeTab } from "./components/RuntimeTab";
 import {
   formatAge,
@@ -18,10 +32,11 @@ import {
   statusShortLabel,
   taskBaseId,
   truncate,
+  unreadCommentMarker,
 } from "./format";
 
 type TabKey = "prs" | "issues" | "inbox" | "runtime";
-type FilterMode = "active" | "needs_decision" | "running" | "ready" | "archived";
+type FilterMode = "active" | "comments" | "needs_decision" | "running" | "ready" | "archived";
 
 type InboxRow =
   | { rowType: "draft"; key: string; draft: DraftRecord; task: TaskRecord | null }
@@ -32,14 +47,21 @@ type ModalState =
   | { type: "help" }
   | { type: "enqueue"; kind: "pr" | "issue"; value: string; repoIndex: number }
   | { type: "approve"; draft: DraftRecord }
-  | { type: "reader"; title: string; lines: string[]; offset: number };
+  | { type: "reader"; title: string; lines: string[]; offset: number; commentsTaskId: string | null; commentsAt: number };
 
-const FILTER_ORDER: FilterMode[] = ["active", "needs_decision", "running", "ready", "archived"];
+type ReaderComments =
+  | { taskId: string; status: "loading" }
+  | { taskId: string; status: "ready"; data: TaskCommentsResponse }
+  | { taskId: string; status: "error"; error: string };
+
+const FILTER_ORDER: FilterMode[] = ["active", "comments", "needs_decision", "running", "ready", "archived"];
 
 function matchesFilter(task: TaskRecord, filter: FilterMode): boolean {
   switch (filter) {
     case "active":
       return task.status !== "archived" && task.status !== "on_hold";
+    case "comments":
+      return task.status !== "archived" && Boolean(task.latest_comment_at);
     case "needs_decision":
       return task.status === "needs_decision" || task.status === "needs_review";
     case "running":
@@ -60,17 +82,85 @@ function matchesSearch(haystack: string, query: string): boolean {
   return haystack.toLowerCase().includes(query.trim().toLowerCase());
 }
 
+function latestCommentTime(task: TaskRecord): number {
+  return task.latest_comment_at ? Date.parse(task.latest_comment_at) || 0 : 0;
+}
+
+function sortForFilter(tasks: TaskRecord[], filter: FilterMode): TaskRecord[] {
+  return filter === "comments" ? tasks.sort((a, b) => latestCommentTime(b) - latestCommentTime(a)) : tasks;
+}
+
+function commentKindLabel(entry: CommentActivityEntry): string {
+  if (entry.kind === "review_comment") return "review comment";
+  if (entry.kind === "review") {
+    if (entry.state === "APPROVED") return "approved";
+    if (entry.state === "CHANGES_REQUESTED") return "requested changes";
+    return "reviewed";
+  }
+  return "commented";
+}
+
+function wrapCommentBody(body: string, width: number): string[] {
+  const lines: string[] = [];
+  for (const raw of body.split("\n")) {
+    if (!raw.trim()) {
+      if (lines.length > 0 && lines[lines.length - 1] !== "") lines.push("");
+      continue;
+    }
+    lines.push(...wrapAnsi(raw, Math.max(8, width), { hard: true, trim: true }).split("\n"));
+  }
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
+function buildCommentLines(comments: ReaderComments | null, width: number): ReaderLine[] {
+  const lines: ReaderLine[] = ["", "--- Comments (newest first) ---"];
+  if (!comments || comments.status === "loading") {
+    lines.push({ text: "Loading comments…", dim: true });
+    return lines;
+  }
+  if (comments.status === "error") {
+    lines.push({ text: `Could not load comments: ${comments.error}`, color: "red" });
+    return lines;
+  }
+  if (comments.data.comments.length === 0) {
+    lines.push({ text: "(none)", dim: true });
+    return lines;
+  }
+  comments.data.comments.forEach((entry, index) => {
+    if (index > 0) lines.push("");
+    const header = [
+      `@${entry.author}`,
+      commentKindLabel(entry),
+      entry.path,
+      entry.source,
+      `${formatAge(entry.created_at)} ago`,
+      entry.unread ? "NEW" : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    lines.push({ text: header, bold: true, color: entry.unread ? "blueBright" : undefined });
+    lines.push(...wrapCommentBody(entry.body, width - 2).map((line) => (line ? `  ${line}` : "")));
+    if (entry.url) lines.push({ text: `  ${entry.url}`, dim: true });
+  });
+  return lines;
+}
+
 function buildReaderLines(target: InspectorTarget, liveRexMode: boolean, liveRexOutput: string): {
   title: string;
   lines: string[];
+  commentsTaskId: string | null;
+  commentsAt: number;
 } {
   if (!target) {
-    return { title: "Details", lines: ["Nothing selected."] };
+    return { title: "Details", lines: ["Nothing selected."], commentsTaskId: null, commentsAt: 0 };
   }
   if (target.kind === "draft") {
     return {
       title: `Draft #${target.draft.id} (${target.draft.kind} on ${target.draft.target_type} #${target.draft.target_number})`,
       lines: target.draft.body.split("\n"),
+      commentsTaskId: null,
+      commentsAt: 0,
     };
   }
   const { task } = target;
@@ -78,11 +168,13 @@ function buildReaderLines(target: InspectorTarget, liveRexMode: boolean, liveRex
     return {
       title: `Live Rex Terminal · ${task.id}`,
       lines: liveRexOutput.split("\n"),
+      commentsTaskId: null,
+      commentsAt: 0,
     };
   }
   const result = readTaskRunResult(task.id);
   const fixes = parseFixes(task.fixes_json);
-  const lines: string[] = [
+  const header = [
     `${task.id.toUpperCase()} · ${task.title}`,
     `Status: ${task.status} | Engine: ${task.engine || "-"} | Author: ${task.author}`,
     `URL: ${task.url}`,
@@ -90,10 +182,8 @@ function buildReaderLines(target: InspectorTarget, liveRexMode: boolean, liveRex
     `Worktree: ${task.worktree_path || "-"}`,
     `Rex Session: ${task.rex_session_label || "-"} (${task.rex_session_id || "-"})`,
     `Simulator: ${task.simulator_udid || "-"}`,
-    "",
-    "--- Summary ---",
-    task.summary || "(none)",
   ];
+  const lines: string[] = [...header, "", "--- Summary ---", task.summary || "(none)"];
   if (fixes.length > 0) {
     lines.push("", "--- Agent Fixes Applied ---", ...fixes.map((f) => `+ ${f}`));
   }
@@ -113,7 +203,12 @@ function buildReaderLines(target: InspectorTarget, liveRexMode: boolean, liveRex
   if (result?.draft_github_comment) {
     lines.push("", "--- Draft GitHub Comment ---", ...result.draft_github_comment.split("\n"));
   }
-  return { title: `${task.id.toUpperCase()} Details`, lines };
+  return {
+    title: `${task.id.toUpperCase()} Details`,
+    lines,
+    commentsTaskId: task.latest_comment_at ? task.id : null,
+    commentsAt: header.length,
+  };
 }
 
 export function App(props: { onServerExit?: (reason: string) => void }): React.ReactElement {
@@ -137,6 +232,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
   const [liveRexMode, setLiveRexMode] = useState(false);
   const [liveRexOutput, setLiveRexOutput] = useState("");
   const [liveRexLoading, setLiveRexLoading] = useState(false);
+  const [readerComments, setReaderComments] = useState<ReaderComments | null>(null);
 
   const subRef = useRef<ServerSubscription | null>(null);
   const onServerExitRef = useRef(props.onServerExit);
@@ -186,28 +282,34 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
 
   const prTasks = useMemo(
     () =>
-      (snapshot?.tasks || []).filter(
-        (t) =>
-          t.kind === "pr" &&
-          matchesFilter(t, filterMode) &&
-          matchesSearch(
-            `${t.id} ${t.title} ${t.author} ${t.status} ${t.summary || ""} ${t.repo_key || ""}`,
-            searchQuery
-          )
+      sortForFilter(
+        (snapshot?.tasks || []).filter(
+          (t) =>
+            t.kind === "pr" &&
+            matchesFilter(t, filterMode) &&
+            matchesSearch(
+              `${t.id} ${t.title} ${t.author} ${t.status} ${t.summary || ""} ${t.repo_key || ""}`,
+              searchQuery
+            )
+        ),
+        filterMode
       ),
     [snapshot, filterMode, searchQuery]
   );
 
   const issueTasks = useMemo(
     () =>
-      (snapshot?.tasks || []).filter(
-        (t) =>
-          t.kind !== "pr" &&
-          matchesFilter(t, filterMode) &&
-          matchesSearch(
-            `${t.id} ${t.title} ${t.author} ${t.status} ${t.summary || ""} ${t.repo_key || ""}`,
-            searchQuery
-          )
+      sortForFilter(
+        (snapshot?.tasks || []).filter(
+          (t) =>
+            t.kind !== "pr" &&
+            matchesFilter(t, filterMode) &&
+            matchesSearch(
+              `${t.id} ${t.title} ${t.author} ${t.status} ${t.summary || ""} ${t.repo_key || ""}`,
+              searchQuery
+            )
+        ),
+        filterMode
       ),
     [snapshot, filterMode, searchQuery]
   );
@@ -320,9 +422,75 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
     }
   };
 
+  const readerBaseLines = modal.type === "reader" ? modal.lines : null;
+  const readerCommentsTaskId = modal.type === "reader" ? modal.commentsTaskId : null;
+  const readerCommentsAt = modal.type === "reader" ? modal.commentsAt : 0;
+
+  useEffect(() => {
+    if (!readerCommentsTaskId) {
+      setReaderComments(null);
+      return;
+    }
+    let cancelled = false;
+    const taskId = readerCommentsTaskId;
+    setReaderComments({ taskId, status: "loading" });
+
+    const load = async () => {
+      if (!subRef.current) {
+        setReaderComments({ taskId, status: "error", error: "not connected to the K9 server" });
+        return;
+      }
+      try {
+        const res = await subRef.current.send("get_task_comments", { task_id: taskId });
+        if (cancelled) return;
+        const data = res.data as TaskCommentsResponse | undefined;
+        if (res.ok && data && Array.isArray(data.comments)) {
+          setReaderComments({ taskId, status: "ready", data });
+        } else {
+          setReaderComments({ taskId, status: "error", error: res.error || "request failed" });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setReaderComments({ taskId, status: "error", error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+    };
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [readerCommentsTaskId]);
+
   const contentWidth = Math.max(40, columns - 2);
   const bodyHeight = Math.max(8, rows - 8);
   const readerPageSize = Math.max(4, bodyHeight - 6);
+  const readerWidth = readerInnerWidth(contentWidth - 4);
+
+  const readerLines = useMemo<ReaderLine[]>(() => {
+    if (!readerBaseLines) return [];
+    if (!readerCommentsTaskId) return readerBaseLines;
+    const comments = readerComments?.taskId === readerCommentsTaskId ? readerComments : null;
+    return [
+      ...readerBaseLines.slice(0, readerCommentsAt),
+      ...buildCommentLines(comments, readerWidth),
+      ...readerBaseLines.slice(readerCommentsAt),
+    ];
+  }, [readerBaseLines, readerCommentsTaskId, readerCommentsAt, readerComments, readerWidth]);
+
+  const readerOffset = modal.type === "reader" ? modal.offset : 0;
+  const markedReadRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!readerComments || readerComments.status !== "ready" || readerComments.taskId !== readerCommentsTaskId) return;
+    const { data } = readerComments;
+    const newest = data.comments[0];
+    if (!newest || (data.unread_count <= 0 && !data.comments.some((entry) => entry.unread))) return;
+    if (readerOffset + readerPageSize <= readerCommentsAt + 3) return;
+    const key = `${readerComments.taskId}|${newest.created_at}`;
+    if (markedReadRef.current === key) return;
+    markedReadRef.current = key;
+    void fireAction("set_comments_read", { task_id: readerComments.taskId, through: newest.created_at });
+  }, [readerComments, readerCommentsTaskId, readerOffset, readerPageSize, readerCommentsAt]);
 
   useInput((input, key) => {
     if (modal.type === "help") {
@@ -337,7 +505,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
         setModal({ type: "none" });
         return;
       }
-      const maxOffset = Math.max(0, modal.lines.length - readerPageSize);
+      const maxOffset = Math.max(0, readerLines.length - readerPageSize);
       if (key.upArrow || input === "k") {
         setModal({ ...modal, offset: Math.max(0, modal.offset - 1) });
       } else if (key.downArrow || input === "j") {
@@ -511,7 +679,14 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
     if (input === "v" || key.return) {
       if (inspectorTarget) {
         const reader = buildReaderLines(inspectorTarget, liveRexMode, liveRexOutput);
-        setModal({ type: "reader", title: reader.title, lines: reader.lines, offset: 0 });
+        setModal({
+          type: "reader",
+          title: reader.title,
+          lines: reader.lines,
+          offset: 0,
+          commentsTaskId: reader.commentsTaskId,
+          commentsAt: reader.commentsAt,
+        });
       }
       return;
     }
@@ -709,7 +884,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
           {modal.type === "reader" && (
             <ReaderModal
               title={modal.title}
-              lines={modal.lines}
+              lines={readerLines}
               offset={modal.offset}
               pageSize={readerPageSize}
               maxWidth={contentWidth - 4}
@@ -767,33 +942,66 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                 const active = absIdx === safeIndex;
                 if (row.rowType === "decision") {
                   const ageText = formatAge(row.task.updated_at);
+                  const commentText = unreadCommentMarker(row.task);
                   const idLabel = (
                     multiRepo ? `${taskBaseId(row.task)} ${row.task.repo_key ?? "-"}` : taskBaseId(row.task)
                   ).padEnd(10);
-                  const titleWidth = Math.max(8, innerLeftWidth - 4 - idLabel.length - 1 - ageText.length - 1);
+                  const titleWidth = Math.max(
+                    8,
+                    innerLeftWidth -
+                      4 -
+                      idLabel.length -
+                      1 -
+                      ageText.length -
+                      1 -
+                      (commentText ? commentText.length + 1 : 0)
+                  );
                   return (
                     <Box key={row.key} justifyContent="space-between" width={innerLeftWidth}>
                       <Text color={active ? "magentaBright" : "magenta"} bold={active} wrap="truncate-end">
                         {active ? "▸ " : "  "}◆ {idLabel} {truncate(row.task.title, titleWidth)}
                       </Text>
-                      <Text dimColor wrap="truncate-end">
-                        {ageText}
-                      </Text>
+                      <Box gap={1} flexShrink={0}>
+                        {commentText && (
+                          <Text color="blueBright" bold>
+                            {commentText}
+                          </Text>
+                        )}
+                        <Text dimColor wrap="truncate-end">
+                          {ageText}
+                        </Text>
+                      </Box>
                     </Box>
                   );
                 }
                 const ageText = formatAge(row.draft.created_at);
+                const commentText = unreadCommentMarker(row.task);
                 const draftPrefix = `#${row.draft.id} ${row.draft.task_id} `;
-                const bodyWidth = Math.max(8, innerLeftWidth - 4 - draftPrefix.length - ageText.length - 1);
+                const bodyWidth = Math.max(
+                  8,
+                  innerLeftWidth -
+                    4 -
+                    draftPrefix.length -
+                    ageText.length -
+                    1 -
+                    (commentText ? commentText.length + 1 : 0)
+                );
                 return (
                   <Box key={row.key} justifyContent="space-between" width={innerLeftWidth}>
                     <Text color={active ? "yellowBright" : "yellow"} bold={active} wrap="truncate-end">
                       {active ? "▸ " : "  "}▪ {draftPrefix}
                       {truncate(row.draft.body.replace(/\s+/g, " "), bodyWidth)}
                     </Text>
-                    <Text dimColor wrap="truncate-end">
-                      {ageText}
-                    </Text>
+                    <Box gap={1} flexShrink={0}>
+                      {commentText && (
+                        <Text color="blueBright" bold>
+                          {commentText}
+                        </Text>
+                      )}
+                      <Text dimColor wrap="truncate-end">
+                        {ageText}
+                      </Text>
+                    </Box>
                   </Box>
                 );
               })
@@ -810,13 +1018,18 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                     ? `${truncate(task.repo_key ?? "-", repoTagWidth).padEnd(repoTagWidth)} `
                     : "";
                   const kindText = tab === "issues" ? kindShortLabel(task.kind).padEnd(5) : "";
+                  const commentText = unreadCommentMarker(task);
                   const fixesText = fixes.length > 0 ? `+${fixes.length}` : "";
                   const statusText =
                     task.status === "running" ? `${task.progress_percent || 0}%` : statusShortLabel(task.status);
                   const ageText = formatAge(task.last_activity_at || task.started_at || task.updated_at);
                   const leftFixedLen = 4 + idText.length + repoText.length + kindText.length;
                   const rightFixedLen =
-                    (fixesText ? fixesText.length + 1 : 0) + statusText.length + 1 + ageText.length;
+                    (commentText ? commentText.length + 1 : 0) +
+                    (fixesText ? fixesText.length + 1 : 0) +
+                    statusText.length +
+                    1 +
+                    ageText.length;
                   const titleWidth = Math.max(6, innerLeftWidth - leftFixedLen - rightFixedLen - 1);
 
                   return (
@@ -836,6 +1049,11 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                         </Text>
                       </Box>
                       <Box gap={1} flexShrink={0}>
+                        {commentText && (
+                          <Text color="blueBright" bold>
+                            {commentText}
+                          </Text>
+                        )}
                         {fixesText && <Text color="green">{fixesText}</Text>}
                         {task.status === "running" ? (
                           <Text color="cyan">{statusText}</Text>

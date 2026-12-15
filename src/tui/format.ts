@@ -26,6 +26,16 @@ export function taskBaseId(task: TaskRecord): string {
   return parseTaskId(task.id).base;
 }
 
+export const COMMENT_GLYPH = "✎";
+
+export function hasUnreadComments(task: TaskRecord): boolean {
+  return task.unread_comment_count > 0 && task.status !== "archived";
+}
+
+export function unreadCommentMarker(task: TaskRecord | null | undefined): string {
+  return task && hasUnreadComments(task) ? `${COMMENT_GLYPH}${task.unread_comment_count}` : "";
+}
+
 export function stripAnsi(text: string): string {
   return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\r/g, "");
 }

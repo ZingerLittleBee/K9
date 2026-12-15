@@ -2,7 +2,9 @@ import React from "react";
 import { Box, Text } from "ink";
 import type { DraftRecord, TaskRecord } from "../../core/types";
 import {
+  COMMENT_GLYPH,
   formatAge,
+  hasUnreadComments,
   kindShortLabel,
   parseFixes,
   readTaskRunResult,
@@ -133,6 +135,16 @@ export function Inspector(props: {
     metaLines.push(`Worktree: ${task.worktree_path}`);
   }
 
+  const commentAuthor = task.latest_comment_author ? ` @${task.latest_comment_author}` : "";
+  const commentCandidate = !task.latest_comment_at
+    ? null
+    : hasUnreadComments(task)
+      ? {
+          unread: true,
+          text: `${COMMENT_GLYPH} ${task.unread_comment_count} new comment${task.unread_comment_count === 1 ? "" : "s"} · latest${commentAuthor} ${formatAge(task.latest_comment_at)}`,
+        }
+      : { unread: false, text: `Last comment${commentAuthor} ${formatAge(task.latest_comment_at)}` };
+
   const reportReserved = task.report_path ? 1 : 0;
   const alertLine =
     task.status === "awaiting_input"
@@ -143,7 +155,11 @@ export function Inspector(props: {
           ? { color: "yellow" as const, text: "▲ Device Check: verify on a real device before merging" }
           : null;
 
-  let linesUsed = 2 + metaLines.length + (showProgress ? 1 : 0) + (showLiveLine ? 1 : 0) + reportReserved;
+  const baseLines =
+    2 + metaLines.length + (showProgress ? 1 : 0) + (showLiveLine ? 1 : 0) + reportReserved + 2 + (alertLine ? 1 : 0);
+  const commentLine = commentCandidate && maxLines - baseLines >= 1 ? commentCandidate : null;
+  let linesUsed =
+    2 + metaLines.length + (commentLine ? 1 : 0) + (showProgress ? 1 : 0) + (showLiveLine ? 1 : 0) + reportReserved;
   const summaryMaxLines = maxLines - linesUsed >= 6 ? 2 : 1;
   const summaryLines = wrapLines(task.summary || "-", innerWidth, summaryMaxLines);
   linesUsed += 1 + summaryLines.length;
@@ -214,6 +230,16 @@ export function Inspector(props: {
           {truncate(line, innerWidth)}
         </Text>
       ))}
+
+      {commentLine && (
+        <Text
+          color={commentLine.unread ? "blueBright" : undefined}
+          dimColor={!commentLine.unread}
+          wrap="truncate-end"
+        >
+          {truncate(commentLine.text, innerWidth)}
+        </Text>
+      )}
 
       {showProgress && (
         <Box justifyContent="space-between" width={innerWidth}>

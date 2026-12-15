@@ -1,7 +1,7 @@
 import React from "react";
 import { Box, Text } from "ink";
 import type { ServerSnapshot } from "../../core/types";
-import { formatAge, headerScopeLabel, truncate } from "../format";
+import { COMMENT_GLYPH, formatAge, headerScopeLabel, truncate } from "../format";
 
 export function Header(props: { snapshot: ServerSnapshot; width: number }): React.ReactElement {
   const { snapshot, width } = props;
@@ -18,6 +18,7 @@ export function Header(props: { snapshot: ServerSnapshot; width: number }): Reac
   const blockedCount = activeTasks.filter(
     (t) => t.status === "security_blocked" || t.status === "stalled" || t.status === "failed"
   ).length;
+  const unreadCommentCount = activeTasks.filter((t) => t.unread_comment_count > 0).length;
 
   const providerChain = [
     snapshot.active_provider,
@@ -77,6 +78,11 @@ export function Header(props: { snapshot: ServerSnapshot; width: number }): Reac
           {(!compact || snapshot.drafts.length > 0) && (
             <Text color={snapshot.drafts.length > 0 ? "yellow" : "gray"} wrap="truncate-end">
               ▪ {compact ? "Drf" : "Drafts"} {snapshot.drafts.length}
+            </Text>
+          )}
+          {unreadCommentCount > 0 && (
+            <Text color="blueBright" wrap="truncate-end">
+              {COMMENT_GLYPH} {compact ? "" : "New "}{unreadCommentCount}
             </Text>
           )}
           {blockedCount > 0 && (
