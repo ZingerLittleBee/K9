@@ -489,6 +489,13 @@ export class K9Database {
     return rows.flatMap((row) => (row.messages_json ? [row.messages_json] : []));
   }
 
+  listWorkbenchSessionIdsMentioning(text: string): string[] {
+    const rows = this.db
+      .query("SELECT id FROM workbench_sessions WHERE instr(messages_json, ?) > 0")
+      .all(text) as Array<{ id: string }>;
+    return rows.map((row) => row.id);
+  }
+
   getWorkbenchSession(id: string): WorkbenchSessionRecord | null {
     return this.db.query("SELECT * FROM workbench_sessions WHERE id = ?").get(id) as WorkbenchSessionRecord | null;
   }

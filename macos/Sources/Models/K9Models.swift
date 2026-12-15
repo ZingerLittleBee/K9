@@ -3060,6 +3060,7 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
     public let detail: String?
     public let durationMs: Int?
     public let code: String?
+    public let action: WorkbenchAction?
     public let createdAt: String
 
     enum CodingKeys: String, CodingKey {
@@ -3075,7 +3076,47 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
         case detail
         case durationMs = "duration_ms"
         case code
+        case action
         case createdAt = "created_at"
+    }
+}
+
+public struct WorkbenchAction: Codable, Hashable, Sendable {
+    public let id: String
+    public let tool: String
+    public let summary: String
+    public let label: String?
+    public let preview: String?
+    public let detail: String
+    public let taskId: String?
+    public let state: String
+    public let result: String?
+    public let createdAt: String
+    public let expiresAt: String
+    public let resolvedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case tool
+        case summary
+        case label
+        case preview
+        case detail
+        case taskId = "task_id"
+        case state
+        case result
+        case createdAt = "created_at"
+        case expiresAt = "expires_at"
+        case resolvedAt = "resolved_at"
+    }
+
+    public var expiryDate: Date? {
+        K9Formatter.parseISO(expiresAt)
+    }
+
+    public func effectiveState(at now: Date) -> String {
+        guard state == "pending", let expiryDate, expiryDate <= now else { return state }
+        return "expired"
     }
 }
 
@@ -4861,6 +4902,8 @@ public enum IpcAction: String, Codable, Sendable, CaseIterable {
     case workbenchArchive = "workbench_archive"
     case workbenchUnarchive = "workbench_unarchive"
     case workbenchRename = "workbench_rename"
+    case workbenchConfirmAction = "workbench_confirm_action"
+    case workbenchCancelAction = "workbench_cancel_action"
     case settingsGet = "settings_get"
     case settingsSet = "settings_set"
     case settingsUpsertProvider = "settings_upsert_provider"

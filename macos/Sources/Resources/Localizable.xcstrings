@@ -3107,6 +3107,23 @@
         }
       }
     },
+    "Ask about any task, run or log, or tell it what to start. Before it merges, closes, publishes or removes anything, it asks you to confirm.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask about any task, run or log, or tell it what to start. Before it merges, closes, publishes or removes anything, it asks you to confirm."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以问任何任务、运行或日志的情况，也可以让它启动工作。合并、关闭、发布或移除任何内容之前，它都会先请你确认。"
+          }
+        }
+      }
+    },
     "Ask this now": {
       "extractionState": "manual",
       "localizations": {
@@ -5414,6 +5431,23 @@
         }
       }
     },
+    "Confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认"
+          }
+        }
+      }
+    },
     "Confirm Merge": {
       "extractionState": "manual",
       "localizations": {
@@ -5427,6 +5461,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "确认合并"
+          }
+        }
+      }
+    },
+    "Confirmed action done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirmed action done"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认的操作已完成"
+          }
+        }
+      }
+    },
+    "Confirmed action failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirmed action failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认的操作失败"
           }
         }
       }
@@ -6104,6 +6172,23 @@
         }
       }
     },
+    "Don't run this action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don't run this action"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不执行这个操作"
+          }
+        }
+      }
+    },
     "Draft from K9 Agent. Saved.": {
       "extractionState": "manual",
       "localizations": {
@@ -6270,6 +6355,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "出错"
+          }
+        }
+      }
+    },
+    "Expired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expired"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已过期"
+          }
+        }
+      }
+    },
+    "Expires %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expires %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 过期"
           }
         }
       }
@@ -6546,6 +6665,23 @@
         }
       }
     },
+    "Hide details": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide details"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起详情"
+          }
+        }
+      }
+    },
     "Hide Live Preview": {
       "extractionState": "manual",
       "localizations": {
@@ -6814,6 +6950,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "K9 会盯住你添加的 GitHub 仓库，在每个 PR 和 issue 上运行编码 agent，每个任务都在独立的 git worktree 和 Rex 标签页里进行。没有你的批准，任何内容都不会发到 GitHub。"
+          }
+        }
+      }
+    },
+    "Needs confirmation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs confirmation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待确认"
           }
         }
       }
@@ -7192,6 +7345,23 @@
         }
       }
     },
+    "Run this action now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run this action now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即执行这个操作"
+          }
+        }
+      }
+    },
     "Runs on the first ready Anthropic, Gemini or ChatGPT channel": {
       "extractionState": "manual",
       "localizations": {
@@ -7307,6 +7477,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "设置向导…"
+          }
+        }
+      }
+    },
+    "Show details": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show details"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开详情"
           }
         }
       }
@@ -27421,22 +27608,6 @@
         }
       }
     },
-    "Ask about any task, run or log, or tell it what to start. It works on local state only: merging, closing, publishing and pushing stay with you.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ask about any task, run or log, or tell it what to start. It works on local state only: merging, closing, publishing and pushing stay with you."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "可以问任何任务、运行或日志的情况，也可以让它启动工作。它只改动本地状态：合并、关闭、发布评论和推送仍由你来做。"
-          }
-        }
-      }
-    },
     "How is K9 doing right now?": {
       "localizations": {
         "en": {
@@ -33154,23 +33325,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "清理工作区"
-          }
-        }
-      }
-    },
-    "Close task": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Close task"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关闭任务"
           }
         }
       }

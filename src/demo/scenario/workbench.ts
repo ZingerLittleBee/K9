@@ -49,6 +49,8 @@ const EVENT_TEXT: Record<WorkbenchEventCode, string> = {
   stalled: "stalled",
   needs_input: "is waiting for input",
   closed: "is no longer tracked",
+  action_done: "ran",
+  action_failed: "failed",
 };
 
 const STATUS_PHRASE: Partial<Record<TaskStatus, string>> = {

@@ -5661,7 +5661,7 @@ function isEvalReadOnlyPhase(db: K9Database, task: TaskRecord): boolean {
   );
 }
 
-function evalDefaultBranchName(
+export function evalDefaultBranchName(
   task: Pick<TaskRecord, "id" | "kind" | "number" | "branch_name" | "head_ref_name">
 ): string {
   if (task.branch_name && task.branch_name.trim()) {
@@ -10746,6 +10746,7 @@ export async function mergePRAction(
     pushFixes?: boolean;
     waitForCI?: boolean;
     skipChildRestack?: boolean;
+    expectedHeadSha?: string | null;
     log?: LogFn;
   } = {}
 ): Promise<{ task: TaskRecord; armed: boolean }> {
@@ -10798,6 +10799,11 @@ export async function mergePRAction(
       db.updateTaskCI(taskId, liveCi.ciStatus, JSON.stringify(liveCi.checks));
     }
   } catch {}
+  if (options.expectedHeadSha && currentHeadSha !== options.expectedHeadSha) {
+    throw new Error(
+      `Cannot merge PR #${task.number}: its head is ${shortSha(currentHeadSha) || "unknown"}, not ${shortSha(options.expectedHeadSha)} as confirmed, so nothing was merged`
+    );
+  }
 
   const liveBase = livePR?.baseRefName || baseBranch;
   const refuseMergedBase = async (): Promise<TaskRecord | null> => {

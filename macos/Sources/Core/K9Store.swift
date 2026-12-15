@@ -168,6 +168,7 @@ public final class K9Store {
     public private(set) var pendingWorkbenchImages: [WorkbenchMessageImage] = []
     private var workbenchLoadedRevisions: [String: String] = [:]
     private var workbenchLoadingIds: Set<String> = []
+    public private(set) var resolvingWorkbenchActionIds: Set<String> = []
     public private(set) var fixingCITaskId: String?
     public private(set) var approvingCIWorkflowsTaskId: String?
     public private(set) var triagingThreadsTaskId: String?
@@ -2565,6 +2566,7 @@ public final class K9Store {
                         detail: nil,
                         durationMs: nil,
                         code: nil,
+                        action: nil,
                         createdAt: ISO8601DateFormatter().string(from: Date())
                     )
                     workbenchMessagesBySessionId[targetId, default: []].append(optimistic)
@@ -2653,6 +2655,29 @@ public final class K9Store {
                     selectedWorkbenchSessionId = sessionId
                     selectedWorkbenchTaskId = nil
                 }
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func resolveWorkbenchAction(_ actionId: String, in sessionId: String, confirm: Bool) async {
+        guard connectionState.isConnected, !resolvingWorkbenchActionIds.contains(actionId) else { return }
+        resolvingWorkbenchActionIds.insert(actionId)
+        defer { resolvingWorkbenchActionIds.remove(actionId) }
+        let action: IpcAction = confirm ? .workbenchConfirmAction : .workbenchCancelAction
+        do {
+            let response = try await client.send(
+                action: action,
+                payload: ["session_id": .string(sessionId), "action_id": .string(actionId)],
+                timeoutSeconds: 15.0
+            )
+            guard response.ok == true else {
+                errorMessage = response.error ?? String(localized: "Action \(action.rawValue) failed")
+                return
+            }
+            if let updated = response.snapshot {
+                applySnapshot(updated)
             }
         } catch {
             errorMessage = error.localizedDescription

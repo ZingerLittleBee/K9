@@ -143,9 +143,11 @@ import { bindUsageLedger, buildApiUsageReport, taskApiUsage } from "./usage";
 import { K9_VERSION } from "./version";
 import {
   checkWorkbenchWatches,
+  expireWorkbenchActions,
   getWorkbenchSession,
   hasWorkbenchWatches,
   renameWorkbenchSession,
+  resolveWorkbenchAction,
   sendWorkbenchMessage,
   setWorkbenchSessionArchived,
   startWorkbenchMonitor,
@@ -460,6 +462,15 @@ export async function runServerDaemon(): Promise<void> {
     }
   } catch (err) {
     log(`Screenshot count reconciliation error: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  try {
+    const closedActions = DEMO_MODE ? 0 : expireWorkbenchActions(db);
+    if (closedActions > 0) {
+      log(`Closed ${closedActions} K9 Agent confirmation card(s) left open by the previous server`);
+    }
+  } catch (err) {
+    log(`K9 Agent confirmation card cleanup error: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   const refreshRexSessions = async () => {
@@ -1975,6 +1986,17 @@ export async function runServerDaemon(): Promise<void> {
             case "workbench_rename": {
               renameWorkbenchSession(db, String(req.payload?.session_id || ""), String(req.payload?.title || ""));
               broadcastSnapshot();
+              sendResp(true, undefined, undefined, buildSnapshot());
+              break;
+            }
+            case "workbench_confirm_action":
+            case "workbench_cancel_action": {
+              resolveWorkbenchAction(
+                workbenchHost,
+                String(req.payload?.session_id || ""),
+                String(req.payload?.action_id || ""),
+                req.action === "workbench_confirm_action"
+              );
               sendResp(true, undefined, undefined, buildSnapshot());
               break;
             }
