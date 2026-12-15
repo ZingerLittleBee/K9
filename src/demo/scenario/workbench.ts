@@ -49,6 +49,8 @@ const EVENT_TEXT: Record<WorkbenchEventCode, string> = {
   stalled: "stalled",
   needs_input: "is waiting for input",
   closed: "is no longer tracked",
+  action_done: "ran",
+  action_failed: "failed",
 };
 
 const STATUS_PHRASE: Partial<Record<TaskStatus, string>> = {
@@ -1523,7 +1525,6 @@ function voiceOverSession(ctx: SeedContext, calls: UsageCall[]): void {
               "Sprout/Features/Home/EmptyGardenView.swift:19:            .accessibilityElement(children: .combine)",
             ],
             total_shown: 3,
-            total_found: 3,
             truncated: false,
           },
         },
@@ -1963,7 +1964,6 @@ function helpArticleSession(ctx: SeedContext, calls: UsageCall[]): void {
                 "internal/sync/merge_test.go:88:\tstored.DeletedAt = &deletedAt",
               ],
               total_shown: 7,
-              total_found: 7,
               truncated: false,
             },
           },

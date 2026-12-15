@@ -332,7 +332,7 @@ export async function detectGitOrigin(repoPath: string): Promise<{ origin_url: s
   if (!originUrl) {
     return { origin_url: null, repo: null };
   }
-  return { origin_url: originUrl, repo: parseOriginSlug(originUrl) };
+  return { origin_url: originUrl.replace(/^(https?:\/\/)[^@\/\s]*@/i, "$1"), repo: parseOriginSlug(originUrl) };
 }
 
 export async function detectGitBaseBranch(repoPath: string): Promise<string> {

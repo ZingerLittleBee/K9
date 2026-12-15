@@ -210,7 +210,7 @@ enum WorkbenchFormat {
         case "archive_task": return String(localized: "Archive task")
         case "unarchive_task": return String(localized: "Restore task")
         case "skip_task": return String(localized: "Skip task")
-        case "close_task": return String(localized: "Close task")
+        case "close_task": return String(localized: "Close on GitHub")
         case "set_task_autonomy": return String(localized: "Set task autonomy")
         case "set_polling": return String(localized: "Set polling")
         case "sync_now": return String(localized: "Sync now")
@@ -348,6 +348,27 @@ enum WorkbenchFormat {
         }
     }
 
+    static func actionStateTitle(_ state: String) -> String {
+        switch state {
+        case "pending": return String(localized: "Needs confirmation")
+        case "running": return String(localized: "Running")
+        case "confirmed": return String(localized: "Done")
+        case "cancelled": return String(localized: "Cancelled")
+        case "expired": return String(localized: "Expired")
+        default: return String(localized: "Failed")
+        }
+    }
+
+    static func actionStateTone(_ state: String) -> K9StatusTone {
+        switch state {
+        case "pending": return .amber
+        case "running": return .purple
+        case "confirmed": return .green
+        case "cancelled", "expired": return .gray
+        default: return .red
+        }
+    }
+
     static func duration(_ milliseconds: Int) -> String {
         if milliseconds < 1000 {
             return String(format: "%.1fs", Double(milliseconds) / 1000)
@@ -389,14 +410,16 @@ enum WorkbenchFormat {
         case "failed": return "xmark.octagon.fill"
         case "stalled": return "exclamationmark.triangle.fill"
         case "needs_input": return "questionmark.bubble.fill"
+        case "action_done": return "checkmark.seal.fill"
+        case "action_failed": return "xmark.octagon.fill"
         default: return "minus.circle"
         }
     }
 
     static func eventHue(_ code: String?) -> K9Hue? {
         switch code {
-        case "finished": return .green
-        case "failed": return .red
+        case "finished", "action_done": return .green
+        case "failed", "action_failed": return .red
         case "stalled", "needs_input": return .amber
         default: return nil
         }
@@ -408,6 +431,8 @@ enum WorkbenchFormat {
         case "failed": return String(localized: "Failed")
         case "stalled": return String(localized: "Stalled")
         case "needs_input": return String(localized: "Waiting for input")
+        case "action_done": return String(localized: "Confirmed action done")
+        case "action_failed": return String(localized: "Confirmed action failed")
         default: return String(localized: "No longer tracked")
         }
     }
@@ -489,12 +514,14 @@ private enum WorkbenchSegment: Identifiable {
     case steps([WorkbenchMessage])
     case text(WorkbenchMessage)
     case notice(WorkbenchMessage)
+    case action(WorkbenchMessage)
 
     var id: String {
         switch self {
         case .steps(let messages): return "steps-\(messages.first?.id ?? "")"
         case .text(let message): return message.id
         case .notice(let message): return message.id
+        case .action(let message): return message.id
         }
     }
 }
@@ -600,9 +627,20 @@ struct WorkbenchAgentView: View {
     private var subConversationTasks: [TaskRecord] {
         var seen: Set<String> = []
         var result: [TaskRecord] = []
-        for message in messages.reversed() where message.role == "tool" && message.toolOk == true {
-            guard let name = message.toolName, WorkbenchFormat.dispatchTools.contains(name),
-                  let taskId = message.taskId, !seen.contains(taskId) else { continue }
+        for message in messages.reversed() {
+            let toolName: String?
+            let linkedTaskId: String?
+            if message.role == "tool" && message.toolOk == true {
+                toolName = message.toolName
+                linkedTaskId = message.taskId
+            } else if message.role == "action", let action = message.action, action.state == "confirmed" {
+                toolName = action.tool
+                linkedTaskId = action.taskId ?? message.taskId
+            } else {
+                continue
+            }
+            guard let name = toolName, WorkbenchFormat.dispatchTools.contains(name),
+                  let taskId = linkedTaskId, !seen.contains(taskId) else { continue }
             seen.insert(taskId)
             if let task = store.task(for: taskId) {
                 result.append(task)
@@ -1014,7 +1052,7 @@ struct WorkbenchAgentView: View {
                 WorkbenchAgentGlyph(size: 46)
                 Text(String(localized: "K9 Agent"))
                     .font(.system(size: 20, weight: .semibold))
-                Text(String(localized: "Ask about any task, run or log, or tell it what to start. It works on local state only: merging, closing, publishing and pushing stay with you."))
+                Text(String(localized: "Ask about any task, run or log, or tell it what to start. Before it merges, closes, publishes or removes anything, it asks you to confirm."))
                     .font(.system(size: 12.5))
                     .foregroundStyle(K9TextColor.secondary)
                     .multilineTextAlignment(.center)
@@ -1298,6 +1336,12 @@ struct WorkbenchAgentView: View {
             Text(WorkbenchFormat.eventTitle(event.code))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(hue?.textColor ?? K9TextColor.secondary)
+            if let toolName = event.toolName {
+                Text(WorkbenchFormat.toolTitle(toolName))
+                    .font(.system(size: 12))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+            }
             if let status, event.code != "closed" {
                 metaSeparator
                 Text(status.shortLabel)
@@ -1565,7 +1609,11 @@ struct WorkbenchAgentView: View {
                 result.append(.steps(tools))
                 tools = []
             }
-            result.append(message.role == "error" ? .notice(message) : .text(message))
+            switch message.role {
+            case "error": result.append(.notice(message))
+            case "action": result.append(.action(message))
+            default: result.append(.text(message))
+            }
         }
         if !tools.isEmpty {
             result.append(.steps(tools))
@@ -1584,6 +1632,10 @@ struct WorkbenchAgentView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .notice(let message):
             noticeCard(message, turn: turn, canAct: isLast && !isBusy && !isArchived)
+        case .action(let message):
+            if let action = message.action {
+                actionCard(action, messageId: message.id)
+            }
         }
     }
 
@@ -1724,29 +1776,184 @@ struct WorkbenchAgentView: View {
                 }
             }
             if showsDetail, let detail = tool.detail {
-                ZStack(alignment: .topTrailing) {
-                    ScrollView {
-                        Text(detail)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(K9TextColor.secondary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
+                detailBox(detail, id: "detail-\(tool.id)")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+    }
+
+    private func detailBox(_ text: String, id: String) -> some View {
+        ZStack(alignment: .topTrailing) {
+            ScrollView {
+                Text(text)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+            }
+            .frame(maxHeight: 220)
+            copyButton(id: id, text: text)
+                .padding(6)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(K9Surface.subtleFill(colorScheme))
+        )
+        .padding(.leading, 24)
+        .transition(.opacity)
+    }
+
+    @ViewBuilder
+    private func actionCard(_ action: WorkbenchAction, messageId: String) -> some View {
+        if action.state == "pending", let expiry = action.expiryDate {
+            TimelineView(.explicit([expiry])) { _ in
+                actionCardBody(action, state: action.effectiveState(at: Date()), messageId: messageId)
+            }
+        } else {
+            actionCardBody(action, state: action.state, messageId: messageId)
+        }
+    }
+
+    private func actionCardBody(_ action: WorkbenchAction, state: String, messageId: String) -> some View {
+        let isPending = state == "pending"
+        let tone = WorkbenchFormat.actionStateTone(state)
+        let task = action.taskId.flatMap { store.task(for: $0) }
+        let showsDetail = expandedDetails.contains(messageId)
+        let canResolve = isPending && store.connectionState.isConnected && !isArchived
+            && !store.resolvingWorkbenchActionIds.contains(action.id)
+        let result = action.result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: WorkbenchFormat.toolSymbol(action.tool))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(tone.symbolColor)
+                    .frame(width: 16)
+                Text(WorkbenchFormat.toolTitle(action.tool))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                if let task {
+                    Button(task.displayBadgeTag) {
+                        openSubConversation(task)
                     }
-                    .frame(maxHeight: 220)
-                    copyButton(id: "detail-\(tool.id)", text: detail)
-                        .padding(6)
+                    .buttonStyle(.link)
+                    .font(K9Type.code)
+                    .help(String(localized: "Show \(task.id)"))
                 }
+                Spacer(minLength: 6)
+                if state == "running" {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.7)
+                        .frame(width: 16, height: 16)
+                }
+                K9StatusBadge(text: WorkbenchFormat.actionStateTitle(state), tone: tone)
+            }
+            if let label = action.label, !label.isEmpty {
+                Text(label)
+                    .font(.system(size: 12))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 24)
+            }
+            if !action.summary.isEmpty {
+                Text(action.summary)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 24)
+            }
+            if let preview = action.preview, !preview.isEmpty {
+                ScrollView {
+                    Text(preview)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.primary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                }
+                .frame(maxHeight: 160)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(K9Surface.subtleFill(colorScheme))
                 )
                 .padding(.leading, 24)
-                .transition(.opacity)
             }
+            if !result.isEmpty, state == "failed" || state == "expired" || state == "cancelled" {
+                Text(result)
+                    .font(.system(size: 11, design: state == "failed" ? Font.Design.monospaced : Font.Design.default))
+                    .foregroundStyle(state == "failed" ? K9Hue.red.textColor : K9TextColor.secondary)
+                    .textSelection(.enabled)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 24)
+            }
+            if showsDetail {
+                detailBox(action.detail, id: "detail-\(messageId)")
+                if state == "confirmed", !result.isEmpty {
+                    detailBox(result, id: "result-\(messageId)")
+                }
+            }
+            HStack(alignment: .center, spacing: 8) {
+                if isPending {
+                    Button(String(localized: "Cancel")) {
+                        resolveAction(action, confirm: false)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!canResolve)
+                    .help(String(localized: "Don't run this action"))
+                    Button(String(localized: "Confirm")) {
+                        resolveAction(action, confirm: true)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(!canResolve)
+                    .help(String(localized: "Run this action now"))
+                    Text(String(localized: "Expires \(WorkbenchFormat.clock(action.expiresAt))"))
+                        .font(.system(size: 10.5))
+                        .monospacedDigit()
+                        .foregroundStyle(K9TextColor.tertiary)
+                }
+                Spacer(minLength: 6)
+                Button(showsDetail ? String(localized: "Hide details") : String(localized: "Show details")) {
+                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                        toggle(&expandedDetails, messageId)
+                    }
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 11, weight: .medium))
+                if state == "failed", !result.isEmpty {
+                    noticeButton(String(localized: "Copy Error"), symbolName: "doc.on.doc") {
+                        copy(result, id: "error-\(messageId)")
+                    }
+                }
+            }
+            .padding(.leading, 24)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .fill(isPending ? K9Hue.amber.softFillColor.opacity(0.5) : K9Surface.cardFill(colorScheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .strokeBorder(
+                    isPending ? K9Hue.amber.borderColor : K9Surface.hairlineBorder(colorScheme),
+                    lineWidth: isPending ? 1 : 0.5
+                )
+        )
+    }
+
+    private func resolveAction(_ action: WorkbenchAction, confirm: Bool) {
+        guard let sessionId = session?.id else { return }
+        Task { await store.resolveWorkbenchAction(action.id, in: sessionId, confirm: confirm) }
     }
 
     private func liveActivityRow(_ activity: WorkbenchActivity?, isStreamingResponse: Bool = false) -> some View {
@@ -1759,7 +1966,8 @@ struct WorkbenchAgentView: View {
         let preferredRepoKeys = Set(sessionProject?.repos.map(\.key) ?? [])
         let repoKeys = Set(store.allRepos.map(\.key))
         for message in turn.replies {
-            if message.role == "tool", let taskId = message.taskId {
+            if message.role == "tool" || message.role == "action",
+               let taskId = message.action?.taskId ?? message.taskId {
                 ids.append(taskId)
             } else if message.role == "assistant" {
                 ids.append(
@@ -1877,7 +2085,7 @@ struct WorkbenchAgentView: View {
             case "empty": return String(localized: "The agent returned no reply")
             case "refused": return String(localized: "The model declined this request. Rephrase it, or start a new conversation.")
             case "stopped": return String(localized: "Stopped.")
-            case "step_limit": return String(localized: "Paused after 12 tool steps. Send a message to let it continue.")
+            case "step_limit": return String(localized: "Paused after many rounds of tool calls. Send a message to let it continue.")
             case "truncated": return String(localized: "The reply was cut off at the output limit.")
             default: return message.text
             }
@@ -2055,6 +2263,11 @@ struct WorkbenchAgentView: View {
             case "tool":
                 let detail = message.text.isEmpty ? "" : " (\(message.text))"
                 lines.append("- \(WorkbenchFormat.toolTitle(message.toolName ?? ""))\(detail)")
+            case "action":
+                if let action = message.action {
+                    let state = WorkbenchFormat.actionStateTitle(action.effectiveState(at: Date()))
+                    lines.append("- \(WorkbenchFormat.toolTitle(action.tool)) (\(action.summary)) · \(state)")
+                }
             case "event":
                 lines.append("> \(message.taskId ?? "") \(WorkbenchFormat.eventTitle(message.code))")
             default:

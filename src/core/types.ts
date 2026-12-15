@@ -813,11 +813,38 @@ export interface OpenRunSummary {
   status: "pending" | "running";
 }
 
-export type WorkbenchRole = "user" | "assistant" | "tool" | "error" | "event";
+export type WorkbenchRole = "user" | "assistant" | "tool" | "error" | "event" | "action";
 
 export type WorkbenchNoticeCode = "stopped" | "failed" | "step_limit" | "truncated" | "empty" | "refused";
 
-export type WorkbenchEventCode = "finished" | "failed" | "stalled" | "needs_input" | "closed";
+export type WorkbenchEventCode =
+  | "finished"
+  | "failed"
+  | "stalled"
+  | "needs_input"
+  | "closed"
+  | "action_done"
+  | "action_failed";
+
+export type WorkbenchActionState = "pending" | "running" | "confirmed" | "cancelled" | "expired" | "failed";
+
+export interface WorkbenchAction {
+  id: string;
+  tool: string;
+  tool_call_id: string;
+  input: Record<string, unknown>;
+  summary: string;
+  label?: string;
+  preview?: string;
+  detail: string;
+  task_id?: string;
+  target: Record<string, unknown>;
+  state: WorkbenchActionState;
+  result?: string;
+  created_at: string;
+  expires_at: string;
+  resolved_at?: string;
+}
 
 export interface WorkbenchImage {
   path: string;
@@ -839,6 +866,7 @@ export interface WorkbenchMessage {
   detail?: string;
   duration_ms?: number;
   code?: WorkbenchNoticeCode | WorkbenchEventCode;
+  action?: WorkbenchAction;
   created_at: string;
 }
 
@@ -989,6 +1017,8 @@ export const IPC_ACTIONS = [
   "workbench_archive",
   "workbench_unarchive",
   "workbench_rename",
+  "workbench_confirm_action",
+  "workbench_cancel_action",
   "settings_get",
   "settings_set",
   "settings_upsert_provider",

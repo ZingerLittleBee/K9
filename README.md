@@ -11,7 +11,7 @@ K9 is a local macOS orchestrator that turns GitHub pull requests, issues, and lo
 - **PR babysitting.** K9 fixes failing checks and merge conflicts, triages review threads, and merges the PR once you arm auto-merge and its checks pass.
 - **Issues and feature requests.** K9 triages each issue, reproduces bugs with evidence, implements the fix and opens the PR, and gives feature requests a read-only evaluation.
 - **Local branches and ad-hoc tasks.** Pre-PR QA for a local branch without GitHub, and free-form instructions in a fresh worktree.
-- **K9 Agent.** A chat agent in the app that reads tasks, logs, CI runs, and repository files, and acts on your behalf: it does what the app's buttons and Settings do, including adding projects and repositories.
+- **K9 Agent.** A chat agent in the app that reads tasks, logs, CI runs, and repository files, and acts on your behalf: it does what the app's buttons and Settings do, including adding projects and repositories. Actions that reach GitHub, delete something or loosen settings wait until you confirm them in the conversation.
 - **Control and cost.** `manual`, `babysit`, or `autopilot` autonomy, GitHub comments held as drafts until you approve them, and every API call metered against an optional monthly budget.
 
 [How K9 works](docs/how-it-works.md) describes each workflow and the architecture in detail.

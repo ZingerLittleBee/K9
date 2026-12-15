@@ -383,29 +383,13 @@ function stripDiffPath(raw: string): string | null {
   return target.startsWith("a/") || target.startsWith("b/") ? target.slice(2) : target;
 }
 
-export async function scanDiffForGateLoosening(
-  worktreePath: string,
-  baseRef: string,
-  headRef = "HEAD"
-): Promise<GateLooseningFinding[]> {
-  const diffRes = await runCommand(
-    ["git", "-C", worktreePath, "diff", "-U0", `${baseRef}...${headRef}`],
-    { timeoutMs: 25000 }
-  );
-  if (diffRes.exitCode !== 0) {
-    throw new Error(
-      `Could not diff ${baseRef}...${headRef} for the gate-loosening scan: ${diffRes.stderr.trim()}`
-    );
-  }
-
-  const findings: GateLooseningFinding[] = [];
-  const gateFileDeltas = new Map<string, string[]>();
-  const testDeclarationBalance = new Map<string, number>();
+export function changedLinesByFile(diff: string): Map<string, string[]> {
+  const byFile = new Map<string, string[]>();
   let oldFile: string | null = null;
   let currentFile: string | null = null;
   let inFileHeader = false;
 
-  for (const line of diffRes.stdout.split(/\r?\n/)) {
+  for (const line of diff.split(/\r?\n/)) {
     if (line.startsWith("diff --git ")) {
       oldFile = null;
       currentFile = null;
@@ -424,19 +408,41 @@ export async function scanDiffForGateLoosening(
       }
       continue;
     }
-    if (!currentFile) {
+    if (!currentFile || (!line.startsWith("+") && !line.startsWith("-"))) {
       continue;
     }
-    const added = line.startsWith("+");
-    if (!added && !line.startsWith("-")) {
-      continue;
+    const lines = byFile.get(currentFile);
+    if (lines) {
+      lines.push(line);
+    } else {
+      byFile.set(currentFile, [line]);
     }
-    const content = line.slice(1);
+  }
+  return byFile;
+}
 
+export async function scanDiffForGateLoosening(
+  worktreePath: string,
+  baseRef: string,
+  headRef = "HEAD"
+): Promise<GateLooseningFinding[]> {
+  const diffRes = await runCommand(
+    ["git", "-C", worktreePath, "diff", "-U0", `${baseRef}...${headRef}`],
+    { timeoutMs: 25000 }
+  );
+  if (diffRes.exitCode !== 0) {
+    throw new Error(
+      `Could not diff ${baseRef}...${headRef} for the gate-loosening scan: ${diffRes.stderr.trim()}`
+    );
+  }
+
+  const findings: GateLooseningFinding[] = [];
+  const gateFileDeltas = new Map<string, string[]>();
+  const testDeclarationBalance = new Map<string, number>();
+
+  for (const [currentFile, lines] of changedLinesByFile(diffRes.stdout)) {
     if (CI_WORKFLOW_REGEX.test(currentFile) || LINT_CONFIG_REGEX.test(currentFile)) {
-      const delta = gateFileDeltas.get(currentFile) || [];
-      delta.push(line);
-      gateFileDeltas.set(currentFile, delta);
+      gateFileDeltas.set(currentFile, lines);
       continue;
     }
 
@@ -444,24 +450,28 @@ export async function scanDiffForGateLoosening(
     if (!C_STYLE_EXTENSIONS.has(ext) && !HASH_STYLE_EXTENSIONS.has(ext)) {
       continue;
     }
-    if (TEST_DECLARATION_REGEX.test(content)) {
-      testDeclarationBalance.set(
-        currentFile,
-        (testDeclarationBalance.get(currentFile) || 0) + (added ? 1 : -1)
-      );
-    }
-    if (!added) {
-      continue;
-    }
-    const snippet = content.trim().slice(0, 160);
-    const suppression = SUPPRESSION_RULES.find(({ pattern }) => pattern.test(content));
-    if (suppression) {
-      findings.push({ file: currentFile, kind: "suppression", rule: suppression.rule, snippet });
-      continue;
-    }
-    const skip = TEST_SKIP_RULES.find(({ pattern }) => pattern.test(content));
-    if (skip) {
-      findings.push({ file: currentFile, kind: "test_skipped", rule: skip.rule, snippet });
+    for (const line of lines) {
+      const added = line.startsWith("+");
+      const content = line.slice(1);
+      if (TEST_DECLARATION_REGEX.test(content)) {
+        testDeclarationBalance.set(
+          currentFile,
+          (testDeclarationBalance.get(currentFile) || 0) + (added ? 1 : -1)
+        );
+      }
+      if (!added) {
+        continue;
+      }
+      const snippet = content.trim().slice(0, 160);
+      const suppression = SUPPRESSION_RULES.find(({ pattern }) => pattern.test(content));
+      if (suppression) {
+        findings.push({ file: currentFile, kind: "suppression", rule: suppression.rule, snippet });
+        continue;
+      }
+      const skip = TEST_SKIP_RULES.find(({ pattern }) => pattern.test(content));
+      if (skip) {
+        findings.push({ file: currentFile, kind: "test_skipped", rule: skip.rule, snippet });
+      }
     }
   }
 

@@ -34,11 +34,11 @@ import {
   type DiskCleanupResult,
 } from "./disk-audit";
 import {
-  hasSensitiveBuildFiles,
   isChineseReportLanguage,
   ISSUE_BRIEF_PROMPT_VERSION,
   regenerateDraftComment,
   screenPRDiff,
+  sensitiveBuildFiles,
   summarizeDecisionCard,
   summarizeIssueBrief,
   triageIssueMetadata,
@@ -499,6 +499,8 @@ const PR_DIFF_GIT_ARGS = [
   "--src-prefix=a/",
   "--dst-prefix=b/",
   "--no-relative",
+  "--submodule=short",
+  "--ignore-submodules=none",
 ];
 
 function shortSha(sha: string | null | undefined): string {
@@ -655,6 +657,21 @@ function unscreenedPRDecision(
   };
 }
 
+function buildFilesHoldReason(config: K9Config, files: string[]): string {
+  const chinese = isChineseReportLanguage(config.report_language);
+  const extra = files.length - 5;
+  const more = extra > 0 ? (chinese ? ` 等另外 ${extra} 个` : ` and ${extra} more`) : "";
+  const shown = `${files.slice(0, 5).join(", ")}${more}`;
+  if (files.length === 0) {
+    return chinese
+      ? "预筛放行了这个 PR，但据预筛判断它改动了在这台 Mac 上安装、构建、准备测试或跑 CI 时会执行的命令，所以 K9 不会在你批准前检出运行它。请先审阅这些改动再批准，批准后会带着这些改动运行这个提交。"
+      : "The screening let this PR proceed, but according to the screening it changes commands that run on this Mac during install, build, test setup, or CI, so K9 will not check it out and run it until you approve it. Review those changes before you approve; approving runs this commit with them.";
+  }
+  return chinese
+    ? `预筛放行了这个 PR，但它改动了在这台 Mac 上安装、构建、准备测试或跑 CI 时会执行的文件，或 K9 的 agent 遵循的指令文件（${shown}），所以 K9 不会在你批准前检出运行它。请先审阅这些文件的改动再批准，批准后会带着这些改动运行这个提交。`
+    : `The screening let this PR proceed, but it changes files that run on this Mac during install, build, test setup, or CI, or that instruct K9's agent (${shown}), so K9 will not check it out and run it until you approve it. Review the changes to these files before you approve; approving runs this commit with them.`;
+}
+
 function isSelfAuthoredPR(config: K9Config, author?: string | null): boolean {
   const normalizedAuthor = (author || "").trim().toLowerCase();
   if (!normalizedAuthor) {
@@ -780,7 +797,11 @@ async function checkoutAcceptedPRHead(
   const current = db.getTask(task.id) || task;
   if (isSelfBypassedPR(config, current.author)) {
     if (current.accepted_head_sha !== liveSha || current.head_sha !== liveSha) {
-      db.updateTask(task.id, { head_sha: liveSha, accepted_head_sha: liveSha });
+      db.updateTask(task.id, {
+        head_sha: liveSha,
+        accepted_head_sha: liveSha,
+        ...(current.accepted_head_sha !== liveSha ? { ci_fix_attempt: 0 } : {}),
+      });
       recordTaskDecision(task.id, {
         phase: "start",
         decision: "accepted-head:self-authored",
@@ -1533,6 +1554,7 @@ async function enqueuePRAtHead(
   }
 
   let files: string[] = [];
+  let buildFiles: string[] = [];
   let screened: DispatchOutcome<PRScreenDecision> | null = null;
   let screenError = "";
   if (!options.force && !pr.isDraft) {
@@ -1557,12 +1579,13 @@ async function enqueuePRAtHead(
         };
       }
     } else {
+      buildFiles = sensitiveBuildFiles(files, changes.diff, config.platform);
       try {
         screened = await screenPRDiff(config, taskId, pr, files, changes.diff);
       } catch (err) {
         screenError = err instanceof Error ? err.message : String(err);
         log(`PR pre-screen error for ${taskId}: ${screenError}`);
-        if (!hasSensitiveBuildFiles(files, config.platform) && !isSelfAuthoredPR(config, pr.author?.login)) {
+        if (buildFiles.length === 0 && !isSelfAuthoredPR(config, pr.author?.login)) {
           screened = { provider: "k9", result: unscreenedPRDecision(config, { kind: "screen", error: screenError }) };
         }
       }
@@ -1573,6 +1596,7 @@ async function enqueuePRAtHead(
   if (runningOnHead(existing)) {
     return refreshRunning(existing);
   }
+  const headAlreadyAccepted = Boolean(existing?.accepted_head_sha) && existing?.accepted_head_sha === pr.headRefOid;
   if (existing && (existing.status === "running" || existing.status === "awaiting_input")) {
     await stopOwnedRexSession(existing);
     db.releaseSimulator(taskId);
@@ -1602,6 +1626,7 @@ async function enqueuePRAtHead(
         verifier_summary: null,
         verified_head_sha: null,
         verified_patch_id: null,
+        ci_fix_attempt: 0,
       });
     }
     const failedFollowupJson = failPendingFollowupMessages(
@@ -1646,11 +1671,34 @@ async function enqueuePRAtHead(
 
   let screenSummary = "Queued for PR verification";
   if (screened) {
-    const screen = screened.result;
+    const touchesBuildScripts = screened.result.touches_build_scripts === true;
+    const held =
+      screened.result.decision === "proceed" &&
+      !headAlreadyAccepted &&
+      !isSelfBypassedPR(config, pr.author?.login) &&
+      (buildFiles.length > 0 || touchesBuildScripts);
+    const screen: PRScreenDecision = held
+      ? { ...screened.result, decision: "needs_decision", decision_reason: buildFilesHoldReason(config, buildFiles) }
+      : screened.result;
     const findings = Array.isArray(screen.security_findings) ? screen.security_findings : [];
     const draftComment = typeof screen.draft_comment === "string" ? screen.draft_comment : "";
     screenSummary = `[${screened.provider}] ${screen.summary || "Screened"}`;
-    log(`Screened ${taskId} -> ${screen.decision} via ${screened.provider}`);
+    log(
+      `Screened ${taskId} -> ${screened.result.decision} via ${screened.provider}${
+        touchesBuildScripts ? " (touches build scripts)" : ""
+      }`
+    );
+    if (held) {
+      log(
+        `Held ${taskId} for your decision: ${
+          buildFiles.length > 0
+            ? `it changes build or agent instruction files (${buildFiles.slice(0, 5).join(", ")}${
+                buildFiles.length > 5 ? ` and ${buildFiles.length - 5} more` : ""
+              })`
+            : "the screening reports that it changes build or automation commands"
+        }`
+      );
+    }
 
     if (screen.decision !== "proceed") {
       const mappedStatus: TaskStatus =
@@ -1706,7 +1754,8 @@ async function enqueuePRAtHead(
         status: reportStatus,
         summary: detailText,
         details_markdown: [
-          `Decision: ${screen.decision}`,
+          `Decision: ${screen.decision}${held ? " (screening: proceed)" : ""}`,
+          held && screen.summary ? `\n## Screening Summary\n${screen.summary}` : "",
           mappedStatus === "on_hold" ? `\n## Hold Reason\n${aiHoldReason}` : "",
           screen.decision_reason ? `\n## Why Maintainer Decision Is Needed\n${screen.decision_reason}` : "",
           findings.length > 0
@@ -1727,6 +1776,17 @@ async function enqueuePRAtHead(
         hold_previous_status: null,
         hold_comment_count: mappedStatus === "on_hold" ? pr.commentsCount : null,
       });
+      if (held) {
+        recordTaskDecision(taskId, {
+          phase: "triage",
+          decision: "held:build-files",
+          why: "Screening let the PR proceed, but it changes build, install, test setup, CI or agent instruction files or commands; K9 runs it only after you approve this commit",
+          evidence: `sha=${shortSha(pr.headRefOid)} files=${buildFiles.slice(0, 10).join(",") || "none"}${
+            buildFiles.length > 10 ? `,+${buildFiles.length - 10}` : ""
+          } touches_build_scripts=${touchesBuildScripts}`,
+          result: "needs_decision",
+        });
+      }
       db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
       await syncPRMergeState(config, db, taskId, pr);
 
@@ -1746,7 +1806,7 @@ async function enqueuePRAtHead(
       return db.getTask(taskId) || task;
     }
   } else if (screenError) {
-    if (hasSensitiveBuildFiles(files, config.platform)) {
+    if (buildFiles.length > 0) {
       const task = upsertRepoTask(
         config,
         db,
@@ -3392,6 +3452,9 @@ async function dispatchQueuedTasksOnce(
           branchName = task.branch_name || `k9/pr-${task.number}`;
         } else {
           const wt = await checkoutAcceptedPRHead(config, db, task, null, log);
+          if (!db.getTask(task.id)?.ci_fix_attempt) {
+            db.updateTask(task.id, { ci_fix_attempt: 1 });
+          }
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         }
@@ -4017,6 +4080,7 @@ function holdUnacceptedPRHead(
           verifier_summary: null,
           verified_head_sha: null,
           verified_patch_id: null,
+          ci_fix_attempt: 0,
         }
       : {}),
     summary: err.message,
@@ -5597,7 +5661,7 @@ function isEvalReadOnlyPhase(db: K9Database, task: TaskRecord): boolean {
   );
 }
 
-function evalDefaultBranchName(
+export function evalDefaultBranchName(
   task: Pick<TaskRecord, "id" | "kind" | "number" | "branch_name" | "head_ref_name">
 ): string {
   if (task.branch_name && task.branch_name.trim()) {
@@ -7374,13 +7438,40 @@ export async function runGC(
   return cleaned;
 }
 
+function adoptSelfPRHead(config: K9Config, db: K9Database, taskId: string, liveHead: string): void {
+  const fresh = db.getTask(taskId);
+  if (!fresh || fresh.head_sha === liveHead || fresh.ci_fix_loop_active === 1) {
+    db.updateTask(taskId, { head_sha: liveHead });
+    return;
+  }
+  if (fresh.status !== "failed" && fresh.status !== "stalled") {
+    db.updateTask(taskId, { head_sha: liveHead, ci_fix_attempt: 0 });
+    return;
+  }
+  const why = `PR #${fresh.number} got commits that K9 did not push after its last run ${fresh.status}, so babysitting may fix its CI and conflicts again`;
+  db.updateTask(taskId, {
+    head_sha: liveHead,
+    ci_fix_attempt: 0,
+    status: "needs_review",
+    progress_step: why,
+  });
+  recordTaskDecision(taskId, {
+    phase: "babysit",
+    decision: "resumed:new-head",
+    why,
+    evidence: `status=${fresh.status} head=${shortSha(fresh.head_sha) || "none"}->${shortSha(liveHead)}`,
+    result: "resumed",
+  });
+  refreshTaskDecisionBrief(config, db, taskId);
+}
+
 async function runAutoBabysitIfEligible(
   config: K9Config,
   db: K9Database,
   taskId: string,
   log: LogFn
 ): Promise<void> {
-  const latest = db.getTask(taskId);
+  let latest = db.getTask(taskId);
   if (
     !latest ||
     latest.ci_fix_loop_active === 1 ||
@@ -7395,6 +7486,12 @@ async function runAutoBabysitIfEligible(
     latest.status === "on_hold"
   ) {
     return;
+  }
+
+  if (latest.ci_fix_attempt > 0 && latest.ci_status === "passing" && !prHasMergeConflict(latest)) {
+    db.setTaskCIFixLoop(taskId, { active: false, attempt: 0 });
+    ciFixRoundsUsedNoted.delete(taskId);
+    latest = db.getTask(taskId) || latest;
   }
 
   const level = effectiveAutonomyLevel(config, latest);
@@ -7416,15 +7513,22 @@ async function runAutoBabysitIfEligible(
   if (
     allowAutoCI &&
     !remoteConflictAlreadyResolvedLocally &&
-    (latest.ci_fix_attempt || 0) < (latest.ci_fix_max_attempts || 5) &&
+    !AUTO_FIX_BLOCKED_STATUSES.has(latest.status) &&
     (latest.blocker_tier === "merge-conflicts" || latest.blocker_tier === "failing-checks")
   ) {
     try {
+      if (skipUsedUpCIFixRounds(config, db, latest, log)) {
+        return;
+      }
       if (await skipConflictWithoutMergeTarget(config, db, latest, log)) {
         return;
       }
       log(`Auto-babysit ${taskId}: tier=${latest.blocker_tier} -> dispatching fix_ci (level=${level})`);
-      await fixPRCIAction(config, db, taskId, { requestedBy: "autonomy", log });
+      await fixPRCIAction(config, db, taskId, {
+        attempt: (latest.ci_fix_attempt || 0) + 1,
+        requestedBy: "autonomy",
+        log,
+      });
     } catch (err) {
       log(
         `Auto-babysit fix_ci failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`
@@ -7626,7 +7730,7 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
             patch.title = pr.title;
           }
           if (pr.headRefOid && existing.head_sha !== pr.headRefOid) {
-            patch.head_sha = pr.headRefOid;
+            adoptSelfPRHead(config, db, taskId, pr.headRefOid);
           }
           if (Object.keys(patch).length > 0) {
             db.updateTask(taskId, patch);
@@ -7668,7 +7772,7 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
             patch.title = pr.title;
           }
           if (pr.headRefOid && existing.head_sha !== pr.headRefOid) {
-            patch.head_sha = pr.headRefOid;
+            adoptSelfPRHead(config, db, taskId, pr.headRefOid);
           }
           if (existing.status === "tracking") {
             const nextSummary = selfPRTrackingSummary(config, Boolean(pr.isDraft));
@@ -8708,7 +8812,7 @@ function fixCIRoundPrompt(
       conflictSummary: `No merge conflicts with ${baseRef}.`,
       roundNote:
         attempt > 1
-          ? `This is automated CI fix round ${attempt} of ${maxAttempts}. Previous push still failed GitHub CI; inspect the fresh logs above carefully and run the FULL failing test suite locally before committing.`
+          ? `This is automated CI fix round ${attempt} of ${maxAttempts}. GitHub CI still fails after the previous round; inspect the fresh logs above carefully and run the FULL failing test suite locally before committing.`
           : `Automated CI fix round 1 of ${maxAttempts}. Run the FULL failing CI check locally before committing; K9 will automatically push your commit and monitor GitHub CI until all checks pass.`,
     };
   }
@@ -8761,6 +8865,32 @@ async function skipConflictWithoutMergeTarget(
       result: "skipped",
     });
     log(`Auto-babysit ${task.id}: no conflict fix round, ${why}`);
+  }
+  return true;
+}
+
+const ciFixRoundsUsedNoted = new Map<string, string>();
+
+function skipUsedUpCIFixRounds(config: K9Config, db: K9Database, task: TaskRecord, log: LogFn): boolean {
+  const maxAttempts = task.ci_fix_max_attempts || 5;
+  if ((task.ci_fix_attempt || 0) < maxAttempts) {
+    ciFixRoundsUsedNoted.delete(task.id);
+    return false;
+  }
+  const key = `${task.head_sha || ""}#${task.ci_fix_attempt}`;
+  if (ciFixRoundsUsedNoted.get(task.id) !== key) {
+    ciFixRoundsUsedNoted.set(task.id, key);
+    const why = `K9 starts no more CI fix rounds for PR #${task.number}: its ${maxAttempts} automatic round(s) are used up or were stopped. It starts again when CI passes, when the PR gets commits that K9 did not push, or when you start a CI fix`;
+    db.updateTask(task.id, { progress_step: why.slice(0, 300) });
+    recordTaskDecision(task.id, {
+      phase: "babysit",
+      decision: "skipped:ci-fix-rounds-used",
+      why,
+      evidence: `rounds=${task.ci_fix_attempt}/${maxAttempts} tier=${task.blocker_tier || "none"} ci=${task.ci_status || "none"} head=${shortSha(task.head_sha) || "none"}`,
+      result: "halted",
+    });
+    refreshTaskDecisionBrief(config, db, task.id);
+    log(`Auto-babysit ${task.id}: no fix round, ${why}`);
   }
   return true;
 }
@@ -8922,8 +9052,17 @@ export async function cancelFixCILoopAction(
   clearWorkflowApprovalState(taskId);
   db.setTaskCIFixLoop(taskId, {
     active: false,
+    attempt: task.ci_fix_max_attempts || 5,
     watchedSha: null,
     pushedAt: null,
+  });
+  ciFixRoundsUsedNoted.delete(taskId);
+  recordTaskDecision(taskId, {
+    phase: "babysit",
+    decision: "ci-fix-cancelled",
+    why: "CI auto-fix was stopped; K9 starts no more fix rounds until CI passes, the PR gets commits that K9 did not push, or a CI fix is started",
+    evidence: `rounds=${task.ci_fix_attempt || 0}/${task.ci_fix_max_attempts || 5} head=${shortSha(task.head_sha) || "none"}`,
+    result: "cancelled",
   });
 
   if (task.status === "running" || task.status === "awaiting_input" || task.status === "queued") {
@@ -8931,8 +9070,9 @@ export async function cancelFixCILoopAction(
     db.releaseSimulator(taskId);
     notifiedInputForTask.delete(taskId);
     lastTailHash.delete(taskId);
+    const hadFixes = parseJsonSafe<string[]>(task.fixes_json, []).length > 0;
     const fallbackStatus: TaskStatus =
-      existsSync(getResultPath(taskId)) || task.fixes_json ? "took_over_and_fixed" : "needs_decision";
+      existsSync(getResultPath(taskId)) || hadFixes ? "took_over_and_fixed" : "needs_decision";
     db.updateTask(taskId, {
       status: fallbackStatus,
       rex_session_id: null,
@@ -9729,7 +9869,13 @@ export async function checkActiveCIFixLoops(
       if (pushedAgeMs < 90_000) {
         continue;
       }
-      db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+      const fresh = db.getTask(task.id) || task;
+      db.setTaskCIFixLoop(task.id, {
+        active: false,
+        ...(fresh.accepted_head_sha !== pr.headRefOid ? { attempt: 0 } : {}),
+        watchedSha: null,
+        pushedAt: null,
+      });
       log(`Stopped CI fix loop for ${task.id}: external head change to ${pr.headRefOid.slice(0, 7)}`);
       changed = true;
       continue;
@@ -9892,7 +10038,12 @@ export async function checkActiveCIFixLoops(
       ) {
         db.setTaskAutoMerge(task.id, latestAfterSync.auto_merge_method, pr.headRefOid);
       }
-      db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+      db.setTaskCIFixLoop(task.id, {
+        active: false,
+        ...(stillConflicting ? {} : { attempt: 0 }),
+        watchedSha: null,
+        pushedAt: null,
+      });
       const shouldPromoteToReady =
         !stillConflicting &&
         latestAfterSync.status === "took_over_and_fixed" &&
@@ -10595,6 +10746,7 @@ export async function mergePRAction(
     pushFixes?: boolean;
     waitForCI?: boolean;
     skipChildRestack?: boolean;
+    expectedHeadSha?: string | null;
     log?: LogFn;
   } = {}
 ): Promise<{ task: TaskRecord; armed: boolean }> {
@@ -10647,6 +10799,11 @@ export async function mergePRAction(
       db.updateTaskCI(taskId, liveCi.ciStatus, JSON.stringify(liveCi.checks));
     }
   } catch {}
+  if (options.expectedHeadSha && currentHeadSha !== options.expectedHeadSha) {
+    throw new Error(
+      `Cannot merge PR #${task.number}: its head is ${shortSha(currentHeadSha) || "unknown"}, not ${shortSha(options.expectedHeadSha)} as confirmed, so nothing was merged`
+    );
+  }
 
   const liveBase = livePR?.baseRefName || baseBranch;
   const refuseMergedBase = async (): Promise<TaskRecord | null> => {
@@ -11262,7 +11419,7 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
       const maxAttempts = task.ci_fix_max_attempts || 5;
       const exhausted = (task.ci_fix_attempt || 0) >= maxAttempts;
       const why = exhausted
-        ? `${reason} after ${maxAttempts} auto-fix attempt(s)`
+        ? `${reason} and K9 starts no more CI fix rounds for it`
         : `${reason} and CI/conflict auto-fix is unavailable`;
       db.updateTask(task.id, {
         progress_step: `Auto-merge cancelled: ${why}`,
@@ -12121,7 +12278,11 @@ async function restackSingleChildPR(
       );
     }
     if (selfBypassed && (current.head_sha !== liveHead || current.accepted_head_sha !== liveHead)) {
-      db.updateTask(child.id, { head_sha: liveHead, accepted_head_sha: liveHead });
+      db.updateTask(child.id, {
+        head_sha: liveHead,
+        accepted_head_sha: liveHead,
+        ...(current.accepted_head_sha !== liveHead ? { ci_fix_attempt: 0 } : {}),
+      });
       recordTaskDecision(child.id, {
         phase: "restack",
         decision: "accepted-head:self-authored",
