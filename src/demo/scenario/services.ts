@@ -619,6 +619,42 @@ function seedPr129Review(ctx: SeedContext): Pr129State {
       verified_head_sha: head,
       verified_patch_id: patch,
       comment_slop_json: cleanSlop(ctx, 4, "20h44m15s"),
+      ...ctx.commentActivity("20h44m15s", [
+        {
+          id: "PRR_kwDOMx4Rd86Dk3Qa",
+          kind: "review",
+          author: "priya-n",
+          at: "21h10m",
+          url: `${ctx.githubUrl(API, "pull", 129)}#pullrequestreview-2473918805`,
+          body: "Two blocking issues inline: the endpoint needs pagination before any client depends on it, and the store leaks a pooled connection when a row fails to scan.",
+          state: "CHANGES_REQUESTED",
+        },
+        {
+          id: "PRRC_kwDOMx4Rd86Ys7Lm",
+          kind: "review_comment",
+          author: "priya-n",
+          at: "21h10m",
+          url: `${ctx.githubUrl(API, "pull", 129)}#discussion_r1873461877`,
+          body: "If `scanEntry` fails we return here without closing `rows`, so the pool connection stays checked out until the request context is cancelled. Please close rows on every path.",
+          path: "internal/plants/carelog_store.go",
+        },
+        {
+          id: "IC_kwDOMx4Rd86Ys9Qe",
+          kind: "comment",
+          author: "lenaf",
+          at: "2h18m",
+          url: `${ctx.githubUrl(API, "pull", 129)}#issuecomment-2547810932`,
+          body: "Working on pagination now, with the same `cursor`/`limit` params as `GET /v2/plants`. @priya-n is a `limit` cap of 200 fine for the Journal?",
+        },
+        {
+          id: "IC_kwDOMx4Rd86Yt2Fh",
+          kind: "comment",
+          author: "priya-n",
+          at: "47m",
+          url: `${ctx.githubUrl(API, "pull", 129)}#issuecomment-2548133407`,
+          body: "200 is fine. Please also return `next_cursor: null` on the last page; the iOS Journal stops paging when it sees that.",
+        },
+      ]),
     },
   });
 

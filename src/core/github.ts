@@ -88,6 +88,21 @@ export interface PRBaseState {
   headRefOid: string | null;
   mergeCommit: string | null;
   isCrossRepository: boolean;
+  updatedAt: string | null;
+}
+
+export interface GitHubActivityItem {
+  id: string;
+  kind: "comment" | "review" | "review_comment";
+  author: string;
+  isBot: boolean;
+  viewerDidAuthor: boolean;
+  isMinimized: boolean;
+  body: string;
+  createdAt: string;
+  url: string | null;
+  state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | null;
+  path: string | null;
 }
 
 export interface ExistingFixMatch {
@@ -543,15 +558,19 @@ export async function getPRFiles(repo: string, number: number): Promise<string[]
     .filter(Boolean);
 }
 
-export async function getItemState(repo: string, type: "pr" | "issue", number: number): Promise<string> {
+export async function readIssueState(
+  repo: string,
+  number: number
+): Promise<{ state: string; updatedAt: string | null }> {
   const res = await runCommand(
-    ["gh", type, "view", String(number), "--repo", repo, "--json", "state", "--jq", ".state"],
+    ["gh", "issue", "view", String(number), "--repo", repo, "--json", "state,updatedAt"],
     { timeoutMs: 15000 }
   );
   if (res.exitCode !== 0) {
-    throw new Error(`gh ${type} view #${number} state failed: ${res.stderr.trim()}`);
+    throw new Error(`gh issue view #${number} state failed: ${res.stderr.trim()}`);
   }
-  return res.stdout.trim();
+  const parsed = JSON.parse(res.stdout) as { state?: string; updatedAt?: string | null };
+  return { state: (parsed.state || "").toUpperCase(), updatedAt: parsed.updatedAt || null };
 }
 
 export async function getCanonicalRepoSlug(repo: string): Promise<string> {
@@ -911,6 +930,197 @@ function detectBotIdentity(login: string, typename?: string | null): { isBot: bo
   return { isBot, isBugbot };
 }
 
+type ActivityAuthor = { __typename?: string; login?: string } | null;
+
+type ActivityCommentNode = {
+  id?: string;
+  body?: string;
+  createdAt?: string;
+  url?: string;
+  isMinimized?: boolean;
+  viewerDidAuthor?: boolean;
+  author?: ActivityAuthor;
+} | null;
+
+type ActivityReviewNode = {
+  id?: string;
+  body?: string;
+  state?: string;
+  submittedAt?: string | null;
+  createdAt?: string;
+  url?: string;
+  isMinimized?: boolean;
+  viewerDidAuthor?: boolean;
+  author?: ActivityAuthor;
+  comments?: {
+    nodes?: Array<{
+      id?: string;
+      body?: string;
+      path?: string;
+      url?: string;
+      createdAt?: string;
+      isMinimized?: boolean;
+    } | null>;
+  };
+} | null;
+
+function laterTime(a: string | null | undefined, b: string | null | undefined): string {
+  const left = Date.parse(a || "");
+  const right = Date.parse(b || "");
+  if (!Number.isFinite(left)) {
+    return b || a || "";
+  }
+  if (!Number.isFinite(right)) {
+    return a || "";
+  }
+  return right > left ? b || "" : a || "";
+}
+
+export async function fetchItemActivity(
+  repo: string,
+  number: number
+): Promise<{ updatedAt: string | null; items: GitHubActivityItem[] }> {
+  const { owner, name } = splitRepoOwnerName(repo);
+  const query = `
+    query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) {
+        issueOrPullRequest(number: $number) {
+          ... on Issue {
+            updatedAt
+            comments(last: 100) {
+              nodes { ...ActivityComment }
+            }
+          }
+          ... on PullRequest {
+            updatedAt
+            comments(last: 100) {
+              nodes { ...ActivityComment }
+            }
+            reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED]) {
+              nodes {
+                id
+                body
+                state
+                submittedAt
+                createdAt
+                url
+                isMinimized
+                viewerDidAuthor
+                author {
+                  __typename
+                  login
+                }
+                comments(first: 100) {
+                  nodes {
+                    id
+                    body
+                    path
+                    url
+                    createdAt
+                    isMinimized
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    fragment ActivityComment on IssueComment {
+      id
+      body
+      createdAt
+      url
+      isMinimized
+      viewerDidAuthor
+      author {
+        __typename
+        login
+      }
+    }
+  `;
+  const stdout = await runGhApiWithJsonInput("graphql", { query, variables: { owner, name, number } }, [], 25000);
+  const parsed = JSON.parse(stdout) as {
+    data?: {
+      repository?: {
+        issueOrPullRequest?: {
+          updatedAt?: string;
+          comments?: { nodes?: ActivityCommentNode[] };
+          reviews?: { nodes?: ActivityReviewNode[] };
+        } | null;
+      };
+    };
+  };
+  const item = parsed.data?.repository?.issueOrPullRequest;
+  if (!item || !Array.isArray(item.comments?.nodes)) {
+    throw new Error(`No comments returned for #${number} in ${repo}`);
+  }
+  const items: GitHubActivityItem[] = [];
+  for (const node of item.comments?.nodes || []) {
+    if (!node?.id) {
+      continue;
+    }
+    const login = node.author?.login || "ghost";
+    items.push({
+      id: node.id,
+      kind: "comment",
+      author: login,
+      isBot: detectBotIdentity(login, node.author?.__typename).isBot,
+      viewerDidAuthor: Boolean(node.viewerDidAuthor),
+      isMinimized: Boolean(node.isMinimized),
+      body: node.body || "",
+      createdAt: node.createdAt || "",
+      url: node.url || null,
+      state: null,
+      path: null,
+    });
+  }
+  for (const review of item.reviews?.nodes || []) {
+    if (!review?.id) {
+      continue;
+    }
+    const login = review.author?.login || "ghost";
+    const isBot = detectBotIdentity(login, review.author?.__typename).isBot;
+    const submittedAt = review.submittedAt || review.createdAt || "";
+    const state =
+      review.state === "APPROVED" || review.state === "CHANGES_REQUESTED" || review.state === "COMMENTED"
+        ? review.state
+        : null;
+    items.push({
+      id: review.id,
+      kind: "review",
+      author: login,
+      isBot,
+      viewerDidAuthor: Boolean(review.viewerDidAuthor),
+      isMinimized: Boolean(review.isMinimized),
+      body: review.body || "",
+      createdAt: submittedAt,
+      url: review.url || null,
+      state,
+      path: null,
+    });
+    for (const comment of review.comments?.nodes || []) {
+      if (!comment?.id) {
+        continue;
+      }
+      items.push({
+        id: comment.id,
+        kind: "review_comment",
+        author: login,
+        isBot,
+        viewerDidAuthor: Boolean(review.viewerDidAuthor),
+        isMinimized: Boolean(review.isMinimized || comment.isMinimized),
+        body: comment.body || "",
+        createdAt: laterTime(comment.createdAt, submittedAt),
+        url: comment.url || review.url || null,
+        state: null,
+        path: comment.path || null,
+      });
+    }
+  }
+  return { updatedAt: item.updatedAt || null, items };
+}
+
 export async function fetchItemComments(repo: string, number: number): Promise<GitHubComment[]> {
   const { owner, name } = splitRepoOwnerName(repo);
   const query = `
@@ -1214,7 +1424,7 @@ export async function readPRBaseState(repo: string, prNumber: number): Promise<P
       "--repo",
       repo,
       "--json",
-      "state,baseRefName,headRefOid,mergeCommit,isCrossRepository",
+      "state,baseRefName,headRefOid,mergeCommit,isCrossRepository,updatedAt",
     ],
     { timeoutMs: 20000 }
   );
@@ -1227,6 +1437,7 @@ export async function readPRBaseState(repo: string, prNumber: number): Promise<P
     headRefOid?: string | null;
     mergeCommit?: { oid?: string | null } | null;
     isCrossRepository?: boolean | null;
+    updatedAt?: string | null;
   };
   return {
     state: (parsed.state || "").toUpperCase(),
@@ -1234,6 +1445,7 @@ export async function readPRBaseState(repo: string, prNumber: number): Promise<P
     headRefOid: parsed.headRefOid || null,
     mergeCommit: parsed.mergeCommit?.oid || null,
     isCrossRepository: Boolean(parsed.isCrossRepository),
+    updatedAt: parsed.updatedAt || null,
   };
 }
 

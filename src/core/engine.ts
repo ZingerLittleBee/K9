@@ -58,7 +58,6 @@ import {
   getAwaitingApprovalWorkflowRuns,
   getCanonicalRepoSlug,
   getIssue,
-  getItemState,
   getPR,
   getPRFiles,
   getPRMergeInfo,
@@ -73,6 +72,7 @@ import {
   mergePR,
   postComment,
   readBackPRMergeState,
+  readIssueState,
   readPRBaseState,
   replyToPRReviewThread,
   resolvePRCIStatus,
@@ -89,6 +89,7 @@ import {
   type PRBaseState,
   type PRMergeReadBack,
 } from "./github";
+import { handedIssueKey, handedIssuesByPR, refreshCommentActivity } from "./comment-activity";
 import {
   commentAuthor,
   discussionSection,
@@ -6799,6 +6800,7 @@ export async function runGC(
   log: LogFn = () => {}
 ): Promise<string[]> {
   const cleaned: string[] = [];
+  const handedIssues = handedIssuesByPR(db.listTasks(true));
   const targets = db
     .listTasks(false)
     .filter((t) => hasGitHubItem(t))
@@ -6815,14 +6817,29 @@ export async function runGC(
         try {
           if (task.kind === "pr") {
             const live = await readPRBaseState(config.repo, task.number);
-            return { task, config, state: live.state, live };
+            return { task, config, state: live.state, live, updatedAt: live.updatedAt };
           }
-          const state = await getItemState(config.repo, "issue", task.number);
-          return { task, config, state, live: null };
+          const issue = await readIssueState(config.repo, task.number);
+          return { task, config, state: issue.state, live: null, updatedAt: issue.updatedAt };
         } catch {
-          return { task, config, state: null as string | null, live: null };
+          return { task, config, state: null as string | null, live: null, updatedAt: null as string | null };
         }
       })
+    );
+    await Promise.all(
+      states
+        .filter(({ state }) => state === "OPEN")
+        .map(({ task, config, updatedAt }) =>
+          refreshCommentActivity(
+            db,
+            config.repo,
+            config.pr_policy.self_authors,
+            task.id,
+            updatedAt,
+            task.kind === "pr" ? handedIssues.get(handedIssueKey(task)) || [] : [],
+            log
+          ).catch(() => false)
+        )
     );
 
     for (const { task, config, state, live } of states) {

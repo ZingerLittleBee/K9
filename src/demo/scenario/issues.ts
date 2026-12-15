@@ -913,6 +913,16 @@ function seedExportQuestion(ctx: SeedContext): void {
         "1d8h59m"
       ),
       related_prs_json: "[]",
+      ...ctx.commentActivity("1d8h58m", [
+        {
+          id: "IC_kwDOMx4Rd86Yr4Wb",
+          kind: "comment",
+          author: "marguerite-l",
+          at: "3h5m",
+          url: `${ctx.githubUrl(REPO, "issues", 482)}#issuecomment-2547705518`,
+          body: "CSV would be perfect, I mostly want to open it in a spreadsheet. One plant at a time is fine, but the whole garden in one file would be even better.",
+        },
+      ]),
     },
   });
 

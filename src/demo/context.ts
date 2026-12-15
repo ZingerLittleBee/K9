@@ -18,6 +18,7 @@ import { renderHtmlReport } from "../core/report";
 import type {
   AgentSessionKind,
   ApiUsagePurpose,
+  CommentActivityEntry,
   DraftKind,
   FollowupMessage,
   RexSessionInfo,
@@ -56,6 +57,17 @@ const UNIT_MS: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000
 export type TaskFields = Partial<
   Omit<TaskRecord, "id" | "repo_key" | "kind" | "number" | "title" | "url" | "author" | "status" | "created_at" | "updated_at" | "started_at" | "finished_at">
 >;
+
+export interface CommentSeed {
+  id: string;
+  kind: CommentActivityEntry["kind"];
+  author: string;
+  at: Ago;
+  url: string;
+  body: string;
+  state?: CommentActivityEntry["state"];
+  path?: string;
+}
 
 export interface TaskSeed {
   id: string;
@@ -383,6 +395,31 @@ export class SeedContext {
 
   iso(ago: Ago): string {
     return new Date(this.ms(ago)).toISOString();
+  }
+
+  commentActivity(readAt: Ago, comments: CommentSeed[]): TaskFields {
+    const entries: CommentActivityEntry[] = comments
+      .map((comment) => ({
+        id: comment.id,
+        kind: comment.kind,
+        author: comment.author,
+        created_at: this.iso(comment.at),
+        url: comment.url,
+        body: comment.body,
+        state: comment.state ?? null,
+        path: comment.path ?? null,
+        source: null,
+      }))
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    const cursor = this.ms(readAt);
+    return {
+      comments_read_at: this.iso(readAt),
+      comments_scanned_at: entries[0]?.created_at ?? null,
+      latest_comment_at: entries[0]?.created_at ?? null,
+      latest_comment_author: entries[0]?.author ?? null,
+      unread_comment_count: entries.filter((entry) => Date.parse(entry.created_at) > cursor).length,
+      comment_activity_json: entries.length > 0 ? JSON.stringify(entries) : null,
+    };
   }
 
   worktree(repoKey: string, name: string): string {

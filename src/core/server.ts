@@ -11,6 +11,7 @@ import {
 import net from "node:net";
 import { basename, dirname } from "node:path";
 import { resolveAgentProviderLabel } from "./agent-model";
+import { markCommentsRead, taskCommentsResponse } from "./comment-activity";
 import { defaultConfig, ensureK9Home, loadConfig } from "./config";
 import { getTaskConversation } from "./conversation";
 import { K9Database } from "./db";
@@ -163,6 +164,8 @@ const DEMO_ACTIONS = new Set<IpcRequest["action"]>([
   "get_reflect_lessons",
   "get_api_usage",
   "get_task_api_usage",
+  "get_task_comments",
+  "set_comments_read",
   "workbench_get_session",
   "get_project_document",
   "get_project_document_draft",
@@ -482,7 +485,11 @@ export async function runServerDaemon(): Promise<void> {
       project_draft_provider: resolveAgentProviderLabel(cfg),
       config_problems: configProblems,
       autonomy: cfg.autonomy,
-      tasks: cfg.autonomy.comment_gate ? allTasks : allTasks.map((task) => ({ ...task, comment_slop_json: null })),
+      tasks: allTasks.map((task) => ({
+        ...task,
+        comment_activity_json: null,
+        comment_slop_json: cfg.autonomy.comment_gate ? task.comment_slop_json : null,
+      })),
       open_runs: db.listOpenRuns(),
       archived_count: archivedCount,
       drafts: db.listDrafts("pending"),
@@ -1373,6 +1380,28 @@ export async function runServerDaemon(): Promise<void> {
               await refreshRexSessions();
               broadcastSnapshot();
               sendResp(true, { task, messages, queued }, undefined, buildSnapshot());
+              break;
+            }
+            case "get_task_comments": {
+              const taskId = String(req.payload?.task_id || "").trim();
+              const task = taskId ? db.getTask(taskId) : null;
+              if (!task) {
+                throw new Error(taskId ? `Task ${taskId} not found` : "task_id is required");
+              }
+              sendResp(true, taskCommentsResponse(task));
+              break;
+            }
+            case "set_comments_read": {
+              const taskId = String(req.payload?.task_id || "").trim();
+              if (!taskId) {
+                throw new Error("task_id is required");
+              }
+              const through = typeof req.payload?.through === "string" ? req.payload.through : null;
+              const changed = markCommentsRead(db, taskId, through);
+              if (changed) {
+                broadcastSnapshot();
+              }
+              sendResp(true, { changed }, undefined, buildSnapshot());
               break;
             }
             case "get_task_conversation": {

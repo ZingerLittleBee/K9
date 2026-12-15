@@ -464,6 +464,12 @@ export interface TaskRecord {
   linked_pr_url: string | null;
   related_prs_json: string | null;
   comments_seen_at: string | null;
+  comments_read_at: string | null;
+  comments_scanned_at: string | null;
+  latest_comment_at: string | null;
+  latest_comment_author: string | null;
+  unread_comment_count: number;
+  comment_activity_json: string | null;
   base_branch: string | null;
   head_ref_name: string | null;
   parent_task_id: string | null;
@@ -498,6 +504,28 @@ export interface TaskRecord {
   updated_at: string;
   started_at: string | null;
   finished_at: string | null;
+}
+
+export type CommentActivityKind = "comment" | "review" | "review_comment";
+
+export interface CommentActivityEntry {
+  id: string;
+  kind: CommentActivityKind;
+  author: string;
+  created_at: string;
+  url: string | null;
+  body: string;
+  state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | null;
+  path: string | null;
+  source: string | null;
+}
+
+export interface TaskCommentsResponse {
+  task_id: string;
+  read_at: string;
+  latest_comment_at: string | null;
+  unread_count: number;
+  comments: Array<CommentActivityEntry & { unread: boolean }>;
 }
 
 export type DraftKind = "comment" | "close" | "merge";
@@ -913,6 +941,8 @@ export interface IpcRequest {
     | "dismiss_project_document_draft"
     | "get_api_usage"
     | "get_task_api_usage"
+    | "get_task_comments"
+    | "set_comments_read"
     | "shutdown";
   payload?: Record<string, unknown>;
 }

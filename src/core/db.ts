@@ -203,6 +203,7 @@ export class K9Database {
       CREATE INDEX IF NOT EXISTS api_usage_session ON api_usage (session_id);
     `);
 
+    const adoptCommentReadCursor = !this.hasColumn("tasks", "comments_read_at");
     const additions = [
       "ALTER TABLE tasks ADD COLUMN progress_percent INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE tasks ADD COLUMN progress_step TEXT",
@@ -274,6 +275,12 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN restack_onto_base TEXT",
       "ALTER TABLE tasks ADD COLUMN is_cross_repository INTEGER",
       "ALTER TABLE tasks ADD COLUMN comments_seen_at TEXT",
+      "ALTER TABLE tasks ADD COLUMN comments_read_at TEXT",
+      "ALTER TABLE tasks ADD COLUMN comments_scanned_at TEXT",
+      "ALTER TABLE tasks ADD COLUMN latest_comment_at TEXT",
+      "ALTER TABLE tasks ADD COLUMN latest_comment_author TEXT",
+      "ALTER TABLE tasks ADD COLUMN unread_comment_count INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE tasks ADD COLUMN comment_activity_json TEXT",
       "ALTER TABLE workbench_sessions ADD COLUMN project_id TEXT",
       "CREATE INDEX IF NOT EXISTS tasks_repo_key_number ON tasks (repo_key, number)",
     ];
@@ -289,6 +296,21 @@ export class K9Database {
     this.assertColumn("tasks", "restack_onto_base");
     this.assertColumn("tasks", "is_cross_repository");
     this.assertColumn("tasks", "comments_seen_at");
+    for (const column of [
+      "comments_read_at",
+      "comments_scanned_at",
+      "latest_comment_at",
+      "latest_comment_author",
+      "unread_comment_count",
+      "comment_activity_json",
+    ]) {
+      this.assertColumn("tasks", column);
+    }
+    if (adoptCommentReadCursor) {
+      this.db
+        .query("UPDATE tasks SET comments_read_at = ? WHERE comments_read_at IS NULL")
+        .run(new Date().toISOString());
+    }
     this.assertColumn("workbench_sessions", "project_id");
 
     this.db.exec(`
@@ -356,9 +378,13 @@ export class K9Database {
       .immediate();
   }
 
-  private assertColumn(table: string, column: string): void {
+  private hasColumn(table: string, column: string): boolean {
     const rows = this.db.query(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-    if (!rows.some((row) => row.name === column)) {
+    return rows.some((row) => row.name === column);
+  }
+
+  private assertColumn(table: string, column: string): void {
+    if (!this.hasColumn(table, column)) {
       throw new Error(`state.db is missing ${table}.${column}`);
     }
   }
@@ -794,6 +820,47 @@ export class K9Database {
         "UPDATE tasks SET comments_seen_at = ? WHERE id = ? AND (comments_seen_at IS NULL OR comments_seen_at < ?)"
       )
       .run(normalized, id, normalized);
+  }
+
+  setCommentActivity(
+    id: string,
+    activity: Pick<
+      TaskRecord,
+      "latest_comment_at" | "latest_comment_author" | "unread_comment_count" | "comment_activity_json"
+    >
+  ): boolean {
+    const res = this.db
+      .query(
+        `UPDATE tasks SET latest_comment_at = ?, latest_comment_author = ?, unread_comment_count = ?, comment_activity_json = ?
+         WHERE id = ? AND (latest_comment_at IS NOT ? OR latest_comment_author IS NOT ? OR unread_comment_count IS NOT ? OR comment_activity_json IS NOT ?)`
+      )
+      .run(
+        activity.latest_comment_at,
+        activity.latest_comment_author,
+        activity.unread_comment_count,
+        activity.comment_activity_json,
+        id,
+        activity.latest_comment_at,
+        activity.latest_comment_author,
+        activity.unread_comment_count,
+        activity.comment_activity_json
+      );
+    return res.changes > 0;
+  }
+
+  setCommentsScannedAt(id: string, scannedAt: string): void {
+    this.db
+      .query("UPDATE tasks SET comments_scanned_at = ? WHERE id = ? AND comments_scanned_at IS NOT ?")
+      .run(scannedAt, id, scannedAt);
+  }
+
+  setCommentsRead(id: string, readAt: string, unreadCount: number): boolean {
+    const res = this.db
+      .query(
+        "UPDATE tasks SET comments_read_at = ?, unread_comment_count = ? WHERE id = ? AND (comments_read_at IS NOT ? OR unread_comment_count IS NOT ?)"
+      )
+      .run(readAt, unreadCount, id, readAt, unreadCount);
+    return res.changes > 0;
   }
 
   setIssueBrief(id: string, briefJson: string): void {
