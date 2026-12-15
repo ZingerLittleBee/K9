@@ -516,6 +516,7 @@ struct K9LiveSimulatorPanel: View {
             }
             .popover(isPresented: $showDevicePicker, arrowEdge: .bottom) {
                 simulatorPickerPopover
+                    .focusEffectDisabled()
             }
             .allowsHitTesting(store.simulators.count > 1)
 

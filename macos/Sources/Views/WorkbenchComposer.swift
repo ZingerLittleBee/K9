@@ -68,28 +68,9 @@ final class WorkbenchTextView: NSTextView {
     var onPasteText: ((String) -> Bool)?
     var onPasteFiles: ((NSPasteboard) -> Bool)?
     var onDropFiles: ((NSPasteboard) -> Bool)?
-    var onFocusChange: ((Bool) -> Void)?
     var onWidthChange: (() -> Void)?
     var onDropTargetChange: ((Bool) -> Void)?
     private var lastMeasuredWidth: CGFloat = 0
-
-    override func becomeFirstResponder() -> Bool {
-        let accepted = super.becomeFirstResponder()
-        if accepted {
-            let callback = onFocusChange
-            DispatchQueue.main.async { callback?(true) }
-        }
-        return accepted
-    }
-
-    override func resignFirstResponder() -> Bool {
-        let accepted = super.resignFirstResponder()
-        if accepted {
-            let callback = onFocusChange
-            DispatchQueue.main.async { callback?(false) }
-        }
-        return accepted
-    }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
@@ -173,7 +154,6 @@ struct WorkbenchTextEditor: NSViewRepresentable {
     let onPasteText: (String) -> Bool
     let onPasteFiles: (NSPasteboard) -> Bool
     let onDropFiles: (NSPasteboard) -> Bool
-    let onFocusChange: (Bool) -> Void
     let onDropTargetChange: (Bool) -> Void
 
     static let font = NSFont.systemFont(ofSize: 13)
@@ -241,7 +221,6 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         textView.onPasteText = { coordinator.parent.onPasteText($0) }
         textView.onPasteFiles = { coordinator.parent.onPasteFiles($0) }
         textView.onDropFiles = { coordinator.parent.onDropFiles($0) }
-        textView.onFocusChange = { coordinator.parent.onFocusChange($0) }
         textView.onWidthChange = { coordinator.recalculateHeight() }
         textView.onDropTargetChange = { coordinator.parent.onDropTargetChange($0) }
         let enabled = context.environment.isEnabled
@@ -440,7 +419,6 @@ struct WorkbenchComposer: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editorHeight: CGFloat = WorkbenchTextEditor.cjkBaselineSingleLineHeight
-    @State private var isFocused = false
     @State private var trigger: WorkbenchComposerTrigger?
     @State private var dismissedTrigger: WorkbenchComposerTrigger?
     @State private var highlighted = 0
@@ -576,14 +554,13 @@ struct WorkbenchComposer: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(borderColor, lineWidth: isDropTargeted ? 2 : (isFocused ? 1 : 0.5))
+                .strokeBorder(borderColor, lineWidth: isDropTargeted ? 2 : 0.5)
         )
         .dropDestination(for: WorkbenchDropItem.self) { items, _ in
             handleDrop(items)
         } isTargeted: { targeted in
             isDropTargeted = targeted && store.connectionState.isConnected
         }
-        .animation(K9Motion.hoverEase, value: isFocused)
         .animation(K9Motion.hoverEase, value: isDropTargeted)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: draft.images.map(\.id))
     }
@@ -592,7 +569,7 @@ struct WorkbenchComposer: View {
         if isDropTargeted {
             return Color.accentColor
         }
-        return isFocused ? Color.accentColor.opacity(0.55) : K9Surface.hairlineBorder(colorScheme)
+        return K9Surface.hairlineBorder(colorScheme)
     }
 
     private var editor: some View {
@@ -621,11 +598,6 @@ struct WorkbenchComposer: View {
                 onPasteText: handlePaste,
                 onPasteFiles: { receivePasteboard($0, atCaret: true) },
                 onDropFiles: { receivePasteboard($0, atCaret: false) },
-                onFocusChange: { focused in
-                    if isFocused != focused {
-                        isFocused = focused
-                    }
-                },
                 onDropTargetChange: { targeted in
                     isDropTargeted = targeted && store.connectionState.isConnected
                 }
@@ -695,6 +667,7 @@ struct WorkbenchComposer: View {
                             .padding(12)
                     }
                     .frame(width: 520, height: 320)
+                    .focusEffectDisabled()
                 }
                 .help(String(localized: "Click to preview"))
             }

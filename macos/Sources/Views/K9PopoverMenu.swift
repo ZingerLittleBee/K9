@@ -30,6 +30,7 @@ struct K9PopoverMenu<Label: View, Content: View>: View {
             }
             .padding(5)
             .frame(width: width)
+            .focusEffectDisabled()
         }
         .padding(.horizontal, -5)
         .fixedSize()

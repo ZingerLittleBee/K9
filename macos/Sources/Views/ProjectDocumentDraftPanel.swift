@@ -152,10 +152,7 @@ struct ProjectDocumentDraftPanel: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                    .strokeBorder(
-                        isNotesFocused ? Color.accentColor.opacity(0.85) : K9Surface.strongBorder(colorScheme),
-                        lineWidth: isNotesFocused ? 1 : 0.5
-                    )
+                    .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
             )
     }
 

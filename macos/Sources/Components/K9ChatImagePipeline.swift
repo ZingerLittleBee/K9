@@ -773,6 +773,7 @@ public struct K9ComposerImageStrip: View {
         }
         .sheet(item: $internalLightboxItem) { item in
             K9ImageLightboxSheet(urls: item.urls, initialIndex: item.initialIndex, title: item.title)
+                .focusEffectDisabled()
         }
     }
 }
@@ -1040,6 +1041,7 @@ public struct K9LocalImageThumbnail: View {
         }
         .sheet(item: $internalLightboxItem) { item in
             K9ImageLightboxSheet(urls: item.urls, initialIndex: item.initialIndex, title: item.title)
+                .focusEffectDisabled()
         }
     }
 

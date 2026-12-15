@@ -153,10 +153,6 @@ struct WorkbenchSessionListView: View {
             RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
                 .fill(K9Surface.subtleFill(colorScheme))
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .strokeBorder(isSearchFocused ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 1)
-        )
     }
 
     private func filterPill(archived: Bool) -> some View {

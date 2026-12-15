@@ -28,6 +28,7 @@ struct K9App: App {
 
     init() {
         K9Scrollers.install()
+        K9FocusRings.install()
         appUpdater = K9AppUpdater()
         commandLineTool = K9CommandLineTool()
     }
