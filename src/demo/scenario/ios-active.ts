@@ -2256,7 +2256,7 @@ function seedPr470(ctx: SeedContext): RexWindowSeed {
   const round1Note =
     "Automated CI fix round 1 of 5. Run the FULL failing CI check locally before committing; K9 will automatically push your commit and monitor GitHub CI until all checks pass.";
   const round2Note =
-    "This is automated CI fix round 2 of 5. Previous push still failed GitHub CI; inspect the fresh logs above carefully and run the FULL failing test suite locally before committing.";
+    "This is automated CI fix round 2 of 5. GitHub CI still fails after the previous round; inspect the fresh logs above carefully and run the FULL failing test suite locally before committing.";
 
   const failed1 = [
     "### 1. UI Tests (iPhone 17) (iOS CI) — FAILURE",

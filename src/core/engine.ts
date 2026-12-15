@@ -780,7 +780,11 @@ async function checkoutAcceptedPRHead(
   const current = db.getTask(task.id) || task;
   if (isSelfBypassedPR(config, current.author)) {
     if (current.accepted_head_sha !== liveSha || current.head_sha !== liveSha) {
-      db.updateTask(task.id, { head_sha: liveSha, accepted_head_sha: liveSha });
+      db.updateTask(task.id, {
+        head_sha: liveSha,
+        accepted_head_sha: liveSha,
+        ...(current.accepted_head_sha !== liveSha ? { ci_fix_attempt: 0 } : {}),
+      });
       recordTaskDecision(task.id, {
         phase: "start",
         decision: "accepted-head:self-authored",
@@ -1602,6 +1606,7 @@ async function enqueuePRAtHead(
         verifier_summary: null,
         verified_head_sha: null,
         verified_patch_id: null,
+        ci_fix_attempt: 0,
       });
     }
     const failedFollowupJson = failPendingFollowupMessages(
@@ -3392,6 +3397,9 @@ async function dispatchQueuedTasksOnce(
           branchName = task.branch_name || `k9/pr-${task.number}`;
         } else {
           const wt = await checkoutAcceptedPRHead(config, db, task, null, log);
+          if (!db.getTask(task.id)?.ci_fix_attempt) {
+            db.updateTask(task.id, { ci_fix_attempt: 1 });
+          }
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         }
@@ -4017,6 +4025,7 @@ function holdUnacceptedPRHead(
           verifier_summary: null,
           verified_head_sha: null,
           verified_patch_id: null,
+          ci_fix_attempt: 0,
         }
       : {}),
     summary: err.message,
@@ -7374,13 +7383,40 @@ export async function runGC(
   return cleaned;
 }
 
+function adoptSelfPRHead(config: K9Config, db: K9Database, taskId: string, liveHead: string): void {
+  const fresh = db.getTask(taskId);
+  if (!fresh || fresh.head_sha === liveHead || fresh.ci_fix_loop_active === 1) {
+    db.updateTask(taskId, { head_sha: liveHead });
+    return;
+  }
+  if (fresh.status !== "failed" && fresh.status !== "stalled") {
+    db.updateTask(taskId, { head_sha: liveHead, ci_fix_attempt: 0 });
+    return;
+  }
+  const why = `PR #${fresh.number} got commits that K9 did not push after its last run ${fresh.status}, so babysitting may fix its CI and conflicts again`;
+  db.updateTask(taskId, {
+    head_sha: liveHead,
+    ci_fix_attempt: 0,
+    status: "needs_review",
+    progress_step: why,
+  });
+  recordTaskDecision(taskId, {
+    phase: "babysit",
+    decision: "resumed:new-head",
+    why,
+    evidence: `status=${fresh.status} head=${shortSha(fresh.head_sha) || "none"}->${shortSha(liveHead)}`,
+    result: "resumed",
+  });
+  refreshTaskDecisionBrief(config, db, taskId);
+}
+
 async function runAutoBabysitIfEligible(
   config: K9Config,
   db: K9Database,
   taskId: string,
   log: LogFn
 ): Promise<void> {
-  const latest = db.getTask(taskId);
+  let latest = db.getTask(taskId);
   if (
     !latest ||
     latest.ci_fix_loop_active === 1 ||
@@ -7395,6 +7431,12 @@ async function runAutoBabysitIfEligible(
     latest.status === "on_hold"
   ) {
     return;
+  }
+
+  if (latest.ci_fix_attempt > 0 && latest.ci_status === "passing" && !prHasMergeConflict(latest)) {
+    db.setTaskCIFixLoop(taskId, { active: false, attempt: 0 });
+    ciFixRoundsUsedNoted.delete(taskId);
+    latest = db.getTask(taskId) || latest;
   }
 
   const level = effectiveAutonomyLevel(config, latest);
@@ -7416,15 +7458,22 @@ async function runAutoBabysitIfEligible(
   if (
     allowAutoCI &&
     !remoteConflictAlreadyResolvedLocally &&
-    (latest.ci_fix_attempt || 0) < (latest.ci_fix_max_attempts || 5) &&
+    !AUTO_FIX_BLOCKED_STATUSES.has(latest.status) &&
     (latest.blocker_tier === "merge-conflicts" || latest.blocker_tier === "failing-checks")
   ) {
     try {
+      if (skipUsedUpCIFixRounds(config, db, latest, log)) {
+        return;
+      }
       if (await skipConflictWithoutMergeTarget(config, db, latest, log)) {
         return;
       }
       log(`Auto-babysit ${taskId}: tier=${latest.blocker_tier} -> dispatching fix_ci (level=${level})`);
-      await fixPRCIAction(config, db, taskId, { requestedBy: "autonomy", log });
+      await fixPRCIAction(config, db, taskId, {
+        attempt: (latest.ci_fix_attempt || 0) + 1,
+        requestedBy: "autonomy",
+        log,
+      });
     } catch (err) {
       log(
         `Auto-babysit fix_ci failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`
@@ -7626,7 +7675,7 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
             patch.title = pr.title;
           }
           if (pr.headRefOid && existing.head_sha !== pr.headRefOid) {
-            patch.head_sha = pr.headRefOid;
+            adoptSelfPRHead(config, db, taskId, pr.headRefOid);
           }
           if (Object.keys(patch).length > 0) {
             db.updateTask(taskId, patch);
@@ -7668,7 +7717,7 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
             patch.title = pr.title;
           }
           if (pr.headRefOid && existing.head_sha !== pr.headRefOid) {
-            patch.head_sha = pr.headRefOid;
+            adoptSelfPRHead(config, db, taskId, pr.headRefOid);
           }
           if (existing.status === "tracking") {
             const nextSummary = selfPRTrackingSummary(config, Boolean(pr.isDraft));
@@ -8708,7 +8757,7 @@ function fixCIRoundPrompt(
       conflictSummary: `No merge conflicts with ${baseRef}.`,
       roundNote:
         attempt > 1
-          ? `This is automated CI fix round ${attempt} of ${maxAttempts}. Previous push still failed GitHub CI; inspect the fresh logs above carefully and run the FULL failing test suite locally before committing.`
+          ? `This is automated CI fix round ${attempt} of ${maxAttempts}. GitHub CI still fails after the previous round; inspect the fresh logs above carefully and run the FULL failing test suite locally before committing.`
           : `Automated CI fix round 1 of ${maxAttempts}. Run the FULL failing CI check locally before committing; K9 will automatically push your commit and monitor GitHub CI until all checks pass.`,
     };
   }
@@ -8761,6 +8810,32 @@ async function skipConflictWithoutMergeTarget(
       result: "skipped",
     });
     log(`Auto-babysit ${task.id}: no conflict fix round, ${why}`);
+  }
+  return true;
+}
+
+const ciFixRoundsUsedNoted = new Map<string, string>();
+
+function skipUsedUpCIFixRounds(config: K9Config, db: K9Database, task: TaskRecord, log: LogFn): boolean {
+  const maxAttempts = task.ci_fix_max_attempts || 5;
+  if ((task.ci_fix_attempt || 0) < maxAttempts) {
+    ciFixRoundsUsedNoted.delete(task.id);
+    return false;
+  }
+  const key = `${task.head_sha || ""}#${task.ci_fix_attempt}`;
+  if (ciFixRoundsUsedNoted.get(task.id) !== key) {
+    ciFixRoundsUsedNoted.set(task.id, key);
+    const why = `K9 starts no more CI fix rounds for PR #${task.number}: its ${maxAttempts} automatic round(s) are used up or were stopped. It starts again when CI passes, when the PR gets commits that K9 did not push, or when you start a CI fix`;
+    db.updateTask(task.id, { progress_step: why.slice(0, 300) });
+    recordTaskDecision(task.id, {
+      phase: "babysit",
+      decision: "skipped:ci-fix-rounds-used",
+      why,
+      evidence: `rounds=${task.ci_fix_attempt}/${maxAttempts} tier=${task.blocker_tier || "none"} ci=${task.ci_status || "none"} head=${shortSha(task.head_sha) || "none"}`,
+      result: "halted",
+    });
+    refreshTaskDecisionBrief(config, db, task.id);
+    log(`Auto-babysit ${task.id}: no fix round, ${why}`);
   }
   return true;
 }
@@ -8922,8 +8997,17 @@ export async function cancelFixCILoopAction(
   clearWorkflowApprovalState(taskId);
   db.setTaskCIFixLoop(taskId, {
     active: false,
+    attempt: task.ci_fix_max_attempts || 5,
     watchedSha: null,
     pushedAt: null,
+  });
+  ciFixRoundsUsedNoted.delete(taskId);
+  recordTaskDecision(taskId, {
+    phase: "babysit",
+    decision: "ci-fix-cancelled",
+    why: "CI auto-fix was stopped; K9 starts no more fix rounds until CI passes, the PR gets commits that K9 did not push, or a CI fix is started",
+    evidence: `rounds=${task.ci_fix_attempt || 0}/${task.ci_fix_max_attempts || 5} head=${shortSha(task.head_sha) || "none"}`,
+    result: "cancelled",
   });
 
   if (task.status === "running" || task.status === "awaiting_input" || task.status === "queued") {
@@ -8931,8 +9015,9 @@ export async function cancelFixCILoopAction(
     db.releaseSimulator(taskId);
     notifiedInputForTask.delete(taskId);
     lastTailHash.delete(taskId);
+    const hadFixes = parseJsonSafe<string[]>(task.fixes_json, []).length > 0;
     const fallbackStatus: TaskStatus =
-      existsSync(getResultPath(taskId)) || task.fixes_json ? "took_over_and_fixed" : "needs_decision";
+      existsSync(getResultPath(taskId)) || hadFixes ? "took_over_and_fixed" : "needs_decision";
     db.updateTask(taskId, {
       status: fallbackStatus,
       rex_session_id: null,
@@ -9729,7 +9814,13 @@ export async function checkActiveCIFixLoops(
       if (pushedAgeMs < 90_000) {
         continue;
       }
-      db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+      const fresh = db.getTask(task.id) || task;
+      db.setTaskCIFixLoop(task.id, {
+        active: false,
+        ...(fresh.accepted_head_sha !== pr.headRefOid ? { attempt: 0 } : {}),
+        watchedSha: null,
+        pushedAt: null,
+      });
       log(`Stopped CI fix loop for ${task.id}: external head change to ${pr.headRefOid.slice(0, 7)}`);
       changed = true;
       continue;
@@ -9892,7 +9983,12 @@ export async function checkActiveCIFixLoops(
       ) {
         db.setTaskAutoMerge(task.id, latestAfterSync.auto_merge_method, pr.headRefOid);
       }
-      db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
+      db.setTaskCIFixLoop(task.id, {
+        active: false,
+        ...(stillConflicting ? {} : { attempt: 0 }),
+        watchedSha: null,
+        pushedAt: null,
+      });
       const shouldPromoteToReady =
         !stillConflicting &&
         latestAfterSync.status === "took_over_and_fixed" &&
@@ -11262,7 +11358,7 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
       const maxAttempts = task.ci_fix_max_attempts || 5;
       const exhausted = (task.ci_fix_attempt || 0) >= maxAttempts;
       const why = exhausted
-        ? `${reason} after ${maxAttempts} auto-fix attempt(s)`
+        ? `${reason} and K9 starts no more CI fix rounds for it`
         : `${reason} and CI/conflict auto-fix is unavailable`;
       db.updateTask(task.id, {
         progress_step: `Auto-merge cancelled: ${why}`,
@@ -12121,7 +12217,11 @@ async function restackSingleChildPR(
       );
     }
     if (selfBypassed && (current.head_sha !== liveHead || current.accepted_head_sha !== liveHead)) {
-      db.updateTask(child.id, { head_sha: liveHead, accepted_head_sha: liveHead });
+      db.updateTask(child.id, {
+        head_sha: liveHead,
+        accepted_head_sha: liveHead,
+        ...(current.accepted_head_sha !== liveHead ? { ci_fix_attempt: 0 } : {}),
+      });
       recordTaskDecision(child.id, {
         phase: "restack",
         decision: "accepted-head:self-authored",
