@@ -168,6 +168,7 @@ import type {
   RexSessionInfo,
   ServerSnapshot,
 } from "./types";
+import { IPC_ACTIONS } from "./types";
 
 const DEMO_ACTIONS = new Set<IpcRequest["action"]>([
   "ping",
@@ -958,6 +959,7 @@ export async function runServerDaemon(): Promise<void> {
                 version: K9_VERSION,
                 standalone: IS_STANDALONE,
                 executable: EXECUTABLE_PATH,
+                actions: IPC_ACTIONS,
               });
               break;
             }

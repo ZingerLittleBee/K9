@@ -32776,6 +32776,40 @@
         }
       }
     },
+    "Restart K9 Server": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart K9 Server"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重启 K9 服务"
+          }
+        }
+      }
+    },
+    "Restarting the K9 server: it is older than this app.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restarting the K9 server: it is older than this app."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重启 K9 服务：它比这个 app 旧。"
+          }
+        }
+      }
+    },
     "Subscription Calls: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -32823,6 +32857,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "K9 Agent 只能使用 Anthropic 或 Gemini 的 API key，或 ChatGPT 登录。要使用它，请在下方添加其中一种。"
+          }
+        }
+      }
+    },
+    "The K9 server is older than this app and can't do this yet. Restart the K9 server to load the current version.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The K9 server is older than this app and can't do this yet. Restart the K9 server to load the current version."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 服务比这个 app 旧，暂时做不了这件事。重启 K9 服务即可加载当前版本。"
+          }
+        }
+      }
+    },
+    "The K9 server is older than this app, so some actions fail. Restart it to load the current version.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The K9 server is older than this app, so some actions fail. Restart it to load the current version."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 服务比这个 app 旧，部分操作会失败。重启服务即可加载当前版本。"
+          }
+        }
+      }
+    },
+    "The K9 server started from %@ is still older than this app. Update that copy of k9 or put a newer one first on your PATH, then restart.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The K9 server started from %@ is still older than this app. Update that copy of k9 or put a newer one first on your PATH, then restart."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 %@ 启动的 K9 服务仍比这个 app 旧。请更新这份 k9，或把更新的 k9 放到 PATH 最前面，然后重启。"
           }
         }
       }

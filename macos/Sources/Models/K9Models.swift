@@ -4622,7 +4622,7 @@ public struct SettingsRuntime: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-public enum IpcAction: String, Codable, Sendable {
+public enum IpcAction: String, Codable, Sendable, CaseIterable {
     case ping = "ping"
     case status = "status"
     case subscribe = "subscribe"
@@ -4835,6 +4835,10 @@ public struct IpcEvent: Decodable, Sendable {
     public let data: JSONValue?
     public let snapshot: ServerSnapshot?
     public let message: String?
+
+    func replacingError(_ error: String) -> IpcEvent {
+        IpcEvent(type: type, id: id, ok: ok, error: error, data: data, snapshot: snapshot, message: message)
+    }
 }
 
 public struct K9NavigationLocation: Hashable, Sendable {
@@ -4951,6 +4955,11 @@ public enum K9FilterMode: String, CaseIterable, Identifiable, Hashable, Sendable
             return task.status == .archived
         }
     }
+}
+
+public struct K9OutdatedServer: Equatable, Sendable {
+    public let executable: String?
+    public let stillOutdatedAfterRestart: Bool
 }
 
 public enum K9ConnectionState: String, Equatable, Sendable {

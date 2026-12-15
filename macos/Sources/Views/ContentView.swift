@@ -31,6 +31,10 @@ struct ContentView: View {
         isServerStopped && store.selectedTab != .settings
     }
 
+    private var showsOutdatedServerBanner: Bool {
+        !isServerStopped && store.outdatedServer != nil
+    }
+
     private var activeInspectorTask: TaskRecord? {
         guard store.selectedTab.showsTaskList else {
             return nil
@@ -311,6 +315,18 @@ struct ContentView: View {
                     .frame(height: 0.5)
             }
 
+            if showsOutdatedServerBanner, let outdated = store.outdatedServer {
+                OutdatedServerBanner(store: store, outdated: outdated)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .move(edge: .top).combined(with: .opacity)
+                    )
+                Rectangle()
+                    .fill(K9Surface.columnSeam(colorScheme))
+                    .frame(height: 0.5)
+            }
+
             Group {
                 if store.selectedTab == .liveRex {
                     LiveRexView(store: store)
@@ -404,6 +420,7 @@ struct ContentView: View {
         }
         .background(K9Surface.canvasBackground(colorScheme))
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: showsServerStoppedBanner)
+        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: showsOutdatedServerBanner)
     }
 
     private var topChromeBar: some View {
