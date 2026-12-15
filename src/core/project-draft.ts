@@ -13,13 +13,13 @@ import {
 import {
   RepoReaderAborted,
   RepoReaderError,
-  redactSecrets,
   runRepoReaderAgent,
   type RepoReaderActivity,
   type RepoReaderLimits,
   type RepoReaderResult,
   type RepoReaderToolName,
 } from "./repo-reader";
+import { redactSecrets } from "./secret-guard";
 import type {
   K9Config,
   ProjectConfig,
