@@ -3607,13 +3607,14 @@ const TOOLS: ToolHandler[] = [
   {
     name: "upsert_api_provider",
     description:
-      "Add or change a channel of the API dispatcher (Settings > API Providers). The API key is read from the environment variable api_key_env, kept in ~/.k9/.env. Pass original_name to rename a channel; its usage history moves with it. Set the active channel and fallback order with update_settings. Setting base_url or api_key_env waits for the maintainer's confirmation in the app.",
+      "Add or change a channel of the API dispatcher (Settings > API Providers). An api_key channel reads its key from the environment variable api_key_env, kept in ~/.k9/.env (save it with set_api_key); a subscription channel draws on a subscription signed in with subscription_login and has no key, base URL, budget or prices. Pass original_name to rename a channel; its usage history moves with it. Set the active channel and fallback order with update_settings. Setting base_url or api_key_env waits for the maintainer's confirmation in the app.",
     parameters: {
       type: "object",
       properties: {
         name: { type: "string", description: "1 to 32 lowercase letters, digits, - or _" },
         original_name: { type: "string", description: "Current name, when renaming" },
         type: { type: "string", enum: ["anthropic", "gemini", "openai"] },
+        auth: { type: "string", enum: ["api_key", "subscription"], description: "Default api_key" },
         model: { type: "string" },
         api_key_env: { type: "string", description: "Environment variable holding the key, e.g. ANTHROPIC_API_KEY" },
         base_url: { type: "string", description: "Endpoint override starting with http:// or https://; empty for the default" },
@@ -3637,6 +3638,7 @@ const TOOLS: ToolHandler[] = [
           "name",
           "original_name",
           "type",
+          "auth",
           "model",
           "api_key_env",
           "base_url",
@@ -3666,6 +3668,92 @@ const TOOLS: ToolHandler[] = [
       await host.request("settings_remove_provider", pickFields(input, ["name"]));
       return { removed_provider: optionalString(input, "name") };
     },
+  },
+  {
+    name: "set_api_key",
+    description:
+      "Save an API key in ~/.k9/.env under the api_key_env variable of an API channel (the API Key field of Settings > API Providers); an empty value removes it. When the active channel is not ready, K9 switches to a channel the key makes ready. Use only a key the maintainer gave in this conversation for this purpose, and never repeat it.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "The api_key_env variable of a channel, e.g. ANTHROPIC_API_KEY" },
+        value: { type: "string", description: "The key alone, without NAME=" },
+      },
+      required: ["name", "value"],
+      additionalProperties: false,
+    },
+    effect: "change",
+    reconfigures: true,
+    run: async (input, { host }) => {
+      const name = optionalString(input, "name") ?? "";
+      const settings = await host.request("settings_set_secret", {
+        name,
+        value: typeof input.value === "string" ? input.value : "",
+      });
+      return {
+        variable: name,
+        stored: typeof input.value === "string" && input.value.trim() !== "",
+        active_provider: settingKeyValues(settings)["dispatcher.active_provider"],
+      };
+    },
+  },
+  {
+    name: "test_api_provider",
+    description:
+      "Send a tiny request through one API channel to check its key or sign-in, model and endpoint, and report the latency or the error.",
+    parameters: {
+      type: "object",
+      properties: { name: { type: "string", description: "Channel name" } },
+      required: ["name"],
+      additionalProperties: false,
+    },
+    effect: "control",
+    run: async (input, { host }) => host.request("provider_test", pickFields(input, ["name"])),
+  },
+  {
+    name: "subscription_login",
+    description:
+      "Sign in to or out of a subscription that pays for an API channel, such as ChatGPT Plus or Pro (Subscriptions in Settings > API Providers, k9 login). start begins a sign-in and returns the link or device code the maintainer opens, status reports it, respond answers the prompt it shows, cancel stops it, sign_out removes the stored sign-in. A finished sign-in adds a channel for the subscription and makes it active when activate is true or no channel is ready.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["start", "status", "respond", "cancel", "sign_out"] },
+        subscription: { type: "string", description: "start and sign_out: subscription id from get_settings, e.g. chatgpt" },
+        activate: { type: "boolean", description: "start: make the new channel active (default false)" },
+        flow_id: { type: "string", description: "status, respond and cancel: the flow_id start returned" },
+        prompt_id: { type: "string", description: "respond: the prompt's prompt_id" },
+        value: { type: "string", description: "respond: the answer, such as a code the maintainer pasted" },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+    effect: "change",
+    reconfigures: true,
+    run: async (input, { host }) => {
+      switch (optionalString(input, "action")) {
+        case "start":
+          return host.request("subscription_login_start", pickFields(input, ["subscription", "activate"]));
+        case "status":
+          return host.request("subscription_login_get", pickFields(input, ["flow_id"]));
+        case "respond":
+          return host.request("subscription_login_respond", pickFields(input, ["flow_id", "prompt_id", "value"]));
+        case "cancel":
+          return host.request("subscription_login_cancel", pickFields(input, ["flow_id"]));
+        case "sign_out":
+          await host.request("subscription_logout", pickFields(input, ["subscription"]));
+          return { signed_out: optionalString(input, "subscription") };
+        default:
+          throw new Error("action must be start, status, respond, cancel or sign_out");
+      }
+    },
+  },
+  {
+    name: "check_environment",
+    description:
+      "Check the tools K9 needs on this Mac (git, gh and its login, Rex, the coding engines, ripgrep, Xcode) and how to fix what is missing, as the Setup Guide and k9 doctor do.",
+    parameters: EMPTY_SCHEMA,
+    effect: "read",
+    run: async (_input, { host }) => host.request("environment_check"),
   },
   {
     name: "upsert_engine",
@@ -4499,7 +4587,7 @@ function buildSystemPrompt(config: K9Config, project: ProjectConfig | null): str
     "- Take scoped GitHub actions when asked: use create_issue to open a GitHub issue (and enqueue or implement it in the same flow when requested), and approve_pr_workflows as a manual fallback for approving awaiting GitHub Actions runs on a PR (K9 automatically approves awaiting workflows whenever a PR enters active handling, CI fix loops, or armed auto-merge).",
     "- Ship and publish on the maintainer's explicit request, each after their confirmation: merge_local_task merges a completed local, ad-hoc, or feature evaluation branch into its base branch locally; merge_pr, ship_stack, restack_stack, create_pr, close_task, publish_draft and reply_review_thread act on GitHub-synced repositories. regenerate_draft and dismiss_draft handle K9's pending drafts.",
     "- Local workflow repositories (github_sync: false): for repositories whose GitHub sync is disabled, never use GitHub PR/issue tools; use dispatch_adhoc, enqueue_local_branch, standalone create_feature_eval, and merge_local_task instead.",
-    "- Configure K9 the way Settings in the app does: update_settings for every setting; discover_git_repos to inspect a local directory and discover Git repositories inside it (with auto-detected keys, platforms, origins and base branches); upsert_project, upsert_repository and add_repositories to create projects and add one or many repositories (key and platform are auto-detected when omitted); remove_project and remove_repository; upsert_api_provider and remove_api_provider for API channels; upsert_engine and remove_engine for coding engines; create_simulator for the Simulator pool; update_project_document or draft_project_document for a project's shared document; run_gc and clean_disk for cleanup.",
+    "- Configure K9 the way Settings in the app does: update_settings for every setting; discover_git_repos to inspect a local directory and discover Git repositories inside it (with auto-detected keys, platforms, origins and base branches); upsert_project, upsert_repository and add_repositories to create projects and add one or many repositories (key and platform are auto-detected when omitted); remove_project and remove_repository; upsert_api_provider, remove_api_provider, set_api_key, subscription_login and test_api_provider for API channels; check_environment for the tools K9 needs on this Mac; upsert_engine and remove_engine for coding engines; create_simulator for the Simulator pool; update_project_document or draft_project_document for a project's shared document; run_gc and clean_disk for cleanup.",
     "- Monitor work automatically: K9 watches every task you dispatch work to (create_feature_eval, approve_evaluation, test_evaluation, create_issue when enqueued, dispatch_adhoc, enqueue_local_branch, fix_pr_ci, enqueue_pr, enqueue_issue, start_task, implement_issue, rerun_task, send_followup, run_verify, run_interrogate, triage_review_threads, babysit_pr) and any task passed to watch_task. When a watched task finishes, fails, stalls or waits for input, K9 posts a [K9 event] message here and gives you a turn to report back.",
     "",
     "Operating principles:",
