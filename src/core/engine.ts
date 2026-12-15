@@ -3225,6 +3225,14 @@ async function dispatchQueuedTasksOnce(
       let branchName: string | null = task.branch_name || null;
       let prForDispatch: GitHubPR | null = null;
       let baseRef = resolveBaseRef(task);
+      if (
+        !isGitHubSyncEnabled(config) &&
+        (task.kind === "local" || (task.kind === "feature_eval" && task.number <= 0))
+      ) {
+        baseRef = await resolveBaseStartRef(config.repo_path, task.base_branch || config.base_branch).catch(
+          () => baseRef
+        );
+      }
       let body = "";
       let discussion = "";
       let priorFindings = "(none)";
@@ -3309,6 +3317,7 @@ async function dispatchQueuedTasksOnce(
           );
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
+          baseRef = wt.baseRef;
         } else {
           const wt = await prepareIssueWorktree(config, task.number, { baseRef });
           worktreePath = wt.worktreePath;
@@ -3355,6 +3364,7 @@ async function dispatchQueuedTasksOnce(
         );
         worktreePath = wt.worktreePath;
         branchName = wt.branchName;
+        baseRef = wt.baseRef;
         if (maintainerGuidance === "(none)" && task.eval_hands_on_test_plan) {
           maintainerGuidance = task.eval_hands_on_test_plan;
         }
@@ -3448,6 +3458,7 @@ async function dispatchQueuedTasksOnce(
             );
             worktreePath = wt.worktreePath;
             branchName = wt.branchName;
+            baseRef = wt.baseRef;
           }
         }
       } else if (task.kind === "issue_bug") {
@@ -3628,7 +3639,7 @@ async function dispatchQueuedTasksOnce(
                 WORKTREE_PATH: agentWorktreePath,
                 BRANCH_NAME: effectiveBranchName,
                 BASE_REF: baseRef,
-                BASE_BRANCH: baseRef.replace(/^origin\//, ""),
+                BASE_BRANCH: baseRef.replace(/^(origin\/|refs\/heads\/)/, ""),
                 EXISTING_FIX_REF: effectiveExistingFixRef,
                 EXISTING_FIX_RUN_RULE: existingFixRule,
                 RELATED_PRS: formatRelatedPRs(taskRelatedPRs),
