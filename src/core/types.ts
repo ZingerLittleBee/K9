@@ -1,9 +1,12 @@
 export type ProviderType = "anthropic" | "gemini" | "openai";
 
+export type ProviderAuth = "api_key" | "subscription";
+
 export interface ProviderConfig {
   type: ProviderType;
+  auth?: ProviderAuth;
   model: string;
-  api_key_env: string;
+  api_key_env?: string;
   base_url?: string;
   monthly_budget_usd?: number;
   input_usd_per_mtok?: number;
@@ -19,9 +22,10 @@ export type ApiUsagePurpose =
   | "draft_comment"
   | "decision_summary"
   | "k9_agent"
-  | "project_draft";
+  | "project_draft"
+  | "connection_test";
 
-export type ApiPriceSource = "custom" | "catalog" | "unknown";
+export type ApiPriceSource = "custom" | "catalog" | "unknown" | "subscription";
 
 export interface ApiUsageInsert {
   created_at: string;
@@ -117,6 +121,7 @@ export interface ApiUsageEntry {
   cache_read_tokens: number;
   cache_write_tokens: number;
   cost_usd: number | null;
+  price_source: ApiPriceSource;
   ok: boolean;
 }
 
@@ -124,6 +129,61 @@ export interface TaskApiUsage {
   task_id: string;
   totals: ApiUsageTotals;
   entries: ApiUsageEntry[];
+}
+
+export interface ProviderTestResult {
+  ok: boolean;
+  latency_ms: number;
+  error: string | null;
+  model: string;
+}
+
+export type SubscriptionLoginStatus = "running" | "succeeded" | "failed" | "cancelled";
+
+export type SubscriptionLoginPromptType = "text" | "secret" | "select" | "manual_code";
+
+export interface SubscriptionLoginPrompt {
+  prompt_id: string;
+  type: SubscriptionLoginPromptType;
+  message: string;
+  placeholder: string | null;
+  options: { id: string; label: string; description: string | null }[];
+}
+
+export interface SubscriptionLoginFlow {
+  flow_id: string;
+  subscription: string;
+  status: SubscriptionLoginStatus;
+  auth_url: string | null;
+  instructions: string | null;
+  device_code: { user_code: string; verification_uri: string; expires_at: string | null } | null;
+  prompt: SubscriptionLoginPrompt | null;
+  progress: string | null;
+  error: string | null;
+  channel: string | null;
+  activated: boolean;
+  account: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export type SetupCheckId = "git" | "gh" | "gh_auth" | "rex" | "engine" | "ripgrep" | "xcode";
+
+export type SetupCheckStatus = "ok" | "missing" | "warning";
+
+export interface SetupCheck {
+  id: SetupCheckId;
+  required: boolean;
+  status: SetupCheckStatus;
+  title: string;
+  detail: string | null;
+  fix: string | null;
+  link: string | null;
+}
+
+export interface SetupEnvironment {
+  checked_at: string;
+  checks: SetupCheck[];
 }
 
 export type PromptMode = "flag_i" | "positional";
@@ -835,6 +895,8 @@ export interface ServerSnapshot {
   projects: ProjectSummary[];
   project_drafts: ProjectDraftState[];
   project_draft_provider: string | null;
+  subscription_logins: SubscriptionLoginFlow[];
+  api_channel_ready: boolean;
   config_problems: string[];
   autonomy: AutonomyConfig;
   tasks: TaskRecord[];
@@ -933,6 +995,14 @@ export interface IpcRequest {
     | "settings_remove_project"
     | "settings_upsert_repo"
     | "settings_remove_repo"
+    | "settings_set_secret"
+    | "subscription_login_start"
+    | "subscription_login_respond"
+    | "subscription_login_cancel"
+    | "subscription_login_get"
+    | "subscription_logout"
+    | "provider_test"
+    | "environment_check"
     | "get_project_document"
     | "set_project_document"
     | "draft_project_document"

@@ -3,6 +3,7 @@ import {
   existsSync,
   readFileSync,
   realpathSync,
+  statSync,
   unlinkSync,
   watch,
   writeFileSync,
@@ -10,12 +11,14 @@ import {
 } from "node:fs";
 import net from "node:net";
 import { basename, dirname } from "node:path";
-import { resolveAgentProviderLabel } from "./agent-model";
+import { agentProviderLabel } from "./agent-model";
 import { markCommentsRead, taskCommentsResponse } from "./comment-activity";
 import { defaultConfig, ensureK9Home, loadConfig } from "./config";
 import { getTaskConversation } from "./conversation";
 import { K9Database } from "./db";
 import { DEMO_MODE, demoUnavailableMessage, readDemoState } from "./demo";
+import { apiChannelReady, testProviderChannel } from "./dispatcher";
+import { runEnvironmentCheck } from "./doctor";
 import {
   approveDraftAction,
   approveEvaluationAction,
@@ -80,7 +83,7 @@ import {
 import { getCanonicalRepoSlug } from "./github";
 import { closeIdleFinishedTabs } from "./idle-tabs";
 import { isServerAlive, sendIpcRequest } from "./ipc";
-import { CONFIG_PATH, EXECUTABLE_PATH, IS_STANDALONE, LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
+import { AUTH_PATH, CONFIG_PATH, EXECUTABLE_PATH, IS_STANDALONE, LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
 import {
   dismissProjectDraft,
   dropProjectDraft,
@@ -114,11 +117,22 @@ import { getRexFinalLogPath, loadBundledPromptTemplates } from "./prompts";
 import {
   applySettingsMutation,
   buildSettingsPayload,
+  ensureSubscriptionChannel,
   refreshGitHubLogin,
+  rememberSetupEnvironment,
   warmSettingsCaches,
   type SettingsEffects,
   type SettingsServerInfo,
 } from "./settings";
+import {
+  cancelSubscriptionLogin,
+  getSubscriptionLogin,
+  respondSubscriptionLogin,
+  startSubscriptionLogin,
+  stopAllSubscriptionLogins,
+  subscriptionLoginsSnapshot,
+  type SubscriptionLoginHost,
+} from "./subscriptions";
 import { getFollowupTranscript } from "./transcript";
 import { bindUsageLedger, buildApiUsageReport, taskApiUsage } from "./usage";
 import { K9_VERSION } from "./version";
@@ -239,6 +253,7 @@ export async function runServerDaemon(): Promise<void> {
   let autoMergeTimer: ReturnType<typeof setInterval> | null = null;
   let configWatcher: FSWatcher | null = null;
   let configWatchDebounce: ReturnType<typeof setTimeout> | null = null;
+  let authWatchDebounce: ReturnType<typeof setTimeout> | null = null;
   let cachedRexSessions: RexSessionInfo[] = [];
   const recentLogs: string[] = [];
 
@@ -482,7 +497,9 @@ export async function runServerDaemon(): Promise<void> {
       repo: (legacyRepo(cfg) ?? listRepos(cfg)[0])?.repo ?? "",
       projects: summarizeProjects(cfg),
       project_drafts: projectDraftsSnapshot(cfg),
-      project_draft_provider: resolveAgentProviderLabel(cfg),
+      project_draft_provider: agentProviderLabel(cfg),
+      subscription_logins: subscriptionLoginsSnapshot(),
+      api_channel_ready: apiChannelReady(cfg),
       config_problems: configProblems,
       autonomy: cfg.autonomy,
       tasks: allTasks.map((task) => ({
@@ -826,14 +843,47 @@ export async function runServerDaemon(): Promise<void> {
     }, 150);
   };
 
+  const authFingerprint = (): string => {
+    try {
+      const stat = statSync(AUTH_PATH);
+      return `${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+    } catch {
+      return "";
+    }
+  };
+  let lastAuthFingerprint = authFingerprint();
+
+  const scheduleAuthWatchCheck = () => {
+    if (shuttingDown) return;
+    if (authWatchDebounce) {
+      clearTimeout(authWatchDebounce);
+    }
+    authWatchDebounce = setTimeout(() => {
+      authWatchDebounce = null;
+      if (shuttingDown) return;
+      const current = authFingerprint();
+      if (current === lastAuthFingerprint) {
+        return;
+      }
+      lastAuthFingerprint = current;
+      broadcastSnapshot();
+      broadcastSettingsUpdated();
+    }, 150);
+  };
+
   const startConfigWatcher = () => {
     if (DEMO_MODE || shuttingDown || configWatcher) return;
     const configDir = dirname(CONFIG_PATH);
     const configFilename = basename(CONFIG_PATH);
+    const authFilename = dirname(AUTH_PATH) === configDir ? basename(AUTH_PATH) : null;
     try {
       const watchDir = existsSync(configDir) ? realpathSync(configDir) : configDir;
       const watcher = watch(watchDir, (_eventType, filename) => {
-        if (filename && basename(String(filename)) !== configFilename) {
+        const changed = filename ? basename(String(filename)) : null;
+        if (authFilename && (changed === null || changed === authFilename)) {
+          scheduleAuthWatchCheck();
+        }
+        if (changed !== null && changed !== configFilename) {
           return;
         }
         scheduleConfigWatchCheck();
@@ -853,6 +903,20 @@ export async function runServerDaemon(): Promise<void> {
       if (!shuttingDown) {
         broadcastSnapshot();
       }
+    },
+  };
+
+  const subscriptionLoginHost: SubscriptionLoginHost = {
+    log,
+    changed: () => {
+      if (!shuttingDown) {
+        broadcastSnapshot();
+      }
+    },
+    completed: (def, activate) => {
+      const outcome = ensureSubscriptionChannel(def.id, { activate, log });
+      broadcastSettingsUpdated();
+      return outcome;
     },
   };
 
@@ -1841,7 +1905,9 @@ export async function runServerDaemon(): Promise<void> {
             case "settings_upsert_project":
             case "settings_remove_project":
             case "settings_upsert_repo":
-            case "settings_remove_repo": {
+            case "settings_remove_repo":
+            case "settings_set_secret":
+            case "subscription_logout": {
               if (req.payload?.archive_open_tasks === true) {
                 const cfg = loadConfig();
                 if (req.action === "settings_remove_repo") {
@@ -1877,6 +1943,49 @@ export async function runServerDaemon(): Promise<void> {
                 undefined,
                 buildSnapshot()
               );
+              break;
+            }
+            case "subscription_login_start": {
+              const subscription = typeof req.payload?.subscription === "string" ? req.payload.subscription.trim() : "";
+              const flow = await startSubscriptionLogin(
+                subscriptionLoginHost,
+                subscription,
+                req.payload?.activate === true
+              );
+              sendResp(true, flow, undefined, buildSnapshot());
+              break;
+            }
+            case "subscription_login_respond": {
+              sendResp(
+                true,
+                respondSubscriptionLogin(req.payload?.flow_id, req.payload?.prompt_id, req.payload?.value)
+              );
+              break;
+            }
+            case "subscription_login_cancel": {
+              sendResp(true, cancelSubscriptionLogin(req.payload?.flow_id), undefined, buildSnapshot());
+              break;
+            }
+            case "subscription_login_get": {
+              sendResp(true, getSubscriptionLogin(req.payload?.flow_id));
+              break;
+            }
+            case "provider_test": {
+              const name = typeof req.payload?.name === "string" ? req.payload.name.trim() : "";
+              const outcome = await testProviderChannel(loadConfig(), name);
+              log(
+                outcome.ok
+                  ? `Tested API provider ${name}: works (${outcome.latency_ms} ms)`
+                  : `Tested API provider ${name}: ${outcome.error}`
+              );
+              sendResp(true, outcome);
+              break;
+            }
+            case "environment_check": {
+              const environment = await runEnvironmentCheck(readConfig() ?? lastValidConfig);
+              rememberSetupEnvironment(environment);
+              broadcastSettingsUpdated();
+              sendResp(true, environment);
               break;
             }
             case "get_project_document": {
@@ -1977,6 +2086,10 @@ export async function runServerDaemon(): Promise<void> {
       clearTimeout(configWatchDebounce);
       configWatchDebounce = null;
     }
+    if (authWatchDebounce) {
+      clearTimeout(authWatchDebounce);
+      authWatchDebounce = null;
+    }
     if (configWatcher) {
       try {
         configWatcher.close();
@@ -1986,6 +2099,7 @@ export async function runServerDaemon(): Promise<void> {
     stopWorkbenchMonitor?.();
     stopWorkbenchMonitor = null;
     stopAllProjectDrafts();
+    stopAllSubscriptionLogins();
 
     const ev: IpcEvent = { type: "shutdown", message: reason };
     const encoded = `${JSON.stringify(ev)}\n`;

@@ -283,6 +283,8 @@ export function subscribeToServer(handlers: {
     "enqueue_local_branch",
     "scan_comment_slop",
     "run_reflect",
+    "provider_test",
+    "environment_check",
   ]);
 
   return {

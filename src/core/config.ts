@@ -1029,6 +1029,48 @@ export function loadSecrets(): Record<string, string> {
   return secrets;
 }
 
+export function writeSecret(name: string, value: string): void {
+  if (!/^[A-Z_][A-Z0-9_]*$/.test(name)) {
+    throw new Error("API key variable names use uppercase letters, digits and _, and cannot start with a digit");
+  }
+  ensureK9Home();
+  const target = existsSync(ENV_PATH) ? realpathSync(ENV_PATH) : ENV_PATH;
+  const raw = existsSync(target) ? readFileSync(target, "utf8") : "";
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const lines = raw ? raw.split(/\r?\n/) : [];
+  if (lines.length > 0 && lines[lines.length - 1] === "") {
+    lines.pop();
+  }
+  const assignment = new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=`);
+  const next: string[] = [];
+  let placed = false;
+  for (const line of lines) {
+    if (!assignment.test(line)) {
+      next.push(line);
+      continue;
+    }
+    if (!placed && value) {
+      next.push(`${name}=${value}`);
+    }
+    placed = true;
+  }
+  if (!placed && value) {
+    next.push(`${name}=${value}`);
+  }
+  const text = next.length > 0 ? `${next.join(eol)}${eol}` : "";
+  const tempPath = join(dirname(target), `.${basename(target)}.${process.pid}.${Date.now()}.tmp`);
+  try {
+    writeFileSync(tempPath, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    chmodSync(tempPath, 0o600);
+    renameSync(tempPath, target);
+  } catch (err) {
+    try {
+      unlinkSync(tempPath);
+    } catch {}
+    throw err;
+  }
+}
+
 export function resolveSecret(envName: string): string | null {
   const fromFile = loadSecrets()[envName];
   if (fromFile) {
