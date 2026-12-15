@@ -229,7 +229,7 @@ function normalizeRepo(
   }
   const repo = rawText(raw.repo);
   if (!REPO_SLUG_PATTERN.test(repo)) {
-    problems.push(`${where}: repo must look like owner/name; repository ignored`);
+    problems.push(`${where}: repo must look like owner/name or host/group/name; repository ignored`);
     return null;
   }
   const repoPath = absolutePath(rawText(raw.repo_path));
@@ -254,6 +254,14 @@ function normalizeRepo(
     platform = raw.platform;
   } else if (raw.platform !== undefined) {
     problems.push(`${where}: platform must be "ios", "web" or "generic"; using ${fallbackPlatform}`);
+  }
+  let githubSync = true;
+  if (!legacyLayout) {
+    if (typeof raw.github_sync === "boolean") {
+      githubSync = raw.github_sync;
+    } else if (raw.github_sync !== undefined) {
+      problems.push(`${where}: github_sync must be true or false; using true`);
+    }
   }
   let deviceInstallCommand = rawText(raw.device_install_command);
   const commandProblem =
@@ -283,6 +291,7 @@ function normalizeRepo(
     role: rawText(raw.role),
     description: rawText(raw.description),
     platform,
+    github_sync: githubSync,
     legacy_task_ids: legacyLayout || raw.legacy_task_ids === true,
     device_install_command: deviceInstallCommand,
     preview_command: previewCommand,
@@ -462,6 +471,9 @@ function parseConfig(raw: string): K9Config {
 
   const repoOwners: string[] = [];
   for (const repo of projects.flatMap((project) => project.repos)) {
+    if (!repo.github_sync) {
+      continue;
+    }
     const owner = repoOwnerOf(repo.repo);
     if (owner && !repoOwners.some((seen) => seen.toLowerCase() === owner.toLowerCase())) {
       repoOwners.push(owner);

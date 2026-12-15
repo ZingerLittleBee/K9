@@ -12,7 +12,7 @@ import type {
 } from "./types";
 
 export const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
-export const REPO_SLUG_PATTERN = /^(?:[A-Za-z0-9.-]+\/)?[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
+export const REPO_SLUG_PATTERN = /^(?!.*\.\.)(?!.*(?:^|\/)\.(?:\/|$))[A-Za-z0-9_][A-Za-z0-9._-]{0,99}(?:\/[A-Za-z0-9._-]{1,100})+$/;
 export const BRANCH_NAME_PATTERN = /^(?!-)(?!.*\.\.)[A-Za-z0-9._\/-]{1,100}$/;
 export const TASK_ID_SEPARATOR = "@";
 export const PROJECT_DOCUMENT_INLINE_LIMIT = 16000;
@@ -37,12 +37,32 @@ export function repoNameOf(repo: string): string {
 
 export function repoOwnerOf(repo: string): string {
   const parts = repo.split("/").filter(Boolean);
-  return parts.length >= 2 ? parts[parts.length - 2] : "";
+  if (parts.length < 2) {
+    return "";
+  }
+  if (parts.length === 2) {
+    return parts[0];
+  }
+  const first = parts[0];
+  const hasHost = first.includes(".") || first.toLowerCase() === "localhost";
+  return (hasHost ? parts.slice(1, -1) : parts.slice(0, -1)).join("/");
+}
+
+function normalizeRepoSlug(value: string): string {
+  const parts = value
+    .trim()
+    .replace(/^\/+|\/+$/g, "")
+    .split("/")
+    .filter(Boolean)
+    .map((part) => part.toLowerCase());
+  if (parts.length >= 3 && parts[0] === "github.com") {
+    return parts.slice(1).join("/");
+  }
+  return parts.join("/");
 }
 
 export function sameRepoSlug(a: string, b: string): boolean {
-  const tail = (value: string) => `${repoOwnerOf(value)}/${repoNameOf(value)}`.toLowerCase();
-  return tail(a) === tail(b);
+  return normalizeRepoSlug(a) === normalizeRepoSlug(b);
 }
 
 export function isPathInside(child: string, parent: string): boolean {
@@ -126,8 +146,12 @@ export function hasGitHubItem(task: Pick<TaskRecord, "kind" | "number">): boolea
 }
 
 export function taskUrlSlug(url: string | null | undefined): string | null {
-  const match = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+/.exec(url || "");
-  return match ? match[1] : null;
+  const match = /^https?:\/\/([^/]+)\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+/.exec(url || "");
+  if (!match) {
+    return null;
+  }
+  const host = match[1].toLowerCase().replace(/:\d+$/, "");
+  return host === "github.com" ? match[2] : `${host}/${match[2]}`;
 }
 
 export function taskMatchesRepo(task: Pick<TaskRecord, "url">, repo: RepoConfig): boolean {
@@ -288,6 +312,14 @@ export function parseTaskId(taskId: string): { base: string; repo_key: string | 
   return SLUG_PATTERN.test(suffix) ? { base: taskId.slice(0, at), repo_key: suffix } : { base: taskId, repo_key: null };
 }
 
+export function isGitHubSyncEnabled(target: RepoTarget): boolean {
+  return repoOf(target).github_sync !== false;
+}
+
+export function hasAnyGitHubSyncRepo(config: K9Config): boolean {
+  return listRepos(config).some((repo) => repo.github_sync);
+}
+
 export function rexLabelSuffix(target: RepoTarget): string {
   const repo = repoOf(target);
   return repo.legacy_task_ids ? "" : ` ${TASK_ID_SEPARATOR}${repo.key}`;
@@ -309,6 +341,7 @@ export function summarizeProjects(config: K9Config): ProjectSummary[] {
       role: repo.role,
       description: repo.description,
       platform: repo.platform,
+      github_sync: repo.github_sync,
       legacy_task_ids: repo.legacy_task_ids,
       device_install_command: repo.device_install_command,
       preview_command: repo.preview_command,
@@ -482,16 +515,20 @@ export function renderProjectContext(config: RepoScopedConfig): string {
     "",
     `This task belongs to the project **${project.name}**.${project.description ? ` ${project.description}` : ""}`,
     "",
-    "| Repository | Role | GitHub | Local checkout | Platform | Notes |",
-    "| --- | --- | --- | --- | --- | --- |",
+    "| Repository | Role | Remote | Local checkout | Platform | Workflow | Notes |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
   ];
   for (const repo of project.repos) {
     const name = repo.key === config.repo_key ? `\`${repo.key}\` (this task)` : `\`${repo.key}\``;
+    const workflow = repo.github_sync ? "github" : "local (github_sync: off)";
     lines.push(
-      `| ${name} | ${cell(repo.role)} | ${repo.repo} | \`${repo.repo_path}\` | ${repo.platform} | ${cell(repo.description)} |`
+      `| ${name} | ${cell(repo.role)} | ${repo.repo} | \`${repo.repo_path}\` | ${repo.platform} | ${workflow} | ${cell(repo.description)} |`
     );
   }
   if (project.repos.length > 1) {
+    const privacyRule = isGitHubSyncEnabled(config)
+      ? "- This section and the other repositories can be private. Do not name or quote them in text that K9 publishes to GitHub (`pr_title`, `pr_body`, `draft_github_comment`, `thread_actions[].reply`) unless the task instructions ask for it."
+      : "- This section and the other repositories can be private. Do not name or quote them in external PR, MR, or issue text unless the task instructions ask for it.";
     lines.push(
       "",
       "Rules for the repositories of this project:",
@@ -500,7 +537,7 @@ export function renderProjectContext(config: RepoScopedConfig): string {
       "- Those checkouts can be on any branch and can hold uncommitted changes. Read them to understand contracts; do not assume they match the default branch.",
       `- When the task needs a change in another repository, do not make it. Finish the part that belongs in \`${config.repo_key}\`, then report the rest: add a section \`## Changes needed in other repositories\` to \`details_markdown\` with one bullet per repository (its key, what must change, and whether this task's change is safe to merge first), repeat each as one short entry in \`decision_card.review_caveats\`, and mention it in \`summary\`. The maintainer opens a separate task there.`,
       `- If no part of the change belongs in \`${config.repo_key}\`, make no edits and no commits. For an issue evaluation or reproduction, set \`recommendation\` to \`"defer"\` and start \`hold_reason\` with the key of the repository that has to change. For any other task, explain it in \`summary\` and use the status this prompt lists for work the maintainer has to look at (\`needs_review\` when it is listed, otherwise \`failed\`).`,
-      "- This section and the other repositories can be private. Do not name or quote them in text that K9 publishes to GitHub (`pr_title`, `pr_body`, `draft_github_comment`, `thread_actions[].reply`) unless the task instructions ask for it.",
+      privacyRule,
       "- Build, test and style rules for a repository are in its own `AGENTS.md` or `CLAUDE.md`."
     );
   }
@@ -528,8 +565,11 @@ export function renderProjectBrief(
     lines.push("Repositories:");
     for (const repo of project.repos) {
       const mark = repo.key === options.currentRepoKey ? " (this task)" : "";
+      const workflow = repo.github_sync ? "" : " | local workflow (github_sync: off)";
       const note = repo.description ? ` | ${repo.description}` : "";
-      lines.push(`- ${repo.key}${mark}: ${repo.repo} | role: ${repo.role || "-"} | platform: ${repo.platform}${note}`);
+      lines.push(
+        `- ${repo.key}${mark}: ${repo.repo} | role: ${repo.role || "-"} | platform: ${repo.platform}${workflow}${note}`
+      );
     }
   }
   if (limit > 0) {

@@ -597,3 +597,293 @@ export async function inspectLocalBranch(
     subject,
   };
 }
+
+export async function findBranchWorktree(repoPath: string, branchName: string): Promise<string | null> {
+  const cleanBranch = branchName.trim().replace(/^refs\/heads\//, "");
+  if (!cleanBranch) {
+    return null;
+  }
+  const listRes = await runCommand(["git", "-C", repoPath, "worktree", "list", "--porcelain"], {
+    timeoutMs: 15000,
+  });
+  if (listRes.exitCode !== 0) {
+    return null;
+  }
+  const target = `refs/heads/${cleanBranch}`;
+  for (const block of listRes.stdout.split("\n\n")) {
+    let wtPath = "";
+    let wtBranch = "";
+    for (const line of block.split("\n")) {
+      if (line.startsWith("worktree ")) {
+        wtPath = line.slice("worktree ".length).trim();
+      } else if (line.startsWith("branch ")) {
+        wtBranch = line.slice("branch ".length).trim();
+      }
+    }
+    if (wtPath && wtBranch === target) {
+      return wtPath;
+    }
+  }
+  return null;
+}
+
+export async function isWorktreeClean(dir: string): Promise<boolean> {
+  const res = await runCommand(["git", "-C", dir, "status", "--porcelain"], { timeoutMs: 15000 });
+  return res.exitCode === 0 && res.stdout.trim().length === 0;
+}
+
+async function resolveCommitRef(repoPath: string, ref: string): Promise<string | null> {
+  const res = await runCommand(["git", "-C", repoPath, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
+    timeoutMs: 10000,
+  });
+  const sha = res.stdout.trim();
+  return res.exitCode === 0 && isCommitSha(sha) ? sha : null;
+}
+
+export async function resolveBaseStartRef(repoPath: string, baseBranch: string): Promise<string> {
+  const cleanBase = baseBranch.trim().replace(/^origin\//, "").replace(/^refs\/heads\//, "");
+  if (!cleanBase) {
+    throw new Error("Base branch is required");
+  }
+  await fetchOriginBranch(repoPath, cleanBase);
+  const localRef = `refs/heads/${cleanBase}`;
+  const originRef = `refs/remotes/origin/${cleanBase}`;
+  const [localSha, originSha] = await Promise.all([
+    resolveCommitRef(repoPath, localRef),
+    resolveCommitRef(repoPath, originRef),
+  ]);
+  if (localSha && originSha) {
+    if (localSha !== originSha && (await isAncestorCommit(repoPath, localSha, originSha)) === true) {
+      return `origin/${cleanBase}`;
+    }
+    return localRef;
+  }
+  if (localSha) {
+    return localRef;
+  }
+  if (originSha) {
+    return `origin/${cleanBase}`;
+  }
+  throw new Error(`Base branch "${cleanBase}" does not exist locally or on origin in ${repoPath}`);
+}
+
+export async function deleteLocalBranch(repoPath: string, branchName: string): Promise<boolean> {
+  const cleanBranch = branchName.trim().replace(/^refs\/heads\//, "");
+  if (!cleanBranch) {
+    return false;
+  }
+  const existing = await resolveCommitRef(repoPath, `refs/heads/${cleanBranch}`);
+  if (!existing) {
+    return false;
+  }
+  const res = await runCommand(["git", "-C", repoPath, "branch", "-D", cleanBranch], { timeoutMs: 15000 });
+  return res.exitCode === 0;
+}
+
+export type LocalMergeMethod = "squash" | "merge" | "rebase";
+
+export type LocalMergeResult =
+  | { merged: true; commitSha: string }
+  | { merged: false; error: string; conflictFiles?: string[] };
+
+export async function mergeLocalBranchIntoBase(options: {
+  repoPath: string;
+  taskWorktreePath: string;
+  taskBranch: string;
+  baseBranch: string;
+  method: LocalMergeMethod;
+  message?: string;
+}): Promise<LocalMergeResult> {
+  const { repoPath, taskWorktreePath, taskBranch, method } = options;
+  const cleanBase = options.baseBranch.trim().replace(/^origin\//, "").replace(/^refs\/heads\//, "");
+  if (!cleanBase) {
+    return { merged: false, error: "Base branch is required" };
+  }
+  if (!(await isWorktreeClean(taskWorktreePath))) {
+    return {
+      merged: false,
+      error: `Task worktree ${taskWorktreePath} has uncommitted changes; commit or discard them before merging`,
+    };
+  }
+
+  const baseRef = `refs/heads/${cleanBase}`;
+  let oldBaseSha = await resolveCommitRef(repoPath, baseRef);
+  if (!oldBaseSha) {
+    const originSha = await resolveCommitRef(repoPath, `refs/remotes/origin/${cleanBase}`);
+    if (!originSha) {
+      return { merged: false, error: `Base branch "${cleanBase}" does not exist in ${repoPath}` };
+    }
+    const createRes = await runCommand(["git", "-C", repoPath, "branch", cleanBase, originSha], {
+      timeoutMs: 15000,
+    });
+    if (createRes.exitCode !== 0) {
+      return {
+        merged: false,
+        error: `Could not create local branch ${cleanBase}: ${createRes.stderr.trim() || createRes.stdout.trim()}`,
+      };
+    }
+    oldBaseSha = originSha;
+  }
+
+  const taskHead = await resolveCommitRef(taskWorktreePath, "HEAD");
+  if (!taskHead) {
+    return { merged: false, error: `Could not resolve HEAD commit in ${taskWorktreePath}` };
+  }
+
+  const aheadRes = await runCommand(["git", "-C", taskWorktreePath, "rev-list", "--count", `${baseRef}..HEAD`], {
+    timeoutMs: 15000,
+  });
+  if (aheadRes.exitCode !== 0) {
+    return {
+      merged: false,
+      error: `Could not inspect commits in ${taskWorktreePath}: ${aheadRes.stderr.trim() || aheadRes.stdout.trim()}`,
+    };
+  }
+  const aheadCount = Number(aheadRes.stdout.trim() || "0");
+  if (aheadCount <= 0) {
+    return { merged: false, error: `Branch ${taskBranch} has no commits ahead of ${cleanBase} to merge` };
+  }
+
+  const mergeability = await checkWorktreeMergeability(taskWorktreePath, baseRef);
+  if (!mergeability.clean) {
+    const conflictList = mergeability.conflictFiles;
+    return {
+      merged: false,
+      error:
+        conflictList.length > 0
+          ? `Merge conflict with ${cleanBase} in ${conflictList.join(", ")}`
+          : `Merge conflict with ${cleanBase}`,
+      conflictFiles: conflictList,
+    };
+  }
+
+  const commitMessage = (options.message || "").trim() || `Merge ${taskBranch} into ${cleanBase}`;
+  const checkedOutDir = await findBranchWorktree(repoPath, cleanBase);
+
+  if (checkedOutDir) {
+    if (!(await isWorktreeClean(checkedOutDir))) {
+      return {
+        merged: false,
+        error: `Checkout ${checkedOutDir} (on ${cleanBase}) has uncommitted changes; commit or stash them before merging`,
+      };
+    }
+    if (method === "rebase") {
+      const rebased = await rebaseWorktreeOnto(taskWorktreePath, baseRef);
+      if (!rebased.ok || !rebased.headSha) {
+        return { merged: false, error: rebased.error || `Rebase onto ${cleanBase} failed` };
+      }
+      const ffRes = await runCommand(["git", "-C", checkedOutDir, "merge", "--ff-only", rebased.headSha], {
+        timeoutMs: 30000,
+      });
+      if (ffRes.exitCode !== 0) {
+        return {
+          merged: false,
+          error: `Fast-forward merge into ${cleanBase} failed: ${ffRes.stderr.trim() || ffRes.stdout.trim()}`,
+        };
+      }
+      const commitSha = (await resolveCommitRef(checkedOutDir, "HEAD")) || rebased.headSha;
+      return { merged: true, commitSha };
+    }
+
+    if (method === "squash") {
+      const sqRes = await runCommand(["git", "-C", checkedOutDir, "merge", "--squash", taskHead], {
+        timeoutMs: 30000,
+      });
+      if (sqRes.exitCode !== 0) {
+        await runCommand(["git", "-C", checkedOutDir, "reset", "--merge"], { timeoutMs: 15000 });
+        return {
+          merged: false,
+          error: `Squash merge into ${cleanBase} failed: ${sqRes.stderr.trim() || sqRes.stdout.trim()}`,
+        };
+      }
+      const commitRes = await runCommand(["git", "-C", checkedOutDir, "commit", "-m", commitMessage], {
+        timeoutMs: 30000,
+      });
+      if (commitRes.exitCode !== 0) {
+        await runCommand(["git", "-C", checkedOutDir, "reset", "--merge"], { timeoutMs: 15000 });
+        return {
+          merged: false,
+          error: `Squash commit on ${cleanBase} failed: ${commitRes.stderr.trim() || commitRes.stdout.trim()}`,
+        };
+      }
+      const commitSha = await resolveCommitRef(checkedOutDir, "HEAD");
+      if (!commitSha) {
+        return { merged: false, error: `Could not read merged commit SHA on ${cleanBase}` };
+      }
+      return { merged: true, commitSha };
+    }
+
+    const mergeRes = await runCommand(
+      ["git", "-C", checkedOutDir, "merge", "--no-ff", "-m", commitMessage, taskHead],
+      { timeoutMs: 30000 }
+    );
+    if (mergeRes.exitCode !== 0) {
+      await runCommand(["git", "-C", checkedOutDir, "merge", "--abort"], { timeoutMs: 15000 });
+      return {
+        merged: false,
+        error: `Merge into ${cleanBase} failed: ${mergeRes.stderr.trim() || mergeRes.stdout.trim()}`,
+      };
+    }
+    const commitSha = await resolveCommitRef(checkedOutDir, "HEAD");
+    if (!commitSha) {
+      return { merged: false, error: `Could not read merged commit SHA on ${cleanBase}` };
+    }
+    return { merged: true, commitSha };
+  }
+
+  if (method === "rebase") {
+    const rebased = await rebaseWorktreeOnto(taskWorktreePath, baseRef);
+    if (!rebased.ok || !rebased.headSha) {
+      return { merged: false, error: rebased.error || `Rebase onto ${cleanBase} failed` };
+    }
+    const updateRes = await runCommand(
+      ["git", "-C", repoPath, "update-ref", baseRef, rebased.headSha, oldBaseSha],
+      { timeoutMs: 15000 }
+    );
+    if (updateRes.exitCode !== 0) {
+      return {
+        merged: false,
+        error: `Could not advance ${cleanBase}: ${updateRes.stderr.trim() || updateRes.stdout.trim()}`,
+      };
+    }
+    return { merged: true, commitSha: rebased.headSha };
+  }
+
+  const treeRes = await runCommand(["git", "-C", repoPath, "merge-tree", "--write-tree", baseRef, taskHead], {
+    timeoutMs: 30000,
+  });
+  if (treeRes.exitCode !== 0) {
+    return {
+      merged: false,
+      error: `Could not compute merge tree with ${cleanBase}: ${treeRes.stderr.trim() || treeRes.stdout.trim()}`,
+    };
+  }
+  const treeSha = treeRes.stdout.split("\n")[0]?.trim() || "";
+  if (!isCommitSha(treeSha)) {
+    return { merged: false, error: `git merge-tree returned invalid tree SHA "${treeSha}"` };
+  }
+
+  const parentArgs = method === "merge" ? ["-p", oldBaseSha, "-p", taskHead] : ["-p", oldBaseSha];
+  const commitTreeRes = await runCommand(
+    ["git", "-C", repoPath, "commit-tree", treeSha, ...parentArgs, "-m", commitMessage],
+    { timeoutMs: 20000 }
+  );
+  const newCommitSha = commitTreeRes.stdout.trim();
+  if (commitTreeRes.exitCode !== 0 || !isCommitSha(newCommitSha)) {
+    return {
+      merged: false,
+      error: `Could not create merge commit on ${cleanBase}: ${commitTreeRes.stderr.trim() || commitTreeRes.stdout.trim()}`,
+    };
+  }
+
+  const updateRes = await runCommand(["git", "-C", repoPath, "update-ref", baseRef, newCommitSha, oldBaseSha], {
+    timeoutMs: 15000,
+  });
+  if (updateRes.exitCode !== 0) {
+    return {
+      merged: false,
+      error: `Could not update ${cleanBase}: ${updateRes.stderr.trim() || updateRes.stdout.trim()}`,
+    };
+  }
+  return { merged: true, commitSha: newCommitSha };
+}

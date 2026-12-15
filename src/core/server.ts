@@ -52,6 +52,7 @@ import {
   installOnDeviceAction,
   killTaskSession,
   latestTaskAgentSession,
+  mergeLocalTaskAction,
   mergePRAction,
   reapCompletedAndStalledRuns,
   reconcileTaskScreenshotCounts,
@@ -98,6 +99,7 @@ import {
   ensureProjectInstructions,
   findProject,
   findRepo,
+  hasAnyGitHubSyncRepo,
   idFormProblems,
   legacyRepo,
   listRepos,
@@ -822,7 +824,9 @@ export async function runServerDaemon(): Promise<void> {
         void executeAutoMergeWatch();
       }, 20000);
       syncWorkbenchMonitor(true, false);
-      void refreshGitHubLogin(broadcastSettingsUpdated);
+      if (hasAnyGitHubSyncRepo(effectiveCfg)) {
+        void refreshGitHubLogin(broadcastSettingsUpdated);
+      }
       if (!options?.initial) {
         log(
           `Configured ${repoCount} ${repoCount === 1 ? "repository" : "repositories"}; started background polling (every ${pollIntervalEffectiveSeconds}s)`
@@ -1794,18 +1798,73 @@ export async function runServerDaemon(): Promise<void> {
               const cfg = resolveRepoSelector(loadConfig(), req.payload?.repo);
               const title = String(req.payload?.title || "");
               const instructions = String(req.payload?.instructions || "");
-              const rawCli = typeof req.payload?.agent_cli === "string" ? req.payload.agent_cli.trim() : "";
-              const agentCli: AgentCli | undefined =
-                rawCli === "agy" || rawCli === "claude" || rawCli === "codex" ? rawCli : undefined;
+              const engine =
+                typeof req.payload?.engine === "string" && req.payload.engine.trim()
+                  ? req.payload.engine.trim()
+                  : typeof req.payload?.agent_cli === "string" && req.payload.agent_cli.trim()
+                    ? req.payload.agent_cli.trim()
+                    : undefined;
               const baseBranch =
                 typeof req.payload?.base_branch === "string" ? req.payload.base_branch : undefined;
               const needSimulator = req.payload?.need_simulator === true;
+              const imagePaths = Array.isArray(req.payload?.image_paths)
+                ? req.payload.image_paths.filter(
+                    (item: unknown): item is string => typeof item === "string" && item.trim().length > 0
+                  )
+                : undefined;
               const result = await dispatchAdhocTaskAction(
                 cfg,
                 db,
-                { title, instructions, agentCli, baseBranch, needSimulator },
+                { title, instructions, agentCli: engine, baseBranch, needSimulator, imagePaths },
                 log
               );
+              await refreshRexSessions();
+              broadcastSnapshot();
+              sendResp(
+                true,
+                {
+                  ...result,
+                  task_id: result.task.id,
+                  branch_name: result.branch,
+                  worktree_path: result.worktreePath,
+                  tab_id: result.task.rex_window_id ?? result.task.rex_session_id ?? null,
+                  simulator_udid: result.task.simulator_udid ?? null,
+                  preview_port: db.getPreview(result.task.id)?.port ?? null,
+                  status: result.task.status,
+                },
+                undefined,
+                buildSnapshot()
+              );
+              break;
+            }
+            case "merge_local_task": {
+              const cfg = loadConfig();
+              const rawTaskId = req.payload?.task_id;
+              const taskId = typeof rawTaskId === "string" ? rawTaskId.trim() : "";
+              if (!taskId) {
+                sendResp(false, undefined, "task_id is required");
+                break;
+              }
+              const rawMethod =
+                typeof req.payload?.method === "string" ? req.payload.method.trim().toLowerCase() : "";
+              if (rawMethod && rawMethod !== "squash" && rawMethod !== "merge" && rawMethod !== "rebase") {
+                sendResp(false, undefined, `Unsupported merge method: ${rawMethod}. Use squash, merge, or rebase`);
+                break;
+              }
+              const method = (rawMethod || "squash") as "squash" | "merge" | "rebase";
+              const message = typeof req.payload?.message === "string" ? req.payload.message : undefined;
+              const deleteBranch =
+                typeof req.payload?.delete_branch === "boolean" ? req.payload.delete_branch : undefined;
+              const result = await mergeLocalTaskAction(cfg, db, taskId, {
+                method,
+                message,
+                deleteBranch,
+                log,
+              });
+              if (!result.merged) {
+                sendResp(false, result, result.error, buildSnapshot());
+                break;
+              }
               await refreshRexSessions();
               broadcastSnapshot();
               sendResp(true, result, undefined, buildSnapshot());
@@ -2177,7 +2236,7 @@ export async function runServerDaemon(): Promise<void> {
       log(`K9 server started (pid=${process.pid}, socket=${SOCK_PATH})`);
       bootCfg = readConfig();
       warmSettingsCaches(broadcastSettingsUpdated, {
-        includeGitHub: Boolean(bootCfg && listRepos(bootCfg).length > 0),
+        includeGitHub: Boolean(bootCfg && hasAnyGitHubSyncRepo(bootCfg)),
       });
     }
     try {

@@ -252,6 +252,7 @@ export interface RepoConfig {
   role: string;
   description: string;
   platform: RepoPlatform;
+  github_sync: boolean;
   legacy_task_ids: boolean;
   device_install_command: string;
   preview_command: string;
@@ -322,6 +323,7 @@ export interface RepoSummary {
   role: string;
   description: string;
   platform: RepoPlatform;
+  github_sync: boolean;
   legacy_task_ids: boolean;
   device_install_command: string;
   preview_command: string;
@@ -466,7 +468,8 @@ export type ArchiveReason =
   | "auto_merged_k9"
   | "external_merged"
   | "linked_pr_merged"
-  | "handed_to_pr";
+  | "handed_to_pr"
+  | "merged_local";
 
 export interface TaskRecord {
   id: string;
@@ -955,6 +958,7 @@ export const IPC_ACTIONS = [
   "cancel_fix_ci",
   "approve_pr_workflows",
   "merge_pr",
+  "merge_local_task",
   "cancel_auto_merge",
   "close_task",
   "install_on_device",

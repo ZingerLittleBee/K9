@@ -26,6 +26,7 @@ import {
   ensureProjectInstructions,
   findProject,
   findRepo,
+  hasAnyGitHubSyncRepo,
   idFormProblems,
   isLocalClone,
   isPathInside,
@@ -42,6 +43,7 @@ import {
   detectGitOrigin,
   discoverGitRepos,
   inferRepositoryPlatform,
+  isGitHubOriginUrl,
   listImmediateChildGitRepos,
   uniqueRepositoryKey,
 } from "./repo-discovery";
@@ -223,6 +225,7 @@ export interface BatchAddedRepo {
   repo: string;
   repo_path: string;
   platform: RepoPlatform;
+  github_sync: boolean;
   base_branch: string;
   worktree_root: string;
 }
@@ -778,15 +781,18 @@ export async function buildSettingsPayload(
   options?: BuildSettingsOptions
 ): Promise<SettingsPayload> {
   const config = loadConfig();
+  const hasGitHubSync = hasAnyGitHubSyncRepo(config);
   const awaitGitHub = options?.awaitProbes === true;
-  const probeGitHub = options?.probeGitHub ?? (awaitGitHub || listRepos(config).length > 0);
+  const probeGitHub = options?.probeGitHub ?? (hasGitHubSync && (awaitGitHub || listRepos(config).length > 0));
   const awaitSimulators = options?.awaitProbes === true || options?.awaitSimulatorCatalog === true;
   const [githubLogin, catalog] = await Promise.all([
-    currentGitHubLogin({
-      awaitProbe: awaitGitHub,
-      onUpdated: options?.onProbeUpdated,
-      probe: probeGitHub,
-    }),
+    hasGitHubSync || options?.probeGitHub === true
+      ? currentGitHubLogin({
+          awaitProbe: awaitGitHub,
+          onUpdated: options?.onProbeUpdated,
+          probe: probeGitHub,
+        })
+      : Promise.resolve(null),
     loadSimulatorCatalog({ awaitProbe: awaitSimulators, onUpdated: options?.onProbeUpdated }),
   ]);
   return {
@@ -1799,12 +1805,23 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
     platform = oneOf(["ios", "web", "generic"])(payload?.platform, before, "platform") as string;
   }
 
+  let githubSync: boolean | null = null;
+  if (has("github_sync") && payload?.github_sync !== undefined) {
+    if (typeof payload.github_sync !== "boolean") {
+      throw new Error("github_sync must be true or false");
+    }
+    githubSync = payload.github_sync;
+  }
+
   const rawKey = payloadText(payload, "key");
   const explicitKey = !create || rawKey ? slugField(payload, "key", "Repository keys") : null;
   const current = !create && explicitKey ? findRepo(before, explicitKey) : null;
   const probePath = repoPath ?? (repoText && current ? collapseHome(current.repo_path) : null);
   const detectedOrigin = probePath ? await detectGitOrigin(expandHome(probePath)) : null;
   const originSlug = detectedOrigin?.repo ?? null;
+  if (create && githubSync === null) {
+    githubSync = detectedOrigin?.origin_url ? isGitHubOriginUrl(detectedOrigin.origin_url) : true;
+  }
   const baseText = payloadText(payload, "base_branch").replace(/^origin\//, "");
   if (!create && has("base_branch") && !baseText) {
     throw new Error("base_branch cannot be empty");
@@ -1819,7 +1836,7 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
   if (probePath && !originSlug) {
     throw new Error(
       detectedOrigin?.origin_url
-        ? `${probePath} origin remote (${detectedOrigin.origin_url}) does not contain a valid owner/name slug`
+        ? `${probePath} origin remote (${detectedOrigin.origin_url}) does not contain a valid repository slug`
         : `${probePath} has no origin remote`
     );
   }
@@ -1862,7 +1879,7 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
   const existing = create ? null : found;
   const slug = repoText || (existing ? existing.repo : originSlug) || "";
   if (!REPO_SLUG_PATTERN.test(slug)) {
-    throw new Error("Enter the GitHub repository as owner/name");
+    throw new Error("Enter the repository as owner/name or host/group/name");
   }
   if (originSlug && !sameRepoSlug(originSlug, slug)) {
     throw new Error(`${probePath} tracks ${originSlug}, not ${slug}`);
@@ -1917,6 +1934,13 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
   const own = fields.flatMap(([field, value]): ConfigEdit[] =>
     value === null ? [] : [{ section, key: field, value }]
   );
+  if (githubSync !== null) {
+    if (!githubSync) {
+      own.push({ section, key: "github_sync", value: false });
+    } else if (!create) {
+      own.push({ section, key: "github_sync", value: null });
+    }
+  }
   if (installCommand !== null && (installCommand || !create)) {
     own.push({ section, key: "device_install_command", value: installCommand || null });
   }
@@ -1933,7 +1957,11 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
   backupLegacyConfig(config);
   writeConfigEdits(edits, removedTables);
   logEdits(edits, removedTables, log);
-  return { ...NO_EFFECTS, tick: existing === null || !sameRepoSlug(existing.repo, slug) };
+  const effectiveGithubSync = githubSync ?? existing?.github_sync ?? true;
+  const shouldTick =
+    effectiveGithubSync &&
+    (existing === null || !sameRepoSlug(existing.repo, slug) || !existing.github_sync);
+  return { ...NO_EFFECTS, tick: shouldTick };
 }
 
 export async function addReposBatch(
@@ -1983,6 +2011,7 @@ export async function addReposBatch(
       candidates.push({
         repo_path: entry.path,
         platform: entry.platform,
+        github_sync: entry.github_sync,
         ...(entry.repo ? { repo: entry.repo } : {}),
         base_branch: entry.base_branch,
       });
@@ -2048,7 +2077,7 @@ export async function addReposBatch(
           repo_path: repoPath,
           ...(rawKey ? { key: rawKey } : {}),
           error: detectedOrigin.origin_url
-            ? `${repoPath} origin remote (${detectedOrigin.origin_url}) does not contain a valid owner/name slug`
+            ? `${repoPath} origin remote (${detectedOrigin.origin_url}) does not contain a valid repository slug`
             : `${repoPath} has no origin remote`,
         });
         continue;
@@ -2058,7 +2087,7 @@ export async function addReposBatch(
         errors.push({
           repo_path: repoPath,
           ...(rawKey ? { key: rawKey } : {}),
-          error: `Invalid repository slug "${slug}" (expected owner/name)`,
+          error: `Invalid repository slug "${slug}" (expected owner/name or host/group/name)`,
         });
         continue;
       }
@@ -2112,6 +2141,21 @@ export async function addReposBatch(
       const platform = (
         rawPlatform ? oneOf(["ios", "web", "generic"])(rawPlatform, config, "platform") : inferRepositoryPlatform(expandedPath)
       ) as RepoPlatform;
+
+      let githubSync: boolean;
+      if (Object.hasOwn(item, "github_sync") && item.github_sync !== undefined) {
+        if (typeof item.github_sync !== "boolean") {
+          errors.push({
+            repo_path: repoPath,
+            key,
+            error: "github_sync must be true or false",
+          });
+          continue;
+        }
+        githubSync = item.github_sync;
+      } else {
+        githubSync = detectedOrigin.origin_url ? isGitHubOriginUrl(detectedOrigin.origin_url) : true;
+      }
 
       const worktreeText = payloadText(item, "worktree_root");
       const worktreeRoot = worktreeText
@@ -2175,6 +2219,9 @@ export async function addReposBatch(
           ownEdits.push({ section, key: field, value });
         }
       }
+      if (!githubSync) {
+        ownEdits.push({ section, key: "github_sync", value: false });
+      }
       if (installCommand) {
         ownEdits.push({ section, key: "device_install_command", value: installCommand });
       }
@@ -2196,6 +2243,7 @@ export async function addReposBatch(
         repo: slug,
         repo_path: repoPath,
         platform,
+        github_sync: githubSync,
         base_branch: baseBranch,
         worktree_root: worktreeRoot,
       });
@@ -2221,7 +2269,7 @@ export async function addReposBatch(
   }
 
   return {
-    effects: { ...NO_EFFECTS, tick: added.length > 0 },
+    effects: { ...NO_EFFECTS, tick: added.some((repo) => repo.github_sync) },
     result: { project_id: projectId, added, skipped, errors },
   };
 }
