@@ -924,17 +924,23 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
             </Box>
 
             {listLength === 0 ? (
-              <Box paddingY={1} flexDirection="column">
-                <Text dimColor wrap="truncate-end">
-                  {truncate(
-                    searchQuery
-                      ? `No matches for "${searchQuery}". Press Esc to clear.`
-                      : tab === "inbox"
-                        ? "All clear! No pending decisions or GitHub drafts."
-                        : `No ${filterMode} items. Press [n] to enqueue, [t] to sync, or [f] to change filter.`,
-                    innerLeftWidth
-                  )}
-                </Text>
+              <Box paddingY={1} flexDirection="column" width={innerLeftWidth}>
+                {!searchQuery && repos.length === 0 ? (
+                  <Text dimColor wrap="wrap">
+                    {'No repositories yet. Run "k9 doctor" to check this Mac, then add a project in K9.app Settings > Projects.'}
+                  </Text>
+                ) : (
+                  <Text dimColor wrap="truncate-end">
+                    {truncate(
+                      searchQuery
+                        ? `No matches for "${searchQuery}". Press Esc to clear.`
+                        : tab === "inbox"
+                          ? "All clear! No pending decisions or GitHub drafts."
+                          : `No ${filterMode} items. Press [n] to enqueue, [t] to sync, or [f] to change filter.`,
+                      innerLeftWidth
+                    )}
+                  </Text>
+                )}
               </Box>
             ) : tab === "inbox" ? (
               inboxRows.slice(scrollStart, scrollStart + listHeight).map((row, idx) => {
