@@ -432,6 +432,7 @@ function isSecondaryRunCandidate(cand: ResultCandidate): boolean {
   const { result, runKind } = cand;
   return (
     runKind === "fix_ci" ||
+    runKind === "resolve_conflicts" ||
     runKind === "followup" ||
     runKind === "threads" ||
     result.kind === "pr_fix_ci" ||

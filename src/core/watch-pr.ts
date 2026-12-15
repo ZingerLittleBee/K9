@@ -45,6 +45,7 @@ export interface PRWatchSnapshot {
   mergeable?: MergeableStatus | string | null;
   mergeStateStatus?: string | null;
   reviewDecision?: string | null;
+  localMergeClean?: boolean | null;
   localConflictFiles?: string[];
   unresolvedThreads?: ReviewThreadSummary[];
   unresolvedThreadsCount?: number;
@@ -236,7 +237,7 @@ function evaluateSinglePR(pr: PRWatchSnapshot): PerPRTierSummary {
   const unresolvedThreadsCount = getUnresolvedThreadCount(pr);
   const { failingCheckNames, actionRequiredCheckNames, pendingCheckNames } = classifyChecks(pr.checks);
 
-  if (mergeable === "CONFLICTING" || mergeState === "DIRTY" || conflictFiles.length > 0) {
+  if (mergeable === "CONFLICTING" || mergeState === "DIRTY" || pr.localMergeClean === false || conflictFiles.length > 0) {
     const detail =
       conflictFiles.length > 0
         ? `PR #${pr.number} has merge conflicts (${conflictFiles.slice(0, 3).join(", ")}${

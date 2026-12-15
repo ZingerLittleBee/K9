@@ -759,6 +759,7 @@ export type RunKind =
   | "verify"
   | "interrogate"
   | "fix_ci"
+  | "resolve_conflicts"
   | "implement"
   | "eval_test";
 

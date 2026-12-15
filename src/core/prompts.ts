@@ -7,6 +7,7 @@ import type { RelatedPRRecord, RepoPlatform, RepoScopedConfig } from "./types";
 export const PROMPT_TEMPLATE_NAMES = [
   "pr-qa.md",
   "pr-fix-ci.md",
+  "pr-resolve-conflicts.md",
   "issue-repro.md",
   "issue-feature.md",
   "eval-followup.md",

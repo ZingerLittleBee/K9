@@ -37,15 +37,16 @@ Example milestones: `15` (analyzing failing CI logs), `45` (fixing root cause & 
 ## Workflow
 
 1. Work cleanly inside `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}`, preserving all existing commits on this branch.
-2. **If `Merge Conflicts with {{BASE_REF}}` above indicates conflicts**, resolve them FIRST before debugging CI:
+2. **If `Merge Conflicts with {{BASE_REF}}` above indicates conflicts**, resolve them FIRST before debugging CI and NEVER wait for pending GitHub CI checks:
    - {{CONFLICT_MERGE_STEP}}
    - Resolve every conflicting file cleanly while preserving both the PR's intent and the changes you merged. Follow the repository's own instructions, and regenerate generated files or lockfiles with the repository's documented command instead of merging them by hand. {{CODE_COMMENT_RULE}}
    - Ensure there are no remaining conflict markers before proceeding.
-3. Read the failing GitHub CI job names and logs above carefully, and inspect the corresponding workflow step in `.github/workflows/` if needed so you reproduce the EXACT failing CI command locally on top of the updated branch.
-4. Implement the minimal, clean fix for the failing CI check(s):
+   - If no failing GitHub CI checks are listed above (for example, CI is still pending or has not run), do NOT wait for GitHub CI: run minimal local checks only if code files conflicted, then commit and write `{{RESULT_PATH}}` immediately so K9 pushes and triggers fresh CI.
+3. **If failing GitHub CI checks are listed above**, read the failing job names and logs carefully, and inspect the corresponding workflow step in `.github/workflows/` if needed so you reproduce the EXACT failing CI command locally on top of the updated branch.
+4. Implement the minimal, clean fix for any failing CI check(s):
    - Follow the repository's own instructions (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, whichever exist) strictly. {{CODE_COMMENT_RULE}}
    - Keep existing PR behavior and contributor intent intact.
-5. Re-run the exact CI check(s) that failed locally, with the same command the workflow step runs, until every failing check passes cleanly. A check that cannot run locally (missing service, secret, or platform) is not a pass: say so in `checks` and list it in `decision_card.unverified_gaps`.
+5. Re-run the exact CI check(s) that failed locally (when failing checks were reported), with the same command the workflow step runs, until every failing check passes cleanly. A check that cannot run locally (missing service, secret, or platform) is not a pass: say so in `checks` and list it in `decision_card.unverified_gaps`.
 6. If the fix changes runtime behavior and not only CI or test code, verify that behavior for real as well (a targeted test run, a script or CLI call, or a request against a locally started service).
 7. Commit your merge/CI fix locally on `{{BRANCH_NAME}}`, following the repository's commit message convention (check `git log`): imperative subject under 72 characters, NO AI attribution trailers.
    - NEVER push to GitHub, NEVER merge, and NEVER post comments directly. As soon as you write `{{RESULT_PATH}}`, K9 will automatically push your local commit(s) to the PR branch, refresh mergeability, monitor GitHub CI, and re-dispatch with fresh logs if another check fails.

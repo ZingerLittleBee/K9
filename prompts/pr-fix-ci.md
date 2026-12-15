@@ -61,16 +61,17 @@ Example milestones: `15` (analyzing failing CI logs), `45` (fixing root cause & 
 ## Workflow
 
 1. Work cleanly inside `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}`, preserving all existing commits on this branch.
-2. **If `Merge Conflicts with {{BASE_REF}}` above indicates conflicts**, resolve them FIRST before debugging CI:
+2. **If `Merge Conflicts with {{BASE_REF}}` above indicates conflicts**, resolve them FIRST before debugging CI and NEVER wait for pending GitHub CI checks:
    - {{CONFLICT_MERGE_STEP}}
    - Resolve every conflicting file cleanly while preserving both the PR's intent and the changes you merged, following the repository's own instructions and the code comment rule in step 4. Regenerate generated files (a generated Xcode project, `Package.resolved`) with the repository's documented command instead of merging them by hand.
    - Ensure there are no remaining conflict markers before proceeding.
-3. Read the failing GitHub CI job names and logs above carefully, and inspect the corresponding workflow step in `.github/workflows/` (or the repository's other CI configuration) if needed so you reproduce the EXACT failing CI command locally on top of the updated branch. When the workflow targets a simulator by name or OS version, run the same command against `platform=iOS Simulator,id={{SIMULATOR_UDID}}` instead.
-4. Implement the minimal, clean fix for the failing CI check(s):
+   - If no failing GitHub CI checks are listed above (for example, CI is still pending or has not run), do NOT wait for GitHub CI: run minimal local checks only if code files conflicted, then commit and write `{{RESULT_PATH}}` immediately so K9 pushes and triggers fresh CI.
+3. **If failing GitHub CI checks are listed above**, read the failing job names and logs carefully, and inspect the corresponding workflow step in `.github/workflows/` (or the repository's other CI configuration) if needed so you reproduce the EXACT failing CI command locally on top of the updated branch. When the workflow targets a simulator by name or OS version, run the same command against `platform=iOS Simulator,id={{SIMULATOR_UDID}}` instead.
+4. Implement the minimal, clean fix for any failing CI check(s):
    - Follow the repository's own instructions strictly, and regenerate a generated Xcode project only with its documented command.
    - {{CODE_COMMENT_RULE}}
    - Keep existing PR behavior and contributor intent intact.
-5. Re-run the exact CI check(s) that failed locally, with the same command the workflow step runs (for example an `xcodebuild test` lane, `swift test`, SwiftLint, or a repository script), until every failing check passes cleanly. A check that cannot run locally (missing secret, signing identity, or platform) is not a pass: say so in `checks` and list it in `decision_card.unverified_gaps`.
+5. Re-run the exact CI check(s) that failed locally (when failing checks were reported), with the same command the workflow step runs (for example an `xcodebuild test` lane, `swift test`, SwiftLint, or a repository script), until every failing check passes cleanly. A check that cannot run locally (missing secret, signing identity, or platform) is not a pass: say so in `checks` and list it in `decision_card.unverified_gaps`.
 6. If app/UI code changed, also verify the Simulator build on the leased simulator `{{SIMULATOR_UDID}}`, as described in "Build Commands & Leased Simulator" above.
    - NEVER delete or overwrite existing `before-*.png`, `repro-*.png`, `after-*.png`, or `step-*.png` screenshots in `{{RUN_DIR}}/`. Save setup, navigation, and scratch captures under `/tmp`, never in `{{RUN_DIR}}/`.
    - If you capture fresh screenshots after UI edits, apply the screenshot setup from "Build Commands & Leased Simulator" before the first one, name them `after-ci-1.png`, `after-ci-2.png`, ..., tag their checks with `"phase": "after"`, and list them in `"screenshots"`.
