@@ -273,6 +273,40 @@
         }
       }
     },
+    "%@ new": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ new"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 条新评论"
+          }
+        }
+      }
+    },
+    "%@ new comments, latest from @%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ new comments, latest from @%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 条新评论，最新来自 @%2$@"
+          }
+        }
+      }
+    },
     "%@ points to %@. Installing replaces it after you confirm.": {
       "extractionState": "manual",
       "localizations": {
@@ -1235,6 +1269,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 项"
+          }
+        }
+      }
+    },
+    "1 new": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 new"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 条新评论"
+          }
+        }
+      }
+    },
+    "1 new comment from @%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 new comment from @%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 条新评论，来自 @%@"
           }
         }
       }
@@ -2627,6 +2695,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "批准 → Rex"
+          }
+        }
+      }
+    },
+    "Approved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已批准"
           }
         }
       }
@@ -4870,6 +4955,57 @@
         }
       }
     },
+    "Commented": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commented"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已评论"
+          }
+        }
+      }
+    },
+    "Commented on %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commented on %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "评论了 %@"
+          }
+        }
+      }
+    },
+    "Comments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "评论"
+          }
+        }
+      }
+    },
     "Compare": {
       "extractionState": "manual",
       "localizations": {
@@ -5267,6 +5403,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法安装 k9 命令"
+          }
+        }
+      }
+    },
+    "Couldn't load comments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't load comments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法加载评论"
           }
         }
       }
@@ -6053,6 +6206,23 @@
         }
       }
     },
+    "Loading comments…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading comments…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载评论…"
+          }
+        }
+      }
+    },
     "Looks for a new version once a day and asks before installing it.": {
       "extractionState": "manual",
       "localizations": {
@@ -6100,6 +6270,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "macOS 正在从临时位置运行 K9。这个位置消失后，K9 服务和 k9 命令都会停止工作，也无法安装更新。请退出 K9，把它拖到“应用程序”文件夹，然后从那里打开。"
+          }
+        }
+      }
+    },
+    "Mark Comments as Read": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark Comments as Read"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将评论标为已读"
           }
         }
       }
@@ -6172,6 +6359,40 @@
         }
       }
     },
+    "New": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新"
+          }
+        }
+      }
+    },
+    "New comments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New comments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有新评论"
+          }
+        }
+      }
+    },
     "No changes.": {
       "extractionState": "manual",
       "localizations": {
@@ -6185,6 +6406,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "没有改动。"
+          }
+        }
+      }
+    },
+    "No comments to show": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No comments to show"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有可显示的评论"
           }
         }
       }
@@ -6338,6 +6576,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "好"
+          }
+        }
+      }
+    },
+    "on issue #%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "on issue #%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来自 Issue #%@"
           }
         }
       }
@@ -6631,6 +6886,23 @@
         }
       }
     },
+    "Requested Changes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requested Changes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要求修改"
+          }
+        }
+      }
+    },
     "Restarting the K9 server: it runs version %@, this app is version %@.": {
       "extractionState": "manual",
       "localizations": {
@@ -6678,6 +6950,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新同步终端"
+          }
+        }
+      }
+    },
+    "Reviewed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reviewed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已评审"
           }
         }
       }
@@ -16905,6 +17194,23 @@
         }
       }
     },
+    "Show All (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show All (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示全部（%@）"
+          }
+        }
+      }
+    },
     "Show less": {
       "extractionState": "manual",
       "localizations": {
@@ -16912,6 +17218,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Show less"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起"
+          }
+        }
+      }
+    },
+    "Show Less": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Less"
           }
         },
         "zh-Hans": {

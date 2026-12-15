@@ -78,12 +78,14 @@ public final class K9Store {
         didSet {
             if oldValue != selectedTaskId {
                 settledInProgressTaskId = nil
+                userOpenedTaskId = nil
                 handleSelectedTaskChanged()
                 noteNavigationChange()
             }
         }
     }
     private var settledInProgressTaskId: String?
+    public private(set) var userOpenedTaskId: String?
     public var selectedDraftId: Int? {
         didSet {
             if oldValue != selectedDraftId {
@@ -178,6 +180,8 @@ public final class K9Store {
     public private(set) var isRunningReflect: Bool = false
     public var decisionLogByTaskId: [String: [DecisionLogEntry]] = [:]
     public var taskApiUsageByTaskId: [String: TaskApiUsage] = [:]
+    public private(set) var taskCommentsByTaskId: [String: TaskCommentsResponse] = [:]
+    private var commentsReadRequests: [String: String] = [:]
     public var taskConversationByTaskId: [String: [FollowupMessage]] = [:]
     public var followupTranscriptsByMessageId: [String: FollowupTranscript] = [:]
     public var followupDraftTexts: [String: String] = [:] {
@@ -450,46 +454,61 @@ public final class K9Store {
 
     public var filteredPRTasks: [TaskRecord] {
         let query = normalizedSearchQuery
-        return tasks
+        let matching = tasks
             .filter { task in
                 task.kind == .pr
                     && filterMode.matches(task)
                     && matchesSearch(task, query: query)
             }
-            .sorted(by: Self.newestFirstOrder)
+        return sortedForFilterMode(matching, by: Self.newestFirstOrder)
     }
 
     public var filteredIssueTasks: [TaskRecord] {
         let query = normalizedSearchQuery
-        return tasks
+        let matching = tasks
             .filter { task in
                 task.isIssue
                     && filterMode.matches(task)
                     && matchesSearch(task, query: query)
             }
-            .sorted(by: Self.newestFirstOrder)
+        return sortedForFilterMode(matching, by: Self.newestFirstOrder)
     }
 
     public var filteredEvaluationTasks: [TaskRecord] {
         let query = normalizedSearchQuery
-        return tasks
+        let matching = tasks
             .filter { task in
                 task.isFeatureEval
                     && filterMode.matches(task)
                     && matchesSearch(task, query: query)
             }
-            .sorted(by: Self.stableEvaluationOrder)
+        return sortedForFilterMode(matching, by: Self.stableEvaluationOrder)
     }
 
     public var filteredLocalTasks: [TaskRecord] {
         let query = normalizedSearchQuery
-        return tasks
+        let matching = tasks
             .filter { task in
                 task.isLocal
                     && filterMode.matches(task)
                     && matchesSearch(task, query: query)
             }
-            .sorted(by: Self.stableTaskOrder)
+        return sortedForFilterMode(matching, by: Self.stableTaskOrder)
+    }
+
+    private func sortedForFilterMode(
+        _ list: [TaskRecord],
+        by order: (TaskRecord, TaskRecord) -> Bool
+    ) -> [TaskRecord] {
+        guard filterMode == .comments else { return list.sorted(by: order) }
+        return list.sorted { lhs, rhs in
+            let left = lhs.latestCommentAtDate ?? .distantPast
+            let right = rhs.latestCommentAtDate ?? .distantPast
+            if left != right {
+                return left > right
+            }
+            return order(lhs, rhs)
+        }
     }
 
     public var inProgressTasks: [TaskRecord] {
@@ -646,6 +665,14 @@ public final class K9Store {
 
     public var issueActiveCount: Int {
         tasks.filter { $0.isIssue && $0.status != .archived && $0.status != .onHold }.count
+    }
+
+    public var hasUnreadPRComments: Bool {
+        tasks.contains { $0.kind == .pr && $0.hasUnreadComments }
+    }
+
+    public var hasUnreadIssueComments: Bool {
+        tasks.contains { $0.isIssue && $0.hasUnreadComments }
     }
 
     public var evaluationActiveCount: Int {
@@ -904,6 +931,7 @@ public final class K9Store {
     public func selectTask(_ taskId: String?) {
         selectedDraftId = nil
         selectedTaskId = taskId
+        userOpenedTaskId = taskId
     }
 
     public func selectDraft(_ draftId: Int?) {
@@ -911,9 +939,24 @@ public final class K9Store {
     }
 
     public func selectInboxItem(_ item: K9InboxItem) {
+        applyInboxSelection(item)
+        let taskId: String
         switch item {
         case .decision(let task):
-            selectTask(task.id)
+            taskId = task.id
+        case .draft(let draft, _):
+            taskId = draft.taskId
+        }
+        if selectedTaskId == taskId {
+            userOpenedTaskId = taskId
+        }
+    }
+
+    private func applyInboxSelection(_ item: K9InboxItem) {
+        switch item {
+        case .decision(let task):
+            selectedDraftId = nil
+            selectedTaskId = task.id
         case .draft(let draft, _):
             selectDraft(draft.id)
         }
@@ -1070,6 +1113,12 @@ public final class K9Store {
                 ensureValidSelection()
             }
         }
+        if location.tab.showsTaskList,
+           let taskId = selectedTaskId,
+           location.taskId == taskId || (location.draftId != nil && location.draftId == selectedDraftId)
+        {
+            userOpenedTaskId = taskId
+        }
         if keepsUnread, let sessionId = location.workbenchSessionId, selectedWorkbenchTaskId != nil {
             unreadWorkbenchSessionIds.insert(sessionId)
         }
@@ -1213,6 +1262,7 @@ public final class K9Store {
             }
         }
         selectedTaskId = task.id
+        userOpenedTaskId = task.id
     }
 
     public func refreshSnapshot() async {
@@ -3020,6 +3070,62 @@ public final class K9Store {
         } catch {}
     }
 
+    @discardableResult
+    public func fetchTaskComments(for taskId: String) async -> Bool {
+        guard connectionState.isConnected else { return false }
+        do {
+            let response = try await client.send(
+                action: .getTaskComments,
+                payload: ["task_id": .string(taskId)],
+                timeoutSeconds: 15.0
+            )
+            guard response.ok == true,
+                  let comments = response.data?.decoded(as: TaskCommentsResponse.self)
+            else {
+                return false
+            }
+            if taskCommentsByTaskId[taskId] != comments {
+                taskCommentsByTaskId[taskId] = comments
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    public func markAllCommentsRead(_ task: TaskRecord) async {
+        await markCommentsRead(task, through: task.latestCommentAt)
+        if taskCommentsByTaskId[task.id] != nil {
+            _ = await fetchTaskComments(for: task.id)
+        }
+    }
+
+    public func markCommentsRead(_ task: TaskRecord, through: String?) async {
+        guard connectionState.isConnected else { return }
+        let marker = through ?? ""
+        guard commentsReadRequests[task.id] != marker else { return }
+        commentsReadRequests[task.id] = marker
+        defer {
+            if commentsReadRequests[task.id] == marker {
+                commentsReadRequests[task.id] = nil
+            }
+        }
+        var payload: [String: JSONValue] = ["task_id": .string(task.id)]
+        if let through, !through.isEmpty {
+            payload["through"] = .string(through)
+        }
+        do {
+            let response = try await client.send(
+                action: .setCommentsRead,
+                payload: payload,
+                timeoutSeconds: 15.0
+            )
+            if response.ok == true, let updated = response.snapshot {
+                applySnapshot(updated)
+            }
+        } catch {}
+    }
+
     public func fetchTaskApiUsage(for taskId: String) async {
         guard connectionState.isConnected else { return }
         do {
@@ -4205,7 +4311,7 @@ public final class K9Store {
                 return
             }
             if let first = items.first {
-                selectInboxItem(first)
+                applyInboxSelection(first)
             } else {
                 selectedDraftId = nil
                 selectedTaskId = nil

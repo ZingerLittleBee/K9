@@ -237,6 +237,7 @@ struct SidebarView: View {
         let isHovered = hoveredTab == tab
         let badgeCount = count(for: tab)
         let dotColor = statusDotColor(for: tab)
+        let commentsHint = hasNewComments(in: tab) ? String(localized: "New comments") : nil
 
         return Button {
             withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
@@ -286,6 +287,8 @@ struct SidebarView: View {
             .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
         }
         .buttonStyle(.plain)
+        .help(commentsHint ?? "")
+        .accessibilityHint(commentsHint ?? "")
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 hoveredTab = hovering ? tab : (hoveredTab == tab ? nil : hoveredTab)
@@ -615,8 +618,21 @@ struct SidebarView: View {
             return store.configProblemCount > 0 ? K9Hue.amber.symbolColor : nil
         case .evaluations:
             return store.evaluationPendingReviewCount > 0 ? K9Hue.purple.symbolColor : nil
-        case .prs, .issues, .local:
+        case .prs, .issues:
+            return hasNewComments(in: tab) ? K9Hue.blue.symbolColor : nil
+        case .local:
             return nil
+        }
+    }
+
+    private func hasNewComments(in tab: K9Tab) -> Bool {
+        switch tab {
+        case .prs:
+            return store.hasUnreadPRComments
+        case .issues:
+            return store.hasUnreadIssueComments
+        case .workbench, .inProgress, .evaluations, .local, .inbox, .liveRex, .runtime, .settings:
+            return false
         }
     }
 }

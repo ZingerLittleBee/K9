@@ -1558,6 +1558,10 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let linkedPrNumber: Int?
     public let linkedPrUrl: String?
     public let relatedPrsJson: String?
+    public let commentsReadAt: String?
+    public let latestCommentAt: String?
+    public let latestCommentAuthor: String?
+    public let unreadCommentCount: Int
     public let archiveReason: String?
     public let archiveNote: String?
     public let evalStage: String?
@@ -1607,6 +1611,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let conflictFiles: [String]
     public let relatedPRs: [RelatedPRRecord]
     public let updatedAtDate: Date?
+    public let latestCommentAtDate: Date?
     public var repoLabelSuffix: String = ""
     public var repoPlatform: String = "ios"
     public var repoBaseBranch: String = "main"
@@ -1661,6 +1666,10 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         case linkedPrNumber = "linked_pr_number"
         case linkedPrUrl = "linked_pr_url"
         case relatedPrsJson = "related_prs_json"
+        case commentsReadAt = "comments_read_at"
+        case latestCommentAt = "latest_comment_at"
+        case latestCommentAuthor = "latest_comment_author"
+        case unreadCommentCount = "unread_comment_count"
         case archiveReason = "archive_reason"
         case archiveNote = "archive_note"
         case evalStage = "eval_stage"
@@ -1767,6 +1776,10 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         linkedPrNumber = try? container.decodeIfPresent(Int.self, forKey: .linkedPrNumber)
         linkedPrUrl = try container.decodeIfPresent(String.self, forKey: .linkedPrUrl)
         relatedPrsJson = try? container.decodeIfPresent(String.self, forKey: .relatedPrsJson)
+        commentsReadAt = try? container.decodeIfPresent(String.self, forKey: .commentsReadAt)
+        latestCommentAt = try? container.decodeIfPresent(String.self, forKey: .latestCommentAt)
+        latestCommentAuthor = try? container.decodeIfPresent(String.self, forKey: .latestCommentAuthor)
+        unreadCommentCount = (try? container.decodeIfPresent(Int.self, forKey: .unreadCommentCount)) ?? 0
         archiveReason = try container.decodeIfPresent(String.self, forKey: .archiveReason)
         archiveNote = try? container.decodeIfPresent(String.self, forKey: .archiveNote)
         evalStage = try? container.decodeIfPresent(String.self, forKey: .evalStage)
@@ -1860,10 +1873,15 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             relatedPRs = []
         }
         updatedAtDate = K9Formatter.parseISO(updatedAt)
+        latestCommentAtDate = K9Formatter.parseISO(latestCommentAt)
     }
 
     public var needsDevice: Bool {
         needsDeviceRaw != 0
+    }
+
+    public var hasUnreadComments: Bool {
+        unreadCommentCount > 0 && status != .archived
     }
 
     public var isPR: Bool {
@@ -3860,6 +3878,84 @@ public struct TaskApiUsage: Codable, Hashable, Sendable {
     }
 }
 
+public enum TaskCommentKind: String, Hashable, Sendable {
+    case comment = "comment"
+    case review = "review"
+    case reviewComment = "review_comment"
+}
+
+public struct TaskCommentEntry: Decodable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let kind: TaskCommentKind
+    public let author: String
+    public let createdAt: String
+    public let url: String?
+    public let body: String
+    public let state: String?
+    public let path: String?
+    public let source: String?
+    public let unread: Bool
+    public let createdAtDate: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case kind
+        case author
+        case createdAt = "created_at"
+        case url
+        case body
+        case state
+        case path
+        case source
+        case unread
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let strVal = try? container.decode(String.self, forKey: .id) {
+            id = strVal
+        } else {
+            id = try String(container.decode(Int.self, forKey: .id))
+        }
+        kind = (try? container.decodeIfPresent(String.self, forKey: .kind))
+            .flatMap(TaskCommentKind.init(rawValue:)) ?? .comment
+        author = (try? container.decodeIfPresent(String.self, forKey: .author)) ?? "unknown"
+        createdAt = (try? container.decodeIfPresent(String.self, forKey: .createdAt)) ?? ""
+        url = try? container.decodeIfPresent(String.self, forKey: .url)
+        body = (try? container.decodeIfPresent(String.self, forKey: .body)) ?? ""
+        state = try? container.decodeIfPresent(String.self, forKey: .state)
+        path = try? container.decodeIfPresent(String.self, forKey: .path)
+        source = try? container.decodeIfPresent(String.self, forKey: .source)
+        unread = (try? container.decodeIfPresent(Bool.self, forKey: .unread)) ?? false
+        createdAtDate = K9Formatter.parseISO(createdAt)
+    }
+}
+
+public struct TaskCommentsResponse: Decodable, Hashable, Sendable {
+    public let taskId: String
+    public let readAt: String?
+    public let latestCommentAt: String?
+    public let unreadCount: Int
+    public let comments: [TaskCommentEntry]
+
+    enum CodingKeys: String, CodingKey {
+        case taskId = "task_id"
+        case readAt = "read_at"
+        case latestCommentAt = "latest_comment_at"
+        case unreadCount = "unread_count"
+        case comments
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        taskId = (try? container.decodeIfPresent(String.self, forKey: .taskId)) ?? ""
+        readAt = try? container.decodeIfPresent(String.self, forKey: .readAt)
+        latestCommentAt = try? container.decodeIfPresent(String.self, forKey: .latestCommentAt)
+        unreadCount = (try? container.decodeIfPresent(Int.self, forKey: .unreadCount)) ?? 0
+        comments = (try? container.decodeIfPresent(K9LossyArray<TaskCommentEntry>.self, forKey: .comments))?.elements ?? []
+    }
+}
+
 public struct ProviderBilling: Hashable, Sendable {
     public var monthlyBudgetUsd: Double?
     public var inputUsdPerMtok: Double?
@@ -4253,6 +4349,8 @@ public enum IpcAction: String, Codable, Sendable {
     case dismissProjectDocumentDraft = "dismiss_project_document_draft"
     case getApiUsage = "get_api_usage"
     case getTaskApiUsage = "get_task_api_usage"
+    case getTaskComments = "get_task_comments"
+    case setCommentsRead = "set_comments_read"
     case shutdown = "shutdown"
 }
 
@@ -4446,6 +4544,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
 
 public enum K9FilterMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     case active = "active"
+    case comments = "comments"
     case needsDecision = "needs_decision"
     case running = "running"
     case ready = "ready"
@@ -4457,6 +4556,7 @@ public enum K9FilterMode: String, CaseIterable, Identifiable, Hashable, Sendable
     public var title: String {
         switch self {
         case .active: return String(localized: "Active")
+        case .comments: return String(localized: "Comments")
         case .needsDecision: return String(localized: "Decision")
         case .running: return String(localized: "Running")
         case .ready: return String(localized: "Ready")
@@ -4469,6 +4569,8 @@ public enum K9FilterMode: String, CaseIterable, Identifiable, Hashable, Sendable
         switch self {
         case .active:
             return task.status != .archived && task.status != .onHold
+        case .comments:
+            return task.status != .archived && task.latestCommentAt != nil
         case .needsDecision:
             return task.status == .needsDecision || task.status == .needsReview
         case .running:

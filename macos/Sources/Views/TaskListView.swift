@@ -655,6 +655,10 @@ private struct TaskRowView: View, Equatable {
                     Spacer(minLength: 6)
 
                     HStack(alignment: .center, spacing: 7) {
+                        if task.hasUnreadComments {
+                            UnreadCommentsPill(task: task, inverted: isEmphasized, colorScheme: colorScheme)
+                        }
+
                         if !task.isPR, let prNumber = task.linkedPrNumber {
                             rowQuietCounter(
                                 text: "#\(String(prNumber))",
@@ -961,23 +965,7 @@ private struct TaskRowView: View, Equatable {
     }
 
     private func rowMiniPill(text: String, symbol: String, hue: K9Hue?, inverted: Bool) -> some View {
-        HStack(alignment: .center, spacing: 3) {
-            Image(systemName: symbol)
-                .font(.system(size: 9.5, weight: .semibold))
-                .frame(height: 12, alignment: .center)
-            Text(text)
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-        }
-        .foregroundStyle(inverted ? Color.white.opacity(0.92) : (hue?.textColor ?? K9TextColor.secondary))
-        .padding(.horizontal, 5.5)
-        .padding(.vertical, 2)
-        .background(
-            Capsule()
-                .fill(inverted ? Color.white.opacity(0.2) : (hue?.softFillColor ?? K9Surface.subtleFill(colorScheme)))
-        )
-        .fixedSize(horizontal: true, vertical: false)
+        TaskRowMiniPill(text: text, symbol: symbol, hue: hue, inverted: inverted, colorScheme: colorScheme)
     }
 
     private func conflictTooltip(for task: TaskRecord, state: MergeConflictState) -> String {
@@ -1150,6 +1138,15 @@ private struct TaskRowContextMenuContent: View {
 
         Divider()
 
+        if task.hasUnreadComments {
+            Button {
+                Task { await store.markAllCommentsRead(task) }
+            } label: {
+                Label(String(localized: "Mark Comments as Read"), systemImage: "checkmark.bubble")
+            }
+            .disabled(!store.connectionState.isConnected)
+        }
+
         if task.hasGitHubItem {
             Button {
                 store.openGitHubURL(for: task)
@@ -1211,9 +1208,15 @@ private struct InboxRowView: View, Equatable {
                         .foregroundStyle(isEmphasized ? Color.white : Color.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                    Text("@\(task.author) · \(task.relativeUpdatedAge)")
-                        .font(K9Type.caption)
-                        .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : K9TextColor.secondary)
+                    HStack(alignment: .center, spacing: 6) {
+                        Text("@\(task.author) · \(task.relativeUpdatedAge)")
+                            .font(K9Type.caption)
+                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : K9TextColor.secondary)
+                        if task.hasUnreadComments {
+                            Spacer(minLength: 6)
+                            UnreadCommentsPill(task: task, inverted: isEmphasized, colorScheme: colorScheme)
+                        }
+                    }
 
                 case .draft(let draft, let relatedTask):
                     HStack(alignment: .center, spacing: 6) {
@@ -1235,10 +1238,16 @@ private struct InboxRowView: View, Equatable {
                         .foregroundStyle(isEmphasized ? Color.white : Color.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                    Text(draft.body.replacingOccurrences(of: "\n", with: " "))
-                        .font(K9Type.caption)
-                        .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : K9TextColor.secondary)
-                        .lineLimit(1)
+                    HStack(alignment: .center, spacing: 6) {
+                        Text(draft.body.replacingOccurrences(of: "\n", with: " "))
+                            .font(K9Type.caption)
+                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : K9TextColor.secondary)
+                            .lineLimit(1)
+                        if let relatedTask, relatedTask.hasUnreadComments {
+                            Spacer(minLength: 6)
+                            UnreadCommentsPill(task: relatedTask, inverted: isEmphasized, colorScheme: colorScheme)
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 10)
@@ -1276,5 +1285,59 @@ private struct InboxRowView: View, Equatable {
         case .close: return String(localized: "close")
         case .merge: return String(localized: "merge")
         }
+    }
+}
+
+private struct TaskRowMiniPill: View {
+    let text: String
+    let symbol: String
+    let hue: K9Hue?
+    let inverted: Bool
+    let colorScheme: ColorScheme
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 3) {
+            Image(systemName: symbol)
+                .font(.system(size: 9.5, weight: .semibold))
+                .frame(height: 12, alignment: .center)
+            Text(text)
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .foregroundStyle(inverted ? Color.white.opacity(0.92) : (hue?.textColor ?? K9TextColor.secondary))
+        .padding(.horizontal, 5.5)
+        .padding(.vertical, 2)
+        .background(
+            Capsule()
+                .fill(inverted ? Color.white.opacity(0.2) : (hue?.softFillColor ?? K9Surface.subtleFill(colorScheme)))
+        )
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+private struct UnreadCommentsPill: View {
+    let task: TaskRecord
+    let inverted: Bool
+    let colorScheme: ColorScheme
+
+    var body: some View {
+        TaskRowMiniPill(
+            text: String(task.unreadCommentCount),
+            symbol: "bubble.left.fill",
+            hue: .blue,
+            inverted: inverted,
+            colorScheme: colorScheme
+        )
+        .help(summary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary)
+    }
+
+    private var summary: String {
+        let author = task.latestCommentAuthor ?? ""
+        return task.unreadCommentCount == 1
+            ? String(localized: "1 new comment from @\(author)")
+            : String(localized: "\(String(task.unreadCommentCount)) new comments, latest from @\(author)")
     }
 }

@@ -281,6 +281,10 @@ struct InspectorView: View {
                         relatedPRsCard(task: task)
                     }
 
+                    if task.latestCommentAt != nil {
+                        TaskCommentsCardView(store: store, task: task)
+                    }
+
                     if task.isFeatureEval && task.status != .archived && !isReadyForPR(task: task, artifacts: artifacts) {
                         featureEvaluationCard(task: task, artifacts: artifacts)
                     }
