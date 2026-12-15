@@ -22,12 +22,12 @@ public enum K9TerminalCursorStyle: String, Codable, CaseIterable, Sendable {
 
     init(rexValue: String?) {
         switch rexValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "block":
-            self = .block
+        case "bar":
+            self = .bar
         case "underline":
             self = .underline
         default:
-            self = .bar
+            self = .block
         }
     }
 }
@@ -81,8 +81,8 @@ public struct K9TerminalAppearance: Codable, Equatable, Sendable {
         fontSize: Int = K9TerminalAppearance.fallbackFontSize,
         lineHeight: Int = 100,
         fontThicken: Bool = true,
-        cursorStyle: K9TerminalCursorStyle = .bar,
-        cursorBlink: Bool = true,
+        cursorStyle: K9TerminalCursorStyle = .block,
+        cursorBlink: Bool = false,
         paddingX: Int = 12,
         paddingY: Int = 10,
         colorSource: K9TerminalColorSource = .rex,
@@ -280,6 +280,21 @@ enum K9TerminalHex {
         )
     }
 
+    static func luminance(_ color: TerminalColor) -> Double {
+        0.299 * Double(color.red) + 0.587 * Double(color.green) + 0.114 * Double(color.blue)
+    }
+
+    static func contrastingCursorText(for cursor: String, background: String?) -> String {
+        guard let cursorColor = color(cursor) else { return "FFFFFF" }
+        if luminance(cursorColor) < 128 {
+            return "FFFFFF"
+        }
+        if let background, let bgColor = color(background), luminance(bgColor) < 128 {
+            return background
+        }
+        return "000000"
+    }
+
     static func palette(_ entries: [Int: String]) -> [Int: String] {
         var result: [Int: String] = [:]
         for (index, value) in entries where (0 ... 255).contains(index) {
@@ -322,7 +337,7 @@ public struct K9TerminalColors: Equatable, Sendable {
         let normalizedPalette = K9TerminalHex.palette(palette)
         let bgColor = K9TerminalHex.color(normalizedBackground) ?? TerminalColor(red: 0, green: 0, blue: 0)
         let fgColor = K9TerminalHex.color(normalizedForeground) ?? TerminalColor(red: 255, green: 255, blue: 255)
-        let luminance = 0.299 * Double(bgColor.red) + 0.587 * Double(bgColor.green) + 0.114 * Double(bgColor.blue)
+        let luminance = K9TerminalHex.luminance(bgColor)
 
         self.background = normalizedBackground
         self.foreground = normalizedForeground
@@ -357,8 +372,9 @@ public struct K9TerminalColors: Equatable, Sendable {
             builder.withForeground(foreground)
             if let cursor {
                 builder.withCursorColor(cursor)
-            }
-            if let cursorText {
+                let resolvedCursorText = cursorText ?? K9TerminalHex.contrastingCursorText(for: cursor, background: background)
+                builder.withCursorText(resolvedCursorText)
+            } else if let cursorText {
                 builder.withCursorText(cursorText)
             }
             if let selectionBackground {
@@ -574,6 +590,7 @@ public struct RexTerminalTheme: Codable, Equatable, Sendable {
     public var foreground: String?
     public var background: String?
     public var cursor: String?
+    public var cursorText: String?
     public var palette: [Int: String]
     public var scheme: String?
 
@@ -581,6 +598,7 @@ public struct RexTerminalTheme: Codable, Equatable, Sendable {
         case foreground
         case background
         case cursor
+        case cursorText
         case palette
         case scheme
     }
@@ -589,12 +607,14 @@ public struct RexTerminalTheme: Codable, Equatable, Sendable {
         foreground: String? = nil,
         background: String? = nil,
         cursor: String? = nil,
+        cursorText: String? = nil,
         palette: [Int: String] = [:],
         scheme: String? = nil
     ) {
         self.foreground = K9TerminalHex.normalize(foreground)
         self.background = K9TerminalHex.normalize(background)
         self.cursor = K9TerminalHex.normalize(cursor)
+        self.cursorText = K9TerminalHex.normalize(cursorText)
         self.palette = K9TerminalHex.palette(palette)
         self.scheme = scheme == "light" || scheme == "dark" ? scheme : nil
     }
@@ -613,6 +633,7 @@ public struct RexTerminalTheme: Codable, Equatable, Sendable {
             foreground: object["foreground"] as? String,
             background: object["background"] as? String,
             cursor: object["cursor"] as? String,
+            cursorText: (object["cursorText"] as? String) ?? (object["cursor_text"] as? String),
             palette: palette,
             scheme: object["scheme"] as? String
         )
@@ -624,13 +645,14 @@ public struct RexTerminalTheme: Codable, Equatable, Sendable {
             foreground: try? container.decodeIfPresent(String.self, forKey: .foreground),
             background: try? container.decodeIfPresent(String.self, forKey: .background),
             cursor: try? container.decodeIfPresent(String.self, forKey: .cursor),
+            cursorText: try? container.decodeIfPresent(String.self, forKey: .cursorText),
             palette: (try? container.decodeIfPresent([Int: String].self, forKey: .palette)) ?? [:],
             scheme: try? container.decodeIfPresent(String.self, forKey: .scheme)
         )
     }
 
     public var isBuiltIn: Bool {
-        foreground == nil && background == nil && cursor == nil && palette.isEmpty
+        foreground == nil && background == nil && cursor == nil && cursorText == nil && palette.isEmpty
     }
 
     public func terminalConfiguration() -> TerminalConfiguration {
@@ -643,6 +665,10 @@ public struct RexTerminalTheme: Codable, Equatable, Sendable {
             }
             if let cursor {
                 builder.withCursorColor(cursor)
+                let resolvedCursorText = cursorText ?? K9TerminalHex.contrastingCursorText(for: cursor, background: background)
+                builder.withCursorText(resolvedCursorText)
+            } else if let cursorText {
+                builder.withCursorText(cursorText)
             }
             for (index, color) in palette.sorted(by: { $0.key < $1.key }) {
                 builder.withPalette(index, color: "#\(color)")
