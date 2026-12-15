@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AuthEvent, AuthInteraction, AuthPrompt } from "@earendil-works/pi-ai";
 import { resolveSecret } from "./config";
-import { credentialSummarySync, hasCredentialSync, installationId, redactCredentials } from "./credentials";
+import { credentialStore, credentialSummarySync, installationId, redactCredentials } from "./credentials";
 import { models } from "./pi-models";
 import type { ProviderConfig, ProviderType, SubscriptionLoginFlow, SubscriptionLoginPrompt } from "./types";
 
@@ -75,7 +75,11 @@ export function channelReadiness(provider: ProviderConfig): ChannelReadiness {
     if (!def) {
       return { ready: false, reason: `${String(provider.type)} has no subscription sign-in` };
     }
-    return hasCredentialSync(def.pi_provider)
+    const summary = credentialSummarySync(def.pi_provider);
+    if (summary.problem) {
+      return { ready: false, reason: summary.problem };
+    }
+    return summary.signed_in
       ? { ready: true, reason: null }
       : { ready: false, reason: `not signed in to ${def.label} (run "k9 login")` };
   }
@@ -392,6 +396,10 @@ export async function startSubscriptionLogin(
       throw new Error("Another sign-in is in progress");
     }
     return copyFlow(running.flow);
+  }
+  const storeProblem = credentialStore.problemSync();
+  if (storeProblem) {
+    throw new Error(storeProblem);
   }
   let markFirstStep = () => {};
   const firstStep = new Promise<void>((resolve) => {

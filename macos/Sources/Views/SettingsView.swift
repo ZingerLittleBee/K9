@@ -1800,6 +1800,9 @@ struct SettingsView: View {
                 .lineLimit(1)
         } else if settings.agentModelBudgetBlocked == true {
             K9StatusBadge(text: String(localized: "Monthly Budget Reached"), tone: .red)
+        } else if let problem = settings.agentModelProblem {
+            K9StatusBadge(text: String(localized: "Model Not Available"), tone: .amber)
+                .help(problem)
         } else {
             K9StatusBadge(text: String(localized: "Not Configured"), tone: .amber)
         }

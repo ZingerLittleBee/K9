@@ -40,7 +40,7 @@ struct ApiUsageSummaryTiles: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
-            Text(verbatim: K9Formatter.usd(totals.costUsd))
+            Text(verbatim: totals.isFullySubscription ? String(localized: "Subscription") : K9Formatter.usd(totals.costUsd))
                 .font(.system(size: 18, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(totals.calls > 0 ? Color.primary : K9TextColor.tertiary)
@@ -439,8 +439,8 @@ struct ApiUsagePurposeList: View {
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(K9TextColor.tertiary)
                             .gridColumnAlignment(.trailing)
-                        Text(verbatim: K9Formatter.usd(item.costUsd))
-                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        Text(verbatim: item.isFullySubscription ? String(localized: "Subscription") : K9Formatter.usd(item.costUsd))
+                            .font(.system(size: 11.5, weight: .medium, design: item.isFullySubscription ? .default : .monospaced))
                             .monospacedDigit()
                             .gridColumnAlignment(.trailing)
                     }
@@ -467,7 +467,7 @@ struct TaskApiUsageCardView: View {
             onToggle: { isExpanded.toggle() }
         ) {
             HStack(alignment: .center, spacing: 6) {
-                if isFullySubscription {
+                if usage.totals.isFullySubscription {
                     Text("Subscription")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(K9TextColor.secondary)
@@ -491,10 +491,6 @@ struct TaskApiUsageCardView: View {
             }
             .padding(12)
         }
-    }
-
-    private var isFullySubscription: Bool {
-        !usage.entries.isEmpty && usage.entries.allSatisfy(\.isSubscription)
     }
 
     private func entryRow(_ entry: ApiUsageEntry) -> some View {

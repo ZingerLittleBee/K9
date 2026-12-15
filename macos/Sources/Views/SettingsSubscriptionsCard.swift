@@ -9,6 +9,7 @@ struct SettingsSubscriptionsCard: View {
     let onSignIn: (String) -> Void
 
     @State private var signingOut: Set<String> = []
+    @State private var switching: Set<String> = []
 
     static func rowID(_ id: String) -> String {
         "subscription:\(id)"
@@ -35,7 +36,7 @@ struct SettingsSubscriptionsCard: View {
             if let account = subscription.account, !account.isEmpty {
                 parts.append(String(localized: "Signed in as \(account)"))
             }
-        } else {
+        } else if subscription.problem == nil {
             parts.append(String(localized: "Not signed in"))
         }
         return parts.joined(separator: " · ")
@@ -57,6 +58,13 @@ struct SettingsSubscriptionsCard: View {
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                if let problem = subscription.problem {
+                    Text(problem)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(K9Hue.red.textColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
                 if let error = rowErrors[rowID], !error.isEmpty {
                     Text(error)
                         .font(.system(size: 11, weight: .medium))
@@ -67,9 +75,18 @@ struct SettingsSubscriptionsCard: View {
             Spacer(minLength: 8)
             K9StatusBadge(
                 text: subscription.signedIn ? String(localized: "Signed In") : String(localized: "Not Signed In"),
-                tone: subscription.signedIn ? .green : .gray
+                tone: subscription.signedIn ? .green : (subscription.problem == nil ? .gray : .red)
             )
             .fixedSize()
+            if settings.canUseSubscription(subscription) {
+                SettingsActionButton(
+                    title: String(localized: "Use ChatGPT"),
+                    isEnabled: canWrite && !switching.contains(subscription.id)
+                ) {
+                    use(subscription)
+                }
+                .help(String(localized: "Make the ChatGPT channel active. The current channel moves to the fallback order."))
+            }
             if subscription.signedIn {
                 SettingsActionButton(
                     title: String(localized: "Sign Out"),
@@ -87,6 +104,19 @@ struct SettingsSubscriptionsCard: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+    }
+
+    private func use(_ subscription: SettingsSubscription) {
+        let rowID = Self.rowID(subscription.id)
+        rowErrors[rowID] = nil
+        switching.insert(subscription.id)
+        Task {
+            let ok = await store.useSubscription(subscription.id)
+            switching.remove(subscription.id)
+            if !ok {
+                rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Couldn't switch to ChatGPT."))
+            }
+        }
     }
 
     private func signOut(_ subscription: SettingsSubscription) {

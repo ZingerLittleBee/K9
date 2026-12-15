@@ -115,6 +115,7 @@ import {
 import { previewSnapshots, readPreviewLogTail, reconcilePreviews, startPreview, stopPreview } from "./preview";
 import { getRexFinalLogPath, loadBundledPromptTemplates } from "./prompts";
 import {
+  activateSubscriptionChannel,
   applySettingsMutation,
   buildSettingsPayload,
   ensureSubscriptionChannel,
@@ -1953,6 +1954,14 @@ export async function runServerDaemon(): Promise<void> {
                 req.payload?.activate === true
               );
               sendResp(true, flow, undefined, buildSnapshot());
+              break;
+            }
+            case "subscription_use": {
+              const subscription = typeof req.payload?.subscription === "string" ? req.payload.subscription.trim() : "";
+              const outcome = activateSubscriptionChannel(subscription, log);
+              broadcastSettingsUpdated();
+              broadcastSnapshot();
+              sendResp(true, outcome, undefined, buildSnapshot());
               break;
             }
             case "subscription_login_respond": {

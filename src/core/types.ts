@@ -55,6 +55,7 @@ export interface ApiUsageTotals {
   cost_usd: number;
   calls: number;
   unpriced_calls: number;
+  subscription_calls: number;
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens: number;
@@ -96,6 +97,7 @@ export interface ApiUsagePurposeTotal {
   purpose: ApiUsagePurpose;
   cost_usd: number;
   calls: number;
+  subscription_calls: number;
 }
 
 export interface ApiUsageReport {
@@ -1001,6 +1003,7 @@ export interface IpcRequest {
     | "subscription_login_cancel"
     | "subscription_login_get"
     | "subscription_logout"
+    | "subscription_use"
     | "provider_test"
     | "environment_check"
     | "get_project_document"

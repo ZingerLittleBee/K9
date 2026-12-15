@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { agentBudgetBlocked, agentProviderLabel } from "./agent-model";
+import { agentBudgetBlocked, agentModelProblem, agentProviderLabel } from "./agent-model";
 import {
   DEFAULT_RISK_CONFIG,
   deviceInstallCommandProblem,
@@ -181,6 +181,7 @@ export interface SettingsSubscription {
   signed_in: boolean;
   account: string | null;
   expires_at: string | null;
+  problem: string | null;
   channels: string[];
 }
 
@@ -194,6 +195,7 @@ export interface SettingsPayload {
   engines: SettingsEngine[];
   agent_model: string | null;
   agent_model_budget_blocked: boolean;
+  agent_model_problem: string | null;
   github_login: string | null;
   server: SettingsServerInfo;
   simulators: SettingsSimulator[];
@@ -693,6 +695,7 @@ function subscriptionSettings(config: K9Config): SettingsSubscription[] {
       signed_in: summary.signed_in,
       account: summary.account,
       expires_at: summary.expires_at,
+      problem: summary.problem,
       channels: Object.entries(config.dispatcher.providers)
         .filter(([, provider]) => channelSubscription(provider)?.id === def.id)
         .map(([name]) => name),
@@ -758,6 +761,7 @@ export async function buildSettingsPayload(
     engines: engineSettings(config),
     agent_model: agentProviderLabel(config),
     agent_model_budget_blocked: agentBudgetBlocked(config),
+    agent_model_problem: agentModelProblem(config),
     github_login: githubLogin,
     server,
     ...simulatorSettings(config, db, catalog),
@@ -1141,8 +1145,8 @@ function providerBillingValue(payload: Payload, field: ProviderBillingField): nu
   return value;
 }
 
-function providerAuthValue(payload: Payload): ProviderAuth {
-  const auth = payloadText(payload, "auth") || "api_key";
+function providerAuthValue(payload: Payload, current: ProviderConfig | null): ProviderAuth {
+  const auth = payloadText(payload, "auth") || (current?.auth === "subscription" ? "subscription" : "api_key");
   if (auth !== "api_key" && auth !== "subscription") {
     throw new Error('Authentication must be "api_key" or "subscription"');
   }
@@ -1194,7 +1198,6 @@ function upsertProvider(payload: Payload, log: LogFn, db: K9Database): SettingsE
   if (!PROVIDER_TYPES.includes(type as ProviderType)) {
     throw new Error(`Provider type must be one of ${PROVIDER_TYPES.join(", ")}`);
   }
-  const auth = providerAuthValue(payload);
   const model = payloadText(payload, "model");
   if (!model) {
     throw new Error("Model cannot be empty");
@@ -1203,6 +1206,8 @@ function upsertProvider(payload: Payload, log: LogFn, db: K9Database): SettingsE
   const section = `dispatcher.providers.${name}`;
   const existing =
     renamedFrom === null && Object.hasOwn(config.dispatcher.providers, name) ? config.dispatcher.providers[name] : null;
+  const previous = renamedFrom !== null ? config.dispatcher.providers[renamedFrom] : null;
+  const auth = providerAuthValue(payload, existing ?? previous);
 
   let edits: ConfigEdit[];
   if (auth === "subscription") {
@@ -1225,7 +1230,6 @@ function upsertProvider(payload: Payload, log: LogFn, db: K9Database): SettingsE
     if (existing?.auth !== undefined) {
       edits.push({ section, key: "auth", value: null });
     }
-    const previous = renamedFrom !== null ? config.dispatcher.providers[renamedFrom] : null;
     for (const field of PROVIDER_BILLING_FIELDS) {
       const value = providerBillingValue(payload, field);
       if (value !== undefined) {
@@ -1378,6 +1382,18 @@ function setSecret(payload: Payload, log: LogFn): SettingsEffects {
     activateProvider(candidates[0], log);
   }
   return NO_EFFECTS;
+}
+
+export function activateSubscriptionChannel(id: string, log: LogFn): SubscriptionLoginResult {
+  const def = requireSubscription(id);
+  const summary = credentialSummarySync(def.pi_provider);
+  if (summary.problem) {
+    throw new Error(summary.problem);
+  }
+  if (!summary.signed_in) {
+    throw new Error(`Not signed in to ${def.label}. Sign in first`);
+  }
+  return ensureSubscriptionChannel(def.id, { activate: true, log });
 }
 
 async function signOutSubscription(payload: Payload, log: LogFn): Promise<SettingsEffects> {
