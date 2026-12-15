@@ -429,6 +429,7 @@ struct ContentView: View {
                 .frame(width: 14, height: 14, alignment: .center)
             }
             .padding(.leading, store.isSidebarCollapsed ? Self.collapsedTitleLeading : 14)
+            .allowsHitTesting(false)
 
             Spacer(minLength: 12)
 
@@ -564,6 +565,7 @@ struct ContentView: View {
                     .fill(K9Surface.hairlineBorder(colorScheme))
                     .frame(width: 1, height: 13)
                     .padding(.horizontal, 3)
+                    .allowsHitTesting(false)
 
                 topIconButton(
                     id: "enqueue",

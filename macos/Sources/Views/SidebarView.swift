@@ -14,9 +14,8 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear
+            K9WindowDragArea()
                 .frame(height: K9Surface.topChromeHeight)
-                .background(K9WindowDragArea())
 
             workspaceHeader
                 .padding(.horizontal, 14)
