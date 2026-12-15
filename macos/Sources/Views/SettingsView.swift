@@ -590,15 +590,19 @@ struct SettingsView: View {
         }
         .sheet(item: $providerEditor) { context in
             ProviderEditorSheet(store: store, provider: context.provider)
+                .focusEffectDisabled()
         }
         .sheet(item: $subscriptionSignIn) { context in
             SubscriptionLoginSheet(store: store, subscriptionId: context.subscriptionId)
+                .focusEffectDisabled()
         }
         .sheet(item: $engineEditor) { context in
             EngineEditorSheet(store: store, engine: context.engine)
+                .focusEffectDisabled()
         }
         .sheet(isPresented: $showsNewSimulator) {
             NewSimulatorSheet(store: store)
+                .focusEffectDisabled()
         }
     }
 
@@ -687,10 +691,7 @@ struct SettingsView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .strokeBorder(
-                    isSearchFocused ? Color.accentColor.opacity(0.65) : K9Surface.hairlineBorder(colorScheme),
-                    lineWidth: isSearchFocused ? 1 : 0.5
-                )
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
     }
 
@@ -2941,6 +2942,7 @@ private struct SettingsNativeScrollBridge: View {
             buildView: { slotID in
                 AnyView(
                     buildView(slotID)
+                        .focusEffectDisabled()
                         .environment(\.colorScheme, colorScheme)
                         .environment(\.locale, locale)
                         .environment(\.settingsSearchQuery, query)
@@ -4944,10 +4946,7 @@ struct SettingsStepperField: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    .strokeBorder(
-                        isFocused ? Color.accentColor.opacity(0.65) : K9Surface.hairlineBorder(colorScheme),
-                        lineWidth: isFocused ? 1 : 0.5
-                    )
+                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
             )
 
             Stepper(label, onIncrement: incrementAction, onDecrement: decrementAction)
@@ -5285,7 +5284,7 @@ struct SettingsTagList: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.accentColor.opacity(0.65), lineWidth: 1)
+                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
             )
             .onAppear {
                 DispatchQueue.main.async {
@@ -5651,6 +5650,7 @@ struct SettingsTerminalThemePicker: View {
                     onSelect(name)
                 }
             }
+            .focusEffectDisabled()
         }
     }
 }
@@ -5772,10 +5772,7 @@ struct SettingsTerminalThemeList: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .strokeBorder(
-                    isSearchFocused ? Color.accentColor.opacity(0.65) : K9Surface.hairlineBorder(colorScheme),
-                    lineWidth: isSearchFocused ? 1 : 0.5
-                )
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
     }
 }

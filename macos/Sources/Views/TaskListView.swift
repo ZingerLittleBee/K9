@@ -70,10 +70,7 @@ struct TaskListView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                    .strokeBorder(
-                        isSearchFocused ? Color.accentColor.opacity(0.65) : K9Surface.hairlineBorder(colorScheme),
-                        lineWidth: isSearchFocused ? 1 : 0.5
-                    )
+                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
             )
 
             Group {

@@ -204,28 +204,9 @@ enum K9ComposerPasteboardExtractor {
 
 private final class K9ComposerTextView: NSTextView {
     var onReceivePasteboard: ((NSPasteboard, Bool) -> Bool)?
-    var onFocusChange: ((Bool) -> Void)?
     var onWidthChange: (() -> Void)?
     var onDropTargetChange: ((Bool) -> Void)?
     private var lastMeasuredWidth: CGFloat = 0
-
-    override func becomeFirstResponder() -> Bool {
-        let accepted = super.becomeFirstResponder()
-        if accepted {
-            let callback = onFocusChange
-            DispatchQueue.main.async { callback?(true) }
-        }
-        return accepted
-    }
-
-    override func resignFirstResponder() -> Bool {
-        let accepted = super.resignFirstResponder()
-        if accepted {
-            let callback = onFocusChange
-            DispatchQueue.main.async { callback?(false) }
-        }
-        return accepted
-    }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
@@ -313,7 +294,6 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
     let isEditable: Bool
     let onSubmit: () -> Void
     let onReceivePasteboard: (NSPasteboard, Bool) -> Bool
-    let onFocusChange: (Bool) -> Void
     let onDropTargetChange: (Bool) -> Void
 
     static let font = NSFont.systemFont(ofSize: 13)
@@ -380,7 +360,6 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
         guard let textView = scrollView.documentView as? K9ComposerTextView else { return }
         let coordinator = context.coordinator
         textView.onReceivePasteboard = { coordinator.parent.onReceivePasteboard($0, $1) }
-        textView.onFocusChange = { coordinator.parent.onFocusChange($0) }
         textView.onDropTargetChange = { coordinator.parent.onDropTargetChange($0) }
         textView.onWidthChange = { coordinator.recalculateHeight() }
         textView.isEditable = isEditable
@@ -509,7 +488,6 @@ public struct K9RichChatComposer: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editorHeight: CGFloat = K9ComposerTextEditor.minHeight
-    @State private var isFocused: Bool = false
     @State private var isDropTargeted: Bool = false
     @State private var isEnginePopoverOpen: Bool = false
     @State private var fallbackController = K9RichComposerController()
@@ -590,17 +568,11 @@ public struct K9RichChatComposer: View {
         if isDropTargeted {
             return Color.accentColor
         }
-        if isFocused {
-            return Color.accentColor.opacity(0.55)
-        }
         return K9Surface.hairlineBorder(colorScheme)
     }
 
     private var cardBorderWidth: CGFloat {
-        if isDropTargeted {
-            return 2
-        }
-        return isFocused ? 1 : 0.5
+        isDropTargeted ? 2 : 0.5
     }
 
     public var body: some View {
@@ -671,7 +643,6 @@ public struct K9RichChatComposer: View {
         } isTargeted: { targeted in
             isDropTargeted = !isDisabled && targeted
         }
-        .animation(K9Motion.hoverEase, value: isFocused)
         .animation(K9Motion.hoverEase, value: isDropTargeted)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: attachments.map(\.id))
     }
@@ -698,11 +669,6 @@ public struct K9RichChatComposer: View {
                     }
                 },
                 onReceivePasteboard: receivePasteboard,
-                onFocusChange: { focused in
-                    if isFocused != focused {
-                        isFocused = focused
-                    }
-                },
                 onDropTargetChange: { targeted in
                     isDropTargeted = !isDisabled && targeted
                 }
@@ -820,6 +786,7 @@ public struct K9RichChatComposer: View {
             }
             .padding(6)
             .frame(minWidth: 180)
+            .focusEffectDisabled()
         }
     }
 

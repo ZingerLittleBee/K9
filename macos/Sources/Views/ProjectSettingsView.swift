@@ -83,9 +83,11 @@ struct ProjectSettingsModalHost: ViewModifier {
         content
             .sheet(item: $state.projectEditor) { context in
                 ProjectEditorSheet(store: store, project: context.project)
+                    .focusEffectDisabled()
             }
             .sheet(item: $state.repoEditor) { context in
                 RepoEditorSheet(store: store, project: context.project, repo: context.repo)
+                    .focusEffectDisabled()
             }
             .confirmationDialog(
                 String(localized: "Remove \(state.repoRemoval?.key ?? "")?"),

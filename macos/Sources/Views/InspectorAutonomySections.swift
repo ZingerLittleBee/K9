@@ -2022,6 +2022,7 @@ struct FollowupMessageBubbleView: View {
         }
         .sheet(item: $lightboxItem) { item in
             K9ImageLightboxSheet(urls: item.urls, initialIndex: item.initialIndex, title: item.title)
+                .focusEffectDisabled()
         }
     }
 

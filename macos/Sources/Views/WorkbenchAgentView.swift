@@ -628,6 +628,7 @@ struct WorkbenchAgentView: View {
         .background(K9Surface.canvasBackground(colorScheme))
         .sheet(item: $imageLightbox) { item in
             K9ImageLightboxSheet(urls: item.urls, initialIndex: item.initialIndex, title: item.title, titles: item.titles)
+                .focusEffectDisabled()
         }
         .onChange(of: store.selectedWorkbenchTaskId) { _, newValue in
             if newValue == nil && store.renamingWorkbenchSessionId == nil {
@@ -762,7 +763,7 @@ struct WorkbenchAgentView: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                        .strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1)
+                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
                 )
                 .frame(maxWidth: 420)
         } else {

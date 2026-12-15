@@ -166,14 +166,17 @@ struct ContentView: View {
         }
         .background(K9Surface.canvasBackground(colorScheme).ignoresSafeArea())
         .background(K9FramelessWindowConfigurator(colorScheme: colorScheme))
+        .focusEffectDisabled()
         .k9PreventInitialAutoFocus()
         .frame(minWidth: 960, minHeight: 620)
         .sheet(isPresented: $isEnqueueSheetPresented) {
             EnqueueTaskSheet(store: store, initialTab: store.selectedTab)
+                .focusEffectDisabled()
                 .k9PreventInitialAutoFocus()
         }
         .sheet(item: $lightboxContext) { context in
             ScreenshotLightboxSheet(store: store, context: context)
+                .focusEffectDisabled()
                 .k9PreventInitialAutoFocus()
         }
         .sheet(item: $pendingPublishDraft) { draft in
@@ -185,33 +188,41 @@ struct ContentView: View {
                     Task { await store.approveDraft(draft, editedBody: editedBody) }
                 }
             )
+            .focusEffectDisabled()
             .k9PreventInitialAutoFocus()
         }
         .sheet(item: $mergePRContext) { context in
             MergePRSheet(store: store, context: context)
+                .focusEffectDisabled()
                 .k9PreventInitialAutoFocus()
         }
         .sheet(item: $createPRContext) { context in
             CreatePRSheet(store: store, context: context)
+                .focusEffectDisabled()
                 .k9PreventInitialAutoFocus()
         }
         .sheet(item: $closeTaskContext) { context in
             CloseTaskSheet(store: store, context: context)
+                .focusEffectDisabled()
                 .k9PreventInitialAutoFocus()
         }
         .sheet(item: $rejectEvalContext) { context in
             RejectEvaluationSheet(store: store, context: context)
+                .focusEffectDisabled()
                 .k9PreventInitialAutoFocus()
         }
         .sheet(item: $forceApproveEvalContext) { context in
             ForceApproveEvaluationSheet(store: store, context: context)
+                .focusEffectDisabled()
                 .k9PreventInitialAutoFocus()
         }
         .sheet(item: $store.editingDocumentProject) { project in
             ProjectDocumentEditor(store: store, project: project)
+                .focusEffectDisabled()
         }
         .sheet(isPresented: $store.setupGuidePresented) {
             SetupGuideView(store: store)
+                .focusEffectDisabled()
         }
         .task(id: store.noticeMessage) {
             guard store.noticeMessage != nil else { return }
@@ -693,6 +704,7 @@ struct ContentView: View {
                     onSelect(selected)
                 }
             )
+            .focusEffectDisabled()
         }
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {

@@ -310,6 +310,7 @@ struct WorkbenchSubConversationsButton: View {
         .accessibilityValue(String(tasks.count))
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             list
+                .focusEffectDisabled()
         }
     }
 

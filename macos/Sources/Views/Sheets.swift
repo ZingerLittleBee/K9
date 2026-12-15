@@ -1884,7 +1884,6 @@ struct ScreenshotLightboxSheet: View {
     @State private var messageText: String = ""
     @State private var openInRex: Bool = false
     @State private var submitError: String?
-    @FocusState private var isComposerFocused: Bool
 
     init(store: K9Store, context: ScreenshotLightboxContext) {
         self.store = store
@@ -2921,7 +2920,6 @@ struct ScreenshotLightboxSheet: View {
                     TextEditor(text: $messageText)
                         .font(.system(size: 12.5))
                         .scrollContentBackground(.hidden)
-                        .focused($isComposerFocused)
                         .padding(8)
                         .disabled(isSending)
 
@@ -2949,10 +2947,8 @@ struct ScreenshotLightboxSheet: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(
-                            isComposerFocused
-                                ? Color.accentColor.opacity(0.85)
-                                : Color(nsColor: .separatorColor).opacity(0.75),
-                            lineWidth: isComposerFocused ? 1 : 0.5
+                            Color(nsColor: .separatorColor).opacity(0.75),
+                            lineWidth: 0.5
                         )
                 )
 
