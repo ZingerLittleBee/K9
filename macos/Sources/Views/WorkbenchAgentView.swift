@@ -111,9 +111,19 @@ struct WorkbenchSuggestion: Identifiable {
 
 enum WorkbenchFormat {
     static let actionTools: Set<String> = [
-        "enqueue_pr", "enqueue_issue", "start_task", "implement_issue", "rerun_task", "send_followup",
-        "run_verify", "run_interrogate", "scan_comments", "stop_task", "hold_task", "unhold_task",
-        "archive_task", "set_polling", "sync_now"
+        "enqueue_pr", "enqueue_issue", "enqueue_local_branch", "start_task", "implement_issue",
+        "rerun_task", "send_followup", "run_verify", "run_interrogate", "scan_comments",
+        "stop_task", "hold_task", "unhold_task", "archive_task", "unarchive_task", "skip_task",
+        "set_polling", "sync_now", "set_task_autonomy", "create_issue", "create_feature_eval",
+        "approve_evaluation", "reject_evaluation", "test_evaluation", "dispatch_adhoc",
+        "fix_pr_ci", "cancel_fix_ci", "approve_pr_workflows", "mark_comments_read",
+        "publish_draft", "regenerate_draft", "dismiss_draft", "create_pr", "merge_pr",
+        "cancel_auto_merge", "close_task", "babysit_pr", "triage_review_threads",
+        "reply_review_thread", "restack_stack", "ship_stack", "start_preview", "stop_preview",
+        "install_on_device", "run_gc", "clean_disk", "update_settings", "upsert_project",
+        "remove_project", "upsert_repository", "add_repositories", "remove_repository",
+        "upsert_api_provider", "remove_api_provider", "upsert_engine", "remove_engine",
+        "create_simulator", "update_project_document", "draft_project_document"
     ]
 
     static let dispatchTools: Set<String> = [
@@ -148,6 +158,7 @@ enum WorkbenchFormat {
         case "watch_task": return String(localized: "Monitor task")
         case "enqueue_pr": return String(localized: "Enqueue PR")
         case "enqueue_issue": return String(localized: "Enqueue issue")
+        case "enqueue_local_branch": return String(localized: "Enqueue local branch")
         case "start_task": return String(localized: "Start task")
         case "implement_issue": return String(localized: "Implement issue")
         case "rerun_task": return String(localized: "Rerun task")
@@ -159,14 +170,74 @@ enum WorkbenchFormat {
         case "hold_task": return String(localized: "Put on hold")
         case "unhold_task": return String(localized: "Release hold")
         case "archive_task": return String(localized: "Archive task")
+        case "unarchive_task": return String(localized: "Restore task")
+        case "skip_task": return String(localized: "Skip task")
+        case "close_task": return String(localized: "Close task")
+        case "set_task_autonomy": return String(localized: "Set task autonomy")
         case "set_polling": return String(localized: "Set polling")
         case "sync_now": return String(localized: "Sync now")
+        case "discover_git_repos": return String(localized: "Scan Git repositories")
+        case "add_repositories": return String(localized: "Add repositories")
         case "list_repo_files": return String(localized: "List files")
         case "read_repo_file": return String(localized: "Read file")
         case "search_repo": return String(localized: "Search repository")
         case "run_git_read": return String(localized: "Git history")
         case "get_project_context": return String(localized: "Project context")
-        default: return name
+        case "get_settings": return String(localized: "Read settings")
+        case "update_settings": return String(localized: "Update settings")
+        case "upsert_project": return String(localized: "Save project")
+        case "remove_project": return String(localized: "Remove project")
+        case "upsert_repository": return String(localized: "Save repository")
+        case "remove_repository": return String(localized: "Remove repository")
+        case "upsert_api_provider": return String(localized: "Save API provider")
+        case "remove_api_provider": return String(localized: "Remove API provider")
+        case "upsert_engine": return String(localized: "Save engine")
+        case "remove_engine": return String(localized: "Remove engine")
+        case "create_simulator": return String(localized: "Create simulator")
+        case "get_project_document": return String(localized: "Read project doc")
+        case "update_project_document": return String(localized: "Update project doc")
+        case "draft_project_document": return String(localized: "Draft project doc")
+        case "capture_rex_tail": return String(localized: "Read terminal output")
+        case "open_rex_tab": return String(localized: "Open Rex terminal")
+        case "list_ci_runs": return String(localized: "List CI runs")
+        case "get_ci_run_details": return String(localized: "CI run details")
+        case "fix_pr_ci": return String(localized: "Fix PR CI")
+        case "cancel_fix_ci": return String(localized: "Cancel CI fix")
+        case "approve_pr_workflows": return String(localized: "Approve PR workflows")
+        case "create_issue": return String(localized: "Create issue")
+        case "create_feature_eval": return String(localized: "Create feature evaluation")
+        case "approve_evaluation": return String(localized: "Approve evaluation")
+        case "reject_evaluation": return String(localized: "Reject evaluation")
+        case "test_evaluation": return String(localized: "Test evaluation")
+        case "dispatch_adhoc": return String(localized: "Dispatch task")
+        case "get_task_comments": return String(localized: "Read task comments")
+        case "mark_comments_read": return String(localized: "Mark comments read")
+        case "get_followup_history": return String(localized: "Follow-up history")
+        case "refresh_decision_brief": return String(localized: "Refresh decision brief")
+        case "publish_draft": return String(localized: "Publish draft")
+        case "regenerate_draft": return String(localized: "Regenerate draft")
+        case "dismiss_draft": return String(localized: "Dismiss draft")
+        case "create_pr": return String(localized: "Create PR")
+        case "merge_pr": return String(localized: "Merge PR")
+        case "cancel_auto_merge": return String(localized: "Cancel auto-merge")
+        case "babysit_pr": return String(localized: "Babysit PR")
+        case "triage_review_threads": return String(localized: "Triage review threads")
+        case "reply_review_thread": return String(localized: "Reply to review thread")
+        case "restack_stack": return String(localized: "Restack PR stack")
+        case "ship_stack": return String(localized: "Ship PR stack")
+        case "start_preview": return String(localized: "Start preview")
+        case "stop_preview": return String(localized: "Stop preview")
+        case "install_on_device": return String(localized: "Install on device")
+        case "run_gc": return String(localized: "Clean worktrees")
+        case "audit_disk": return String(localized: "Audit disk usage")
+        case "clean_disk": return String(localized: "Clean disk")
+        case "get_lessons": return String(localized: "Read lessons")
+        case "get_api_usage": return String(localized: "API usage")
+        default:
+            return name
+                .split(separator: "_")
+                .map { $0.capitalized }
+                .joined(separator: " ")
         }
     }
 
@@ -176,27 +247,64 @@ enum WorkbenchFormat {
         case "list_tasks": return "list.bullet"
         case "get_task": return "doc.text.magnifyingglass"
         case "read_logs": return "text.alignleft"
-        case "watch_task": return "eye"
-        case "enqueue_pr": return "arrow.triangle.pull"
+        case "watch_task", "babysit_pr": return "eye"
+        case "enqueue_pr", "create_pr": return "arrow.triangle.pull"
         case "enqueue_issue": return "smallcircle.filled.circle"
+        case "enqueue_local_branch": return "arrow.triangle.branch"
         case "start_task": return "play.fill"
         case "implement_issue": return "hammer"
-        case "rerun_task": return "arrow.clockwise"
+        case "rerun_task", "refresh_decision_brief", "regenerate_draft": return "arrow.clockwise"
         case "send_followup": return "arrowshape.turn.up.right"
         case "run_verify": return "checkmark.seal"
         case "run_interrogate": return "person.fill.questionmark"
-        case "scan_comments": return "text.magnifyingglass"
+        case "scan_comments", "get_ci_run_details": return "text.magnifyingglass"
         case "stop_task": return "stop.fill"
         case "hold_task": return "pause.fill"
-        case "unhold_task": return "play.circle"
+        case "unhold_task", "test_evaluation": return "play.circle"
         case "archive_task": return "archivebox"
+        case "unarchive_task": return "tray.and.arrow.up"
+        case "skip_task": return "forward.end"
+        case "close_task", "reject_evaluation", "cancel_fix_ci", "cancel_auto_merge", "dismiss_draft": return "xmark.circle"
+        case "set_task_autonomy": return "dial.medium"
         case "set_polling": return "antenna.radiowaves.left.and.right"
         case "sync_now": return "arrow.triangle.2.circlepath"
+        case "discover_git_repos": return "magnifyingglass"
+        case "add_repositories", "upsert_repository": return "folder.badge.plus"
         case "list_repo_files": return "folder"
-        case "read_repo_file": return "doc.text"
+        case "read_repo_file", "get_project_document": return "doc.text"
         case "search_repo": return "magnifyingglass"
         case "run_git_read": return "clock.arrow.circlepath"
         case "get_project_context": return "square.stack.3d.up"
+        case "get_settings": return "gearshape"
+        case "update_settings": return "slider.horizontal.3"
+        case "upsert_project": return "folder.badge.gearshape"
+        case "remove_project", "remove_repository", "remove_api_provider", "remove_engine", "run_gc", "clean_disk": return "trash"
+        case "upsert_api_provider": return "key"
+        case "upsert_engine": return "cpu"
+        case "create_simulator": return "iphone"
+        case "update_project_document": return "square.and.pencil"
+        case "draft_project_document": return "sparkles"
+        case "capture_rex_tail", "open_rex_tab": return "terminal"
+        case "list_ci_runs", "create_feature_eval": return "checklist"
+        case "fix_pr_ci": return "wrench.and.screwdriver"
+        case "approve_pr_workflows": return "checkmark.shield"
+        case "create_issue": return "plus.circle"
+        case "approve_evaluation": return "checkmark.circle"
+        case "dispatch_adhoc", "publish_draft": return "paperplane"
+        case "get_task_comments": return "text.bubble"
+        case "mark_comments_read": return "checkmark.bubble"
+        case "get_followup_history": return "clock"
+        case "merge_pr": return "arrow.triangle.merge"
+        case "triage_review_threads": return "bubble.left.and.bubble.right"
+        case "reply_review_thread": return "arrowshape.turn.up.left"
+        case "restack_stack": return "square.3.layers.3d"
+        case "ship_stack": return "paperplane.fill"
+        case "start_preview": return "play.rectangle"
+        case "stop_preview": return "stop.circle"
+        case "install_on_device": return "iphone.and.arrow.forward"
+        case "audit_disk": return "internaldrive"
+        case "get_lessons": return "book"
+        case "get_api_usage": return "chart.bar"
         default: return "wrench.and.screwdriver"
         }
     }
@@ -387,6 +495,8 @@ struct WorkbenchAgentView: View {
     @State private var copiedItemId: String?
     @State private var expandedUserMessages: Set<String> = []
     @State private var imageLightbox: K9ImageLightboxItem?
+    @State private var externalDrop: WorkbenchDropBatch?
+    @State private var isCanvasDropTargeted = false
     @FocusState private var isRenameFocused: Bool
 
     private static let bottomAnchor = "workbench-bottom"
@@ -420,6 +530,16 @@ struct WorkbenchAgentView: View {
 
     private var pendingMessage: String? {
         store.isSendingWorkbenchMessage ? store.pendingWorkbenchMessage : nil
+    }
+
+    private var liveStream: WorkbenchLiveStream? {
+        guard let session, let stream = store.workbenchStreamsBySessionId[session.id] else {
+            return nil
+        }
+        if let awaitingId = stream.awaitingMessageId, messages.contains(where: { $0.id == awaitingId }) {
+            return nil
+        }
+        return stream
     }
 
     private var userHistory: [String] {
@@ -538,7 +658,9 @@ struct WorkbenchAgentView: View {
                     sessionId: session?.id,
                     isBusy: isBusy,
                     history: userHistory,
-                    focusRequest: focusRequest
+                    focusRequest: focusRequest,
+                    externalDrop: externalDrop,
+                    onConsumeExternalDrop: { externalDrop = nil }
                 )
                 .frame(maxWidth: Self.columnWidth)
                 .padding(.horizontal, 24)
@@ -754,9 +876,19 @@ struct WorkbenchAgentView: View {
                                 liveActivityRow(nil)
                             }
                         }
-                    } else if isBusy && turns.isEmpty {
-                        agentShell(isLive: true) {
-                            liveActivityRow(session?.activity)
+                    } else if (isBusy || liveStream != nil) && turns.isEmpty {
+                        agentShell(isLive: isBusy) {
+                            if let stream = liveStream, !stream.text.isEmpty {
+                                K9MarkdownBody(markdown: stream.text)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            if isBusy {
+                                liveActivityRow(
+                                    session?.activity,
+                                    isStreamingResponse: liveStream?.phase == "writing" && !(liveStream?.text.isEmpty ?? true)
+                                )
+                            }
                         }
                     }
                     Color.clear
@@ -769,6 +901,48 @@ struct WorkbenchAgentView: View {
                 .padding(.bottom, 12)
                 .frame(maxWidth: .infinity)
             }
+            .overlay {
+                if isCanvasDropTargeted {
+                    ZStack(alignment: .bottom) {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.accentColor.opacity(0.05))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(Color.accentColor.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                            )
+                            .padding(12)
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.down.doc")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(String(localized: "Drop to add to message"))
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule()
+                                .fill(K9Surface.inputFill(colorScheme))
+                                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.3 : 0.1), radius: 8, y: 2)
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 0.5)
+                        )
+                        .padding(.bottom, 20)
+                    }
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                }
+            }
+            .dropDestination(for: WorkbenchDropItem.self) { items, _ in
+                guard !isArchived, store.connectionState.isConnected, !items.isEmpty else { return false }
+                externalDrop = WorkbenchDropBatch(items: items)
+                return true
+            } isTargeted: { targeted in
+                isCanvasDropTargeted = targeted && !isArchived && store.connectionState.isConnected
+            }
+            .animation(K9Motion.hoverEase, value: isCanvasDropTargeted)
             .onAppear {
                 proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
             }
@@ -784,6 +958,9 @@ struct WorkbenchAgentView: View {
                 withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                     proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
                 }
+            }
+            .onChange(of: liveStream?.text) {
+                proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
             }
             .onChange(of: pendingMessage) {
                 proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
@@ -924,6 +1101,7 @@ struct WorkbenchAgentView: View {
 
     private func turnView(_ turn: WorkbenchTurn, isLast: Bool) -> some View {
         let isLive = isLast && isBusy
+        let stream = isLast ? liveStream : nil
         return VStack(alignment: .leading, spacing: 8) {
             if let user = turn.user {
                 userBubble(
@@ -936,8 +1114,8 @@ struct WorkbenchAgentView: View {
             } else if let event = turn.event {
                 eventRow(event)
             }
-            if !turn.replies.isEmpty || isLive {
-                agentBlock(turn, isLast: isLast, isLive: isLive)
+            if !turn.replies.isEmpty || isLive || stream != nil {
+                agentBlock(turn, isLast: isLast, isLive: isLive, liveStream: stream)
             }
         }
     }
@@ -1246,13 +1424,19 @@ struct WorkbenchAgentView: View {
         }
     }
 
-    private func agentBlock(_ turn: WorkbenchTurn, isLast: Bool, isLive: Bool) -> some View {
+    private func agentBlock(
+        _ turn: WorkbenchTurn,
+        isLast: Bool,
+        isLive: Bool,
+        liveStream: WorkbenchLiveStream? = nil
+    ) -> some View {
         let segments = segments(for: turn.replies)
         let replyText = turn.replies.filter { $0.role == "assistant" }.map(\.text).joined(separator: "\n\n")
         let duration = turn.replies.last(where: { $0.role == "assistant" && $0.durationMs != nil })?.durationMs
         let replyId = "reply-\(turn.id)"
         let isHovered = hoveredItemId == replyId
         let references = referencedTasks(in: turn)
+        let isStreamingResponse = liveStream?.phase == "writing" && !(liveStream?.text.isEmpty ?? true)
 
         return HStack(alignment: .top, spacing: 11) {
             WorkbenchAgentGlyph(size: 26, isActive: isLive)
@@ -1279,8 +1463,13 @@ struct WorkbenchAgentView: View {
                 ForEach(segments) { segment in
                     segmentView(segment, turn: turn, isLast: isLast, isLive: isLive)
                 }
+                if let liveStream, !liveStream.text.isEmpty {
+                    K9MarkdownBody(markdown: liveStream.text)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if isLive {
-                    liveActivityRow(session?.activity)
+                    liveActivityRow(session?.activity, isStreamingResponse: isStreamingResponse)
                 }
                 if !references.isEmpty {
                     referenceGrid(references)
@@ -1517,8 +1706,8 @@ struct WorkbenchAgentView: View {
         .padding(.vertical, 6)
     }
 
-    private func liveActivityRow(_ activity: WorkbenchActivity?) -> some View {
-        WorkbenchActivityRow(activity: activity)
+    private func liveActivityRow(_ activity: WorkbenchActivity?, isStreamingResponse: Bool = false) -> some View {
+        WorkbenchActivityRow(activity: activity, isStreamingResponse: isStreamingResponse)
     }
 
     private func referencedTasks(in turn: WorkbenchTurn) -> [TaskRecord] {

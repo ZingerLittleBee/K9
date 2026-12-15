@@ -4,6 +4,47 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum K9ComposerPathFormatter {
+    static func format(_ url: URL) -> String {
+        let path = url.standardizedFileURL.path
+        if path.contains(where: \.isWhitespace) {
+            let escaped = path.replacingOccurrences(of: "\"", with: "\\\"")
+            return "\"\(escaped)\""
+        }
+        return path
+    }
+
+    static func spacedInsertion(for paths: [String], in text: String, range: NSRange) -> String {
+        let joined = paths.joined(separator: " ")
+        guard !joined.isEmpty else { return "" }
+        let nsString = text as NSString
+        var prefix = ""
+        if range.location > 0, range.location <= nsString.length {
+            let prev = nsString.character(at: range.location - 1)
+            if let scalar = UnicodeScalar(prev), !CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                prefix = " "
+            }
+        }
+        var suffix = ""
+        let end = NSMaxRange(range)
+        if end < nsString.length {
+            let next = nsString.character(at: end)
+            if let scalar = UnicodeScalar(next), !CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                suffix = " "
+            }
+        }
+        return prefix + joined + suffix
+    }
+
+    static func appendPaths(_ paths: [String], to existing: String) -> String {
+        let joined = paths.joined(separator: " ")
+        guard !joined.isEmpty else { return existing }
+        guard !existing.isEmpty else { return joined }
+        let needsSpace = existing.unicodeScalars.last.map { !CharacterSet.whitespacesAndNewlines.contains($0) } ?? false
+        return needsSpace ? "\(existing) \(joined)" : "\(existing)\(joined)"
+    }
+}
+
 public final class K9RichComposerController {
     weak var textView: NSTextView?
 
@@ -22,6 +63,18 @@ public final class K9RichComposerController {
     public func insertAfterSelection(_ string: String) {
         guard let textView else { return }
         insert(string, in: NSRange(location: NSMaxRange(textView.selectedRange()), length: 0))
+    }
+
+    @discardableResult
+    public func insertPaths(_ paths: [String], atCaret: Bool = false) -> Bool {
+        guard let textView, !paths.isEmpty else { return false }
+        let range = atCaret
+            ? textView.selectedRange()
+            : NSRange(location: NSMaxRange(textView.selectedRange()), length: 0)
+        let formatted = K9ComposerPathFormatter.spacedInsertion(for: paths, in: textView.string, range: range)
+        guard !formatted.isEmpty else { return false }
+        insert(formatted, in: range)
+        return true
     }
 
     private func insert(_ string: String, in range: NSRange) {
@@ -150,7 +203,7 @@ enum K9ComposerPasteboardExtractor {
 }
 
 private final class K9ComposerTextView: NSTextView {
-    var onPasteImages: (([K9ChatImagePreparer.ImageInput]) -> Void)?
+    var onReceivePasteboard: ((NSPasteboard, Bool) -> Bool)?
     var onFocusChange: ((Bool) -> Void)?
     var onWidthChange: (() -> Void)?
     var onDropTargetChange: ((Bool) -> Void)?
@@ -182,13 +235,15 @@ private final class K9ComposerTextView: NSTextView {
         }
     }
 
-    private func takesImages(from sender: NSDraggingInfo) -> Bool {
-        isEditable && onPasteImages != nil
-            && K9ComposerPasteboardExtractor.hasPasteableImage(in: sender.draggingPasteboard)
+    private func takesDrop(from sender: NSDraggingInfo) -> Bool {
+        guard isEditable, onReceivePasteboard != nil else { return false }
+        let pasteboard = sender.draggingPasteboard
+        return pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+            || K9ComposerPasteboardExtractor.hasPasteableImage(in: pasteboard)
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard takesImages(from: sender) else {
+        guard takesDrop(from: sender) else {
             return super.draggingEntered(sender)
         }
         onDropTargetChange?(true)
@@ -196,7 +251,7 @@ private final class K9ComposerTextView: NSTextView {
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard takesImages(from: sender) else {
+        guard takesDrop(from: sender) else {
             return super.draggingUpdated(sender)
         }
         return .copy
@@ -208,18 +263,15 @@ private final class K9ComposerTextView: NSTextView {
     }
 
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        takesImages(from: sender) || super.prepareForDragOperation(sender)
+        takesDrop(from: sender) || super.prepareForDragOperation(sender)
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         onDropTargetChange?(false)
-        guard takesImages(from: sender), let onPasteImages else {
+        guard takesDrop(from: sender), let onReceivePasteboard else {
             return super.performDragOperation(sender)
         }
-        let images = K9ComposerPasteboardExtractor.extractImages(from: sender.draggingPasteboard)
-        guard !images.isEmpty else { return false }
-        onPasteImages(images)
-        return true
+        return onReceivePasteboard(sender.draggingPasteboard, false)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -235,7 +287,9 @@ private final class K9ComposerTextView: NSTextView {
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         if item.action == #selector(paste(_:)), isEditable {
-            if K9ComposerPasteboardExtractor.hasPasteableImage() {
+            let pasteboard = NSPasteboard.general
+            if pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+                || K9ComposerPasteboardExtractor.hasPasteableImage(in: pasteboard) {
                 return true
             }
         }
@@ -244,9 +298,7 @@ private final class K9ComposerTextView: NSTextView {
 
     override func paste(_ sender: Any?) {
         guard isEditable else { return }
-        let pastedImages = K9ComposerPasteboardExtractor.extractImages()
-        if !pastedImages.isEmpty, let onPasteImages {
-            onPasteImages(pastedImages)
+        if onReceivePasteboard?(NSPasteboard.general, true) == true {
             return
         }
         pasteAsPlainText(sender)
@@ -260,7 +312,7 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
     let accessibilityLabel: String
     let isEditable: Bool
     let onSubmit: () -> Void
-    let onPasteImages: ([K9ChatImagePreparer.ImageInput]) -> Void
+    let onReceivePasteboard: (NSPasteboard, Bool) -> Bool
     let onFocusChange: (Bool) -> Void
     let onDropTargetChange: (Bool) -> Void
 
@@ -310,6 +362,11 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.string = text
         textView.setAccessibilityLabel(accessibilityLabel)
+        var draggedTypes = textView.registeredDraggedTypes
+        for type in [NSPasteboard.PasteboardType.fileURL, .URL, .string] where !draggedTypes.contains(type) {
+            draggedTypes.append(type)
+        }
+        textView.registerForDraggedTypes(draggedTypes)
 
         scrollView.documentView = textView
         controller.textView = textView
@@ -322,7 +379,7 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? K9ComposerTextView else { return }
         let coordinator = context.coordinator
-        textView.onPasteImages = { coordinator.parent.onPasteImages($0) }
+        textView.onReceivePasteboard = { coordinator.parent.onReceivePasteboard($0, $1) }
         textView.onFocusChange = { coordinator.parent.onFocusChange($0) }
         textView.onDropTargetChange = { coordinator.parent.onDropTargetChange($0) }
         textView.onWidthChange = { coordinator.recalculateHeight() }
@@ -402,6 +459,7 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
 private enum K9ComposerDropTransfer: Transferable, Sendable {
     case imageData(Data, suggestedName: String?)
     case imageFileURL(URL)
+    case filePath(String)
     case text(String)
 
     static var transferRepresentation: some TransferRepresentation {
@@ -423,7 +481,7 @@ private enum K9ComposerDropTransfer: Transferable, Sendable {
             if K9ChatImagePreparer.isSupportedImageURL(url) {
                 return .imageFileURL(url)
             }
-            return .text(url.isFileURL ? url.path : url.absoluteString)
+            return url.isFileURL ? .filePath(K9ComposerPathFormatter.format(url)) : .text(url.absoluteString)
         })
         ProxyRepresentation(importing: { (text: String) in
             K9ComposerDropTransfer.text(text)
@@ -585,6 +643,7 @@ public struct K9RichChatComposer: View {
         .dropDestination(for: K9ComposerDropTransfer.self) { items, _ in
             guard !isDisabled else { return false }
             var inputs: [K9ChatImagePreparer.ImageInput] = []
+            var paths: [String] = []
             var texts: [String] = []
             for item in items {
                 switch item {
@@ -592,6 +651,8 @@ public struct K9RichChatComposer: View {
                     inputs.append(.data(data, suggestedName: suggestedName))
                 case .imageFileURL(let url):
                     inputs.append(.fileURL(url))
+                case .filePath(let path):
+                    paths.append(path)
                 case .text(let text):
                     texts.append(text)
                 }
@@ -599,11 +660,14 @@ public struct K9RichChatComposer: View {
             if !inputs.isEmpty {
                 receiveImages(inputs)
             }
+            if !paths.isEmpty {
+                insertPaths(paths, atCaret: false)
+            }
             let text = texts.joined(separator: "\n")
             if !text.isEmpty {
                 activeController.insertAfterSelection(text)
             }
-            return !inputs.isEmpty || !text.isEmpty
+            return !inputs.isEmpty || !paths.isEmpty || !text.isEmpty
         } isTargeted: { targeted in
             isDropTargeted = !isDisabled && targeted
         }
@@ -633,7 +697,7 @@ public struct K9RichChatComposer: View {
                         onSubmit()
                     }
                 },
-                onPasteImages: receiveImages,
+                onReceivePasteboard: receivePasteboard,
                 onFocusChange: { focused in
                     if isFocused != focused {
                         isFocused = focused
@@ -885,6 +949,40 @@ public struct K9RichChatComposer: View {
             panel.beginSheetModal(for: window, completionHandler: handleResponse)
         } else {
             panel.begin(completionHandler: handleResponse)
+        }
+    }
+
+    private func receivePasteboard(_ pasteboard: NSPasteboard, atCaret: Bool) -> Bool {
+        guard !isDisabled else { return false }
+        let urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        if !urls.isEmpty {
+            var inputs: [K9ChatImagePreparer.ImageInput] = []
+            var paths: [String] = []
+            for url in urls {
+                if K9ChatImagePreparer.isSupportedImageURL(url) {
+                    inputs.append(.fileURL(url))
+                } else {
+                    paths.append(K9ComposerPathFormatter.format(url))
+                }
+            }
+            if !inputs.isEmpty {
+                receiveImages(inputs)
+            }
+            if !paths.isEmpty {
+                insertPaths(paths, atCaret: atCaret)
+            }
+            return !inputs.isEmpty || !paths.isEmpty
+        }
+        let images = K9ComposerPasteboardExtractor.extractImages(from: pasteboard)
+        guard !images.isEmpty else { return false }
+        receiveImages(images)
+        return true
+    }
+
+    private func insertPaths(_ paths: [String], atCaret: Bool) {
+        if !activeController.insertPaths(paths, atCaret: atCaret) {
+            text = K9ComposerPathFormatter.appendPaths(paths, to: text)
+            activeController.focus()
         }
     }
 
