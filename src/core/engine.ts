@@ -34,11 +34,11 @@ import {
   type DiskCleanupResult,
 } from "./disk-audit";
 import {
-  hasSensitiveBuildFiles,
   isChineseReportLanguage,
   ISSUE_BRIEF_PROMPT_VERSION,
   regenerateDraftComment,
   screenPRDiff,
+  sensitiveBuildFiles,
   summarizeDecisionCard,
   summarizeIssueBrief,
   triageIssueMetadata,
@@ -499,6 +499,8 @@ const PR_DIFF_GIT_ARGS = [
   "--src-prefix=a/",
   "--dst-prefix=b/",
   "--no-relative",
+  "--submodule=short",
+  "--ignore-submodules=none",
 ];
 
 function shortSha(sha: string | null | undefined): string {
@@ -653,6 +655,21 @@ function unscreenedPRDecision(
     security_findings: [],
     draft_comment: "",
   };
+}
+
+function buildFilesHoldReason(config: K9Config, files: string[]): string {
+  const chinese = isChineseReportLanguage(config.report_language);
+  const extra = files.length - 5;
+  const more = extra > 0 ? (chinese ? ` 等另外 ${extra} 个` : ` and ${extra} more`) : "";
+  const shown = `${files.slice(0, 5).join(", ")}${more}`;
+  if (files.length === 0) {
+    return chinese
+      ? "预筛放行了这个 PR，但据预筛判断它改动了在这台 Mac 上安装、构建、准备测试或跑 CI 时会执行的命令，所以 K9 不会在你批准前检出运行它。请先审阅这些改动再批准，批准后会带着这些改动运行这个提交。"
+      : "The screening let this PR proceed, but according to the screening it changes commands that run on this Mac during install, build, test setup, or CI, so K9 will not check it out and run it until you approve it. Review those changes before you approve; approving runs this commit with them.";
+  }
+  return chinese
+    ? `预筛放行了这个 PR，但它改动了在这台 Mac 上安装、构建、准备测试或跑 CI 时会执行的文件，或 K9 的 agent 遵循的指令文件（${shown}），所以 K9 不会在你批准前检出运行它。请先审阅这些文件的改动再批准，批准后会带着这些改动运行这个提交。`
+    : `The screening let this PR proceed, but it changes files that run on this Mac during install, build, test setup, or CI, or that instruct K9's agent (${shown}), so K9 will not check it out and run it until you approve it. Review the changes to these files before you approve; approving runs this commit with them.`;
 }
 
 function isSelfAuthoredPR(config: K9Config, author?: string | null): boolean {
@@ -1537,6 +1554,7 @@ async function enqueuePRAtHead(
   }
 
   let files: string[] = [];
+  let buildFiles: string[] = [];
   let screened: DispatchOutcome<PRScreenDecision> | null = null;
   let screenError = "";
   if (!options.force && !pr.isDraft) {
@@ -1561,12 +1579,13 @@ async function enqueuePRAtHead(
         };
       }
     } else {
+      buildFiles = sensitiveBuildFiles(files, changes.diff, config.platform);
       try {
         screened = await screenPRDiff(config, taskId, pr, files, changes.diff);
       } catch (err) {
         screenError = err instanceof Error ? err.message : String(err);
         log(`PR pre-screen error for ${taskId}: ${screenError}`);
-        if (!hasSensitiveBuildFiles(files, config.platform) && !isSelfAuthoredPR(config, pr.author?.login)) {
+        if (buildFiles.length === 0 && !isSelfAuthoredPR(config, pr.author?.login)) {
           screened = { provider: "k9", result: unscreenedPRDecision(config, { kind: "screen", error: screenError }) };
         }
       }
@@ -1577,6 +1596,7 @@ async function enqueuePRAtHead(
   if (runningOnHead(existing)) {
     return refreshRunning(existing);
   }
+  const headAlreadyAccepted = Boolean(existing?.accepted_head_sha) && existing?.accepted_head_sha === pr.headRefOid;
   if (existing && (existing.status === "running" || existing.status === "awaiting_input")) {
     await stopOwnedRexSession(existing);
     db.releaseSimulator(taskId);
@@ -1651,11 +1671,34 @@ async function enqueuePRAtHead(
 
   let screenSummary = "Queued for PR verification";
   if (screened) {
-    const screen = screened.result;
+    const touchesBuildScripts = screened.result.touches_build_scripts === true;
+    const held =
+      screened.result.decision === "proceed" &&
+      !headAlreadyAccepted &&
+      !isSelfBypassedPR(config, pr.author?.login) &&
+      (buildFiles.length > 0 || touchesBuildScripts);
+    const screen: PRScreenDecision = held
+      ? { ...screened.result, decision: "needs_decision", decision_reason: buildFilesHoldReason(config, buildFiles) }
+      : screened.result;
     const findings = Array.isArray(screen.security_findings) ? screen.security_findings : [];
     const draftComment = typeof screen.draft_comment === "string" ? screen.draft_comment : "";
     screenSummary = `[${screened.provider}] ${screen.summary || "Screened"}`;
-    log(`Screened ${taskId} -> ${screen.decision} via ${screened.provider}`);
+    log(
+      `Screened ${taskId} -> ${screened.result.decision} via ${screened.provider}${
+        touchesBuildScripts ? " (touches build scripts)" : ""
+      }`
+    );
+    if (held) {
+      log(
+        `Held ${taskId} for your decision: ${
+          buildFiles.length > 0
+            ? `it changes build or agent instruction files (${buildFiles.slice(0, 5).join(", ")}${
+                buildFiles.length > 5 ? ` and ${buildFiles.length - 5} more` : ""
+              })`
+            : "the screening reports that it changes build or automation commands"
+        }`
+      );
+    }
 
     if (screen.decision !== "proceed") {
       const mappedStatus: TaskStatus =
@@ -1711,7 +1754,8 @@ async function enqueuePRAtHead(
         status: reportStatus,
         summary: detailText,
         details_markdown: [
-          `Decision: ${screen.decision}`,
+          `Decision: ${screen.decision}${held ? " (screening: proceed)" : ""}`,
+          held && screen.summary ? `\n## Screening Summary\n${screen.summary}` : "",
           mappedStatus === "on_hold" ? `\n## Hold Reason\n${aiHoldReason}` : "",
           screen.decision_reason ? `\n## Why Maintainer Decision Is Needed\n${screen.decision_reason}` : "",
           findings.length > 0
@@ -1732,6 +1776,17 @@ async function enqueuePRAtHead(
         hold_previous_status: null,
         hold_comment_count: mappedStatus === "on_hold" ? pr.commentsCount : null,
       });
+      if (held) {
+        recordTaskDecision(taskId, {
+          phase: "triage",
+          decision: "held:build-files",
+          why: "Screening let the PR proceed, but it changes build, install, test setup, CI or agent instruction files or commands; K9 runs it only after you approve this commit",
+          evidence: `sha=${shortSha(pr.headRefOid)} files=${buildFiles.slice(0, 10).join(",") || "none"}${
+            buildFiles.length > 10 ? `,+${buildFiles.length - 10}` : ""
+          } touches_build_scripts=${touchesBuildScripts}`,
+          result: "needs_decision",
+        });
+      }
       db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
       await syncPRMergeState(config, db, taskId, pr);
 
@@ -1751,7 +1806,7 @@ async function enqueuePRAtHead(
       return db.getTask(taskId) || task;
     }
   } else if (screenError) {
-    if (hasSensitiveBuildFiles(files, config.platform)) {
+    if (buildFiles.length > 0) {
       const task = upsertRepoTask(
         config,
         db,
