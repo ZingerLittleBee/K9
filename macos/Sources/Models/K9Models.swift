@@ -2536,7 +2536,7 @@ public enum ScreenshotPhase: String, Codable, CaseIterable, Hashable, Sendable {
 
     public var detailedLabel: String {
         switch self {
-        case .before: return String(localized: "Before Fix (Repro)")
+        case .before: return String(localized: "Before Fix")
         case .after: return String(localized: "After Fix (Verified)")
         }
     }
@@ -2558,6 +2558,24 @@ public struct RunCheckItem: Codable, Identifiable, Hashable, Sendable {
 
     public var id: String {
         "\(name)|\(screenshot ?? "")|\(passed)|\(phase?.rawValue ?? "")"
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case passed
+        case notes
+        case screenshot
+        case phase
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        passed = try container.decode(Bool.self, forKey: .passed)
+        notes = try container.decodeIfPresent(String.self, forKey: .notes)
+        screenshot = try container.decodeIfPresent(String.self, forKey: .screenshot)
+        phase = (try? container.decodeIfPresent(String.self, forKey: .phase))
+            .flatMap { ScreenshotPhase(rawValue: $0) }
     }
 }
 
@@ -2781,18 +2799,6 @@ public struct WorktreeDiffSummary: Hashable, Sendable {
     }
 }
 
-public struct ScreenshotPairSpec: Codable, Hashable, Sendable {
-    public let before: String
-    public let after: String
-    public let label: String?
-
-    public init(before: String, after: String, label: String? = nil) {
-        self.before = before
-        self.after = after
-        self.label = label
-    }
-}
-
 public struct RunResult: Codable, Hashable, Sendable {
     public let taskId: String
     public let kind: String
@@ -2810,10 +2816,6 @@ public struct RunResult: Codable, Hashable, Sendable {
     public let draftGithubComment: String?
     public let recommendation: String?
     public let decisionCard: DecisionCard?
-    public let visualChange: Bool?
-    public let visualSkipReason: String?
-    public let screenshots: [String]?
-    public let screenshotPairs: [ScreenshotPairSpec]?
 
     enum CodingKeys: String, CodingKey {
         case taskId = "task_id"
@@ -2832,31 +2834,114 @@ public struct RunResult: Codable, Hashable, Sendable {
         case draftGithubComment = "draft_github_comment"
         case recommendation
         case decisionCard = "decision_card"
+    }
+}
+
+public struct ScreenshotManifest: Decodable, Hashable, Sendable {
+    public struct Shot: Decodable, Hashable, Sendable {
+        public let path: String
+        public let phase: String?
+        public let caption: String?
+        public let notes: String?
+    }
+
+    public struct Pair: Decodable, Hashable, Sendable {
+        public let before: String
+        public let after: String
+        public let label: String?
+    }
+
+    public let visualChange: Bool?
+    public let visualSkipReason: String
+    public let baselineSkipReason: String
+    public let missingBaseline: Bool
+    public let screenshots: [Shot]
+    public let pairs: [Pair]
+    public let checks: [RunCheckItem]
+
+    enum CodingKeys: String, CodingKey {
         case visualChange = "visual_change"
         case visualSkipReason = "visual_skip_reason"
+        case baselineSkipReason = "baseline_skip_reason"
+        case missingBaseline = "missing_baseline"
         case screenshots
-        case screenshotPairs = "screenshot_pairs"
+        case pairs
+        case checks
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        visualChange = try? container.decodeIfPresent(Bool.self, forKey: .visualChange)
+        visualSkipReason = (try? container.decodeIfPresent(String.self, forKey: .visualSkipReason)) ?? ""
+        baselineSkipReason = (try? container.decodeIfPresent(String.self, forKey: .baselineSkipReason)) ?? ""
+        missingBaseline = (try? container.decodeIfPresent(Bool.self, forKey: .missingBaseline)) ?? false
+        screenshots = (try? container.decodeIfPresent([Shot].self, forKey: .screenshots)) ?? []
+        pairs = (try? container.decodeIfPresent([Pair].self, forKey: .pairs)) ?? []
+        checks = (try? container.decodeIfPresent([RunCheckItem].self, forKey: .checks)) ?? []
     }
 }
 
 public struct TaskScreenshot: Identifiable, Hashable, Sendable {
-    public let id: String
+    public let path: String
     public let filename: String
     public let url: URL
     public let caption: String?
+    public let notes: String?
     public let phase: ScreenshotPhase?
 
+    public var id: String { path }
+
     public init(
-        filename: String,
+        path: String,
         url: URL,
         caption: String? = nil,
+        notes: String? = nil,
         phase: ScreenshotPhase? = nil
     ) {
-        self.id = filename
-        self.filename = filename
+        self.path = path
+        self.filename = url.lastPathComponent
         self.url = url
         self.caption = caption
+        self.notes = notes
         self.phase = phase
+    }
+}
+
+public struct TaskScreenshotPair: Identifiable, Hashable, Sendable {
+    public let before: TaskScreenshot
+    public let after: TaskScreenshot
+    public let label: String?
+
+    public var id: String { "\(before.id)::\(after.id)" }
+
+    public init(before: TaskScreenshot, after: TaskScreenshot, label: String?) {
+        self.before = before
+        self.after = after
+        self.label = label
+    }
+}
+
+extension Array where Element == TaskScreenshot {
+    public func index(matchingReference reference: String) -> Int? {
+        var relative = reference.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !relative.isEmpty else { return nil }
+        if let exact = firstIndex(where: { $0.path == relative }) {
+            return exact
+        }
+        if relative.hasPrefix("/") || relative.hasPrefix("~") {
+            let absolute = URL(fileURLWithPath: (relative as NSString).expandingTildeInPath).standardizedFileURL.path
+            if let match = firstIndex(where: { $0.url.standardizedFileURL.path == absolute }) {
+                return match
+            }
+        }
+        while relative.hasPrefix("./") {
+            relative = String(relative.dropFirst(2))
+        }
+        if let exact = firstIndex(where: { $0.path == relative }) {
+            return exact
+        }
+        let name = URL(fileURLWithPath: relative).lastPathComponent
+        return firstIndex(where: { $0.path == name }) ?? firstIndex(where: { $0.filename == name })
     }
 }
 
@@ -2866,9 +2951,11 @@ public struct TaskArtifacts: Hashable, Sendable {
     public let runResult: RunResult?
     public let screenshots: [TaskScreenshot]
     public let screenshotChecks: [RunCheckItem]
-    public let screenshotPairs: [ScreenshotPairSpec]?
+    public let screenshotPairs: [TaskScreenshotPair]
     public let noVisualChange: Bool
     public let visualSkipReason: String?
+    public let baselineSkipReason: String?
+    public let missingBaseline: Bool
     public let reportURL: URL?
     public let diffSummary: WorktreeDiffSummary?
     public let decisionCard: DecisionCard?
@@ -2883,9 +2970,11 @@ public struct TaskArtifacts: Hashable, Sendable {
         runResult: RunResult?,
         screenshots: [TaskScreenshot],
         screenshotChecks: [RunCheckItem] = [],
-        screenshotPairs: [ScreenshotPairSpec]? = nil,
+        screenshotPairs: [TaskScreenshotPair] = [],
         noVisualChange: Bool = false,
         visualSkipReason: String? = nil,
+        baselineSkipReason: String? = nil,
+        missingBaseline: Bool = false,
         reportURL: URL?,
         diffSummary: WorktreeDiffSummary? = nil,
         decisionCard: DecisionCard? = nil
@@ -2898,9 +2987,29 @@ public struct TaskArtifacts: Hashable, Sendable {
         self.screenshotPairs = screenshotPairs
         self.noVisualChange = noVisualChange
         self.visualSkipReason = visualSkipReason
+        self.baselineSkipReason = baselineSkipReason
+        self.missingBaseline = missingBaseline
         self.reportURL = reportURL
         self.diffSummary = diffSummary
         self.decisionCard = decisionCard
+    }
+
+    public func replacing(diffSummary: WorktreeDiffSummary?, decisionCard: DecisionCard?) -> TaskArtifacts {
+        TaskArtifacts(
+            taskId: taskId,
+            runDirectoryURL: runDirectoryURL,
+            runResult: runResult,
+            screenshots: screenshots,
+            screenshotChecks: screenshotChecks,
+            screenshotPairs: screenshotPairs,
+            noVisualChange: noVisualChange,
+            visualSkipReason: visualSkipReason,
+            baselineSkipReason: baselineSkipReason,
+            missingBaseline: missingBaseline,
+            reportURL: reportURL,
+            diffSummary: diffSummary,
+            decisionCard: decisionCard
+        )
     }
 }
 

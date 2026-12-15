@@ -34,6 +34,7 @@ Example milestones: `20` (reading code), `50` (building & launching simulator), 
   If `{{SOURCE_PACKAGES_PATH}}` exists, K9 has linked it into the worktree as `.ci/source-packages`: add `-clonedSourcePackagesDirPath "{{SOURCE_PACKAGES_PATH}}"` to reuse the resolved Swift packages. Never create that directory. Run tests that need a simulator with the same destination and DerivedData.
 - **Install and launch:** `xcrun simctl boot {{SIMULATOR_UDID}}` (an "already booted" error is fine), `xcrun simctl bootstatus {{SIMULATOR_UDID}} -b`, `xcrun simctl install {{SIMULATOR_UDID}} <the .app under {{SIM_DERIVED_PATH}}/Build/Products/Debug-iphonesimulator/>`, then `xcrun simctl launch --terminate-running-process {{SIMULATOR_UDID}} <bundle id>` (read the bundle id from the built app's `Info.plist`).
 - **Drive and observe:** use the repository's own UI driver, UI tests, or playbook when it has one, for example a focused XCUITest run with `xcodebuild test -destination "platform=iOS Simulator,id={{SIMULATOR_UDID}}" -only-testing:<Target>/<Class>/<method>`. Otherwise reach the screen with launch arguments, deep links (`xcrun simctl openurl {{SIMULATOR_UDID}} <url>`), or a debug or demo mode the repository documents, and read app logs with `xcrun simctl spawn {{SIMULATOR_UDID}} log show --last 5m --predicate 'process == "<executable>"'`. Capture screenshots with `xcrun simctl io {{SIMULATOR_UDID}} screenshot <path>` and inspect every capture yourself.
+- **Screenshot setup:** {{SIMULATOR_CAPTURE_SETUP}}
 - **Clean up:** use free ports and task-specific temporary directories, stop every process you started (UI drivers, local servers, log streams), and keep all captured evidence in `{{RUN_DIR}}/`.
 
 ## Workflow
@@ -49,12 +50,12 @@ Example milestones: `20` (reading code), `50` (building & launching simulator), 
      - Reproduce twice independently via real non-visual execution (a failing unit test you write, a build, or targeted runtime, log, or CLI reproduction) and record the concrete command/log evidence in `checks` and `details_markdown`.
      - Set `"visual_change": false`, `"visual_skip_reason": "<1 concise sentence in {{REPORT_LANGUAGE}} explaining why no screenshot is needed and how the bug was reproduced instead>"`, `"screenshots": []`, and `"screenshot_pairs": []`.
    - **Visual / UI bugs (`visual_change: true`)**:
-     - Build, install, and launch the app on ONLY the leased simulator `{{SIMULATOR_UDID}}`, as described in "Build Commands & Leased Simulator" above.
+     - Build, install, and launch the app on ONLY the leased simulator `{{SIMULATOR_UDID}}`, as described in "Build Commands & Leased Simulator" above, and apply the screenshot setup described there before the first screenshot, so the later fix shoots its after screenshots in the same language and appearance.
      - **2x Independent Reproduction Rule**: Attempt to reproduce the reported bug step by step by driving the real flow (the repository's UI driver or playbook, a focused UI test, launch arguments, or deep links). Confirm the failure reproduces **twice independently** (e.g. fresh app launch or a reinstall for clean state) before marking `status: "reproduced"` so transient flakiness is never misreported as a bug.
-     - **Strict 1:1 Same-Screen Evidence Rule**:
+     - **Same-Screen Evidence Rule**:
        - Only capture screenshots that genuinely show the visual bug into `{{RUN_DIR}}/` named `before-1.png`, `before-2.png`, ... via:
          `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/before-1.png`
-       - NEVER save unrelated host setup, onboarding, login, or lobby screens (such as a list screen when the bug is inside a detail screen) as `before-N.png`. Every `before-N.png` MUST capture the exact buggy screen/state that a future `after-N.png` will match 1:1.
+       - NEVER save unrelated host setup, onboarding, login, or lobby screens (such as a list screen when the bug is inside a detail screen) as `before-N.png`; save setup, navigation, and scratch captures under `/tmp`, never in `{{RUN_DIR}}/`. Every `before-N.png` MUST show the buggy screen itself, reached through the flow that a later after shot of the fix will repeat on the same screen.
        - Tag every reproduction screenshot check with `"phase": "before"`, list them in `"screenshots"`, and keep `"screenshot_pairs": []` (pairs are populated once a matching `after` shot exists).
 4. Decide outcome:
    - **Reproduced:** Set `status: "reproduced"`, document exact 2x reproduction steps, suspected root cause (with file paths), and attach screenshots.

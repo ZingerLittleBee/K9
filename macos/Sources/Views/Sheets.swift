@@ -2299,45 +2299,45 @@ struct ScreenshotLightboxSheet: View {
     @State private var zoomScale: CGFloat = 1.0
     @State private var imageCache: [String: NSImage]
     @State private var hoveredThumbIndex: Int?
-    @State private var selectedFilenames: Set<String>
+    @State private var selectedPaths: Set<String>
     @State private var hasManualSelection: Bool = false
     @State private var messageText: String = ""
     @State private var openInRex: Bool = false
     @State private var submitError: String?
+    private let comparePairs: [(before: Int, after: Int)]
 
     init(store: K9Store, context: ScreenshotLightboxContext) {
         self.store = store
         self.context = context
         let count = context.screenshots.count
         let clamped = min(max(0, context.initialIndex), max(0, count - 1))
-        let startCompare = context.initialCompareMode && count >= 2
+
+        var indexById: [String: Int] = [:]
+        for (index, shot) in context.screenshots.enumerated() where indexById[shot.id] == nil {
+            indexById[shot.id] = index
+        }
+        let pairIndices: [(before: Int, after: Int)] = context.pairs.compactMap { pair in
+            guard let beforeIndex = indexById[pair.before.id],
+                  let afterIndex = indexById[pair.after.id],
+                  beforeIndex != afterIndex else {
+                return nil
+            }
+            return (before: beforeIndex, after: afterIndex)
+        }
+        comparePairs = pairIndices
+
+        let startCompare = context.initialCompareMode && !pairIndices.isEmpty
         _viewMode = State(initialValue: startCompare ? .compare : .single)
         _currentIndex = State(initialValue: clamped)
 
-        let firstExplicitPair: (before: Int, after: Int)? = {
-            guard let explicitPairs = context.explicitPairs else { return nil }
-            var indexByFilename: [String: Int] = [:]
-            for (index, shot) in context.screenshots.enumerated() {
-                indexByFilename[shot.filename] = index
-            }
-            for spec in explicitPairs {
-                let bName = URL(fileURLWithPath: spec.before).lastPathComponent
-                let aName = URL(fileURLWithPath: spec.after).lastPathComponent
-                if let bIdx = indexByFilename[bName], let aIdx = indexByFilename[aName], bIdx != aIdx {
-                    return (bIdx, aIdx)
-                }
-            }
-            return nil
-        }()
-        let fallbackLeft = firstExplicitPair?.before ?? context.screenshots.firstIndex { $0.phase == .before } ?? 0
         let defaultLeft = context.initialCompareLeftIndex
             .map { min(max(0, $0), max(0, count - 1)) }
-            ?? fallbackLeft
-        let fallbackRight = firstExplicitPair?.after
-            ?? (context.screenshots.firstIndex { $0.phase == .after } ?? min(1, max(0, count - 1)))
+            ?? pairIndices.first?.before
+            ?? 0
         var defaultRight = context.initialCompareRightIndex
             .map { min(max(0, $0), max(0, count - 1)) }
-            ?? fallbackRight
+            ?? pairIndices.first?.after
+            ?? min(1, max(0, count - 1))
         if count >= 2 && defaultRight == defaultLeft {
             defaultRight = defaultLeft == 0 ? 1 : 0
         }
@@ -2346,13 +2346,13 @@ struct ScreenshotLightboxSheet: View {
 
         var initialSelected: Set<String> = []
         if startCompare && count >= 2 {
-            initialSelected.insert(context.screenshots[min(defaultLeft, count - 1)].filename)
-            initialSelected.insert(context.screenshots[min(defaultRight, count - 1)].filename)
+            initialSelected.insert(context.screenshots[min(defaultLeft, count - 1)].id)
+            initialSelected.insert(context.screenshots[min(defaultRight, count - 1)].id)
             _hasManualSelection = State(initialValue: true)
         } else if context.screenshots.indices.contains(clamped) {
-            initialSelected.insert(context.screenshots[clamped].filename)
+            initialSelected.insert(context.screenshots[clamped].id)
         }
-        _selectedFilenames = State(initialValue: initialSelected)
+        _selectedPaths = State(initialValue: initialSelected)
 
         var initialCache: [String: NSImage] = [:]
         let eagerIndices = Set([clamped, defaultLeft, defaultRight].filter { $0 >= 0 && $0 < count })
@@ -2396,12 +2396,23 @@ struct ScreenshotLightboxSheet: View {
         return imageCache[key] ?? K9ImageCache.shared.image(forKey: key)
     }
 
+    private func shotLabel(_ shot: TaskScreenshot) -> String {
+        context.screenshots.contains { $0.id != shot.id && $0.filename == shot.filename } ? shot.path : shot.filename
+    }
+
     private func matchingCheck(for shot: TaskScreenshot?) -> RunCheckItem? {
         guard let shot else { return nil }
-        return context.checks.first {
-            guard let name = $0.screenshot else { return false }
-            return URL(fileURLWithPath: name).lastPathComponent == shot.filename
+        return context.checks.first { check in
+            guard let reference = check.screenshot,
+                  let index = context.screenshots.index(matchingReference: reference) else {
+                return false
+            }
+            return context.screenshots[index].id == shot.id
         }
+    }
+
+    private var canCompare: Bool {
+        !comparePairs.isEmpty
     }
 
     private var matchingCheck: RunCheckItem? {
@@ -2410,18 +2421,18 @@ struct ScreenshotLightboxSheet: View {
 
     private var areBothCompareSelected: Bool {
         guard let left = compareLeftShot, let right = compareRightShot else { return false }
-        return selectedFilenames.contains(left.filename) && selectedFilenames.contains(right.filename)
+        return selectedPaths.contains(left.id) && selectedPaths.contains(right.id)
     }
 
     private var selectedOrderedShots: [(index: Int, shot: TaskScreenshot)] {
         context.screenshots.enumerated()
-            .filter { selectedFilenames.contains($0.element.filename) }
+            .filter { selectedPaths.contains($0.element.id) }
             .map { (index: $0.offset, shot: $0.element) }
     }
 
     private var isCurrentSelected: Bool {
         guard let shot = currentShot else { return false }
-        return selectedFilenames.contains(shot.filename)
+        return selectedPaths.contains(shot.id)
     }
 
     private var isSending: Bool {
@@ -2506,7 +2517,7 @@ struct ScreenshotLightboxSheet: View {
             Text(
                 viewMode == .compare
                     ? "\(taskTag) · \(String(localized: "Before / After Compare"))"
-                    : "\(taskTag) · \(currentShot?.filename ?? String(localized: "Screenshot"))"
+                    : "\(taskTag) · \(currentShot.map(shotLabel) ?? String(localized: "Screenshot"))"
             )
                 .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
@@ -2530,7 +2541,7 @@ struct ScreenshotLightboxSheet: View {
 
             Spacer(minLength: 8)
 
-            if context.screenshots.count >= 2 {
+            if canCompare {
                 Picker("View Mode", selection: $viewMode) {
                     ForEach(LightboxViewMode.allCases) { mode in
                         Text(mode.title).tag(mode)
@@ -2705,7 +2716,7 @@ struct ScreenshotLightboxSheet: View {
                         let isCompareLeft = viewMode == .compare && idx == compareLeftIndex
                         let isCompareRight = viewMode == .compare && idx == compareRightIndex
                         let isViewing = isCurrent || isCompareLeft || isCompareRight
-                        let isSelected = selectedFilenames.contains(shot.filename)
+                        let isSelected = selectedPaths.contains(shot.id)
                         let isHovered = hoveredThumbIndex == idx
                         let borderColor: Color = isViewing
                             ? Color.primary.opacity(0.85)
@@ -2751,7 +2762,7 @@ struct ScreenshotLightboxSheet: View {
                                 .buttonStyle(.plain)
 
                                 Button {
-                                    toggleSelection(for: shot.filename)
+                                    toggleSelection(for: shot.id)
                                 } label: {
                                     ZStack {
                                         if isSelected {
@@ -2943,7 +2954,7 @@ struct ScreenshotLightboxSheet: View {
                     .buttonStyle(.plain)
                 } else if let shot = currentShot {
                     Button {
-                        toggleSelection(for: shot.filename)
+                        toggleSelection(for: shot.id)
                     } label: {
                         HStack(alignment: .center, spacing: 6) {
                             Image(systemName: isCurrentSelected ? "checkmark.circle.fill" : "plus.circle")
@@ -3015,12 +3026,12 @@ struct ScreenshotLightboxSheet: View {
                             selectedIndex.wrappedValue = idx
                         } label: {
                             let phaseTag = item.phase.map { " [\($0.shortLabel)]" } ?? ""
-                            Text("\(String(localized: "Shot \(String(idx + 1))"))\(phaseTag) · \(item.filename)")
+                            Text("\(String(localized: "Shot \(String(idx + 1))"))\(phaseTag) · \(shotLabel(item))")
                         }
                     }
                 } label: {
                     Text(
-                        shot.map { "\(String(localized: "Shot \(String(selectedIndex.wrappedValue + 1))")) · \($0.filename)" }
+                        shot.map { "\(String(localized: "Shot \(String(selectedIndex.wrappedValue + 1))")) · \(shotLabel($0))" }
                             ?? String(localized: "Select Screenshot")
                     )
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -3049,7 +3060,7 @@ struct ScreenshotLightboxSheet: View {
                     .frame(width: min(220, maxWidth), height: min(380, maxHeight))
             }
 
-            Text(matchingCheck(for: shot)?.name ?? shot?.caption ?? shot?.filename ?? "")
+            Text(matchingCheck(for: shot)?.name ?? shot?.caption ?? shot.map(shotLabel) ?? "")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
@@ -3129,7 +3140,7 @@ struct ScreenshotLightboxSheet: View {
                                     .textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                        } else if let caption = currentShot?.caption, !caption.isEmpty {
+                        } else if let caption = currentShot?.caption {
                             if let phase = currentShot?.phase {
                                 K9StatusBadge(text: phase.detailedLabel, tone: phase.tone)
                             }
@@ -3137,11 +3148,19 @@ struct ScreenshotLightboxSheet: View {
                                 .font(.system(size: 14, weight: .semibold))
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
+                            if let notes = currentShot?.notes {
+                                Text(notes)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(K9TextColor.secondary)
+                                    .lineSpacing(2.5)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         } else {
                             if let phase = currentShot?.phase {
                                 K9StatusBadge(text: phase.detailedLabel, tone: phase.tone)
                             }
-                            Text(currentShot?.filename ?? String(localized: "Simulator Capture"))
+                            Text(currentShot.map(shotLabel) ?? String(localized: "Simulator Capture"))
                                 .font(.system(size: 14, weight: .bold))
                         }
                     }
@@ -3154,9 +3173,10 @@ struct ScreenshotLightboxSheet: View {
 
                 if viewMode == .single {
                     HStack(alignment: .center, spacing: 6) {
-                        if let filename = currentShot?.filename {
-                            K9MetaTag(text: filename, symbolName: "doc.text", monospaced: true)
-                                .fixedSize(horizontal: true, vertical: false)
+                        if let path = currentShot?.path {
+                            K9MetaTag(text: path, symbolName: "doc.text", monospaced: true)
+                                .layoutPriority(1)
+                                .help(path)
                         }
                         if let img = currentImage {
                             K9MetaTag(
@@ -3230,7 +3250,7 @@ struct ScreenshotLightboxSheet: View {
                         progressStep: liveTask.progressStep,
                         compact: true,
                         onSelectScreenshot: { filename in
-                            if let idx = context.screenshots.firstIndex(where: { $0.filename == filename }) {
+                            if let idx = context.screenshots.index(matchingReference: filename) {
                                 viewMode = .single
                                 jump(to: idx)
                             }
@@ -3252,7 +3272,7 @@ struct ScreenshotLightboxSheet: View {
                     let canSelectAll = context.screenshots.count > 1 && selectedOrderedShots.count < context.screenshots.count
                     let canSelectCurrentOnly: Bool = {
                         guard let cur = currentShot else { return false }
-                        return selectedOrderedShots.count != 1 || selectedOrderedShots.first?.shot.filename != cur.filename
+                        return selectedOrderedShots.count != 1 || selectedOrderedShots.first?.shot.id != cur.id
                     }()
 
                     HStack(alignment: .center, spacing: 8) {
@@ -3303,7 +3323,7 @@ struct ScreenshotLightboxSheet: View {
                                             .buttonStyle(.plain)
 
                                             Button {
-                                                toggleSelection(for: item.shot.filename)
+                                                toggleSelection(for: item.shot.id)
                                             } label: {
                                                 Image(systemName: "xmark")
                                                     .font(.system(size: 8.5, weight: .bold))
@@ -3311,7 +3331,7 @@ struct ScreenshotLightboxSheet: View {
                                                     .frame(width: 14, height: 14, alignment: .center)
                                             }
                                             .buttonStyle(.plain)
-                                            .accessibilityLabel(String(localized: "Remove \(item.shot.filename)"))
+                                            .accessibilityLabel(String(localized: "Remove \(shotLabel(item.shot))"))
                                         }
                                         .padding(.leading, 9)
                                         .padding(.trailing, 5)
@@ -3327,7 +3347,7 @@ struct ScreenshotLightboxSheet: View {
                                                     lineWidth: 0.5
                                                 )
                                         )
-                                        .help(item.shot.filename)
+                                        .help(item.shot.path)
                                     }
                                 }
                             }
@@ -3463,117 +3483,21 @@ struct ScreenshotLightboxSheet: View {
         return VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .center, spacing: 6) {
                 K9StatusBadge(text: label, tone: tone)
-                Text("\(String(localized: "Shot \(String(index + 1))")) · \(shot?.filename ?? "-")")
+                Text("\(String(localized: "Shot \(String(index + 1))")) · \(shot.map(shotLabel) ?? "-")")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            Text(check?.name ?? shot?.caption ?? shot?.filename ?? "-")
+            Text(check?.name ?? shot?.caption ?? shot.map(shotLabel) ?? "-")
                 .font(.system(size: 12, weight: .semibold))
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func numericSuffixKey(for filename: String) -> Int? {
-        let base = (filename as NSString).deletingPathExtension
-        let digits = base.reversed().prefix(while: { $0.isNumber }).reversed()
-        guard !digits.isEmpty else { return nil }
-        return Int(String(digits))
-    }
-
-    private var orderedComparePairs: [(before: Int, after: Int)] {
-        if let explicitPairs = context.explicitPairs {
-            var indexByFilename: [String: Int] = [:]
-            for (index, shot) in context.screenshots.enumerated() {
-                indexByFilename[shot.filename] = index
-            }
-            var resolved: [(before: Int, after: Int)] = []
-            for spec in explicitPairs {
-                let bName = URL(fileURLWithPath: spec.before).lastPathComponent
-                let aName = URL(fileURLWithPath: spec.after).lastPathComponent
-                if let bIdx = indexByFilename[bName], let aIdx = indexByFilename[aName], bIdx != aIdx {
-                    resolved.append((before: bIdx, after: aIdx))
-                }
-            }
-            return resolved
-        }
-
-        var beforeEntries: [(index: Int, shot: TaskScreenshot)] = []
-        var afterEntries: [(index: Int, shot: TaskScreenshot)] = []
-        for (index, shot) in context.screenshots.enumerated() {
-            if shot.phase == .before {
-                beforeEntries.append((index, shot))
-            } else if shot.phase == .after {
-                afterEntries.append((index, shot))
-            }
-        }
-        guard !beforeEntries.isEmpty && !afterEntries.isEmpty else { return [] }
-
-        var usedAfterIndices = Set<Int>()
-        var pairs: [(before: Int, after: Int)] = []
-        for (bPos, bEntry) in beforeEntries.enumerated() {
-            var matchedAfter: Int?
-            if let key = numericSuffixKey(for: bEntry.shot.filename),
-               let found = afterEntries.first(where: { !usedAfterIndices.contains($0.index) && numericSuffixKey(for: $0.shot.filename) == key })
-            {
-                matchedAfter = found.index
-            } else if bPos < afterEntries.count, !usedAfterIndices.contains(afterEntries[bPos].index) {
-                matchedAfter = afterEntries[bPos].index
-            } else if let firstUnused = afterEntries.first(where: { !usedAfterIndices.contains($0.index) }) {
-                matchedAfter = firstUnused.index
-            } else {
-                matchedAfter = afterEntries.last?.index
-            }
-            if let afterIdx = matchedAfter {
-                usedAfterIndices.insert(afterIdx)
-                pairs.append((before: bEntry.index, after: afterIdx))
-            }
-        }
-        return pairs
-    }
-
-    private func pairedCounterpartIndex(for index: Int) -> Int? {
-        guard context.screenshots.indices.contains(index) else { return nil }
-        let shot = context.screenshots[index]
-        guard let phase = shot.phase else { return nil }
-        let pairs = orderedComparePairs
-        if phase == .before {
-            if let direct = pairs.first(where: { $0.before == index }) {
-                return direct.after
-            }
-            let afterEntries = context.screenshots.enumerated().filter { $0.element.phase == .after }
-            if let key = numericSuffixKey(for: shot.filename),
-               let found = afterEntries.first(where: { numericSuffixKey(for: $0.element.filename) == key })
-            {
-                return found.offset
-            }
-            let beforeList = context.screenshots.enumerated().filter { $0.element.phase == .before }
-            if let pos = beforeList.firstIndex(where: { $0.offset == index }), pos < afterEntries.count {
-                return afterEntries[pos].offset
-            }
-            return afterEntries.first?.offset
-        } else {
-            if let direct = pairs.first(where: { $0.after == index }) {
-                return direct.before
-            }
-            let beforeEntries = context.screenshots.enumerated().filter { $0.element.phase == .before }
-            if let key = numericSuffixKey(for: shot.filename),
-               let found = beforeEntries.first(where: { numericSuffixKey(for: $0.element.filename) == key })
-            {
-                return found.offset
-            }
-            let afterList = context.screenshots.enumerated().filter { $0.element.phase == .after }
-            if let pos = afterList.firstIndex(where: { $0.offset == index }), pos < beforeEntries.count {
-                return beforeEntries[pos].offset
-            }
-            return beforeEntries.first?.offset
-        }
-    }
-
     private var currentComparePairPosition: Int? {
-        let pairs = orderedComparePairs
+        let pairs = comparePairs
         guard !pairs.isEmpty else { return nil }
         if let exact = pairs.firstIndex(where: { $0.before == compareLeftIndex && $0.after == compareRightIndex }) {
             return exact
@@ -3589,7 +3513,7 @@ struct ScreenshotLightboxSheet: View {
 
     private var canStepBackward: Bool {
         if viewMode == .compare {
-            let pairs = orderedComparePairs
+            let pairs = comparePairs
             guard pairs.count > 1, let pos = currentComparePairPosition else { return false }
             return pos > 0
         }
@@ -3598,7 +3522,7 @@ struct ScreenshotLightboxSheet: View {
 
     private var canStepForward: Bool {
         if viewMode == .compare {
-            let pairs = orderedComparePairs
+            let pairs = comparePairs
             guard pairs.count > 1, let pos = currentComparePairPosition else { return false }
             return pos < pairs.count - 1
         }
@@ -3610,22 +3534,13 @@ struct ScreenshotLightboxSheet: View {
             jump(to: index)
             return
         }
-        let hasBefore = context.screenshots.contains { $0.phase == .before }
-        let hasAfter = context.screenshots.contains { $0.phase == .after }
-        if hasBefore && hasAfter {
-            if shot.phase == .before {
-                compareLeftIndex = index
-                if let counterpart = pairedCounterpartIndex(for: index) {
-                    compareRightIndex = counterpart
-                }
-            } else if shot.phase == .after {
-                compareRightIndex = index
-                if let counterpart = pairedCounterpartIndex(for: index) {
-                    compareLeftIndex = counterpart
-                }
-            } else if index != compareLeftIndex {
-                compareRightIndex = index
-            }
+        let asBefore = comparePairs.first { $0.before == index }
+        let asAfter = comparePairs.first { $0.after == index }
+        if let pair = shot.phase == .before ? (asBefore ?? asAfter) : (asAfter ?? asBefore) {
+            compareLeftIndex = pair.before
+            compareRightIndex = pair.after
+        } else if shot.phase == .before {
+            compareLeftIndex = index
         } else if index != compareLeftIndex {
             compareRightIndex = index
         }
@@ -3635,11 +3550,11 @@ struct ScreenshotLightboxSheet: View {
         guard let left = compareLeftShot, let right = compareRightShot else { return }
         hasManualSelection = true
         if areBothCompareSelected {
-            selectedFilenames.remove(left.filename)
-            selectedFilenames.remove(right.filename)
+            selectedPaths.remove(left.id)
+            selectedPaths.remove(right.id)
         } else {
-            selectedFilenames.insert(left.filename)
-            selectedFilenames.insert(right.filename)
+            selectedPaths.insert(left.id)
+            selectedPaths.insert(right.id)
         }
     }
 
@@ -3651,7 +3566,7 @@ struct ScreenshotLightboxSheet: View {
 
     private func step(_ delta: Int) {
         if viewMode == .compare {
-            let pairs = orderedComparePairs
+            let pairs = comparePairs
             guard pairs.count > 1, let pos = currentComparePairPosition else { return }
             let target = pos + delta
             guard pairs.indices.contains(target) else { return }
@@ -3668,41 +3583,41 @@ struct ScreenshotLightboxSheet: View {
         currentIndex = index
         zoomScale = 1.0
         if !hasManualSelection {
-            selectedFilenames = [context.screenshots[index].filename]
+            selectedPaths = [context.screenshots[index].id]
         }
     }
 
-    private func toggleSelection(for filename: String) {
+    private func toggleSelection(for path: String) {
         hasManualSelection = true
-        if selectedFilenames.contains(filename) {
-            selectedFilenames.remove(filename)
+        if selectedPaths.contains(path) {
+            selectedPaths.remove(path)
         } else {
-            selectedFilenames.insert(filename)
+            selectedPaths.insert(path)
         }
     }
 
     private func selectAllScreenshots() {
         hasManualSelection = true
-        selectedFilenames = Set(context.screenshots.map(\.filename))
+        selectedPaths = Set(context.screenshots.map(\.id))
     }
 
     private func selectCurrentOnly() {
         hasManualSelection = true
         if let shot = currentShot {
-            selectedFilenames = [shot.filename]
+            selectedPaths = [shot.id]
         }
     }
 
     private func sendFollowup() {
         guard canSend else { return }
         submitError = nil
-        let filenames = selectedOrderedShots.map(\.shot.filename)
+        let paths = selectedOrderedShots.map(\.shot.path)
         let message = trimmedMessage
         Task {
             let ok = await store.followupTask(
                 liveTask,
                 message: message,
-                screenshots: filenames,
+                screenshots: paths,
                 openInRex: openInRex,
                 workbenchSessionId: context.workbenchSessionId
             )

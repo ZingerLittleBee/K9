@@ -16,6 +16,12 @@ You have been dispatched by K9 to complete a standalone task or investigation in
 
 {{INSTRUCTIONS}}
 
+## Existing Screenshot Evidence
+
+Before-state screenshots and before/after pairs that earlier runs of this task recorded, with paths relative to `{{RUN_DIR}}`.
+
+{{SCREENSHOT_CONTEXT}}
+
 ## Live Progress Reporting
 
 Report progress at each milestone via:
@@ -25,7 +31,8 @@ Report progress at each milestone via:
 
 1. Perform all file edits and git operations inside `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}`.
 2. Focus directly on the task instructions above. For build, test, and style commands, follow the repository's own instructions (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, whichever exist, and any verification playbook they point to); do not guess a toolchain. Do NOT run iOS Simulator builds unless the task requires visual or Simulator verification and a dedicated simulator is listed above.
-3. If a `Dedicated Simulator UDID` is listed above, K9 leased that simulator to this task alone: pass its UDID explicitly to every build, install, launch, and capture command (destination `platform=iOS Simulator,id=<UDID>`, the listed `Dedicated Simulator DerivedData` as `-derivedDataPath`, plus the listed `Simulator Build Flags`), never target `booted` or a device name, and never boot, erase, or shut down another simulator. Save screenshots into `{{RUN_DIR}}/` with `xcrun simctl io <UDID> screenshot {{RUN_DIR}}/<name>.png` and list them in `screenshots`.
+3. If a `Dedicated Simulator UDID` is listed above, K9 leased that simulator to this task alone: pass its UDID explicitly to every build, install, launch, and capture command (destination `platform=iOS Simulator,id=<UDID>`, the listed `Dedicated Simulator DerivedData` as `-derivedDataPath`, plus the listed `Simulator Build Flags`), never target `booted` or a device name, and never boot, erase, or shut down another simulator. Screenshot setup: {{SIMULATOR_CAPTURE_SETUP}} Save screenshots into `{{RUN_DIR}}/` with `xcrun simctl io <UDID> screenshot {{RUN_DIR}}/<name>.png` and list them in `screenshots`; keep setup, navigation, and scratch captures under `/tmp`.
+   - When your code change alters an existing screen and `Existing Screenshot Evidence` above has no before shot of it, capture that screen before you edit any code as `before-N.png` (continue the numbering after the existing `before-*.png`) with a `checks` entry `"phase": "before"`; when `{{WORKTREE_PATH}}` already has changes, build `{{BASE_REF}}` in a scratch worktree instead (`git -C {{WORKTREE_PATH}} worktree add --detach <tmpdir> {{BASE_REF}}`, removed afterwards with `git -C {{WORKTREE_PATH}} worktree remove --force <tmpdir>`). Shoot the result on the same screen and flow as `after-N.png` (`"phase": "after"`), and add one `{ "before": "<before shot>", "after": "after-N.png", "label": "<short description in {{REPORT_LANGUAGE}}>" }` entry to `screenshot_pairs` for every after shot that has a before shot of the same screen and flow (write a listed shot's path exactly as listed). A brand-new screen has no before state: set `"baseline_skip_reason"` to one sentence in `{{REPORT_LANGUAGE}}` instead.
 4. If the task calls for code changes:
    - Implement the changes cleanly.
    - {{CODE_COMMENT_RULE}}
@@ -62,6 +69,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "visual_skip_reason": "Ad-hoc non-visual task or investigation",
   "screenshots": [],
   "screenshot_pairs": [],
+  "baseline_skip_reason": "",
   "summary": "Concise 1-2 sentence summary of findings or changes in {{REPORT_LANGUAGE}}",
   "decision_card": {
     "verdict": "needs_review",
@@ -80,4 +88,5 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 }
 ```
 
+`baseline_skip_reason` is optional: leave it `""` unless you skipped the before shot of a brand-new screen.
 Valid `status` values: `"fix_ready_for_pr"`, `"needs_review"`, `"needs_device"`, `"failed"`.

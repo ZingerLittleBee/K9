@@ -3605,19 +3605,19 @@
         }
       }
     },
-    "Before Fix (Repro)": {
+    "Before Fix": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Before Fix (Repro)"
+            "value": "Before Fix"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "修复前 · 复现"
+            "value": "修复前"
           }
         }
       }
@@ -6852,6 +6852,40 @@
         }
       }
     },
+    "No before screenshot was captured to compare against": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No before screenshot was captured to compare against"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未截取修复前截图，无法前后对比"
+          }
+        }
+      }
+    },
+    "No before screenshot: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No before screenshot: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无修复前截图：%@"
+          }
+        }
+      }
+    },
     "No model connected": {
       "extractionState": "manual",
       "localizations": {
@@ -7001,6 +7035,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "或使用 API key"
+          }
+        }
+      }
+    },
+    "Other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他"
           }
         }
       }
@@ -7464,6 +7515,23 @@
         }
       }
     },
+    "Some after shots have no before shot: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some after shots have no before shot: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分修复后截图没有修复前截图：%@"
+          }
+        }
+      }
+    },
     "Some required tools are missing. K9 can't run agents until they're installed.": {
       "extractionState": "manual",
       "localizations": {
@@ -7698,6 +7766,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "重试"
+          }
+        }
+      }
+    },
+    "Unpaired After": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unpaired After"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未配对 · 修复后"
+          }
+        }
+      }
+    },
+    "Unpaired Before": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unpaired Before"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未配对 · 修复前"
           }
         }
       }
@@ -15709,16 +15811,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "PR"
-          }
-        }
-      }
-    },
-    "Pair %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "对比 %@"
           }
         }
       }

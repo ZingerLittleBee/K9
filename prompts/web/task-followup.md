@@ -28,6 +28,12 @@ You are continuing work on {{TARGET_LABEL}} (`{{TASK_ID}}`) for `{{REPO}}` based
 
 {{PRIOR_FINDINGS}}
 
+## Existing Screenshot Evidence
+
+Before-state screenshots and before/after pairs that earlier runs of this task recorded, with paths relative to `{{RUN_DIR}}`. `repro-*.png` shots count as before-state evidence.
+
+{{SCREENSHOT_CONTEXT}}
+
 ## Live Progress Reporting
 
 Report progress to the K9 board at each milestone via:
@@ -43,6 +49,8 @@ Example milestones: `15` (inspecting attached images & code), `50` (applying req
 - **Verification playbook:** if the repository ships a verification playbook or skill (for example under `.agents/skills/` or `.claude/skills/`, or one its instructions point to), read it and follow it, including any pre-flight check it defines, before starting the preview.
 - **Browser tooling, in this order:** (1) the repository's own browser tooling: a Playwright or Cypress setup, a documented e2e or screenshot script, or the playbook above, pointed at `{{PREVIEW_URL}}` (for example through its base URL setting); (2) a browser automation CLI already installed on this Mac, for example `playwright` from the repository's `node_modules/.bin` (`--channel chrome` uses the installed Google Chrome) or `agent-browser` on `PATH`; (3) Google Chrome headless, for static captures only: `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --window-size=1280,800 --screenshot=<path> <url>`. Do not install global tools or download browsers. If no usable browser is available, say so in `checks` notes and `decision_card.unverified_gaps` instead of claiming visual verification.
 - **Drive and observe:** reach the affected page through its URL path on `{{PREVIEW_URL}}` and drive the real interactions. Use a fixed 1280x800 desktop viewport unless the change is about another size, and add a 390px-wide capture (the next number in the same sequence, with the width in its `label` or `notes`) only when the change is responsive. Check the browser console on every affected page and record its errors in the check's `notes` (say so when your tool cannot read the console), and read the dev server's log for server errors. Inspect every capture yourself.
+- **Screenshot setup:** capture every before and after shot of this task with the same viewport size, color scheme, and browser locale: the 1280x800 viewport above, a light color scheme, and one fixed locale. Use another size, scheme, or locale only when the change is specific to it, and then use the same one for both before and after shots.
+- **Base preview for before shots:** to shoot the state before the change, create a scratch worktree of the base with `git -C {{WORKTREE_PATH}} worktree add --detach <tmpdir> {{BASE_REF}}` (`<tmpdir>` is a new task-specific temporary directory) and install its dependencies there the same way. Stop the preview of `{{WORKTREE_PATH}}` (`k9 preview stop {{TASK_ID}}`, or stop the server you started), start the repository's dev or preview server from `<tmpdir>` in the background on port `{{PREVIEW_PORT}}` (`PORT={{PREVIEW_PORT}}`), and capture the before shots against `{{PREVIEW_URL}}`. Then stop that server, run `git -C {{WORKTREE_PATH}} worktree remove --force <tmpdir>`, and start the preview of `{{WORKTREE_PATH}}` again before you capture after shots. This is the one case where you serve the app yourself while a preview command is set.
 - **Clean up:** use free ports and task-specific temporary directories for any other service you need (an API, a database), stop every process you started (browser sessions, test runners, other local servers) but leave the K9-managed preview running, and keep all captured evidence in `{{RUN_DIR}}/`.
 
 ## Workflow
@@ -55,9 +63,11 @@ Example milestones: `15` (inspecting attached images & code), `50` (applying req
      2. Run the repository's deterministic checks: build, lint or format check, type check, and the tests that cover the change. Prefer the exact commands of the CI workflow. Install dependencies only when a check or the preview needs them, with the package manager and lockfile the repository already uses.
      3. Evaluate whether the requested change has an **observable UI / visual change** (`visual_change: true | false`):
         - If `visual_change: false` (networking, persistence, background work, concurrency, data or protocol handling, build or script changes, or refactors with zero visible UI change): **DO NOT open a browser just to take token screenshots and DO NOT fabricate before/after visual comparisons.** Verify the changed behavior for real with the cheapest method that gives real evidence: a targeted test run, a script or CLI call, a request against `{{PREVIEW_URL}}` or another locally started service, or an inspection of the build output. Cover at least one edge case or failure path. Set `"visual_change": false`, `"visual_skip_reason": "<1 concise sentence in {{REPORT_LANGUAGE}}>"`, `"screenshots": []`, `"screenshot_pairs": []`.
-        - If `visual_change: true`: start or restart the preview on port `{{PREVIEW_PORT}}` as described in "Preview Server & Browser Verification" above, and re-verify the change in a real browser against `{{PREVIEW_URL}}`, checking the console on every affected page.
-          NEVER delete or overwrite existing `before-*.png`, `repro-*.png`, or prior screenshots in `{{RUN_DIR}}/`, and never save unrelated lobby/setup screens as `before-N.png`. Capture fresh post-fix verification screenshots into `{{RUN_DIR}}/` (`after-followup-1.png`, `after-followup-2.png`, ...) with `"phase": "after"`.
-          List current-run screenshots in `"screenshots"` and populate `"screenshot_pairs": [{ "before": "before-1.png", "after": "after-followup-1.png", "label": "<short description>" }]` ONLY for genuine 1:1 same-screen, same-state pairs.
+        - If `visual_change: true`: start or restart the preview on port `{{PREVIEW_PORT}}` as described in "Preview Server & Browser Verification" above, and re-verify the change in a real browser against `{{PREVIEW_URL}}`, checking the console on every affected page and applying the screenshot setup described there to every capture.
+          NEVER delete or overwrite existing `before-*.png`, `repro-*.png`, or prior screenshots in `{{RUN_DIR}}/`, and never save unrelated lobby/setup screens as `before-N.png`. Save setup, navigation, and scratch captures under `/tmp`, never in `{{RUN_DIR}}/`.
+          For each existing page the change alters, look in `Existing Screenshot Evidence` above for a before shot of that page. When there is none, capture the base state of that SAME page and state BEFORE you capture after shots, using a base preview as described under "Base preview for before shots", and save it as `{{RUN_DIR}}/before-N.png` (continue the numbering after the existing `before-*.png`) with a `checks` entry `"phase": "before"`. When the maintainer's message or the attached images show the pages to compare, shoot those same pages. A brand-new page has no before state: skip its baseline and set `"baseline_skip_reason": "<1 concise sentence in {{REPORT_LANGUAGE}} explaining why no before screenshot exists>"`.
+          Capture fresh post-fix verification screenshots on the same page and flow as their before shots into `{{RUN_DIR}}/` (`after-followup-1.png`, `after-followup-2.png`, ...) with `"phase": "after"`.
+          List current-run screenshots (baseline before shots included) in `"screenshots"`, and populate `"screenshot_pairs"` with one `{ "before": "<before shot>", "after": "after-followup-N.png", "label": "<short description in {{REPORT_LANGUAGE}}>" }` entry for every after shot that has a before shot of the same page and the same flow, where the difference is the change under test: your baseline or a shot listed in `Existing Screenshot Evidence` (write its path exactly as listed there). Note unavoidable data differences (timestamps, sample content) in the `label`. NEVER pair unrelated screens (a list or lobby with the detail page that changed).
      4. Record every command as one entry in `checks`: the exact command as `name`, whether it passed, and one line of decisive output in `notes`; a browser flow check names the flow instead and references its screenshot. A check that cannot run locally (missing service, secret, or platform) is not a pass: say so in `notes` and list it in `decision_card.unverified_gaps`.
      5. Commit your changes locally on `{{BRANCH_NAME}}`, following the repository's commit message convention (check `git log`): imperative subject under 72 characters, NO AI attribution trailers (NEVER push or merge!).
    - **If the maintainer is asking a question or clarification without requesting code changes:**
@@ -90,7 +100,8 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "visual_change": true,
   "visual_skip_reason": "",
   "screenshots": ["after-followup-1.png"],
-  "screenshot_pairs": [],
+  "screenshot_pairs": [{ "before": "before-1.png", "after": "after-followup-1.png", "label": "Short description in {{REPORT_LANGUAGE}}" }],
+  "baseline_skip_reason": "",
   "reply": "Direct, concrete response to the maintainer's follow-up message in {{REPORT_LANGUAGE}} (answer their question with evidence, or summarize what changed, how it was verified, and which new screenshots show the result)",
   "summary": "Concise 1-2 sentence follow-up outcome in {{REPORT_LANGUAGE}}",
   "decision_card": {
@@ -110,6 +121,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 }
 ```
 
+`baseline_skip_reason` is optional: leave it `""` unless you skipped the before shot of a brand-new page.
 Valid `status` values:
 - For PRs: `"took_over_and_fixed"`, `"ready_to_merge"`, `"close_recommended"`, `"security_blocked"`, `"failed"`.
 - For Issues: `"fix_ready_for_pr"` (when commits exist ahead of `{{BASE_REF}}`), `"reproduced"`, `"needs_review"`, `"needs_info"`, `"failed"`.

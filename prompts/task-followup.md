@@ -30,6 +30,12 @@ You are continuing work on {{TARGET_LABEL}} (`{{TASK_ID}}`) for `{{REPO}}` based
 
 {{PRIOR_FINDINGS}}
 
+## Existing Screenshot Evidence
+
+Before-state screenshots and before/after pairs that earlier runs of this task recorded, with paths relative to `{{RUN_DIR}}`. `repro-*.png` shots count as before-state evidence.
+
+{{SCREENSHOT_CONTEXT}}
+
 ## Live Progress Reporting
 
 Report progress to the K9 board at each milestone via:
@@ -45,6 +51,8 @@ Example milestones: `15` (inspecting attached screenshots & code), `50` (applyin
   If `{{SOURCE_PACKAGES_PATH}}` exists, K9 has linked it into the worktree as `.ci/source-packages`: add `-clonedSourcePackagesDirPath "{{SOURCE_PACKAGES_PATH}}"` to reuse the resolved Swift packages. Never create that directory. Run tests that need a simulator with the same destination and DerivedData.
 - **Install and launch:** `xcrun simctl boot {{SIMULATOR_UDID}}` (an "already booted" error is fine), `xcrun simctl bootstatus {{SIMULATOR_UDID}} -b`, `xcrun simctl install {{SIMULATOR_UDID}} <the .app under {{SIM_DERIVED_PATH}}/Build/Products/Debug-iphonesimulator/>`, then `xcrun simctl launch --terminate-running-process {{SIMULATOR_UDID}} <bundle id>` (read the bundle id from the built app's `Info.plist`).
 - **Drive and observe:** use the repository's own UI driver, UI tests, or playbook when it has one, for example a focused XCUITest run with `xcodebuild test -destination "platform=iOS Simulator,id={{SIMULATOR_UDID}}" -only-testing:<Target>/<Class>/<method>`. Otherwise reach the screen with launch arguments, deep links (`xcrun simctl openurl {{SIMULATOR_UDID}} <url>`), or a debug or demo mode the repository documents, and read app logs with `xcrun simctl spawn {{SIMULATOR_UDID}} log show --last 5m --predicate 'process == "<executable>"'`. Capture screenshots with `xcrun simctl io {{SIMULATOR_UDID}} screenshot <path>` and inspect every capture yourself.
+- **Screenshot setup:** {{SIMULATOR_CAPTURE_SETUP}}
+- **Base build for before shots:** to shoot the state before the change, create a scratch worktree of the base with `git -C {{WORKTREE_PATH}} worktree add --detach <tmpdir> {{BASE_REF}}` (`<tmpdir>` is a new task-specific temporary directory), build it as above but with its DerivedData under `<tmpdir>`, install and launch it on `{{SIMULATOR_UDID}}`, and capture the before shots. Then run `git -C {{WORKTREE_PATH}} worktree remove --force <tmpdir>` and reinstall the build of `{{WORKTREE_PATH}}` before you capture after shots.
 - **Clean up:** use free ports and task-specific temporary directories, stop every process you started (UI drivers, local servers, log streams), and keep all captured evidence in `{{RUN_DIR}}/`.
 
 ## Workflow
@@ -58,10 +66,12 @@ Example milestones: `15` (inspecting attached screenshots & code), `50` (applyin
      2. Run the affected deterministic checks from the repository's own instructions (build, lint or format check, and the tests that cover the change).
      3. Evaluate whether the requested change has an **observable UI / visual change** (`visual_change: true | false`):
         - If `visual_change: false` (networking, persistence, background work, concurrency, data or protocol handling, build or script changes, or refactors with zero visible UI change): **DO NOT launch the Simulator just to take token screenshots and DO NOT fabricate before/after visual comparisons.** Verify via real non-visual checks (build, unit tests, targeted runtime, log, or CLI evidence), and set `"visual_change": false`, `"visual_skip_reason": "<1 concise sentence in {{REPORT_LANGUAGE}}>"`, `"screenshots": []`, `"screenshot_pairs": []`.
-        - If `visual_change: true`: rebuild, install, and re-verify on the leased simulator `{{SIMULATOR_UDID}}`, as described in "Build Commands & Leased Simulator" above.
-          NEVER delete or overwrite existing `before-*.png`, `repro-*.png`, or prior screenshots in `{{RUN_DIR}}/`, and never save unrelated lobby/setup screens as `before-N.png`. Capture fresh post-fix verification screenshots into `{{RUN_DIR}}/` (`after-followup-1.png`, `after-followup-2.png`, ...) with `"phase": "after"` via:
+        - If `visual_change: true`: rebuild, install, and re-verify on the leased simulator `{{SIMULATOR_UDID}}`, as described in "Build Commands & Leased Simulator" above, and apply the screenshot setup described there before the first screenshot.
+          NEVER delete or overwrite existing `before-*.png`, `repro-*.png`, or prior screenshots in `{{RUN_DIR}}/`, and never save unrelated lobby/setup screens as `before-N.png`. Save setup, navigation, and scratch captures under `/tmp`, never in `{{RUN_DIR}}/`.
+          For each existing screen the change alters, look in `Existing Screenshot Evidence` above for a before shot of that screen. When there is none, capture the base state of that SAME screen and state BEFORE you capture after shots, using a base build as described under "Base build for before shots", and save it as `{{RUN_DIR}}/before-N.png` (continue the numbering after the existing `before-*.png`) with a `checks` entry `"phase": "before"`. When the maintainer's message or the attached images show the screens to compare, shoot those same screens. A brand-new screen has no before state: skip its baseline and set `"baseline_skip_reason": "<1 concise sentence in {{REPORT_LANGUAGE}} explaining why no before screenshot exists>"`.
+          Capture fresh post-fix verification screenshots on the same screen and flow as their before shots into `{{RUN_DIR}}/` (`after-followup-1.png`, `after-followup-2.png`, ...) with `"phase": "after"` via:
           `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/after-followup-1.png`
-          List current-run screenshots in `"screenshots"` and populate `"screenshot_pairs": [{ "before": "before-1.png", "after": "after-followup-1.png", "label": "<short description>" }]` ONLY for genuine 1:1 same-screen, same-state pairs.
+          List current-run screenshots (baseline before shots included) in `"screenshots"`, and populate `"screenshot_pairs"` with one `{ "before": "<before shot>", "after": "after-followup-N.png", "label": "<short description in {{REPORT_LANGUAGE}}>" }` entry for every after shot that has a before shot of the same screen and the same flow, where the difference is the change under test: your baseline or a shot listed in `Existing Screenshot Evidence` (write its path exactly as listed there). Note unavoidable data differences (timestamps, sample content) in the `label`. NEVER pair unrelated screens (a list or lobby with the detail screen that changed).
      4. Commit your changes locally on `{{BRANCH_NAME}}`, following the repository's commit message convention (check `git log`): imperative subject under 72 characters, NO AI attribution trailers (NEVER push or merge!).
    - **If the maintainer is asking a question or clarification without requesting code changes:**
      1. Inspect the screenshots and relevant code thoroughly.
@@ -95,7 +105,8 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "visual_change": true,
   "visual_skip_reason": "",
   "screenshots": ["after-followup-1.png"],
-  "screenshot_pairs": [],
+  "screenshot_pairs": [{ "before": "before-1.png", "after": "after-followup-1.png", "label": "Short description in {{REPORT_LANGUAGE}}" }],
+  "baseline_skip_reason": "",
   "reply": "Direct, concrete response to the maintainer's follow-up message in {{REPORT_LANGUAGE}} (answer their question with evidence, or summarize what changed, what was verified on the Simulator, and which new screenshots show the result)",
   "summary": "Concise 1-2 sentence follow-up outcome in {{REPORT_LANGUAGE}}",
   "decision_card": {
@@ -115,6 +126,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 }
 ```
 
+`baseline_skip_reason` is optional: leave it `""` unless you skipped the before shot of a brand-new screen.
 Valid `status` values:
 - For PRs: `"took_over_and_fixed"`, `"ready_to_merge"`, `"needs_device"`, `"close_recommended"`, `"security_blocked"`, `"failed"`.
 - For Issues: `"fix_ready_for_pr"` (when commits exist ahead of `{{BASE_REF}}`), `"reproduced"`, `"needs_device"`, `"needs_review"`, `"needs_info"`, `"failed"`.

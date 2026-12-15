@@ -342,7 +342,7 @@ public final class K9Store {
             guard values?.isDirectory == true else { return nil }
             let name = url.lastPathComponent
             if name == "superseded" { return nil }
-            let runId = Self.parseHistoryRunFolder(name).runId
+            let runId = Self.parseHistoryRunId(name)
             let mtime = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
             return (url, runId, mtime, name)
         }.sorted { lhs, rhs in
@@ -366,24 +366,13 @@ public final class K9Store {
         return nil
     }
 
-    private nonisolated static func parseHistoryRunFolder(_ folderName: String) -> (runId: Int?, runKind: String?) {
+    private nonisolated static func parseHistoryRunId(_ folderName: String) -> Int? {
         guard let dashIdx = folderName.firstIndex(of: "-") else {
-            return (Int(folderName), nil)
+            return Int(folderName)
         }
         let prefix = String(folderName[..<dashIdx])
-        guard !prefix.isEmpty, prefix.allSatisfy(\.isNumber), let runId = Int(prefix) else {
-            return (nil, nil)
-        }
-        let suffix = String(folderName[folderName.index(after: dashIdx)...]).lowercased()
-        return (runId, suffix.isEmpty ? nil : suffix)
-    }
-
-    private nonisolated static func isBeforeScreenshotFilename(_ filename: String) -> Bool {
-        let lower = filename.lowercased()
-        return lower.hasPrefix("before-")
-            || lower.hasPrefix("before_")
-            || lower.hasPrefix("repro-")
-            || lower.hasPrefix("repro_")
+        guard !prefix.isEmpty, prefix.allSatisfy(\.isNumber) else { return nil }
+        return Int(prefix)
     }
 
     public var showsProjectSwitcher: Bool { projects.count >= 2 }
@@ -4626,13 +4615,12 @@ public final class K9Store {
         let fm = FileManager.default
         let runDir = runsDirectoryURL.appendingPathComponent(taskId, isDirectory: true)
         let resultURL = runDir.appendingPathComponent("result.json")
-        let priorResultURL = runDir.appendingPathComponent("result-prior.json")
-        let reproResultURL = runDir.appendingPathComponent("result-repro.json")
         let reportFileURL = runDir.appendingPathComponent("index.html")
         let decoder = JSONDecoder()
 
-        let resultData = try? Data(contentsOf: resultURL)
-        var parsedResult: RunResult? = resultData.flatMap { try? decoder.decode(RunResult.self, from: $0) }
+        var parsedResult: RunResult? = (try? Data(contentsOf: resultURL)).flatMap {
+            try? decoder.decode(RunResult.self, from: $0)
+        }
         if parsedResult == nil, let task, task.isFeatureEval {
             parsedResult = latestPriorRunResult(in: runDir)
             if parsedResult == nil,
@@ -4644,417 +4632,69 @@ public final class K9Store {
             }
         }
 
-        let reproResult: RunResult? = (try? Data(contentsOf: reproResultURL)).flatMap {
-            try? decoder.decode(RunResult.self, from: $0)
-        }
-        let priorData = try? Data(contentsOf: priorResultURL)
-        let priorResult: RunResult? = priorData.flatMap {
-            try? decoder.decode(RunResult.self, from: $0)
-        }
+        let manifest: ScreenshotManifest? = (try? Data(contentsOf: runDir.appendingPathComponent(screenshotManifestFilename)))
+            .flatMap { try? decoder.decode(ScreenshotManifest.self, from: $0) }
 
-        struct HistoryResultEntry {
-            let runId: Int?
-            let runKind: String?
-            let mtime: TimeInterval
-            let folderName: String
-            let data: Data
-            let result: RunResult
-        }
-
-        var historyEntries: [HistoryResultEntry] = []
-        let historyDir = runDir.appendingPathComponent("history", isDirectory: true)
-        if let dirEntries = try? fm.contentsOfDirectory(
-            at: historyDir,
-            includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) {
-            for entry in dirEntries {
-                let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
-                guard values?.isDirectory == true else { continue }
-                let folderName = entry.lastPathComponent
-                if folderName == "superseded" { continue }
-                let fileURL = entry.appendingPathComponent("result.json")
-                guard let data = try? Data(contentsOf: fileURL),
-                      let decoded = try? decoder.decode(RunResult.self, from: data) else {
+        let screenshots: [TaskScreenshot]
+        var screenshotPairs: [TaskScreenshotPair] = []
+        if let manifest {
+            var seenPaths = Set<String>()
+            screenshots = manifest.screenshots.compactMap { shot in
+                guard let path = normalizedRunRelativePath(shot.path),
+                      !seenPaths.contains(path) else {
+                    return nil
+                }
+                let url = path.split(separator: "/").reduce(runDir) { $0.appendingPathComponent(String($1)) }
+                guard fm.fileExists(atPath: url.path) else { return nil }
+                seenPaths.insert(path)
+                return TaskScreenshot(
+                    path: path,
+                    url: url,
+                    caption: nonEmptyTrimmed(shot.caption),
+                    notes: nonEmptyTrimmed(shot.notes),
+                    phase: shot.phase.flatMap { ScreenshotPhase(rawValue: $0) }
+                )
+            }
+            var shotByPath: [String: TaskScreenshot] = [:]
+            for shot in screenshots {
+                shotByPath[shot.path] = shot
+            }
+            var seenPairIds = Set<String>()
+            for pair in manifest.pairs {
+                guard let beforePath = normalizedRunRelativePath(pair.before),
+                      let afterPath = normalizedRunRelativePath(pair.after),
+                      beforePath != afterPath,
+                      let before = shotByPath[beforePath],
+                      let after = shotByPath[afterPath] else {
                     continue
                 }
-                let parsedFolder = Self.parseHistoryRunFolder(folderName)
-                let fileMtime = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970
-                    ?? values?.contentModificationDate?.timeIntervalSince1970
-                    ?? 0
-                historyEntries.append(
-                    HistoryResultEntry(
-                        runId: parsedFolder.runId,
-                        runKind: parsedFolder.runKind,
-                        mtime: fileMtime,
-                        folderName: folderName,
-                        data: data,
-                        result: decoded
-                    )
-                )
-            }
-            historyEntries.sort { lhs, rhs in
-                if lhs.runId != rhs.runId {
-                    if let l = lhs.runId, let r = rhs.runId {
-                        return l > r
-                    }
-                    return lhs.runId != nil
+                let label = nonEmptyTrimmed(pair.label).flatMap { label in
+                    label == "\(before.path) -> \(after.path)" || label == "\(before.filename) -> \(after.filename)"
+                        ? nil
+                        : label
                 }
-                if lhs.mtime != rhs.mtime {
-                    return lhs.mtime > rhs.mtime
-                }
-                return lhs.folderName.localizedStandardCompare(rhs.folderName) == .orderedDescending
+                let resolved = TaskScreenshotPair(before: before, after: after, label: label)
+                guard !seenPairIds.contains(resolved.id) else { continue }
+                seenPairIds.insert(resolved.id)
+                screenshotPairs.append(resolved)
             }
-        }
-
-        struct DiskImageEntry {
-            let filename: String
-            let url: URL
-            let mtime: TimeInterval
-        }
-
-        var diskImages: [DiskImageEntry] = []
-        var urlByFilename: [String: URL] = [:]
-        if let entries = try? fm.contentsOfDirectory(
-            at: runDir,
-            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) {
-            for url in entries {
-                let ext = url.pathExtension.lowercased()
-                guard ext == "png" || ext == "jpg" || ext == "jpeg" else { continue }
-                let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey])
-                if values?.isRegularFile == false { continue }
-                let name = url.lastPathComponent
-                let mtime = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
-                diskImages.append(DiskImageEntry(filename: name, url: url, mtime: mtime))
-                urlByFilename[name] = url
-            }
-        }
-
-        let reproSourceResult: RunResult? = reproResult
-            ?? (parsedResult?.kind == "issue_repro" ? parsedResult : nil)
-            ?? historyEntries.first(where: { $0.result.kind == "issue_repro" })?.result
-
-        var reproDeclaredBeforeSet = Set<String>()
-        if let reproSourceResult {
-            for raw in reproSourceResult.screenshots ?? [] where !raw.isEmpty {
-                let safeName = URL(fileURLWithPath: raw).lastPathComponent
-                if urlByFilename[safeName] != nil {
-                    reproDeclaredBeforeSet.insert(safeName)
-                }
-            }
-            for check in reproSourceResult.checks ?? [] {
-                guard let raw = check.screenshot, !raw.isEmpty else { continue }
-                let safeName = URL(fileURLWithPath: raw).lastPathComponent
-                if urlByFilename[safeName] != nil {
-                    reproDeclaredBeforeSet.insert(safeName)
-                }
-            }
-            for pair in reproSourceResult.screenshotPairs ?? [] where !pair.before.isEmpty {
-                let safeName = URL(fileURLWithPath: pair.before).lastPathComponent
-                if urlByFilename[safeName] != nil {
-                    reproDeclaredBeforeSet.insert(safeName)
-                }
-            }
-        }
-
-        func matchedHistoryRunKind(data: Data?, result: RunResult) -> String? {
-            if let data, let match = historyEntries.first(where: { $0.data == data }) {
-                return match.runKind
-            }
-            return historyEntries.first(where: { $0.result == result })?.runKind
-        }
-
-        var visualCandidates: [(result: RunResult, runKind: String?)] = []
-        var seenCandidateResults = Set<RunResult>()
-        func appendVisualCandidate(_ result: RunResult?, data: Data?, explicitRunKind: String? = nil) {
-            guard let result, !seenCandidateResults.contains(result) else { return }
-            seenCandidateResults.insert(result)
-            let runKind = explicitRunKind ?? matchedHistoryRunKind(data: data, result: result)
-            visualCandidates.append((result: result, runKind: runKind))
-        }
-
-        appendVisualCandidate(parsedResult, data: resultData)
-        appendVisualCandidate(priorResult, data: priorData)
-        for entry in historyEntries {
-            appendVisualCandidate(entry.result, data: entry.data, explicitRunKind: entry.runKind)
-        }
-
-        func declaredNonBeforeFilenames(from result: RunResult) -> [String] {
-            if result.kind == "issue_repro" {
-                return []
-            }
-            var localBeforeNames = Set<String>()
-            for check in result.checks ?? [] where check.phase == .before {
-                if let raw = check.screenshot, !raw.isEmpty {
-                    localBeforeNames.insert(URL(fileURLWithPath: raw).lastPathComponent)
-                }
-            }
-            for pair in result.screenshotPairs ?? [] where !pair.before.isEmpty {
-                localBeforeNames.insert(URL(fileURLWithPath: pair.before).lastPathComponent)
-            }
-
-            var ordered: [String] = []
-            var seen = Set<String>()
-            func record(_ rawName: String) {
-                let safeName = URL(fileURLWithPath: rawName).lastPathComponent
-                guard urlByFilename[safeName] != nil else { return }
-                guard !Self.isBeforeScreenshotFilename(safeName),
-                      !reproDeclaredBeforeSet.contains(safeName),
-                      !localBeforeNames.contains(safeName),
-                      !seen.contains(safeName) else {
-                    return
-                }
-                seen.insert(safeName)
-                ordered.append(safeName)
-            }
-
-            for shot in result.screenshots ?? [] where !shot.isEmpty {
-                record(shot)
-            }
-            for pair in result.screenshotPairs ?? [] where !pair.after.isEmpty {
-                record(pair.after)
-            }
-            for check in result.checks ?? [] {
-                guard check.phase != .before, let shot = check.screenshot, !shot.isEmpty else { continue }
-                record(shot)
-            }
-            return ordered
-        }
-
-        let primaryVisualKinds: Set<String> = ["pr_qa", "pr_verify", "issue_fix", "issue_repro"]
-        let nonPrimaryRunKinds: Set<String> = ["followup", "fix_ci", "interrogate", "threads"]
-
-        var latestVisualResult: RunResult?
-        var latestVisualAfterOrder: [String] = []
-        var explicitNoVisualChange = false
-
-        for candidate in visualCandidates {
-            let res = candidate.result
-            let rk = candidate.runKind?.lowercased()
-            if res.kind == "pr_interrogate" || rk == "interrogate" {
-                continue
-            }
-            let nonBefore = declaredNonBeforeFilenames(from: res)
-            if !nonBefore.isEmpty {
-                latestVisualResult = res
-                latestVisualAfterOrder = nonBefore
-                explicitNoVisualChange = false
-                break
-            }
-            let hasReply = !(res.reply?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-            let isNonPrimaryRun = (rk.map { nonPrimaryRunKinds.contains($0) } ?? false)
-                || res.kind == "fix_ci"
-                || res.kind == "followup"
-                || res.kind == "pr_fix_ci"
-                || res.kind == "pr_babysit_threads"
-                || hasReply
-            if !isNonPrimaryRun && primaryVisualKinds.contains(res.kind) && res.visualChange == false {
-                latestVisualResult = res
-                latestVisualAfterOrder = []
-                explicitNoVisualChange = true
-                break
-            }
-        }
-
-        var captionByFilename: [String: String] = [:]
-        var phaseByFilename: [String: ScreenshotPhase] = [:]
-        var checkByFilename: [String: RunCheckItem] = [:]
-
-        func absorbChecks(_ result: RunResult?, defaultPhase: ScreenshotPhase?) {
-            guard let checks = result?.checks else { return }
-            for check in checks {
-                guard let shot = check.screenshot, !shot.isEmpty else { continue }
-                let safeName = URL(fileURLWithPath: shot).lastPathComponent
-                if let notes = check.notes, !notes.isEmpty {
-                    captionByFilename[safeName] = "\(check.name): \(notes)"
-                } else {
-                    captionByFilename[safeName] = check.name
-                }
-                if let explicitPhase = check.phase ?? defaultPhase {
-                    phaseByFilename[safeName] = explicitPhase
-                }
-                checkByFilename[safeName] = check
-            }
-        }
-
-        let currentDefaultPhase: ScreenshotPhase? = {
-            if parsedResult?.kind == "issue_repro" {
-                return .before
-            }
-            if parsedResult?.kind == "issue_fix" || parsedResult?.kind == "pr_qa" || parsedResult?.kind == "pr_verify" {
-                return .after
-            }
-            if let task, !task.isPR && task.status == .reproduced {
-                return .before
-            }
-            return nil
-        }()
-
-        absorbChecks(reproSourceResult, defaultPhase: .before)
-        if let latestVisualResult {
-            let visualDefaultPhase: ScreenshotPhase? = {
-                if latestVisualResult.kind == "issue_repro" {
-                    return .before
-                }
-                if latestVisualResult.kind == "issue_fix"
-                    || latestVisualResult.kind == "pr_qa"
-                    || latestVisualResult.kind == "pr_verify" {
-                    return .after
-                }
-                return nil
-            }()
-            absorbChecks(latestVisualResult, defaultPhase: visualDefaultPhase)
         } else {
-            absorbChecks(priorResult, defaultPhase: priorResult?.kind == "issue_repro" ? .before : nil)
-            absorbChecks(parsedResult, defaultPhase: currentDefaultPhase)
+            let entries = (try? fm.contentsOfDirectory(
+                at: runDir,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            )) ?? []
+            screenshots = entries
+                .filter { url in
+                    let ext = url.pathExtension.lowercased()
+                    guard ext == "png" || ext == "jpg" || ext == "jpeg" else { return false }
+                    return (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile != false
+                }
+                .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+                .map { TaskScreenshot(path: $0.lastPathComponent, url: $0) }
         }
 
-        func inferPhase(for filename: String) -> ScreenshotPhase? {
-            if let mapped = phaseByFilename[filename] {
-                return mapped
-            }
-            if Self.isBeforeScreenshotFilename(filename) {
-                return .before
-            }
-            let lower = filename.lowercased()
-            if lower.hasPrefix("after-") || lower.hasPrefix("after_") || lower.hasPrefix("fix-") || lower.hasPrefix("fix_") || lower.hasPrefix("followup-") || lower.hasPrefix("followup_") || lower.hasPrefix("verify-") || lower.hasPrefix("verify_") {
-                return .after
-            }
-            if let currentDefaultPhase {
-                return currentDefaultPhase
-            }
-            if let task {
-                return task.isPR ? .after : .before
-            }
-            return nil
-        }
-
-        var screenshots: [TaskScreenshot] = []
-        if !explicitNoVisualChange && !diskImages.isEmpty {
-            var beforeOrder: [String] = []
-            var beforeSet = Set<String>()
-            func recordBefore(_ rawName: String) {
-                let safeName = URL(fileURLWithPath: rawName).lastPathComponent
-                guard urlByFilename[safeName] != nil, !beforeSet.contains(safeName) else { return }
-                beforeSet.insert(safeName)
-                beforeOrder.append(safeName)
-            }
-
-            if let reproSourceResult {
-                for shot in reproSourceResult.screenshots ?? [] where !shot.isEmpty {
-                    recordBefore(shot)
-                }
-                for check in reproSourceResult.checks ?? [] {
-                    guard let shot = check.screenshot, !shot.isEmpty else { continue }
-                    recordBefore(shot)
-                }
-                for pair in reproSourceResult.screenshotPairs ?? [] where !pair.before.isEmpty {
-                    recordBefore(pair.before)
-                }
-            }
-            if let latestVisualResult {
-                for check in latestVisualResult.checks ?? [] where check.phase == .before {
-                    guard let shot = check.screenshot, !shot.isEmpty else { continue }
-                    recordBefore(shot)
-                }
-                for pair in latestVisualResult.screenshotPairs ?? [] where !pair.before.isEmpty {
-                    recordBefore(pair.before)
-                }
-            }
-            let diskBeforeNames = diskImages
-                .map(\.filename)
-                .filter { Self.isBeforeScreenshotFilename($0) }
-                .sorted { lhs, rhs in
-                    lhs.localizedStandardCompare(rhs) == .orderedAscending
-                }
-            for name in diskBeforeNames {
-                recordBefore(name)
-            }
-
-            let beforeShots: [TaskScreenshot] = beforeOrder.compactMap { name in
-                guard let url = urlByFilename[name] else { return nil }
-                return TaskScreenshot(
-                    filename: name,
-                    url: url,
-                    caption: captionByFilename[name],
-                    phase: .before
-                )
-            }
-
-            let afterShots: [TaskScreenshot]
-            if !latestVisualAfterOrder.isEmpty {
-                afterShots = latestVisualAfterOrder.compactMap { name -> TaskScreenshot? in
-                    guard !beforeSet.contains(name), let url = urlByFilename[name] else { return nil }
-                    return TaskScreenshot(
-                        filename: name,
-                        url: url,
-                        caption: captionByFilename[name],
-                        phase: phaseByFilename[name] ?? .after
-                    )
-                }
-            } else if latestVisualResult == nil {
-                let nonBeforeDiskImages = diskImages.filter {
-                    !beforeSet.contains($0.filename) && !Self.isBeforeScreenshotFilename($0.filename)
-                }
-                if let newestMtime = nonBeforeDiskImages.map(\.mtime).max() {
-                    let clusterWindow: TimeInterval = 15 * 60
-                    afterShots = nonBeforeDiskImages
-                        .filter { newestMtime - $0.mtime <= clusterWindow }
-                        .map { entry -> TaskScreenshot in
-                            TaskScreenshot(
-                                filename: entry.filename,
-                                url: entry.url,
-                                caption: captionByFilename[entry.filename],
-                                phase: inferPhase(for: entry.filename)
-                            )
-                        }
-                        .sorted { lhs, rhs in
-                            let lhsRank = lhs.phase == .after ? 0 : 1
-                            let rhsRank = rhs.phase == .after ? 0 : 1
-                            if lhsRank != rhsRank {
-                                return lhsRank < rhsRank
-                            }
-                            return lhs.filename.localizedStandardCompare(rhs.filename) == .orderedAscending
-                        }
-                } else {
-                    afterShots = []
-                }
-            } else {
-                afterShots = []
-            }
-
-            screenshots = beforeShots + afterShots
-        }
-
-        var mergedChecks: [RunCheckItem] = (latestVisualResult ?? parsedResult)?.checks ?? []
-        let existingShotNames = Set(
-            mergedChecks.compactMap { check -> String? in
-                guard let shot = check.screenshot, !shot.isEmpty else { return nil }
-                return URL(fileURLWithPath: shot).lastPathComponent
-            }
-        )
-        for (shotName, priorCheck) in checkByFilename where !existingShotNames.contains(shotName) {
-            mergedChecks.append(priorCheck)
-        }
-
-        let includedFilenames = Set(screenshots.map(\.filename))
-        let filteredMergedChecks = mergedChecks.filter { check in
-            guard let shot = check.screenshot, !shot.isEmpty else { return true }
-            if explicitNoVisualChange {
-                return true
-            }
-            return includedFilenames.contains(URL(fileURLWithPath: shot).lastPathComponent)
-        }
-
-        let resolvedScreenshotPairs: [ScreenshotPairSpec]? = explicitNoVisualChange
-            ? nil
-            : latestVisualResult?.screenshotPairs
-        let resolvedVisualSkipReason: String? = explicitNoVisualChange
-            ? latestVisualResult?.visualSkipReason
-            : nil
-
+        let noVisualChange = manifest?.visualChange == false
         let resolvedReportURL: URL? = fm.fileExists(atPath: reportFileURL.path) ? reportFileURL : nil
         let decisionCard = Self.resolveDecisionCard(
             task: task,
@@ -5068,14 +4708,36 @@ public final class K9Store {
             runDirectoryURL: runDir,
             runResult: parsedResult,
             screenshots: screenshots,
-            screenshotChecks: filteredMergedChecks,
-            screenshotPairs: resolvedScreenshotPairs,
-            noVisualChange: explicitNoVisualChange,
-            visualSkipReason: resolvedVisualSkipReason,
+            screenshotChecks: manifest?.checks ?? [],
+            screenshotPairs: screenshotPairs,
+            noVisualChange: noVisualChange,
+            visualSkipReason: noVisualChange ? nonEmptyTrimmed(manifest?.visualSkipReason) : nil,
+            baselineSkipReason: nonEmptyTrimmed(manifest?.baselineSkipReason),
+            missingBaseline: manifest?.missingBaseline ?? false,
             reportURL: resolvedReportURL,
             diffSummary: diffSummary,
             decisionCard: decisionCard
         )
+    }
+
+    private nonisolated static let screenshotManifestFilename = "screenshots.json"
+
+    private nonisolated static func normalizedRunRelativePath(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("/"), !trimmed.hasPrefix("~") else { return nil }
+        let parts = trimmed
+            .split(separator: "/")
+            .map(String.init)
+            .filter { $0 != "." }
+        guard !parts.isEmpty, !parts.contains("..") else { return nil }
+        return parts.joined(separator: "/")
+    }
+
+    private nonisolated static func nonEmptyTrimmed(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 
     private func scheduleWorktreeDiffLoadIfNeeded(for task: TaskRecord) {
@@ -5115,16 +4777,7 @@ public final class K9Store {
                             screenshots: existing.screenshots,
                             diffSummary: summary
                         )
-                        self.artifactsByTaskId[taskId] = TaskArtifacts(
-                            taskId: existing.taskId,
-                            runDirectoryURL: existing.runDirectoryURL,
-                            runResult: existing.runResult,
-                            screenshots: existing.screenshots,
-                            screenshotChecks: existing.screenshotChecks,
-                            screenshotPairs: existing.screenshotPairs,
-                            noVisualChange: existing.noVisualChange,
-                            visualSkipReason: existing.visualSkipReason,
-                            reportURL: existing.reportURL,
+                        self.artifactsByTaskId[taskId] = existing.replacing(
                             diffSummary: summary,
                             decisionCard: updatedCard
                         )
@@ -5533,11 +5186,15 @@ public final class K9Store {
     }
 
     private nonisolated static func artifactSignature(for task: TaskRecord, runsDirectoryURL: URL) -> String {
-        let resultURL = runsDirectoryURL
-            .appendingPathComponent(task.id, isDirectory: true)
-            .appendingPathComponent("result.json")
-        let resultMtime = (try? resultURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0
-        return "\(task.updatedAt)|\(task.screenshotCount)|\(task.status.rawValue)|\(task.evalStage ?? "")|\(resultMtime)"
+        let runDir = runsDirectoryURL.appendingPathComponent(task.id, isDirectory: true)
+        let resultMtime = (try? runDir.appendingPathComponent("result.json").resourceValues(forKeys: [.contentModificationDateKey]))?
+            .contentModificationDate?.timeIntervalSince1970 ?? 0
+        let manifestValues = try? runDir
+            .appendingPathComponent(screenshotManifestFilename)
+            .resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let manifestMtime = manifestValues?.contentModificationDate?.timeIntervalSince1970 ?? 0
+        let manifestSize = manifestValues?.fileSize ?? -1
+        return "\(task.updatedAt)|\(task.screenshotCount)|\(task.status.rawValue)|\(task.evalStage ?? "")|\(resultMtime)|\(manifestMtime)|\(manifestSize)"
     }
 
     private func rebuildTaskIndexes(for newTasks: [TaskRecord]) {

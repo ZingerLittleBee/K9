@@ -32,9 +32,9 @@ const CODE_COMMENT_RULE_ON =
   "Write ZERO code comments (inline comments, block comments, doc comments, TODOs) and ZERO lint/type suppressions.";
 const CODE_COMMENT_RULE_OFF = "Match the comment style of the surrounding code, and add no lint or type suppressions.";
 
-let bundledPromptTemplates: ReadonlyMap<string, string> | null = null;
+let promptTemplateSnapshot: ReadonlyMap<string, string> | null = null;
 
-export function loadBundledPromptTemplates(): string | null {
+export function snapshotPromptTemplates(): string | null {
   if (!existsSync(PROMPTS_DIR)) {
     return `the prompt templates directory ${PROMPTS_DIR} does not exist`;
   }
@@ -55,16 +55,16 @@ export function loadBundledPromptTemplates(): string | null {
       return `prompt template ${path} could not be read: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
-  bundledPromptTemplates = templates;
+  promptTemplateSnapshot = templates;
   return null;
 }
 
 function loadedBundledPromptTemplates(): ReadonlyMap<string, string> {
-  const problem = bundledPromptTemplates ? null : loadBundledPromptTemplates();
-  if (!bundledPromptTemplates) {
+  const problem = promptTemplateSnapshot ? null : snapshotPromptTemplates();
+  if (!promptTemplateSnapshot) {
     throw new Error(`Cannot render prompts: ${problem}. Reinstall K9.app to restore them.`);
   }
-  return bundledPromptTemplates;
+  return promptTemplateSnapshot;
 }
 
 function promptTemplateExists(path: string): boolean {
@@ -148,6 +148,49 @@ export function getRunHistoryDir(taskId: string, runId: number, kind: string): s
   return dir;
 }
 
+const SIMULATOR_REGION_BY_LANGUAGE: Readonly<Record<string, string>> = {
+  de: "DE",
+  en: "US",
+  es: "ES",
+  fr: "FR",
+  it: "IT",
+  ja: "JP",
+  ko: "KR",
+  pt: "BR",
+  ru: "RU",
+};
+
+function simulatorLanguageAndLocale(reportLanguage: string): { language: string; locale: string } {
+  const [primary = "", ...rest] = (reportLanguage || "").trim().split(/[-_]/);
+  const language = primary.toLowerCase();
+  const subtags = rest.map((tag) => tag.toLowerCase());
+  if (language === "zh") {
+    const region = subtags.find((tag) => tag === "tw" || tag === "hk" || tag === "mo");
+    if (region || subtags.includes("hant")) {
+      return { language: "zh-Hant", locale: `zh_${(region || "tw").toUpperCase()}` };
+    }
+    return { language: "zh-Hans", locale: "zh_CN" };
+  }
+  if (!/^[a-z]{2,3}$/.test(language)) {
+    return { language: "en", locale: "en_US" };
+  }
+  const region = subtags.find((tag) => /^[a-z]{2}$/.test(tag))?.toUpperCase() || SIMULATOR_REGION_BY_LANGUAGE[language];
+  return { language, locale: region ? `${language}_${region}` : language };
+}
+
+export function simulatorCaptureSetup(simulatorUdid: string | null | undefined, reportLanguage: string): string {
+  const udid = (simulatorUdid || "").trim();
+  if (!udid || udid === "NONE") {
+    return "(no Simulator is leased for this run)";
+  }
+  const { language, locale } = simulatorLanguageAndLocale(reportLanguage);
+  return `Before the first screenshot, put the Simulator in a fixed language and appearance so every before and after shot of this task matches: run \`xcrun simctl ui ${udid} appearance light\`, \`xcrun simctl spawn ${udid} defaults write -g AppleLanguages -array ${language}\` and \`xcrun simctl spawn ${udid} defaults write -g AppleLocale -string ${locale}\`, then terminate and relaunch the app. Use another language or appearance only when the change is specific to it, and then use the same one for both before and after shots.`;
+}
+
+export interface RenderPromptOptions {
+  onTemplateFallback?: (message: string) => void;
+}
+
 export interface AdhocPromptInput {
   taskId: string;
   title: string;
@@ -157,6 +200,7 @@ export interface AdhocPromptInput {
   instructions: string;
   engine: string;
   reportLanguage: string;
+  screenshotContext: string;
   simulatorUdid?: string | null;
   sourcePackagesPath?: string;
   simDerivedPath?: string;
@@ -165,7 +209,11 @@ export interface AdhocPromptInput {
   previewVars?: Record<string, string>;
 }
 
-export function renderAdhocPromptFile(config: RepoScopedConfig, input: AdhocPromptInput): string {
+export function renderAdhocPromptFile(
+  config: RepoScopedConfig,
+  input: AdhocPromptInput,
+  options: RenderPromptOptions = {}
+): string {
   requireRepoScope(config, "renderAdhocPromptFile");
   const ios = config.platform === "ios";
   if (!ios && input.simulatorUdid) {
@@ -185,21 +233,33 @@ export function renderAdhocPromptFile(config: RepoScopedConfig, input: AdhocProm
         .join("\n")
     : "- **Simulator:** Not leased (no iOS Simulator required unless requested)";
 
-  return renderPromptFile(config, input.taskId, "adhoc-task.md", {
-    TASK_ID: input.taskId,
-    TITLE: input.title,
-    REPO: config.repo,
-    BRANCH_NAME: input.branchName,
-    BASE_REF: input.baseRef,
-    WORKTREE_PATH: input.worktreePath,
-    ...(ios ? { SIMULATOR_SECTION: simulatorLines } : {}),
-    ...(config.platform === "web" ? input.previewVars ?? {} : {}),
-    RUN_DIR: runDir,
-    RESULT_PATH: resultPath,
-    ENGINE: input.engine,
-    REPORT_LANGUAGE: input.reportLanguage,
-    INSTRUCTIONS: input.instructions,
-  });
+  return renderPromptFile(
+    config,
+    input.taskId,
+    "adhoc-task.md",
+    {
+      TASK_ID: input.taskId,
+      TITLE: input.title,
+      REPO: config.repo,
+      BRANCH_NAME: input.branchName,
+      BASE_REF: input.baseRef,
+      WORKTREE_PATH: input.worktreePath,
+      ...(ios
+        ? {
+            SIMULATOR_SECTION: simulatorLines,
+            SIMULATOR_CAPTURE_SETUP: simulatorCaptureSetup(input.simulatorUdid, input.reportLanguage),
+          }
+        : {}),
+      ...(config.platform === "web" ? input.previewVars ?? {} : {}),
+      RUN_DIR: runDir,
+      RESULT_PATH: resultPath,
+      ENGINE: input.engine,
+      REPORT_LANGUAGE: input.reportLanguage,
+      SCREENSHOT_CONTEXT: input.screenshotContext,
+      INSTRUCTIONS: input.instructions,
+    },
+    options
+  );
 }
 
 export function parseRelatedPRs(raw: string | null | undefined): RelatedPRRecord[] {
@@ -260,16 +320,56 @@ export function formatRelatedPRs(prs: RelatedPRRecord[]): string {
 function substituteVars(text: string, vars: Record<string, string>): string {
   let content = text;
   for (const [key, value] of Object.entries(vars)) {
-    content = content.replaceAll(`{{${key}}}`, value);
+    content = content.replaceAll(`{{${key}}}`, () => value);
   }
   return content;
+}
+
+interface PromptTemplateParts {
+  head: string;
+  tail: string;
+}
+
+function splitPromptTemplate(templatePath: string, template: string): PromptTemplateParts {
+  const at = template.indexOf(PROJECT_CONTEXT_LINE);
+  if (at < 0 || template.split(PROJECT_CONTEXT_TOKEN).length !== 2) {
+    throw new Error(`Prompt template ${templatePath} must contain exactly one line that reads ${PROJECT_CONTEXT_TOKEN}`);
+  }
+  return { head: template.slice(0, at + 1), tail: template.slice(at + PROJECT_CONTEXT_LINE.length) };
+}
+
+function missingTemplateValue(parts: PromptTemplateParts, values: Record<string, string>): string | null {
+  for (const match of `${parts.head}${parts.tail}`.matchAll(TEMPLATE_TOKEN_PATTERN)) {
+    if (typeof values[match[1]] !== "string") {
+      return match[1];
+    }
+  }
+  return null;
+}
+
+function startupTemplateFallback(
+  templatePath: string,
+  liveTemplate: string,
+  values: Record<string, string>
+): PromptTemplateParts | null {
+  const snapshot = IS_STANDALONE ? undefined : promptTemplateSnapshot?.get(templatePath);
+  if (snapshot === undefined || snapshot === liveTemplate) {
+    return null;
+  }
+  try {
+    const parts = splitPromptTemplate(templatePath, snapshot);
+    return missingTemplateValue(parts, values) ? null : parts;
+  } catch {
+    return null;
+  }
 }
 
 export function renderPromptFile(
   config: RepoScopedConfig,
   taskId: string,
   templateName: PromptTemplateName,
-  vars: Record<string, string>
+  vars: Record<string, string>,
+  options: RenderPromptOptions = {}
 ): string {
   requireRepoScope(config, "renderPromptFile");
   for (const reserved of ["PROJECT_CONTEXT", "CODE_COMMENT_RULE"]) {
@@ -282,25 +382,26 @@ export function renderPromptFile(
   }
   const templatePath = resolvePromptTemplatePath(config.platform, templateName);
   const template = readPromptTemplate(templatePath);
-  const at = template.indexOf(PROJECT_CONTEXT_LINE);
-  if (at < 0 || template.split(PROJECT_CONTEXT_TOKEN).length !== 2) {
-    throw new Error(`Prompt template ${templatePath} must contain exactly one line that reads ${PROJECT_CONTEXT_TOKEN}`);
-  }
-  const head = template.slice(0, at + 1);
-  const tail = template.slice(at + PROJECT_CONTEXT_LINE.length);
   const values: Record<string, string> = {
     CODE_COMMENT_RULE: config.autonomy.comment_gate ? CODE_COMMENT_RULE_ON : CODE_COMMENT_RULE_OFF,
     ...vars,
   };
-  for (const match of `${head}${tail}`.matchAll(TEMPLATE_TOKEN_PATTERN)) {
-    if (typeof values[match[1]] !== "string") {
+  let parts = splitPromptTemplate(templatePath, template);
+  const missing = missingTemplateValue(parts, values);
+  if (missing) {
+    const fallback = startupTemplateFallback(templatePath, template, values);
+    if (!fallback) {
       throw new Error(
-        `Prompt template ${templatePath} uses {{${match[1]}}} but no value was provided for a ${config.platform} repository`
+        `Prompt template ${templatePath} uses {{${missing}}} but no value was provided for a ${config.platform} repository`
       );
     }
+    options.onTemplateFallback?.(
+      `Prompt template ${templatePath} uses {{${missing}}}, which this K9 server does not provide, so ${taskId} used the template as it was when the server started. Restart the K9 server to load the updated templates.`
+    );
+    parts = fallback;
   }
   const block = renderProjectContext(config);
-  const content = `${substituteTemplateText(head, values)}${block ? `${block}\n\n` : ""}${substituteTemplateText(tail, values)}`;
+  const content = `${substituteTemplateText(parts.head, values)}${block ? `${block}\n\n` : ""}${substituteTemplateText(parts.tail, values)}`;
   const promptPath = getPromptPath(taskId);
   writeFileSync(promptPath, content, "utf8");
   return promptPath;

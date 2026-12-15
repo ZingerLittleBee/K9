@@ -2387,7 +2387,7 @@ struct FollowupMessageBubbleView: View {
         if compact,
            !filename.hasPrefix("attachments/"),
            let onSelectScreenshot,
-           store.artifacts(for: taskId).screenshots.contains(where: { $0.filename == filename })
+           store.artifacts(for: taskId).screenshots.index(matchingReference: filename) != nil
         {
             onSelectScreenshot(filename)
             return

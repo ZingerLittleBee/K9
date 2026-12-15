@@ -18,6 +18,12 @@ You have been dispatched by K9 to complete a standalone task or investigation in
 
 {{INSTRUCTIONS}}
 
+## Existing Screenshot Evidence
+
+Before-state screenshots and before/after pairs that earlier runs of this task recorded, with paths relative to `{{RUN_DIR}}`.
+
+{{SCREENSHOT_CONTEXT}}
+
 ## Live Progress Reporting
 
 Report progress at each milestone via:
@@ -40,7 +46,8 @@ Apply this section only when the task needs the running app.
 
 1. Perform all file edits and git operations inside `{{WORKTREE_PATH}}` on branch `{{BRANCH_NAME}}`.
 2. Focus directly on the task instructions above. For build, test, and style commands, follow the repository's own instructions (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, whichever exist, and any verification playbook they point to); do not guess a toolchain. Do NOT start the preview or open a browser unless the task needs the running app or a visual check.
-3. When the task needs the running app, serve it and drive it only as described in "Preview Server & Browser Verification" above. Save screenshots into `{{RUN_DIR}}/` as `<name>.png`, list them in `screenshots`, and set `"visual_change": true`; otherwise keep `"visual_change": false` with a one-sentence `visual_skip_reason` and never take token screenshots.
+3. When the task needs the running app, serve it and drive it only as described in "Preview Server & Browser Verification" above. Save screenshots into `{{RUN_DIR}}/` as `<name>.png`, list them in `screenshots`, and set `"visual_change": true`; otherwise keep `"visual_change": false` with a one-sentence `visual_skip_reason` and never take token screenshots. Keep setup, navigation, and scratch captures under `/tmp`, and use the same viewport size, color scheme, and browser locale for every before and after shot.
+   - When your code change alters an existing page and `Existing Screenshot Evidence` above has no before shot of it, capture that page before you edit any code as `before-N.png` (continue the numbering after the existing `before-*.png`) with a `checks` entry `"phase": "before"`; when `{{WORKTREE_PATH}}` already has changes, serve `{{BASE_REF}}` from a scratch worktree instead (`git -C {{WORKTREE_PATH}} worktree add --detach <tmpdir> {{BASE_REF}}`, served on port `{{PREVIEW_PORT}}` while the preview is stopped, and removed afterwards with `git -C {{WORKTREE_PATH}} worktree remove --force <tmpdir>`). Shoot the result on the same page and flow as `after-N.png` (`"phase": "after"`), and add one `{ "before": "<before shot>", "after": "after-N.png", "label": "<short description in {{REPORT_LANGUAGE}}>" }` entry to `screenshot_pairs` for every after shot that has a before shot of the same page and flow (write a listed shot's path exactly as listed). A brand-new page has no before state: set `"baseline_skip_reason"` to one sentence in `{{REPORT_LANGUAGE}}` instead.
 4. If the task calls for code changes:
    - Implement the changes cleanly. {{CODE_COMMENT_RULE}}
    - Verify the affected behavior with relevant checks or commands.
@@ -75,6 +82,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "visual_skip_reason": "Ad-hoc non-visual task or investigation",
   "screenshots": [],
   "screenshot_pairs": [],
+  "baseline_skip_reason": "",
   "summary": "Concise 1-2 sentence summary of findings or changes in {{REPORT_LANGUAGE}}",
   "decision_card": {
     "verdict": "needs_review",
@@ -93,4 +101,5 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 }
 ```
 
+`baseline_skip_reason` is optional: leave it `""` unless you skipped the before shot of a brand-new page.
 Valid `status` values: `"fix_ready_for_pr"`, `"needs_review"`, `"failed"`.

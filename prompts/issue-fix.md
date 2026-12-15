@@ -37,6 +37,12 @@ You are implementing a clean fix or feature for {{TARGET_LABEL}} in `{{REPO}}` i
 
 {{MAINTAINER_GUIDANCE}}
 
+## Existing Screenshot Evidence
+
+Before-state screenshots and before/after pairs that earlier runs of this task recorded, with paths relative to `{{RUN_DIR}}`. `repro-*.png` shots count as before-state evidence.
+
+{{SCREENSHOT_CONTEXT}}
+
 ## Live Progress Reporting
 
 Report progress to the K9 board at each milestone via:
@@ -52,6 +58,8 @@ Example milestones: `15` (reading codebase & prior findings), `45` (implementing
   If `{{SOURCE_PACKAGES_PATH}}` exists, K9 has linked it into the worktree as `.ci/source-packages`: add `-clonedSourcePackagesDirPath "{{SOURCE_PACKAGES_PATH}}"` to reuse the resolved Swift packages. Never create that directory. Run tests that need a simulator with the same destination and DerivedData.
 - **Install and launch:** `xcrun simctl boot {{SIMULATOR_UDID}}` (an "already booted" error is fine), `xcrun simctl bootstatus {{SIMULATOR_UDID}} -b`, `xcrun simctl install {{SIMULATOR_UDID}} <the .app under {{SIM_DERIVED_PATH}}/Build/Products/Debug-iphonesimulator/>`, then `xcrun simctl launch --terminate-running-process {{SIMULATOR_UDID}} <bundle id>` (read the bundle id from the built app's `Info.plist`).
 - **Drive and observe:** use the repository's own UI driver, UI tests, or playbook when it has one, for example a focused XCUITest run with `xcodebuild test -destination "platform=iOS Simulator,id={{SIMULATOR_UDID}}" -only-testing:<Target>/<Class>/<method>`. Otherwise reach the screen with launch arguments, deep links (`xcrun simctl openurl {{SIMULATOR_UDID}} <url>`), or a debug or demo mode the repository documents, and read app logs with `xcrun simctl spawn {{SIMULATOR_UDID}} log show --last 5m --predicate 'process == "<executable>"'`. Capture screenshots with `xcrun simctl io {{SIMULATOR_UDID}} screenshot <path>` and inspect every capture yourself.
+- **Screenshot setup:** {{SIMULATOR_CAPTURE_SETUP}}
+- **Base build for before shots:** to shoot the state before the change once `{{WORKTREE_PATH}}` already has changes, create a scratch worktree of the base with `git -C {{WORKTREE_PATH}} worktree add --detach <tmpdir> {{BASE_REF}}` (`<tmpdir>` is a new task-specific temporary directory), build it as above but with its DerivedData under `<tmpdir>`, install and launch it on `{{SIMULATOR_UDID}}`, and capture the before shots. Then run `git -C {{WORKTREE_PATH}} worktree remove --force <tmpdir>` and reinstall the build of `{{WORKTREE_PATH}}` before you capture after shots.
 - **Clean up:** use free ports and task-specific temporary directories, stop every process you started (UI drivers, local servers, log streams), and keep all captured evidence in `{{RUN_DIR}}/`.
 
 ## Workflow
@@ -60,6 +68,7 @@ Example milestones: `15` (reading codebase & prior findings), `45` (implementing
 2. **Verify-Existing-Fix Guard**: If `Existing Fix Detected` above is NOT `(none)` OR `## Related Pull Requests` lists an `OPEN` or `MERGED` PR, inspect that PR/commit and `{{BASE_REF}}` first. Do NOT author a redundant competing implementation if the existing PR or `{{BASE_REF}}` already satisfies the issue (unless `Maintainer Guidance` explicitly instructs you to implement a replacement or follow-up anyway); instead verify it and report clearly with PR number(s) in `summary` and `decision_card`. {{EXISTING_FIX_RUN_RULE}}
 3. **Scope Guard**: If a `Project Context` section is present above, decide which repository the change belongs in before editing. Implement only the part that belongs in `{{REPO}}` and report the rest as that section describes. If no part belongs here, make no commits, set `status: "needs_review"`, and explain in `summary`.
 4. Read the prior investigation findings above. For bug fixes without prior confirmed repro, confirm the bug reproduces twice independently before editing code (on the leased simulator, or with a failing unit test for a non-visual bug). Implement the minimal, clean fix or feature:
+   - **Baseline first**: when the change will alter an existing screen and `Existing Screenshot Evidence` above has no before shot of that screen, capture one before you edit any code. If `{{WORKTREE_PATH}}` has no changes yet (clean `git status` and no commits ahead of `{{BASE_REF}}`), build and launch it as is; otherwise use a base build as described under "Base build for before shots". Apply the screenshot setup first, drive the same flow to that screen and state, save it as `{{RUN_DIR}}/before-N.png` (continue the numbering after the existing `before-*.png`), and give it a `checks` entry with `"phase": "before"`. Reproduction shots of the bug serve as this baseline when they show that screen. When the issue shows screenshots, shoot those same screens. A brand-new screen has no before state: skip its baseline and set `baseline_skip_reason` as described in step 6.
    - {{CODE_COMMENT_RULE}}
    - Follow the conventions of the surrounding code, and add or update a focused test when the repository has tests for the area you change.
    - If the Xcode project is generated (XcodeGen `project.yml`, Tuist), regenerate it with the repository's documented command after adding, moving, or removing source files or changing the project spec, and commit the result when the repository commits the generated project.
@@ -72,13 +81,15 @@ Example milestones: `15` (reading codebase & prior findings), `45` (implementing
      - Verify via real non-visual checks (build, unit tests, targeted runtime, log, or CLI evidence) in `checks` and `details_markdown`.
      - Set `"visual_change": false`, `"visual_skip_reason": "<1 concise sentence in {{REPORT_LANGUAGE}} explaining why no screenshot is needed and how it was verified instead>"`, `"screenshots": []`, and `"screenshot_pairs": []`.
    - **Visual / UI changes (`visual_change: true`)**:
-     - Build, install, and launch on ONLY the leased simulator `{{SIMULATOR_UDID}}`, as described in "Build Commands & Leased Simulator" above.
+     - Build, install, and launch on ONLY the leased simulator `{{SIMULATOR_UDID}}`, as described in "Build Commands & Leased Simulator" above, and apply the screenshot setup described there before the first screenshot.
      - Verify the fix or feature end to end on simulator `{{SIMULATOR_UDID}}` by driving the real affected flow (the repository's UI driver or playbook, a focused UI test, launch arguments, or deep links).
      - NEVER delete or overwrite existing `before-*.png` or `repro-*.png` bug reproduction screenshots in `{{RUN_DIR}}/`.
      - Only capture screenshots that genuinely demonstrate the visual behavior or fix, named `after-1.png`, `after-2.png`, ... into `{{RUN_DIR}}/` via:
        `xcrun simctl io {{SIMULATOR_UDID}} screenshot {{RUN_DIR}}/after-1.png`
-     - Tag every post-fix screenshot check with `"phase": "after"` in `checks` and list current-run filenames in `"screenshots"`.
-     - **Explicit 1:1 Same-Screen Pairing**: Populate `"screenshot_pairs": [{ "before": "before-1.png", "after": "after-1.png", "label": "<short description in {{REPORT_LANGUAGE}}>" }]` ONLY for genuine 1:1 same-screen, same-state pairs. NEVER pair an unrelated lobby, list, or setup screen with the detail screen that changed; leave unrelated single screenshots out of `screenshot_pairs` (keep them in `screenshots` / `checks` only).
+       Capture each after shot on the same screen and flow as its before shot. Save setup, navigation, and scratch captures under `/tmp`, never in `{{RUN_DIR}}/`.
+     - Tag every post-fix screenshot check with `"phase": "after"` in `checks` and list current-run filenames, including the baseline `before-N.png` shots from step 4, in `"screenshots"`.
+     - **Same-Screen Pairing**: Populate `"screenshot_pairs"` with one `{ "before": "<before shot>", "after": "after-N.png", "label": "<short description in {{REPORT_LANGUAGE}}>" }` entry for every after shot that has a before shot of the same screen and the same flow, where the difference is the change under test: your baseline from step 4 or a shot listed in `Existing Screenshot Evidence` (write its path exactly as listed there). Note unavoidable data differences (timestamps, sample content) in the `label`. NEVER pair an unrelated lobby, list, or setup screen with the detail screen that changed; leave unrelated single screenshots out of `screenshot_pairs` (keep them in `screenshots` / `checks` only).
+     - When an after shot shows a brand-new screen that has no before state, set `"baseline_skip_reason": "<1 concise sentence in {{REPORT_LANGUAGE}} explaining why no before screenshot exists>"`.
 7. If a `Project Context` section is present above and the change touches something another repository of the project depends on (an API, a schema, a shared type, an event), read the other side in its checkout to check that both still fit, and report any mismatch as that section describes.
 8. Record every command as one entry in `checks`: the exact command as `name`, whether it passed, and one line of decisive output in `notes`; a Simulator flow check names the flow instead and references its screenshot. A check that cannot run locally (missing service, secret, signing identity, or physical device) is not a pass: say so in `notes` and list it in `decision_card.unverified_gaps`.
 9. Commit all changes cleanly locally on `{{BRANCH_NAME}}`, following the repository's commit message convention (check `git log`): imperative subject under 72 characters, NO AI attribution trailers.
@@ -115,7 +126,8 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "visual_change": true,
   "visual_skip_reason": "",
   "screenshots": ["after-1.png"],
-  "screenshot_pairs": [],
+  "screenshot_pairs": [{ "before": "before-1.png", "after": "after-1.png", "label": "Short description in {{REPORT_LANGUAGE}}" }],
+  "baseline_skip_reason": "",
   "summary": "Concise 1-2 sentence outcome in {{REPORT_LANGUAGE}}",
   "decision_card": {
     "verdict": "merge",
@@ -134,6 +146,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 }
 ```
 
+`baseline_skip_reason` is optional: leave it `""` unless you skipped the before shot of a brand-new screen.
 Valid `status` values: `"fix_ready_for_pr"`, `"needs_review"`, `"needs_device"`, `"failed"`.
 Valid `decision_card.verdict` values: `"merge"`, `"merge_after_device_check"`, `"needs_review"`, `"close"`.
 Valid `decision_card.risk_level` values: `"low"`, `"medium"`, `"high"`.

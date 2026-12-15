@@ -183,7 +183,7 @@ struct InspectorView: View {
 
     private func openScreenshot(_ filename: String, task: TaskRecord, artifacts: TaskArtifacts) {
         if let context = ScreenshotLightboxContext(
-            filename: filename,
+            reference: filename,
             task: task,
             artifacts: artifacts,
             simulatorName: store.simulator(for: task.simulatorUdid)?.name
@@ -365,14 +365,15 @@ struct InspectorView: View {
                     }
 
                     if task.capturesScreenshots && artifacts.noVisualChange {
-                        NonVisualVerificationCardView(reason: nonEmpty(artifacts.visualSkipReason))
-                    } else if task.capturesScreenshots && !artifacts.screenshots.isEmpty {
+                        NonVisualVerificationCardView(reason: artifacts.visualSkipReason)
+                    }
+
+                    if task.capturesScreenshots && !artifacts.screenshots.isEmpty {
                         screenshotGalleryCard(
                             task: task,
-                            screenshots: artifacts.screenshots,
+                            artifacts: artifacts,
                             checks: artifacts.screenshotChecks.isEmpty ? checks : artifacts.screenshotChecks,
-                            simulatorName: simulator?.name,
-                            explicitPairs: artifacts.screenshotPairs
+                            simulatorName: simulator?.name
                         )
                     }
 
@@ -380,9 +381,10 @@ struct InspectorView: View {
                         checksChecklistCard(
                             task: task,
                             checks: checks,
+                            screenshotChecks: artifacts.screenshotChecks,
                             screenshots: artifacts.screenshots,
                             simulatorName: simulator?.name,
-                            explicitPairs: artifacts.screenshotPairs
+                            pairs: artifacts.screenshotPairs
                         )
                     }
 
@@ -2929,25 +2931,37 @@ struct InspectorView: View {
 
     private func screenshotGalleryCard(
         task: TaskRecord,
-        screenshots: [TaskScreenshot],
+        artifacts: TaskArtifacts,
         checks: [RunCheckItem],
-        simulatorName: String?,
-        explicitPairs: [ScreenshotPairSpec]?
+        simulatorName: String?
     ) -> some View {
+        let screenshots = artifacts.screenshots
         let beforeCount = screenshots.filter { $0.phase == .before }.count
         let afterCount = screenshots.filter { $0.phase == .after }.count
-        let pairs = buildComparePairs(from: screenshots, explicitPairs: explicitPairs)
-        let hasPairedCompare: Bool = {
-            if explicitPairs != nil {
-                return pairs.contains { $0.before != nil && $0.after != nil }
-            }
-            return beforeCount > 0 && afterCount > 0
-        }()
-        let hasBeforeAndAfter = hasPairedCompare
+        let pairs = comparePairs(screenshots: screenshots, pairs: artifacts.screenshotPairs)
         let useStripMode = screenshotStripModeByTaskId[task.id] ?? false
-        let showPairedLayout = hasBeforeAndAfter && !useStripMode
-        let firstAfterIndex = screenshots.firstIndex { $0.phase == .after }
+        let showPairedLayout = !pairs.isEmpty && !useStripMode
+        let pairedIds: Set<String> = showPairedLayout
+            ? Set(pairs.flatMap { [$0.before.shot.id, $0.after.shot.id] })
+            : []
+        let groups = screenshotGroups(screenshots: screenshots, excluding: pairedIds, unpaired: showPairedLayout)
         let shotFrame = K9ScreenshotFrame(task: task)
+        let stripHeight: CGFloat = (shotFrame == .browser ? 294 : 432) + (groups.contains { $0.title != nil } ? 24 : 0)
+        let openLightbox: (Int, Bool, ScreenshotComparePair?) -> Void = { index, compare, pair in
+            onOpenLightbox(
+                ScreenshotLightboxContext(
+                    task: task,
+                    screenshots: screenshots,
+                    checks: checks,
+                    simulatorName: simulatorName,
+                    initialIndex: index,
+                    initialCompareMode: compare,
+                    initialCompareLeftIndex: pair?.before.index,
+                    initialCompareRightIndex: pair?.after.index,
+                    pairs: artifacts.screenshotPairs
+                )
+            )
+        }
 
         return K9CollapsibleSectionCard(
             title: task.isWebRepo
@@ -2959,42 +2973,10 @@ struct InspectorView: View {
             onToggle: { isScreenshotsExpanded.toggle() }
         ) {
             HStack(alignment: .center, spacing: 8) {
-                if hasBeforeAndAfter {
+                if beforeCount > 0 && afterCount > 0 {
                     Text(String(localized: "Before \(String(beforeCount)) · After \(String(afterCount))"))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(K9TextColor.secondary)
-
-                    if isScreenshotsExpanded {
-                        HStack(spacing: 2) {
-                            galleryModeToggleButton(
-                                title: String(localized: "Side by Side"),
-                                symbolName: "rectangle.split.2x1",
-                                isSelected: !useStripMode
-                            ) {
-                                withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                    screenshotStripModeByTaskId[task.id] = false
-                                }
-                            }
-                            galleryModeToggleButton(
-                                title: String(localized: "All"),
-                                symbolName: "square.grid.2x2",
-                                isSelected: useStripMode
-                            ) {
-                                withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                    screenshotStripModeByTaskId[task.id] = true
-                                }
-                            }
-                        }
-                        .padding(2)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(K9Surface.subtleFill(colorScheme))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                        )
-                    }
                 } else {
                     Text(
                         screenshots.count == 1
@@ -3005,24 +2987,44 @@ struct InspectorView: View {
                     .foregroundStyle(K9TextColor.secondary)
                 }
 
-                if screenshots.count >= 2 {
+                if !pairs.isEmpty && isScreenshotsExpanded {
+                    HStack(spacing: 2) {
+                        galleryModeToggleButton(
+                            title: String(localized: "Side by Side"),
+                            symbolName: "rectangle.split.2x1",
+                            isSelected: !useStripMode
+                        ) {
+                            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                screenshotStripModeByTaskId[task.id] = false
+                            }
+                        }
+                        galleryModeToggleButton(
+                            title: String(localized: "All"),
+                            symbolName: "square.grid.2x2",
+                            isSelected: useStripMode
+                        ) {
+                            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                screenshotStripModeByTaskId[task.id] = true
+                            }
+                        }
+                    }
+                    .padding(2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(K9Surface.subtleFill(colorScheme))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                    )
+                }
+
+                if let firstPair = pairs.first {
                     Button {
-                        onOpenLightbox(
-                            ScreenshotLightboxContext(
-                                task: task,
-                                screenshots: screenshots,
-                                checks: checks,
-                                simulatorName: simulatorName,
-                                initialIndex: 0,
-                                initialCompareMode: true,
-                                explicitPairs: explicitPairs
-                            )
-                        )
+                        openLightbox(firstPair.before.index, true, firstPair)
                     } label: {
                         K9ActionButtonLabel(
-                            title: hasBeforeAndAfter
-                                ? String(localized: "Compare Before / After")
-                                : String(localized: "Compare"),
+                            title: String(localized: "Compare Before / After"),
                             symbolName: "arrow.up.left.and.arrow.down.right",
                             iconSize: 10,
                             fontSize: 11,
@@ -3035,91 +3037,124 @@ struct InspectorView: View {
                 }
             }
         } content: {
-            Group {
-                if showPairedLayout {
-                    ScrollView(.horizontal, showsIndicators: true) {
-                        HStack(alignment: .top, spacing: 14) {
-                            ForEach(Array(pairs.enumerated()), id: \.element.id) { pairIdx, pair in
+            VStack(alignment: .leading, spacing: 0) {
+                screenshotBaselineNotice(artifacts: artifacts)
+
+                ScrollView(.horizontal, showsIndicators: true) {
+                    HStack(alignment: .top, spacing: 14) {
+                        if showPairedLayout {
+                            ForEach(pairs) { pair in
                                 ScreenshotComparePairCard(
-                                    pairNumber: pairIdx + 1,
                                     pair: pair,
                                     shotFrame: shotFrame,
                                     reduceMotion: reduceMotion,
-                                    onTapShot: { idx in
-                                        onOpenLightbox(
-                                            ScreenshotLightboxContext(
-                                                task: task,
-                                                screenshots: screenshots,
-                                                checks: checks,
-                                                simulatorName: simulatorName,
-                                                initialIndex: idx,
-                                                initialCompareMode: false,
-                                                initialCompareLeftIndex: pair.before?.index,
-                                                initialCompareRightIndex: pair.after?.index,
-                                                explicitPairs: explicitPairs
-                                            )
-                                        )
+                                    onTapShot: { index in
+                                        openLightbox(index, false, pair)
                                     },
                                     onExpandCompare: {
-                                        onOpenLightbox(
-                                            ScreenshotLightboxContext(
-                                                task: task,
-                                                screenshots: screenshots,
-                                                checks: checks,
-                                                simulatorName: simulatorName,
-                                                initialIndex: pair.before?.index ?? pair.after?.index ?? 0,
-                                                initialCompareMode: pair.before != nil && pair.after != nil,
-                                                initialCompareLeftIndex: pair.before?.index,
-                                                initialCompareRightIndex: pair.after?.index,
-                                                explicitPairs: explicitPairs
-                                            )
-                                        )
+                                        openLightbox(pair.before.index, true, pair)
                                     }
                                 )
                             }
                         }
-                        .padding(.horizontal, 13)
-                        .padding(.top, 12)
-                        .padding(.bottom, 16)
-                    }
-                } else {
-                    ScrollView(.horizontal, showsIndicators: true) {
-                        HStack(alignment: .top, spacing: 12) {
-                            ForEach(Array(screenshots.enumerated()), id: \.element.id) { index, shot in
-                                if hasBeforeAndAfter, let splitIdx = firstAfterIndex, index == splitIdx {
-                                    Rectangle()
-                                        .fill(Color(nsColor: .separatorColor).opacity(0.65))
-                                        .frame(width: 1, height: shotFrame == .browser ? 188 : 326)
-                                        .padding(.top, 30)
-                                }
 
-                                ScreenshotThumbnailCard(
-                                    index: index,
-                                    shot: shot,
-                                    shotFrame: shotFrame,
-                                    reduceMotion: reduceMotion
-                                ) {
-                                    onOpenLightbox(
-                                        ScreenshotLightboxContext(
-                                            task: task,
-                                            screenshots: screenshots,
-                                            checks: checks,
-                                            simulatorName: simulatorName,
-                                            initialIndex: index,
-                                            initialCompareMode: false,
-                                            explicitPairs: explicitPairs
-                                        )
-                                    )
-                                }
+                        ForEach(groups) { group in
+                            screenshotGroupColumn(group: group, shotFrame: shotFrame) { index in
+                                openLightbox(index, false, nil)
                             }
                         }
-                        .padding(.horizontal, 13)
-                        .padding(.top, 12)
-                        .padding(.bottom, 16)
+                    }
+                    .padding(.horizontal, 13)
+                    .padding(.top, 12)
+                    .padding(.bottom, 16)
+                }
+                .frame(height: stripHeight, alignment: .top)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func screenshotBaselineNotice(artifacts: TaskArtifacts) -> some View {
+        let hasBefore = artifacts.screenshots.contains { $0.phase == .before }
+        let pairedAfterIds = Set(artifacts.screenshotPairs.map(\.after.id))
+        let hasUnpairedAfter = artifacts.screenshots.contains { $0.phase == .after && !pairedAfterIds.contains($0.id) }
+        if let reason = artifacts.baselineSkipReason {
+            if !hasBefore {
+                screenshotBaselineNoticeRow(
+                    symbolName: "info.circle",
+                    tint: K9TextColor.secondary,
+                    text: String(localized: "No before screenshot: \(reason)")
+                )
+            } else if hasUnpairedAfter {
+                screenshotBaselineNoticeRow(
+                    symbolName: "info.circle",
+                    tint: K9TextColor.secondary,
+                    text: String(localized: "Some after shots have no before shot: \(reason)")
+                )
+            }
+        } else if artifacts.missingBaseline {
+            screenshotBaselineNoticeRow(
+                symbolName: "exclamationmark.triangle.fill",
+                tint: K9Hue.amber.symbolColor,
+                text: String(localized: "No before screenshot was captured to compare against")
+            )
+        }
+    }
+
+    private func screenshotBaselineNoticeRow(symbolName: String, tint: Color, text: String) -> some View {
+        HStack(alignment: .top, spacing: 7) {
+            K9LineAlignedIcon(
+                symbolName: symbolName,
+                color: tint,
+                iconSize: 11.5,
+                boxWidth: 14,
+                lineHeight: 16
+            )
+            Text(text)
+                .font(.system(size: 11.5))
+                .foregroundStyle(K9TextColor.secondary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 13)
+        .padding(.top, 11)
+    }
+
+    private func screenshotGroupColumn(
+        group: ScreenshotGroup,
+        shotFrame: K9ScreenshotFrame,
+        onTap: @escaping (Int) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let title = group.title {
+                HStack(alignment: .center, spacing: 5) {
+                    Circle()
+                        .fill(group.hue?.symbolColor ?? K9TextColor.tertiary)
+                        .frame(width: 6, height: 6)
+                    Text(title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(group.hue?.textColor ?? K9TextColor.secondary)
+                    Text(String(group.entries.count))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(K9TextColor.tertiary)
+                }
+                .frame(height: 18)
+            }
+
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(group.entries, id: \.shot.id) { entry in
+                    ScreenshotThumbnailCard(
+                        index: entry.index,
+                        shot: entry.shot,
+                        shotFrame: shotFrame,
+                        reduceMotion: reduceMotion
+                    ) {
+                        onTap(entry.index)
                     }
                 }
             }
-            .frame(height: shotFrame == .browser ? 294 : 432, alignment: .top)
         }
     }
 
@@ -3153,101 +3188,76 @@ struct InspectorView: View {
         .buttonStyle(.plain)
     }
 
-    private func buildComparePairs(
-        from screenshots: [TaskScreenshot],
-        explicitPairs: [ScreenshotPairSpec]?
-    ) -> [ScreenshotComparePair] {
-        if let explicitPairs {
-            var entryByFilename: [String: (index: Int, shot: TaskScreenshot)] = [:]
-            for (index, shot) in screenshots.enumerated() {
-                entryByFilename[shot.filename] = (index, shot)
-            }
-            var usedIndices = Set<Int>()
-            var resolved: [ScreenshotComparePair] = []
-            for spec in explicitPairs {
-                let bName = URL(fileURLWithPath: spec.before).lastPathComponent
-                let aName = URL(fileURLWithPath: spec.after).lastPathComponent
-                guard let bEntry = entryByFilename[bName],
-                      let aEntry = entryByFilename[aName],
-                      bEntry.index != aEntry.index
-                else {
-                    continue
-                }
-                usedIndices.insert(bEntry.index)
-                usedIndices.insert(aEntry.index)
-                let cleanLabel = spec.label?.trimmingCharacters(in: .whitespacesAndNewlines)
-                resolved.append(
-                    ScreenshotComparePair(
-                        before: bEntry,
-                        after: aEntry,
-                        label: (cleanLabel?.isEmpty == false) ? cleanLabel : nil
-                    )
-                )
-            }
-            if resolved.isEmpty {
-                return []
-            }
-            for (index, shot) in screenshots.enumerated() where !usedIndices.contains(index) {
-                if shot.phase == .before {
-                    resolved.append(ScreenshotComparePair(before: (index, shot), after: nil, label: nil))
-                } else {
-                    resolved.append(ScreenshotComparePair(before: nil, after: (index, shot), label: nil))
-                }
-            }
-            return resolved
+    private func comparePairs(screenshots: [TaskScreenshot], pairs: [TaskScreenshotPair]) -> [ScreenshotComparePair] {
+        var indexById: [String: Int] = [:]
+        for (index, shot) in screenshots.enumerated() where indexById[shot.id] == nil {
+            indexById[shot.id] = index
         }
+        return pairs.compactMap { pair in
+            guard let beforeIndex = indexById[pair.before.id],
+                  let afterIndex = indexById[pair.after.id],
+                  beforeIndex != afterIndex else {
+                return nil
+            }
+            return ScreenshotComparePair(
+                before: (beforeIndex, screenshots[beforeIndex]),
+                after: (afterIndex, screenshots[afterIndex]),
+                label: pair.label
+            )
+        }
+    }
 
-        var beforeEntries: [(index: Int, shot: TaskScreenshot)] = []
-        var afterEntries: [(index: Int, shot: TaskScreenshot)] = []
-        var neutralEntries: [(index: Int, shot: TaskScreenshot)] = []
-
-        for (index, shot) in screenshots.enumerated() {
+    private func screenshotGroups(
+        screenshots: [TaskScreenshot],
+        excluding excluded: Set<String>,
+        unpaired: Bool
+    ) -> [ScreenshotGroup] {
+        var before: [(index: Int, shot: TaskScreenshot)] = []
+        var after: [(index: Int, shot: TaskScreenshot)] = []
+        var other: [(index: Int, shot: TaskScreenshot)] = []
+        for (index, shot) in screenshots.enumerated() where !excluded.contains(shot.id) {
             switch shot.phase {
             case .before:
-                beforeEntries.append((index, shot))
+                before.append((index, shot))
             case .after:
-                afterEntries.append((index, shot))
+                after.append((index, shot))
             case nil:
-                neutralEntries.append((index, shot))
+                other.append((index, shot))
             }
         }
 
-        func numericKey(for filename: String) -> Int? {
-            let base = (filename as NSString).deletingPathExtension
-            let digits = base.reversed().prefix(while: { $0.isNumber }).reversed()
-            guard !digits.isEmpty else { return nil }
-            return Int(String(digits))
+        var groups: [ScreenshotGroup] = []
+        if !before.isEmpty {
+            groups.append(
+                ScreenshotGroup(
+                    id: "before",
+                    title: unpaired ? String(localized: "Unpaired Before") : String(localized: "Before"),
+                    hue: .amber,
+                    entries: before
+                )
+            )
         }
-
-        var usedAfterIndices = Set<Int>()
-        var pairs: [ScreenshotComparePair] = []
-
-        for (bPos, bEntry) in beforeEntries.enumerated() {
-            var matchedAfter: (index: Int, shot: TaskScreenshot)?
-            if let key = numericKey(for: bEntry.shot.filename),
-               let found = afterEntries.first(where: { !usedAfterIndices.contains($0.index) && numericKey(for: $0.shot.filename) == key })
-            {
-                matchedAfter = found
-                usedAfterIndices.insert(found.index)
-            } else if bPos < afterEntries.count, !usedAfterIndices.contains(afterEntries[bPos].index) {
-                matchedAfter = afterEntries[bPos]
-                usedAfterIndices.insert(afterEntries[bPos].index)
-            } else if let firstUnused = afterEntries.first(where: { !usedAfterIndices.contains($0.index) }) {
-                matchedAfter = firstUnused
-                usedAfterIndices.insert(firstUnused.index)
-            }
-            pairs.append(ScreenshotComparePair(before: bEntry, after: matchedAfter, label: nil))
+        if !after.isEmpty {
+            groups.append(
+                ScreenshotGroup(
+                    id: "after",
+                    title: unpaired ? String(localized: "Unpaired After") : String(localized: "After"),
+                    hue: .green,
+                    entries: after
+                )
+            )
         }
-
-        for aEntry in afterEntries where !usedAfterIndices.contains(aEntry.index) {
-            pairs.append(ScreenshotComparePair(before: nil, after: aEntry, label: nil))
+        if !other.isEmpty {
+            groups.append(
+                ScreenshotGroup(
+                    id: "other",
+                    title: (unpaired || !groups.isEmpty) ? String(localized: "Other") : nil,
+                    hue: nil,
+                    entries: other
+                )
+            )
         }
-
-        for nEntry in neutralEntries {
-            pairs.append(ScreenshotComparePair(before: nil, after: nEntry, label: nil))
-        }
-
-        return pairs
+        return groups
     }
 
     private func fixesAppliedCard(taskId: String, fixes: [String]) -> some View {
@@ -3293,10 +3303,12 @@ struct InspectorView: View {
     private func checksChecklistCard(
         task: TaskRecord,
         checks: [RunCheckItem],
+        screenshotChecks: [RunCheckItem],
         screenshots: [TaskScreenshot],
         simulatorName: String?,
-        explicitPairs: [ScreenshotPairSpec]?
+        pairs: [TaskScreenshotPair]
     ) -> some View {
+        let lightboxChecks = screenshotChecks.isEmpty ? checks : screenshotChecks
         let passedCount = checks.filter(\.passed).count
         let failedCount = checks.count - passedCount
         let isExpanded = checksExpandedByTaskId[task.id] ?? false
@@ -3348,19 +3360,16 @@ struct InspectorView: View {
 
                         Spacer(minLength: 8)
 
-                        if let shotName = check.screenshot,
-                           let shotIndex = screenshots.firstIndex(where: {
-                               $0.filename == URL(fileURLWithPath: shotName).lastPathComponent
-                           }) {
+                        if let shotIndex = screenshotIndex(for: check, screenshotChecks: screenshotChecks, screenshots: screenshots) {
                             Button {
                                 onOpenLightbox(
                                     ScreenshotLightboxContext(
                                         task: task,
                                         screenshots: screenshots,
-                                        checks: checks,
+                                        checks: lightboxChecks,
                                         simulatorName: simulatorName,
                                         initialIndex: shotIndex,
-                                        explicitPairs: explicitPairs
+                                        pairs: pairs
                                     )
                                 )
                             } label: {
@@ -3385,6 +3394,23 @@ struct InspectorView: View {
                 }
             }
         }
+    }
+
+    private func screenshotIndex(
+        for check: RunCheckItem,
+        screenshotChecks: [RunCheckItem],
+        screenshots: [TaskScreenshot]
+    ) -> Int? {
+        guard let reference = nonEmpty(check.screenshot) else { return nil }
+        let basename = URL(fileURLWithPath: reference).lastPathComponent
+        let resolved = screenshotChecks.first { candidate in
+            guard candidate.name == check.name, let path = nonEmpty(candidate.screenshot) else { return false }
+            return URL(fileURLWithPath: path).lastPathComponent == basename
+        }
+        if let path = resolved?.screenshot, let index = screenshots.index(matchingReference: path) {
+            return index
+        }
+        return screenshots.index(matchingReference: reference)
     }
 
     private func detailsMarkdownCard(taskId: String, markdown: String) -> some View {
@@ -4620,17 +4646,23 @@ private struct DraftReviewCard: View {
 }
 
 private struct ScreenshotComparePair: Identifiable {
-    let before: (index: Int, shot: TaskScreenshot)?
-    let after: (index: Int, shot: TaskScreenshot)?
+    let before: (index: Int, shot: TaskScreenshot)
+    let after: (index: Int, shot: TaskScreenshot)
     let label: String?
 
     var id: String {
-        "\(before?.shot.id ?? "none")::\(after?.shot.id ?? "none")"
+        "\(before.shot.id)::\(after.shot.id)"
     }
 }
 
+private struct ScreenshotGroup: Identifiable {
+    let id: String
+    let title: String?
+    let hue: K9Hue?
+    let entries: [(index: Int, shot: TaskScreenshot)]
+}
+
 private struct ScreenshotComparePairCard: View {
-    let pairNumber: Int
     let pair: ScreenshotComparePair
     let shotFrame: K9ScreenshotFrame
     let reduceMotion: Bool
@@ -4644,14 +4676,15 @@ private struct ScreenshotComparePairCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
-                Text(pair.label ?? String(localized: "Pair \(String(pairNumber))"))
+                Text(pair.label ?? "\(pair.before.shot.filename) → \(pair.after.shot.filename)")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .help(pair.label ?? "\(pair.before.shot.path) → \(pair.after.shot.path)")
 
-                if let bName = pair.before?.shot.filename, let aName = pair.after?.shot.filename {
-                    Text("\(bName) → \(aName)")
+                if pair.label != nil {
+                    Text("\(pair.before.shot.filename) → \(pair.after.shot.filename)")
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
@@ -4660,59 +4693,51 @@ private struct ScreenshotComparePairCard: View {
 
                 Spacer(minLength: 8)
 
-                if pair.before != nil && pair.after != nil {
-                    Button(action: onExpandCompare) {
-                        HStack(alignment: .center, spacing: 4) {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 9.5, weight: .semibold))
-                            Text(String(localized: "Expand Compare"))
-                                .font(.system(size: 10.5, weight: .medium))
-                        }
-                        .foregroundStyle(isCardHovered ? Color.primary : K9TextColor.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                                .fill(K9Surface.subtleFill(colorScheme))
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                Button(action: onExpandCompare) {
+                    HStack(alignment: .center, spacing: 4) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(String(localized: "Expand Compare"))
+                            .font(.system(size: 10.5, weight: .medium))
                     }
-                    .buttonStyle(.plain)
+                    .foregroundStyle(isCardHovered ? Color.primary : K9TextColor.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                            .fill(K9Surface.subtleFill(colorScheme))
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
                 }
+                .buttonStyle(.plain)
             }
             .frame(height: 22)
 
             HStack(alignment: .top, spacing: 10) {
-                if let before = pair.before {
-                    compareColumn(
-                        sideId: "before",
-                        entry: before,
-                        phaseLabel: String(localized: "Before"),
-                        hue: .amber
-                    )
+                compareColumn(
+                    sideId: "before",
+                    entry: pair.before,
+                    phaseLabel: String(localized: "Before"),
+                    hue: .amber
+                )
+
+                VStack {
+                    Spacer()
+                        .frame(height: shotFrame == .browser ? 82 : 144)
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(K9Surface.subtleFill(colorScheme)))
+                        .overlay(Circle().strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5))
                 }
 
-                if pair.before != nil && pair.after != nil {
-                    VStack {
-                        Spacer()
-                            .frame(height: shotFrame == .browser ? 82 : 144)
-                        Image(systemName: "arrow.right")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(K9TextColor.secondary)
-                            .frame(width: 22, height: 22)
-                            .background(Circle().fill(K9Surface.subtleFill(colorScheme)))
-                            .overlay(Circle().strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5))
-                    }
-                }
-
-                if let after = pair.after {
-                    compareColumn(
-                        sideId: "after",
-                        entry: after,
-                        phaseLabel: after.shot.phase?.shortLabel ?? String(localized: "After"),
-                        hue: .green
-                    )
-                }
+                compareColumn(
+                    sideId: "after",
+                    entry: pair.after,
+                    phaseLabel: String(localized: "After"),
+                    hue: .green
+                )
             }
         }
         .padding(10)
@@ -4803,6 +4828,7 @@ private struct ScreenshotComparePairCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(K9PressableStyle(pressedScale: 0.985))
+        .help(entry.shot.path)
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 hoveredSide = hovering ? sideId : (hoveredSide == sideId ? nil : hoveredSide)
@@ -4911,6 +4937,7 @@ private struct ScreenshotThumbnailCard: View {
             .offset(y: (!reduceMotion && isHovered) ? -2 : 0)
         }
         .buttonStyle(K9PressableStyle(pressedScale: 0.98))
+        .help(shot.path)
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 isHovered = hovering

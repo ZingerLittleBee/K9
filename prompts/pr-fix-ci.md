@@ -33,6 +33,12 @@ You are fixing failing GitHub CI check(s) on Pull Request #{{NUMBER}} for `{{REP
 
 {{MAINTAINER_GUIDANCE}}
 
+## Existing Screenshot Evidence
+
+Before-state screenshots and before/after pairs that earlier runs of this task recorded, with paths relative to `{{RUN_DIR}}`. `repro-*.png` shots count as before-state evidence.
+
+{{SCREENSHOT_CONTEXT}}
+
 ## Live Progress Reporting
 
 Report progress to the K9 board at each milestone via:
@@ -48,6 +54,8 @@ Example milestones: `15` (analyzing failing CI logs), `45` (fixing root cause & 
   If `{{SOURCE_PACKAGES_PATH}}` exists, K9 has linked it into the worktree as `.ci/source-packages`: add `-clonedSourcePackagesDirPath "{{SOURCE_PACKAGES_PATH}}"` to reuse the resolved Swift packages. Never create that directory. Run tests that need a simulator with the same destination and DerivedData.
 - **Install and launch:** `xcrun simctl boot {{SIMULATOR_UDID}}` (an "already booted" error is fine), `xcrun simctl bootstatus {{SIMULATOR_UDID}} -b`, `xcrun simctl install {{SIMULATOR_UDID}} <the .app under {{SIM_DERIVED_PATH}}/Build/Products/Debug-iphonesimulator/>`, then `xcrun simctl launch --terminate-running-process {{SIMULATOR_UDID}} <bundle id>` (read the bundle id from the built app's `Info.plist`).
 - **Drive and observe:** use the repository's own UI driver, UI tests, or playbook when it has one, for example a focused XCUITest run with `xcodebuild test -destination "platform=iOS Simulator,id={{SIMULATOR_UDID}}" -only-testing:<Target>/<Class>/<method>`. Otherwise reach the screen with launch arguments, deep links (`xcrun simctl openurl {{SIMULATOR_UDID}} <url>`), or a debug or demo mode the repository documents, and read app logs with `xcrun simctl spawn {{SIMULATOR_UDID}} log show --last 5m --predicate 'process == "<executable>"'`. Capture screenshots with `xcrun simctl io {{SIMULATOR_UDID}} screenshot <path>` and inspect every capture yourself.
+- **Screenshot setup:** {{SIMULATOR_CAPTURE_SETUP}}
+- **Base build for before shots:** to shoot the state before the change, create a scratch worktree of the base with `git -C {{WORKTREE_PATH}} worktree add --detach <tmpdir> {{BASE_REF}}` (`<tmpdir>` is a new task-specific temporary directory), build it as above but with its DerivedData under `<tmpdir>`, install and launch it on `{{SIMULATOR_UDID}}`, and capture the before shots. Then run `git -C {{WORKTREE_PATH}} worktree remove --force <tmpdir>` and reinstall the build of `{{WORKTREE_PATH}}` before you capture after shots.
 - **Clean up:** use free ports and task-specific temporary directories, stop every process you started (UI drivers, local servers, log streams), and keep all captured evidence in `{{RUN_DIR}}/`.
 
 ## Workflow
@@ -64,8 +72,10 @@ Example milestones: `15` (analyzing failing CI logs), `45` (fixing root cause & 
    - Keep existing PR behavior and contributor intent intact.
 5. Re-run the exact CI check(s) that failed locally, with the same command the workflow step runs (for example an `xcodebuild test` lane, `swift test`, SwiftLint, or a repository script), until every failing check passes cleanly. A check that cannot run locally (missing secret, signing identity, or platform) is not a pass: say so in `checks` and list it in `decision_card.unverified_gaps`.
 6. If app/UI code changed, also verify the Simulator build on the leased simulator `{{SIMULATOR_UDID}}`, as described in "Build Commands & Leased Simulator" above.
-   - NEVER delete or overwrite existing `before-*.png`, `repro-*.png`, `after-*.png`, or `step-*.png` screenshots in `{{RUN_DIR}}/`.
-   - If you capture fresh screenshots after UI edits, name them `after-ci-1.png`, `after-ci-2.png`, ... and tag their checks with `"phase": "after"`.
+   - NEVER delete or overwrite existing `before-*.png`, `repro-*.png`, `after-*.png`, or `step-*.png` screenshots in `{{RUN_DIR}}/`. Save setup, navigation, and scratch captures under `/tmp`, never in `{{RUN_DIR}}/`.
+   - If you capture fresh screenshots after UI edits, apply the screenshot setup from "Build Commands & Leased Simulator" before the first one, name them `after-ci-1.png`, `after-ci-2.png`, ..., tag their checks with `"phase": "after"`, and list them in `"screenshots"`.
+   - When such a shot shows an existing screen that has no before shot in `Existing Screenshot Evidence` above, first capture the base state of that SAME screen and state with a base build as described under "Base build for before shots", and save it as `{{RUN_DIR}}/before-N.png` (continue the numbering after the existing `before-*.png`) with a `checks` entry `"phase": "before"`. A brand-new screen has no before state: skip its baseline and set `"baseline_skip_reason": "<1 concise sentence in {{REPORT_LANGUAGE}} explaining why no before screenshot exists>"`.
+   - Populate `"screenshot_pairs"` with one `{ "before": "<before shot>", "after": "after-ci-N.png", "label": "<short description in {{REPORT_LANGUAGE}}>" }` entry for every `after-ci-N.png` that has a before shot of the same screen and the same flow, where the difference is the change under test: your baseline or a shot listed in `Existing Screenshot Evidence` (write its path exactly as listed there). Note unavoidable data differences in the `label`, and NEVER pair unrelated screens.
 7. Commit your merge/CI fix locally on `{{BRANCH_NAME}}`, following the repository's commit message convention (check `git log`): imperative subject under 72 characters, NO AI attribution trailers.
    - NEVER push to GitHub, NEVER merge, and NEVER post comments directly. As soon as you write `{{RESULT_PATH}}`, K9 will automatically push your local commit(s) to the PR branch, refresh mergeability, monitor GitHub CI, and re-dispatch with fresh logs if another check fails.
    - Make sure you run the FULL failing test target locally (not just one filtered test) before committing so we avoid unnecessary extra CI rounds.
@@ -109,6 +119,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 }
 ```
 
+When you captured screenshots, also add `"screenshots"`, `"screenshot_pairs"`, and, only when you skipped the before shot of a brand-new screen, `"baseline_skip_reason"` to this object as described in step 6.
 Valid `status` values: `"took_over_and_fixed"`, `"ready_to_merge"`, `"needs_device"`, `"failed"`.
 Valid `decision_card.verdict` values: `"merge"`, `"merge_after_device_check"`, `"needs_review"`, `"close"`.
 Valid `decision_card.risk_level` values: `"low"`, `"medium"`, `"high"`.
