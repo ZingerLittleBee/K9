@@ -12,6 +12,21 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - API keys can be saved from K9.app, in the Setup Guide or in the API Key field of a channel's editor in Settings > API Providers, and K9 writes them to `~/.k9/.env`. Test Connection in the Setup Guide sends one request through a channel to check it.
 - The K9 Agent can do what K9.app does: merge, close and restack PRs, create a PR from a fix, publish, rewrite or dismiss drafts, reply to review threads, start previews, install on a device, and clean up disk, and it changes what Settings changes, including creating projects, adding repositories, API providers, engines and Simulators, and editing a project's shared document. It merges, closes, publishes or removes something only when you ask for that action.
 
+### Changed
+
+- Agents shoot a before screenshot of each existing screen a visual change touches when no earlier run has one: a fix run before it edits, and QA, verification, follow-up and CI-fix runs from the base branch in a scratch worktree. Every prompt lists the before shots and pairs that earlier runs recorded, including reproduction shots, so agents pair the same screen and flow across runs, and a brand-new screen gets a `baseline_skip_reason` instead of a before shot. The verifier also sees an earlier run's verdict that the change is not visual, and explains when it disagrees.
+- iOS runs set the Simulator to light appearance and the language of `report_language` before the first screenshot, and web runs keep the viewport, color scheme and locale fixed, so before and after shots match.
+- K9 writes `screenshots.json` to each run directory with the screenshots, before and after pairs and checks to show, and K9.app and the HTML report read it. The inspector shows only the pairs agents recorded, then the unpaired before, after and other shots in labeled groups, and says when a visual change has no before screenshot.
+
+### Fixed
+
+- Before and after pairs from an earlier run no longer disappear when a later run, such as a verification, records none, and each pair shows the images of the run that recorded it even after a later run reuses the file names.
+- A PR opened from an issue, or an open PR that K9 links to an issue it reproduced, now gets the issue's before screenshots and recorded pairs.
+- Images that no result lists, such as setup shots, are no longer shown as after screenshots in the report and as before screenshots in K9.app, and K9.app no longer pairs unrelated shots by position.
+- K9.app no longer fails to load a run result whose check has a phase it does not know.
+- A run that fails to launch is recorded in the task's decision log and notifies you (`[notifications] macos_popup`). Runs other than follow-ups are retried with a delay, up to the task's retry limit, instead of failing the task at once, and a reproduced issue whose fix run never started is advanced again after a follow-up.
+- A server started from source no longer fails a run when a prompt template uses a placeholder it does not provide yet: it renders the template it read at startup and logs that it needs a restart.
+
 ## [0.1.0] - 2026-12-15
 
 ### Added

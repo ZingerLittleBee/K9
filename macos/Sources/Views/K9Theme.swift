@@ -1414,7 +1414,7 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
     let initialCompareMode: Bool
     let initialCompareLeftIndex: Int?
     let initialCompareRightIndex: Int?
-    let explicitPairs: [ScreenshotPairSpec]?
+    let pairs: [TaskScreenshotPair]
     let workbenchSessionId: String?
 
     init(
@@ -1426,7 +1426,7 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
         initialCompareMode: Bool = false,
         initialCompareLeftIndex: Int? = nil,
         initialCompareRightIndex: Int? = nil,
-        explicitPairs: [ScreenshotPairSpec]? = nil,
+        pairs: [TaskScreenshotPair] = [],
         workbenchSessionId: String? = nil
     ) {
         self.task = task
@@ -1437,12 +1437,12 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
         self.initialCompareMode = initialCompareMode
         self.initialCompareLeftIndex = initialCompareLeftIndex
         self.initialCompareRightIndex = initialCompareRightIndex
-        self.explicitPairs = explicitPairs
+        self.pairs = pairs
         self.workbenchSessionId = workbenchSessionId
     }
 
     init?(
-        filename: String,
+        reference: String,
         task: TaskRecord,
         artifacts: TaskArtifacts,
         simulatorName: String?,
@@ -1456,8 +1456,8 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
             screenshots: shots,
             checks: artifacts.screenshotChecks.isEmpty ? (runResult?.checks ?? []) : artifacts.screenshotChecks,
             simulatorName: simulatorName,
-            initialIndex: shots.firstIndex(where: { $0.filename == filename }) ?? 0,
-            explicitPairs: artifacts.screenshotPairs,
+            initialIndex: shots.index(matchingReference: reference) ?? 0,
+            pairs: artifacts.screenshotPairs,
             workbenchSessionId: workbenchSessionId
         )
     }
