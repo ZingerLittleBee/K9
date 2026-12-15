@@ -344,7 +344,20 @@ struct K9WindowDragArea: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 
     private final class DragView: NSView {
-        private var systemHandlesDoubleClick = false
+        private var click1RestFrame: NSRect?
+        private var click1Timestamp: TimeInterval = 0
+        private var doubleClickBaselineFrame: NSRect?
+        private var doubleClickWasMiniaturized = false
+        private var doubleClickWindowChanged = false
+        private var doubleClickToken: UInt64 = 0
+        private weak var observedWindow: NSWindow?
+
+        private static let doubleClickNotifications: [Notification.Name] = [
+            NSWindow.didResizeNotification,
+            NSWindow.didMoveNotification,
+            NSWindow.willMiniaturizeNotification,
+            NSWindow.didMiniaturizeNotification
+        ]
 
         override var mouseDownCanMoveWindow: Bool { false }
 
@@ -352,12 +365,31 @@ struct K9WindowDragArea: NSViewRepresentable {
             true
         }
 
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if newWindow !== observedWindow {
+                resetDoubleClickTracking()
+            }
+        }
+
+        deinit {
+            stopObservingWindow()
+        }
+
         override func mouseDown(with event: NSEvent) {
+            doubleClickToken &+= 1
             if event.clickCount == 2 {
-                systemHandlesDoubleClick = window.map { event.locationInWindow.y >= $0.contentLayoutRect.maxY } ?? false
+                beginDoubleClickTracking(for: event)
+                return
+            }
+            resetDoubleClickTracking()
+            guard event.clickCount == 1 else {
+                super.mouseDown(with: event)
                 return
             }
             window?.performDrag(with: event)
+            click1RestFrame = window?.frame
+            click1Timestamp = event.timestamp
         }
 
         override func mouseUp(with event: NSEvent) {
@@ -365,22 +397,106 @@ struct K9WindowDragArea: NSViewRepresentable {
                 super.mouseUp(with: event)
                 return
             }
-            let systemHandled = systemHandlesDoubleClick
-            systemHandlesDoubleClick = false
-            guard !systemHandled else { return }
-            guard let window, !window.styleMask.contains(.fullScreen) else { return }
+            guard let window, !window.styleMask.contains(.fullScreen) else {
+                resetDoubleClickTracking()
+                return
+            }
+            let baselineFrame = doubleClickBaselineFrame ?? window.frame
+            let wasMiniaturized = doubleClickWasMiniaturized
+            let alreadyChanged = doubleClickWindowChanged
+                || window.frame != baselineFrame
+                || window.isMiniaturized != wasMiniaturized
+            guard !alreadyChanged else {
+                resetDoubleClickTracking()
+                return
+            }
             let location = convert(event.locationInWindow, from: nil)
-            guard bounds.contains(location) else { return }
-            performTitlebarDoubleClick(on: window)
+            guard bounds.contains(location) else {
+                resetDoubleClickTracking()
+                return
+            }
+            let token = doubleClickToken
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, self.doubleClickToken == token else { return }
+                let handledBySystem = self.doubleClickWindowChanged
+                    || window.map {
+                        $0.frame != baselineFrame
+                            || $0.isMiniaturized != wasMiniaturized
+                            || $0.styleMask.contains(.fullScreen)
+                    } ?? true
+                self.resetDoubleClickTracking()
+                guard !handledBySystem, let window else { return }
+                self.performTitlebarDoubleClick(on: window)
+            }
+        }
+
+        private func beginDoubleClickTracking(for event: NSEvent) {
+            stopObservingWindow()
+            guard let window else {
+                doubleClickBaselineFrame = nil
+                doubleClickWasMiniaturized = false
+                doubleClickWindowChanged = false
+                return
+            }
+            let maxDoubleClickWindow = max(NSEvent.doubleClickInterval * 1.5, 0.75)
+            let baselineFrame: NSRect
+            if let restFrame = click1RestFrame,
+               event.timestamp >= click1Timestamp,
+               event.timestamp - click1Timestamp <= maxDoubleClickWindow {
+                baselineFrame = restFrame
+            } else {
+                baselineFrame = window.frame
+            }
+            doubleClickBaselineFrame = baselineFrame
+            doubleClickWasMiniaturized = window.isMiniaturized
+            doubleClickWindowChanged = window.frame != baselineFrame
+            guard !doubleClickWindowChanged else { return }
+            observedWindow = window
+            for name in Self.doubleClickNotifications {
+                NotificationCenter.default.addObserver(
+                    self,
+                    selector: #selector(windowDidChangeDuringDoubleClick),
+                    name: name,
+                    object: window
+                )
+            }
+        }
+
+        @objc private func windowDidChangeDuringDoubleClick(_ notification: Notification) {
+            doubleClickWindowChanged = true
+            stopObservingWindow()
+        }
+
+        private func stopObservingWindow() {
+            guard let observedWindow else { return }
+            for name in Self.doubleClickNotifications {
+                NotificationCenter.default.removeObserver(self, name: name, object: observedWindow)
+            }
+            self.observedWindow = nil
+        }
+
+        private func resetDoubleClickTracking() {
+            stopObservingWindow()
+            doubleClickBaselineFrame = nil
+            doubleClickWasMiniaturized = false
+            doubleClickWindowChanged = false
         }
 
         private func performTitlebarDoubleClick(on window: NSWindow) {
-            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
-            case "None":
+            if let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+                switch action {
+                case "None":
+                    return
+                case "Minimize":
+                    window.performMiniaturize(nil)
+                default:
+                    window.performZoom(nil)
+                }
                 return
-            case "Minimize":
+            }
+            if UserDefaults.standard.bool(forKey: "AppleMiniaturizeOnDoubleClick") {
                 window.performMiniaturize(nil)
-            default:
+            } else {
                 window.performZoom(nil)
             }
         }

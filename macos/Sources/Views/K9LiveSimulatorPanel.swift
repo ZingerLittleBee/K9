@@ -517,6 +517,7 @@ struct K9LiveSimulatorPanel: View {
             .popover(isPresented: $showDevicePicker, arrowEdge: .bottom) {
                 simulatorPickerPopover
             }
+            .allowsHitTesting(store.simulators.count > 1)
 
             Spacer(minLength: 4)
 

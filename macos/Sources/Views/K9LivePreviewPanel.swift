@@ -82,14 +82,17 @@ struct K9LivePreviewPanel: View {
 
     private var panelHeader: some View {
         HStack(alignment: .center, spacing: 6) {
-            Circle()
-                .fill(statusDotColor)
-                .frame(width: 6.5, height: 6.5)
-            Text(task?.title ?? taskId)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            HStack(alignment: .center, spacing: 6) {
+                Circle()
+                    .fill(statusDotColor)
+                    .frame(width: 6.5, height: 6.5)
+                Text(task?.title ?? taskId)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .allowsHitTesting(false)
 
             Spacer(minLength: 4)
 
