@@ -79,7 +79,7 @@ import {
 } from "./engine";
 import { getCanonicalRepoSlug } from "./github";
 import { closeIdleFinishedTabs } from "./idle-tabs";
-import { isServerAlive } from "./ipc";
+import { isServerAlive, sendIpcRequest } from "./ipc";
 import { CONFIG_PATH, EXECUTABLE_PATH, IS_STANDALONE, LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
 import {
   dismissProjectDraft,
@@ -700,6 +700,13 @@ export async function runServerDaemon(): Promise<void> {
       } else {
         broadcastSnapshot();
       }
+    },
+    request: async (action, payload) => {
+      const response = await sendIpcRequest(action, payload, 300000);
+      if (!response.ok) {
+        throw new Error(response.error || `${action} failed`);
+      }
+      return response.data;
     },
   };
 
