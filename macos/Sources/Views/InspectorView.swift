@@ -250,16 +250,16 @@ struct InspectorView: View {
                         ExistingFixBannerView(fixRef: fixRef, baseBranch: task.effectiveBaseBranch)
                     }
 
+                    if task.isPR && conflictState == .conflicting && task.status != .closeRecommended && task.status != .securityBlocked {
+                        mergeConflictBanner(task: task)
+                    }
+
                     if task.isPR && task.isAutoMergeArmed {
-                        autoMergeArmedBanner(task: task, artifacts: artifacts)
+                        autoMergeArmedBanner(task: task, artifacts: artifacts, conflictState: conflictState)
                     }
 
                     if task.isPR && task.isCIFixLoopActive {
-                        ciFixLoopBanner(task: task)
-                    }
-
-                    if task.isPR && conflictState == .conflicting && task.status != .closeRecommended && task.status != .securityBlocked {
-                        mergeConflictBanner(task: task)
+                        ciFixLoopBanner(task: task, conflictState: conflictState)
                     }
 
                     if task.status == .awaitingInput {
@@ -792,21 +792,30 @@ struct InspectorView: View {
         )
     }
 
-    private func autoMergeArmedBanner(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
+    private func autoMergeArmedBanner(
+        task: TaskRecord,
+        artifacts: TaskArtifacts,
+        conflictState: MergeConflictState
+    ) -> some View {
         let methodTitle = task.autoMergeMethodEnum?.title ?? "Merge"
         let hasLocalCommits = artifacts.diffSummary?.hasAheadCommits == true
+        let isConflicting = conflictState == .conflicting
 
         return HStack(alignment: .center, spacing: 11) {
             K9SheetHeaderIcon(
-                symbolName: "clock.badge.checkmark",
-                color: K9Hue.cyan.symbolColor,
+                symbolName: isConflicting ? "exclamationmark.triangle.fill" : "clock.badge.checkmark",
+                color: isConflicting ? K9Hue.amber.symbolColor : K9Hue.cyan.symbolColor,
                 size: 32
             )
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(String(localized: "Auto-Merge Armed (\(methodTitle))"))
                     .font(.system(size: 12.5, weight: .bold))
-                Text("Monitoring GitHub CI every 20s. K9 will merge and clean up automatically once all checks pass.")
+                Text(
+                    isConflicting
+                        ? String(localized: "Paused for merge conflicts with \(task.baseRef). K9 will resolve conflicts first before waiting for CI to auto-merge.")
+                        : String(localized: "Monitoring GitHub CI every 20s. K9 will merge and clean up automatically once all checks pass.")
+                )
                     .font(.system(size: 12))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -830,55 +839,99 @@ struct InspectorView: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
-                Button {
-                    onRequestMergePR(
-                        MergePRContext(
-                            task: task,
-                            decisionCard: artifacts.decisionCard,
-                            diffSummary: artifacts.diffSummary,
-                            pushFixes: hasLocalCommits,
-                            defaultWaitForCI: false
+                if isConflicting {
+                    if !task.isRunningInRex && !task.isCIFixLoopActive {
+                        Button {
+                            Task { await store.fixCI(for: task) }
+                        } label: {
+                            K9ActionButtonLabel(
+                                title: String(localized: "Resolve Conflicts"),
+                                symbolName: "arrow.triangle.branch",
+                                iconSize: 11.5,
+                                fontSize: 11.5,
+                                weight: .semibold,
+                                isLoading: store.fixingCITaskId == task.id
+                            )
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(K9Hue.amber.solidFillColor)
+                        .controlSize(.regular)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
+                    }
+                } else {
+                    Button {
+                        onRequestMergePR(
+                            MergePRContext(
+                                task: task,
+                                decisionCard: artifacts.decisionCard,
+                                diffSummary: artifacts.diffSummary,
+                                pushFixes: hasLocalCommits,
+                                defaultWaitForCI: false
+                            )
                         )
-                    )
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Merge Now"),
-                        symbolName: "arrow.triangle.merge",
-                        iconSize: 11,
-                        fontSize: 11.5,
-                        weight: .semibold
-                    )
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Merge Now"),
+                            symbolName: "arrow.triangle.merge",
+                            iconSize: 11,
+                            fontSize: 11.5,
+                            weight: .semibold
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(K9Hue.green.solidFillColor)
+                    .controlSize(.regular)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(K9Hue.green.solidFillColor)
-                .controlSize(.regular)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             }
         }
         .padding(12)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .systemCyan).opacity(0.11))
+                .fill(Color(nsColor: isConflicting ? .systemOrange : .systemCyan).opacity(0.11))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color(nsColor: .systemCyan).opacity(0.32), lineWidth: 0.75)
+                .strokeBorder(Color(nsColor: isConflicting ? .systemOrange : .systemCyan).opacity(0.32), lineWidth: 0.75)
         )
     }
 
-    private func ciFixLoopBanner(task: TaskRecord) -> some View {
+    private func ciFixLoopBanner(task: TaskRecord, conflictState: MergeConflictState) -> some View {
         let round = max(1, task.ciFixAttempt)
         let maxRounds = max(1, task.ciFixMaxAttempts)
         let isWaitingCI = task.isWaitingOnCIFixLoopChecks
         let shortSha = task.ciFixShortSha ?? task.shortSha ?? ""
         let failedCount = task.ciFailedCount
         let pendingCount = task.ciPendingCount
-        let hasConflict = task.mergeable == "CONFLICTING" || task.mergeStateStatus == "DIRTY" || task.localMergeClean == false
+        let activeConflictRun = store.activeResolveConflictsRun(for: task.id)
+        let hasConflict = conflictState == .conflicting
+        let isConflictMode = activeConflictRun != nil || hasConflict
         let canRetryNow = isWaitingCI && (failedCount > 0 || hasConflict || (task.ciStatus == .none && pendingCount == 0)) && round < maxRounds
+
+        let titleText = isConflictMode
+            ? String(localized: "Auto-Resolving Conflicts · Round \(String(round))/\(String(maxRounds))")
+            : String(localized: "Auto-Fixing CI · Round \(String(round))/\(String(maxRounds))")
+
+        let badgeText: String = {
+            if isWaitingCI {
+                return hasConflict
+                    ? String(localized: "Prioritizing Conflicts")
+                    : String(localized: "Monitoring GitHub CI")
+            }
+            return isConflictMode
+                ? String(localized: "Resolving in Rex")
+                : String(localized: "Fixing in Rex")
+        }()
 
         let subtitle: String = {
             if isWaitingCI {
+                if hasConflict {
+                    return String(
+                        localized: "Pushed \(shortSha), but merge conflicts with \(task.baseRef) remain. K9 is prioritizing conflict resolution instead of waiting for pending CI checks."
+                    )
+                }
                 if failedCount > 0 && pendingCount > 0 {
                     return String(
                         localized: "Pushed \(shortSha). \(String(failedCount)) check(s) failed while \(String(pendingCount)) still running; K9 will auto-retry once all checks finish."
@@ -888,6 +941,11 @@ struct InspectorView: View {
                     localized: "Pushed \(shortSha). Monitoring GitHub CI every 20s; if any check fails, K9 will automatically pull fresh logs and retry until green."
                 )
             }
+            if isConflictMode {
+                return String(
+                    localized: "Agent is resolving merge conflicts with \(task.baseRef) in Rex. Once clean, K9 will auto-push and trigger fresh GitHub CI."
+                )
+            }
             return String(
                 localized: "Agent is fixing failing checks in Rex. Once done, K9 will auto-push and monitor GitHub CI until all checks pass."
             )
@@ -895,19 +953,19 @@ struct InspectorView: View {
 
         return HStack(alignment: .center, spacing: 11) {
             K9SheetHeaderIcon(
-                symbolName: isWaitingCI ? "arrow.triangle.2.circlepath.circle.fill" : "wrench.and.screwdriver.fill",
+                symbolName: isWaitingCI
+                    ? "arrow.triangle.2.circlepath.circle.fill"
+                    : (isConflictMode ? "arrow.triangle.branch" : "wrench.and.screwdriver.fill"),
                 color: K9Hue.amber.symbolColor,
                 size: 32
             )
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .center, spacing: 6) {
-                    Text(String(localized: "Auto-Fixing CI · Round \(String(round))/\(String(maxRounds))"))
+                    Text(titleText)
                         .font(.system(size: 12.5, weight: .bold))
                     K9StatusBadge(
-                        text: isWaitingCI
-                            ? String(localized: "Monitoring GitHub CI")
-                            : String(localized: "Fixing in Rex"),
+                        text: badgeText,
                         tone: .amber
                     )
                 }
@@ -969,7 +1027,7 @@ struct InspectorView: View {
 
     private func mergeConflictBanner(task: TaskRecord) -> some View {
         let files = task.conflictFiles
-        let hasFailingCI = task.ciStatus == .failing
+        let hasActiveCI = task.ciStatus == .pending || task.ciStatus == .failing || task.ciStatus == .actionRequired
         let isBusy = task.isRunningInRex || task.isCIFixLoopActive
 
         return VStack(alignment: .leading, spacing: 10) {
@@ -982,12 +1040,8 @@ struct InspectorView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .center, spacing: 6) {
-                        Text(
-                            hasFailingCI
-                                ? String(localized: "Merge Conflict & Failing CI")
-                                : String(localized: "Merge Conflict with \(task.baseRef)")
-                        )
-                        .font(.system(size: 12.5, weight: .bold))
+                        Text(String(localized: "Merge Conflict with \(task.baseRef)"))
+                            .font(.system(size: 12.5, weight: .bold))
                         if !files.isEmpty {
                             K9StatusBadge(
                                 text: files.count == 1
@@ -998,8 +1052,8 @@ struct InspectorView: View {
                         }
                     }
                     Text(
-                        hasFailingCI
-                            ? String(localized: "Resolve conflicts with \(task.baseRef) and fix failing CI together in one Rex pass, then auto-push and watch until green.")
+                        hasActiveCI
+                            ? String(localized: "Resolve conflicts with \(task.baseRef) first in Rex. K9 will push the clean merge and re-run GitHub CI automatically.")
                             : String(localized: "Direct merge is blocked until conflicts with the latest \(task.baseRef) are resolved.")
                     )
                     .font(.system(size: 12))
@@ -1010,42 +1064,23 @@ struct InspectorView: View {
                 Spacer(minLength: 8)
 
                 if !isBusy {
-                    if hasFailingCI {
-                        Button {
-                            Task { await store.fixCI(for: task) }
-                        } label: {
-                            K9ActionButtonLabel(
-                                title: String(localized: "Fix Conflicts & CI"),
-                                symbolName: "wrench.and.screwdriver.fill",
-                                iconSize: 11,
-                                fontSize: 11.5,
-                                weight: .semibold,
-                                isLoading: store.fixingCITaskId == task.id
-                            )
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(K9Hue.amber.solidFillColor)
-                        .controlSize(.regular)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
-                    } else {
-                        Button {
-                            Task { await store.rerunTask(task.id) }
-                        } label: {
-                            K9ActionButtonLabel(
-                                title: String(localized: "Resolve in Rex"),
-                                symbolName: "arrow.triangle.branch",
-                                iconSize: 11.5,
-                                fontSize: 11.5,
-                                weight: .semibold
-                            )
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(K9Hue.amber.solidFillColor)
-                        .controlSize(.regular)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                    Button {
+                        Task { await store.fixCI(for: task) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Resolve Conflicts"),
+                            symbolName: "arrow.triangle.branch",
+                            iconSize: 11.5,
+                            fontSize: 11.5,
+                            weight: .semibold,
+                            isLoading: store.fixingCITaskId == task.id
+                        )
                     }
+                    .buttonStyle(.borderedProminent)
+                    .tint(K9Hue.amber.solidFillColor)
+                    .controlSize(.regular)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
                 }
             }
 
@@ -1560,36 +1595,42 @@ struct InspectorView: View {
                     if showApprovalBanner {
                         HStack(alignment: .center, spacing: 10) {
                             K9LineAlignedIcon(
-                                symbolName: "hand.raised.fill",
+                                symbolName: conflictState == .conflicting ? "exclamationmark.triangle.fill" : "hand.raised.fill",
                                 color: K9Hue.amber.symbolColor,
                                 iconSize: 12.5,
                                 boxWidth: 16,
                                 lineHeight: 16
                             )
-                            Text("Fork PR workflow requires maintainer approval on GitHub before CI can run.")
+                            Text(
+                                conflictState == .conflicting
+                                    ? String(localized: "Resolve merge conflicts with \(task.baseRef) first before approving GitHub Actions workflows.")
+                                    : String(localized: "Fork PR workflow requires maintainer approval on GitHub before CI can run.")
+                            )
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(K9TextColor.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
 
                             Spacer(minLength: 8)
 
-                            Button {
-                                Task { await store.approvePRWorkflows(task) }
-                            } label: {
-                                K9ActionButtonLabel(
-                                    title: String(localized: "Approve & Run CI"),
-                                    symbolName: "checkmark.shield.fill",
-                                    iconSize: 11,
-                                    fontSize: 11.5,
-                                    weight: .semibold,
-                                    isLoading: store.approvingCIWorkflowsTaskId == task.id
-                                )
+                            if conflictState != .conflicting {
+                                Button {
+                                    Task { await store.approvePRWorkflows(task) }
+                                } label: {
+                                    K9ActionButtonLabel(
+                                        title: String(localized: "Approve & Run CI"),
+                                        symbolName: "checkmark.shield.fill",
+                                        iconSize: 11,
+                                        fontSize: 11.5,
+                                        weight: .semibold,
+                                        isLoading: store.approvingCIWorkflowsTaskId == task.id
+                                    )
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(K9Hue.amber.solidFillColor)
+                                .controlSize(.regular)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .disabled(store.isPerformingAction || store.approvingCIWorkflowsTaskId != nil || !store.connectionState.isConnected)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(K9Hue.amber.solidFillColor)
-                            .controlSize(.regular)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .disabled(store.isPerformingAction || store.approvingCIWorkflowsTaskId != nil || !store.connectionState.isConnected)
                         }
                         .padding(.horizontal, 13)
                         .padding(.vertical, 9)
@@ -3822,6 +3863,29 @@ struct InspectorView: View {
                 .buttonStyle(.bordered)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            } else if task.status == .closeRecommended && task.hasGitHubItem {
+                Button {
+                    Task { await store.rerunTask(task.id) }
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+
+                Button(role: .destructive) {
+                    onRequestCloseTask(makeCloseTaskContext(task: task, artifacts: artifacts))
+                } label: {
+                    K9ActionButtonLabel(
+                        title: task.isPR ? String(localized: "Close PR") : String(localized: "Close Issue"),
+                        symbolName: "xmark.octagon.fill",
+                        weight: .semibold
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(K9Hue.red.solidFillColor)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.isPR && task.isCIFixLoopActive {
                 Button {
                     Task { await store.cancelFixCILoop(for: task) }
@@ -3835,25 +3899,56 @@ struct InspectorView: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
-                Button {
-                    onRequestMergePR(
-                        MergePRContext(
-                            task: task,
-                            decisionCard: artifacts.decisionCard,
-                            diffSummary: artifacts.diffSummary,
-                            pushFixes: artifacts.diffSummary?.hasAheadCommits == true,
-                            defaultWaitForCI: true
+                if conflictState != .conflicting {
+                    Button {
+                        onRequestMergePR(
+                            MergePRContext(
+                                task: task,
+                                decisionCard: artifacts.decisionCard,
+                                diffSummary: artifacts.diffSummary,
+                                pushFixes: artifacts.diffSummary?.hasAheadCommits == true,
+                                defaultWaitForCI: true
+                            )
                         )
-                    )
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Merge PR"),
+                            symbolName: "arrow.triangle.merge"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                }
+            } else if task.isPR && conflictState == .conflicting {
+                if task.isAutoMergeArmed {
+                    Button {
+                        Task { await store.cancelAutoMerge(task) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Cancel Auto-Merge"),
+                            symbolName: "xmark.circle"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                }
+
+                Button {
+                    Task { await store.fixCI(for: task) }
                 } label: {
                     K9ActionButtonLabel(
-                        title: String(localized: "Merge PR"),
-                        symbolName: "arrow.triangle.merge"
+                        title: String(localized: "Resolve Conflicts"),
+                        symbolName: "arrow.triangle.branch",
+                        weight: .semibold,
+                        isLoading: store.fixingCITaskId == task.id
                     )
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.borderedProminent)
+                .tint(K9Hue.amber.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
             } else if task.isPR && task.isAutoMergeArmed {
                 Button {
                     Task { await store.cancelAutoMerge(task) }
@@ -3923,61 +4018,6 @@ struct InspectorView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(K9Hue.green.solidFillColor)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-                }
-            } else if task.status == .closeRecommended && task.hasGitHubItem {
-                Button {
-                    Task { await store.rerunTask(task.id) }
-                } label: {
-                    K9ActionButtonLabel(title: String(localized: "Rerun"), symbolName: "arrow.clockwise")
-                }
-                .buttonStyle(.bordered)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-
-                Button(role: .destructive) {
-                    onRequestCloseTask(makeCloseTaskContext(task: task, artifacts: artifacts))
-                } label: {
-                    K9ActionButtonLabel(
-                        title: task.isPR ? String(localized: "Close PR") : String(localized: "Close Issue"),
-                        symbolName: "xmark.octagon.fill",
-                        weight: .semibold
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(K9Hue.red.solidFillColor)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-            } else if task.isPR && conflictState == .conflicting {
-                if task.ciStatus == .failing {
-                    Button {
-                        Task { await store.fixCI(for: task) }
-                    } label: {
-                        K9ActionButtonLabel(
-                            title: String(localized: "Fix Conflicts & CI"),
-                            symbolName: "wrench.and.screwdriver.fill",
-                            iconSize: 10.5,
-                            weight: .semibold,
-                            isLoading: store.fixingCITaskId == task.id
-                        )
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(K9Hue.amber.solidFillColor)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
-                } else {
-                    Button {
-                        Task { await store.rerunTask(task.id) }
-                    } label: {
-                        K9ActionButtonLabel(
-                            title: String(localized: "Resolve in Rex"),
-                            symbolName: "arrow.triangle.branch",
-                            weight: .semibold
-                        )
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(K9Hue.amber.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }

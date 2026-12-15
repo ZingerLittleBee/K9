@@ -35181,6 +35181,380 @@
           }
         }
       }
+    },
+    "A GitHub Actions workflow awaits approval; resolve merge conflicts first so CI runs on the merged commit.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A GitHub Actions workflow awaits approval; resolve merge conflicts first so CI runs on the merged commit."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 GitHub Actions 工作流等待审批；请先解决合并冲突，以便 CI 在合并后的提交上运行。"
+          }
+        }
+      }
+    },
+    "Agent is resolving merge conflicts with %@ in Rex. Once clean, K9 will auto-push and trigger fresh GitHub CI.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent is resolving merge conflicts with %@ in Rex. Once clean, K9 will auto-push and trigger fresh GitHub CI."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 正在 Rex 中解决与 %@ 的合并冲突。解决完成后，K9 将自动推送并触发新的 GitHub CI。"
+          }
+        }
+      }
+    },
+    "Auto-Resolving Conflicts · Round %@/%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Resolving Conflicts · Round %@/%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动解决冲突中 · 第 %@/%@ 轮"
+          }
+        }
+      }
+    },
+    "Conflict Fix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conflict Fix"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冲突修复"
+          }
+        }
+      }
+    },
+    "Conflict Resolution": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conflict Resolution"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冲突解决"
+          }
+        }
+      }
+    },
+    "Conflict resolution attempts: %@/%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conflict resolution attempts: %@/%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冲突解决尝试：%@/%@"
+          }
+        }
+      }
+    },
+    "Dispatching merge conflict resolution for %@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dispatching merge conflict resolution for %@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在为 %@ 派发合并冲突解决任务..."
+          }
+        }
+      }
+    },
+    "GitHub CI has failing checks (%@ failed). Resolve merge conflicts first, then re-check CI.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub CI has failing checks (%@ failed). Resolve merge conflicts first, then re-check CI."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub CI 存在失败检查（%@ 项失败）。请先解决合并冲突，再重新检查 CI。"
+          }
+        }
+      }
+    },
+    "GitHub CI is running (%@ pending), and will re-run after merge conflicts are resolved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub CI is running (%@ pending), and will re-run after merge conflicts are resolved."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub CI 正在运行（%@ 项进行中），解决合并冲突后将重新触发运行。"
+          }
+        }
+      }
+    },
+    "Merge conflicts block auto-merge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge conflicts block auto-merge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合并冲突阻塞自动合并"
+          }
+        }
+      }
+    },
+    "Paused for merge conflicts with %@. K9 will resolve conflicts first before waiting for CI to auto-merge.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused for merge conflicts with %@. K9 will resolve conflicts first before waiting for CI to auto-merge."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "因与 %@ 存在合并冲突而暂停。K9 将先解决冲突，再等待 CI 通过后自动合并。"
+          }
+        }
+      }
+    },
+    "Prioritizing Conflicts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prioritizing Conflicts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "优先处理冲突"
+          }
+        }
+      }
+    },
+    "Prioritizing merge conflicts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prioritizing merge conflicts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "优先解决合并冲突"
+          }
+        }
+      }
+    },
+    "Pushed %@, but merge conflicts with %@ remain. K9 is prioritizing conflict resolution instead of waiting for pending CI checks.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pushed %@, but merge conflicts with %@ remain. K9 is prioritizing conflict resolution instead of waiting for pending CI checks."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已推送 %@，但与 %@ 的合并冲突仍未消除。K9 正在优先解决冲突，不会等待进行中的 CI 检查。"
+          }
+        }
+      }
+    },
+    "Resolve Conflicts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolve Conflicts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解决冲突"
+          }
+        }
+      }
+    },
+    "Resolve conflicts with %@ first in Rex. K9 will push the clean merge and re-run GitHub CI automatically.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolve conflicts with %@ first in Rex. K9 will push the clean merge and re-run GitHub CI automatically."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先在 Rex 中解决与 %@ 的冲突。K9 将自动推送干净的合并结果并重新运行 GitHub CI。"
+          }
+        }
+      }
+    },
+    "Resolve merge conflicts with %@ first before approving GitHub Actions workflows.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolve merge conflicts with %@ first before approving GitHub Actions workflows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先解决与 %@ 的合并冲突，再审批 GitHub Actions 工作流。"
+          }
+        }
+      }
+    },
+    "Resolving in Rex": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolving in Rex"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rex 解决中"
+          }
+        }
+      }
+    },
+    "Resolving merge conflicts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolving merge conflicts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在解决合并冲突"
+          }
+        }
+      }
+    },
+    "Started merge conflict resolution for %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Started merge conflict resolution for %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已启动 %@ 的合并冲突解决"
+          }
+        }
+      }
+    },
+    "Stopped conflict resolution for %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped conflict resolution for %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停止 %@ 的冲突解决"
+          }
+        }
+      }
+    },
+    "Stopping conflict resolution for %@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopping conflict resolution for %@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在停止 %@ 的冲突解决..."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

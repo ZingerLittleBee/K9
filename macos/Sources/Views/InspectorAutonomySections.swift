@@ -1908,6 +1908,7 @@ struct FollowupRunKindLabel: View {
         case "default": return String(localized: "Task Run")
         case "implement": return String(localized: "Implementation")
         case "fix_ci": return String(localized: "CI Fix")
+        case "resolve_conflicts": return String(localized: "Conflict Resolution")
         case "verify": return String(localized: "Independent Verification")
         case "interrogate": return String(localized: "Adversarial review")
         case "threads": return String(localized: "Review Threads")
@@ -1921,6 +1922,7 @@ struct FollowupRunKindLabel: View {
         case "default": return "play.fill"
         case "implement": return "hammer.fill"
         case "fix_ci": return "wrench.and.screwdriver.fill"
+        case "resolve_conflicts": return "arrow.triangle.branch"
         case "verify": return "checkmark.seal.fill"
         case "interrogate": return "person.fill.questionmark"
         case "threads": return "text.bubble.fill"

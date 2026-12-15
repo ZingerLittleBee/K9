@@ -2191,7 +2191,9 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             return String(localized: "Auto-Merge")
         }
         if isWaitingOnCIFixLoopChecks {
-            return String(localized: "CI Auto-Fix")
+            return mergeConflictState() == .conflicting
+                ? String(localized: "Conflict Fix")
+                : String(localized: "CI Auto-Fix")
         }
         if isPR && status == .tookOverAndFixed {
             if hasAheadCommits || mergeConflictState() == .resolvedLocally {
@@ -2228,7 +2230,9 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             return String(localized: "Auto-Merge")
         }
         if isWaitingOnCIFixLoopChecks {
-            return String(localized: "CI Auto-Fix")
+            return mergeConflictState() == .conflicting
+                ? String(localized: "Conflict Fix")
+                : String(localized: "CI Auto-Fix")
         }
         if isPR && status == .tookOverAndFixed {
             if hasAheadCommits || mergeConflictState() == .resolvedLocally {
@@ -2296,7 +2300,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             return .cyan
         }
         if isWaitingOnCIFixLoopChecks {
-            return (ciStatus == .failing || ciFailedCount > 0) ? .amber : .blue
+            return (ciStatus == .failing || ciFailedCount > 0 || mergeConflictState() == .conflicting) ? .amber : .blue
         }
         if isPR && status == .tookOverAndFixed {
             if hasAheadCommits || mergeConflictState() == .resolvedLocally {
@@ -2327,6 +2331,10 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             return .clean
         }
         return .unknown
+    }
+
+    public func isResolvingConflicts(openRuns: [OpenRun] = [], diffSummary: WorktreeDiffSummary? = nil) -> Bool {
+        isPR && (openRuns.contains(where: \.isResolveConflicts) || mergeConflictState(diffSummary: diffSummary) == .conflicting)
     }
 
     public var canApproveToRex: Bool {
@@ -3026,6 +3034,10 @@ public struct OpenRun: Codable, Hashable, Sendable {
 
     public var isRunning: Bool {
         status == "running"
+    }
+
+    public var isResolveConflicts: Bool {
+        kind == "resolve_conflicts"
     }
 }
 

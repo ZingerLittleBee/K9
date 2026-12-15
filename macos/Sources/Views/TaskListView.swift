@@ -253,6 +253,7 @@ struct TaskListView: View {
                                     pendingDraftCount: store.pendingDraftCount(for: task.id),
                                     linkedIssues: task.isPR ? store.linkedIssues(for: task) : [],
                                     hasAheadCommits: store.artifactsByTaskId[task.id]?.diffSummary?.hasAheadCommits == true,
+                                    hasActiveConflictRun: store.activeResolveConflictsRun(for: task.id) != nil,
                                     repoTag: store.repoTag(for: task),
                                     colorScheme: scheme,
                                     store: store,
@@ -470,6 +471,7 @@ private struct TaskRowView: View, Equatable {
     let pendingDraftCount: Int
     let linkedIssues: [TaskRecord]
     let hasAheadCommits: Bool
+    let hasActiveConflictRun: Bool
     let repoTag: String?
     let colorScheme: ColorScheme
     let store: K9Store
@@ -485,6 +487,7 @@ private struct TaskRowView: View, Equatable {
             && lhs.pendingDraftCount == rhs.pendingDraftCount
             && lhs.linkedIssues == rhs.linkedIssues
             && lhs.hasAheadCommits == rhs.hasAheadCommits
+            && lhs.hasActiveConflictRun == rhs.hasActiveConflictRun
             && lhs.repoTag == rhs.repoTag
             && lhs.colorScheme == rhs.colorScheme
     }
@@ -512,13 +515,25 @@ private struct TaskRowView: View, Equatable {
                 return String(localized: "Hands-on test recommended")
             }
         }
+        if task.isPR && hasActiveConflictRun {
+            if let step = task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines), !step.isEmpty {
+                return step
+            }
+            return String(localized: "Resolving merge conflicts")
+        }
         if task.isWaitingOnCIFixLoopChecks {
             if let step = task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines), !step.isEmpty {
                 return step
             }
+            if task.mergeConflictState() == .conflicting {
+                return String(localized: "Prioritizing merge conflicts")
+            }
             return String(localized: "Monitoring GitHub CI")
         }
         if task.isWaitingForAutoMerge {
+            if task.mergeConflictState() == .conflicting {
+                return String(localized: "Merge conflicts block auto-merge")
+            }
             if let step = task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines),
                !step.isEmpty,
                !step.hasPrefix("Finished (") {
@@ -556,7 +571,9 @@ private struct TaskRowView: View, Equatable {
         }()
         let showsCIStatus = task.isPR && task.ciStatus != nil && task.ciStatus != .none
         let showsVerifierVerdict = task.verifierVerdictEnum != nil
-        let showsCIFixAttempt = task.isPR && task.ciFixAttempt > 0 && (task.isCIFixLoopActive || task.ciStatus == .failing)
+        let showsCIFixAttempt = task.isPR
+            && task.ciFixAttempt > 0
+            && (task.isCIFixLoopActive || task.ciStatus == .failing || conflictState == .conflicting)
         let showsAutoMergePill = task.isPR && task.isAutoMergeArmed && !task.isWaitingForAutoMerge
         let showsConflictPill = task.isPR && (conflictState == .conflicting || conflictState == .resolvedLocally)
         let existingFixRef = task.isIssue ? task.existingFixRef?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
@@ -712,6 +729,16 @@ private struct TaskRowView: View, Equatable {
 
                 if hasStatusPills {
                     K9FlowLayout(spacing: 5, lineSpacing: 4) {
+                        if showsConflictPill {
+                            rowMiniPill(
+                                text: conflictState.shortLabel,
+                                symbol: conflictState.symbolName,
+                                hue: conflictState.tone.hue,
+                                inverted: isEmphasized
+                            )
+                            .help(conflictTooltip(for: task, state: conflictState))
+                        }
+
                         if let ciStatus = task.ciStatus, showsCIStatus {
                             rowMiniPill(
                                 text: ciStatus == .actionRequired ? String(localized: "CI Approval") : "CI",
@@ -735,16 +762,21 @@ private struct TaskRowView: View, Equatable {
                         if showsCIFixAttempt {
                             let round = task.ciFixAttempt
                             let maxRounds = max(1, task.ciFixMaxAttempts)
+                            let isConflictFix = hasActiveConflictRun || conflictState == .conflicting
                             rowMiniPill(
                                 text: "\(String(round))/\(String(maxRounds))",
-                                symbol: "wrench.and.screwdriver.fill",
+                                symbol: isConflictFix ? "arrow.triangle.branch" : "wrench.and.screwdriver.fill",
                                 hue: .amber,
                                 inverted: isEmphasized
                             )
                             .help(
                                 task.isCIFixLoopActive
-                                    ? String(localized: "Auto-Fixing CI · Round \(String(round))/\(String(maxRounds))")
-                                    : String(localized: "CI auto-fix attempts: \(String(round))/\(String(maxRounds))")
+                                    ? (isConflictFix
+                                        ? String(localized: "Auto-Resolving Conflicts · Round \(String(round))/\(String(maxRounds))")
+                                        : String(localized: "Auto-Fixing CI · Round \(String(round))/\(String(maxRounds))"))
+                                    : (isConflictFix
+                                        ? String(localized: "Conflict resolution attempts: \(String(round))/\(String(maxRounds))")
+                                        : String(localized: "CI auto-fix attempts: \(String(round))/\(String(maxRounds))"))
                             )
                         }
 
@@ -760,16 +792,6 @@ private struct TaskRowView: View, Equatable {
                                     localized: "Auto-merge armed (\(task.autoMergeMethodEnum?.title ?? "Merge"))"
                                 )
                             )
-                        }
-
-                        if showsConflictPill {
-                            rowMiniPill(
-                                text: conflictState.shortLabel,
-                                symbol: conflictState.symbolName,
-                                hue: conflictState.tone.hue,
-                                inverted: isEmphasized
-                            )
-                            .help(conflictTooltip(for: task, state: conflictState))
                         }
 
                         if showsBlockerTier, let tier = task.blockerTierEnum {
@@ -1020,8 +1042,9 @@ private struct TaskRowContextMenuContent: View {
     let onRequestForceApproveEvaluation: (ForceApproveEvaluationContext) -> Void
 
     var body: some View {
+        let isConflicting = task.mergeConflictState() == .conflicting
         if task.isPR
-            && task.ciStatus == .failing
+            && (isConflicting || task.ciStatus == .failing)
             && !task.isRunningInRex
             && task.status != .archived
             && task.status != .closeRecommended
@@ -1030,10 +1053,10 @@ private struct TaskRowContextMenuContent: View {
                 Task { await store.fixCI(for: task) }
             } label: {
                 Label(
-                    task.mergeConflictState() == .conflicting
-                        ? String(localized: "Fix Conflicts & CI")
+                    isConflicting
+                        ? String(localized: "Resolve Conflicts")
                         : String(localized: "Fix CI in Rex"),
-                    systemImage: "wrench.and.screwdriver.fill"
+                    systemImage: isConflicting ? "arrow.triangle.branch" : "wrench.and.screwdriver.fill"
                 )
             }
             .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)

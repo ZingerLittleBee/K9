@@ -748,12 +748,12 @@ struct MergePRSheet: View {
                 Spacer()
             }
 
-            if let ciStatus = context.task.ciStatus, ciStatus != .none {
-                mergeCIBanner(status: ciStatus)
-            }
-
             if conflictState == .conflicting || conflictState == .resolvedLocally {
                 mergeConflictSheetBanner(state: conflictState)
+            }
+
+            if let ciStatus = context.task.ciStatus, ciStatus != .none {
+                mergeCIBanner(status: ciStatus, isConflicting: conflictState == .conflicting)
             }
 
             if context.task.status == .needsDevice || context.task.needsDevice {
@@ -1071,7 +1071,7 @@ struct MergePRSheet: View {
         )
     }
 
-    private func mergeCIBanner(status: CIStatus) -> some View {
+    private func mergeCIBanner(status: CIStatus, isConflicting: Bool) -> some View {
         let tone: K9StatusTone = {
             switch status {
             case .passing: return .green
@@ -1099,10 +1099,19 @@ struct MergePRSheet: View {
             case .passing:
                 return String(localized: "All GitHub CI checks passed (\(passed)/\(total)).")
             case .pending:
+                if isConflicting {
+                    return String(localized: "GitHub CI is running (\(pending) pending), and will re-run after merge conflicts are resolved.")
+                }
                 return String(localized: "GitHub CI is still running (\(pending) pending). Consider waiting for checks to finish before merging.")
             case .actionRequired:
+                if isConflicting {
+                    return String(localized: "A GitHub Actions workflow awaits approval; resolve merge conflicts first so CI runs on the merged commit.")
+                }
                 return String(localized: "A GitHub Actions workflow awaits maintainer approval. Continuing will approve and run CI automatically.")
             case .failing:
+                if isConflicting {
+                    return String(localized: "GitHub CI has failing checks (\(failed) failed). Resolve merge conflicts first, then re-check CI.")
+                }
                 return String(localized: "GitHub CI has failing checks (\(failed) failed). Verify failures before merging.")
             case .none:
                 return String(localized: "No CI Checks")

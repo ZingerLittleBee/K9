@@ -1422,6 +1422,10 @@ public final class K9Store {
         snapshot?.openRuns.filter { $0.taskId == taskId } ?? []
     }
 
+    public func activeResolveConflictsRun(for taskId: String) -> OpenRun? {
+        openRuns(for: taskId).first(where: \.isResolveConflicts)
+    }
+
     public func artifacts(for taskId: String) -> TaskArtifacts {
         if let cached = artifactsByTaskId[taskId] {
             if let task = task(for: taskId) {
@@ -2034,10 +2038,14 @@ public final class K9Store {
             payload["attempt"] = .int(attempt)
         }
 
+        let isConflict = task.mergeConflictState() == .conflicting
+
         errorMessage = nil
         fixingCITaskId = task.id
         isPerformingAction = true
-        activeActionLabel = String(localized: "Fetching failed CI logs & dispatching \(task.id)...")
+        activeActionLabel = isConflict
+            ? String(localized: "Dispatching merge conflict resolution for \(task.id)...")
+            : String(localized: "Fetching failed CI logs & dispatching \(task.id)...")
         defer {
             fixingCITaskId = nil
             isPerformingAction = false
@@ -2054,7 +2062,9 @@ public final class K9Store {
                 if let updated = response.snapshot {
                     applySnapshot(updated)
                 }
-                noticeMessage = String(localized: "Started CI auto-fix loop for \(task.id)")
+                noticeMessage = isConflict
+                    ? String(localized: "Started merge conflict resolution for \(task.id)")
+                    : String(localized: "Started CI auto-fix loop for \(task.id)")
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Action \(IpcAction.fixCi.rawValue) failed")
@@ -2068,9 +2078,13 @@ public final class K9Store {
 
     @discardableResult
     public func cancelFixCILoop(for task: TaskRecord) async -> Bool {
+        let isConflict = task.isResolvingConflicts(openRuns: openRuns(for: task.id))
+
         errorMessage = nil
         isPerformingAction = true
-        activeActionLabel = String(localized: "Stopping CI auto-fix for \(task.id)...")
+        activeActionLabel = isConflict
+            ? String(localized: "Stopping conflict resolution for \(task.id)...")
+            : String(localized: "Stopping CI auto-fix for \(task.id)...")
         defer {
             isPerformingAction = false
             activeActionLabel = nil
@@ -2086,7 +2100,9 @@ public final class K9Store {
                 if let updated = response.snapshot {
                     applySnapshot(updated)
                 }
-                noticeMessage = String(localized: "Stopped CI auto-fix loop for \(task.id)")
+                noticeMessage = isConflict
+                    ? String(localized: "Stopped conflict resolution for \(task.id)")
+                    : String(localized: "Stopped CI auto-fix loop for \(task.id)")
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Action \(IpcAction.cancelFixCi.rawValue) failed")
