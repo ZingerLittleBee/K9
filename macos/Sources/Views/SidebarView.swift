@@ -10,6 +10,7 @@ struct SidebarView: View {
     @State private var hoveredSimulatorId: String?
     @State private var hoveredPreviewId: String?
     @State private var isServerActionHovered = false
+    @State private var isFinishSetupHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -46,11 +47,17 @@ struct SidebarView: View {
                 .fill(K9Surface.columnSeam(colorScheme))
                 .frame(height: 0.5)
 
-            tabRow(.settings)
-                .help(String(localized: "Settings (⌘,)"))
-                .padding(.horizontal, 8)
-                .padding(.top, 6)
-                .padding(.bottom, 8)
+            VStack(alignment: .leading, spacing: 2) {
+                if store.showsFinishSetup {
+                    finishSetupRow
+                        .transition(.opacity)
+                }
+                tabRow(.settings)
+                    .help(String(localized: "Settings (⌘,)"))
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
+            .padding(.bottom, 8)
 
             Rectangle()
                 .fill(K9Surface.columnSeam(colorScheme))
@@ -228,6 +235,45 @@ struct SidebarView: View {
                 ForEach(store.simulators) { sim in
                     simulatorRow(sim)
                 }
+            }
+        }
+    }
+
+    private var finishSetupRow: some View {
+        Button {
+            store.openSetupGuide(at: store.firstIncompleteSetupStep)
+        } label: {
+            HStack(alignment: .center, spacing: 9) {
+                Image(systemName: "checklist")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .frame(width: 18, alignment: .center)
+
+                Text("Finish Setup")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.primary.opacity(0.84))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+                Circle()
+                    .fill(K9Hue.amber.symbolColor)
+                    .frame(width: 6, height: 6)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background {
+                if isFinishSetupHovered {
+                    RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                        .fill(K9Surface.sidebarHoverFill(colorScheme))
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isFinishSetupHovered = hovering
             }
         }
     }

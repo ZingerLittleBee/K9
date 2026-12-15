@@ -3472,6 +3472,8 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
     public let recentLogs: [String]
     public let lastError: String?
     public let workbench: WorkbenchState
+    public let subscriptionLogins: [SubscriptionLoginFlow]
+    public let apiChannelReady: Bool
 
     enum CodingKeys: String, CodingKey {
         case pid
@@ -3505,6 +3507,8 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
         case recentLogs = "recent_logs"
         case lastError = "last_error"
         case workbench
+        case subscriptionLogins = "subscription_logins"
+        case apiChannelReady = "api_channel_ready"
     }
 
     public init(from decoder: Decoder) throws {
@@ -3549,6 +3553,8 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
         recentLogs = try container.decode([String].self, forKey: .recentLogs)
         lastError = try container.decodeIfPresent(String.self, forKey: .lastError)
         workbench = (try? container.decodeIfPresent(WorkbenchState.self, forKey: .workbench)) ?? .empty
+        subscriptionLogins = (try? container.decodeIfPresent(K9LossyArray<SubscriptionLoginFlow>.self, forKey: .subscriptionLogins))?.elements ?? []
+        apiChannelReady = (try? container.decodeIfPresent(Bool.self, forKey: .apiChannelReady)) ?? true
     }
 
     public var providerChainLabel: String {
@@ -3682,6 +3688,14 @@ public struct ApiChannelPricing: Codable, Hashable, Sendable {
     public var isUnknown: Bool {
         source == "unknown"
     }
+
+    public var isSubscription: Bool {
+        source == ApiPriceSource.subscription
+    }
+}
+
+public enum ApiPriceSource {
+    public static let subscription = "subscription"
 }
 
 public struct ApiUsageChannelReport: Codable, Hashable, Sendable, Identifiable {
@@ -3816,6 +3830,9 @@ public struct ApiUsageEntry: Codable, Hashable, Sendable, Identifiable {
     public var cacheWriteTokens: Int
     public var costUsd: Double?
     public var ok: Bool
+    public var priceSource: String?
+
+    public var isSubscription: Bool { priceSource == ApiPriceSource.subscription }
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -3829,6 +3846,7 @@ public struct ApiUsageEntry: Codable, Hashable, Sendable, Identifiable {
         case cacheWriteTokens = "cache_write_tokens"
         case costUsd = "cost_usd"
         case ok
+        case priceSource = "price_source"
     }
 
     public init(from decoder: Decoder) throws {
@@ -3844,6 +3862,7 @@ public struct ApiUsageEntry: Codable, Hashable, Sendable, Identifiable {
         cacheWriteTokens = (try? container.decodeIfPresent(Int.self, forKey: .cacheWriteTokens)) ?? 0
         costUsd = try? container.decodeIfPresent(Double.self, forKey: .costUsd)
         ok = (try? container.decodeIfPresent(Bool.self, forKey: .ok)) ?? true
+        priceSource = try? container.decodeIfPresent(String.self, forKey: .priceSource)
     }
 
     public var totals: ApiUsageTotals {
@@ -3984,6 +4003,7 @@ public enum ApiUsagePurpose {
         case "decision_summary": return String(localized: "Decision Summary")
         case "k9_agent": return String(localized: "K9 Agent")
         case "project_draft": return String(localized: "Project Document Draft")
+        case "connection_test": return String(localized: "Connection Test")
         default: return purpose
         }
     }
@@ -4008,6 +4028,8 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
     public var documentInlineLimit: Int?
     public var apiUsage: ApiUsageReport?
     public var agentModelBudgetBlocked: Bool?
+    public var subscriptions: [SettingsSubscription]
+    public var environment: SetupEnvironment?
 
     enum CodingKeys: String, CodingKey {
         case configPath = "config_path"
@@ -4028,6 +4050,8 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
         case documentInlineLimit = "document_inline_limit"
         case apiUsage = "api_usage"
         case agentModelBudgetBlocked = "agent_model_budget_blocked"
+        case subscriptions
+        case environment
     }
 
     public init(from decoder: Decoder) throws {
@@ -4050,6 +4074,34 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
         documentInlineLimit = try? container.decodeIfPresent(Int.self, forKey: .documentInlineLimit)
         apiUsage = try? container.decodeIfPresent(ApiUsageReport.self, forKey: .apiUsage)
         agentModelBudgetBlocked = try? container.decodeIfPresent(Bool.self, forKey: .agentModelBudgetBlocked)
+        subscriptions = (try? container.decodeIfPresent(K9LossyArray<SettingsSubscription>.self, forKey: .subscriptions))?.elements ?? []
+        environment = try? container.decodeIfPresent(SetupEnvironment.self, forKey: .environment)
+    }
+
+    public var readyChannel: SettingsProvider? {
+        for name in [values.activeProvider] + values.fallbackProviders {
+            if let provider = providers.first(where: { $0.name == name && $0.keyConfigured }) {
+                return provider
+            }
+        }
+        return nil
+    }
+
+    public var hasReadyChannel: Bool {
+        readyChannel != nil
+    }
+
+    public var hasRepository: Bool {
+        guard let projects else { return !values.repo.isEmpty }
+        return projects.contains { !$0.repos.isEmpty }
+    }
+
+    public func subscription(for provider: SettingsProvider) -> SettingsSubscription? {
+        guard provider.isSubscription else { return nil }
+        if let id = provider.subscription, let match = subscriptions.first(where: { $0.id == id }) {
+            return match
+        }
+        return subscriptions.first { $0.channels.contains(provider.name) || $0.providerType == provider.type }
     }
 }
 
@@ -4129,8 +4181,12 @@ public struct SettingsProvider: Codable, Hashable, Sendable, Identifiable {
     public var outputUsdPerMtok: Double?
     public var cacheReadUsdPerMtok: Double?
     public var cacheWriteUsdPerMtok: Double?
+    public var auth: String
+    public var subscription: String?
 
     public var id: String { name }
+
+    public var isSubscription: Bool { auth == ProviderAuth.subscription }
 
     enum CodingKeys: String, CodingKey {
         case name
@@ -4144,6 +4200,8 @@ public struct SettingsProvider: Codable, Hashable, Sendable, Identifiable {
         case outputUsdPerMtok = "output_usd_per_mtok"
         case cacheReadUsdPerMtok = "cache_read_usd_per_mtok"
         case cacheWriteUsdPerMtok = "cache_write_usd_per_mtok"
+        case auth
+        case subscription
     }
 
     public init(from decoder: Decoder) throws {
@@ -4151,14 +4209,277 @@ public struct SettingsProvider: Codable, Hashable, Sendable, Identifiable {
         name = try container.decode(String.self, forKey: .name)
         type = try container.decode(String.self, forKey: .type)
         model = try container.decode(String.self, forKey: .model)
-        apiKeyEnv = try container.decode(String.self, forKey: .apiKeyEnv)
-        baseUrl = try container.decodeIfPresent(String.self, forKey: .baseUrl)
-        keyConfigured = try container.decode(Bool.self, forKey: .keyConfigured)
+        apiKeyEnv = (try? container.decodeIfPresent(String.self, forKey: .apiKeyEnv)) ?? ""
+        baseUrl = try? container.decodeIfPresent(String.self, forKey: .baseUrl)
+        keyConfigured = (try? container.decodeIfPresent(Bool.self, forKey: .keyConfigured)) ?? false
         monthlyBudgetUsd = try? container.decodeIfPresent(Double.self, forKey: .monthlyBudgetUsd)
         inputUsdPerMtok = try? container.decodeIfPresent(Double.self, forKey: .inputUsdPerMtok)
         outputUsdPerMtok = try? container.decodeIfPresent(Double.self, forKey: .outputUsdPerMtok)
         cacheReadUsdPerMtok = try? container.decodeIfPresent(Double.self, forKey: .cacheReadUsdPerMtok)
         cacheWriteUsdPerMtok = try? container.decodeIfPresent(Double.self, forKey: .cacheWriteUsdPerMtok)
+        auth = (try? container.decodeIfPresent(String.self, forKey: .auth)) ?? ProviderAuth.apiKey
+        subscription = try? container.decodeIfPresent(String.self, forKey: .subscription)
+    }
+}
+
+public enum ProviderAuth {
+    public static let apiKey = "api_key"
+    public static let subscription = "subscription"
+}
+
+public struct SettingsSubscription: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var label: String
+    public var plan: String
+    public var providerType: String
+    public var defaultModel: String
+    public var signedIn: Bool
+    public var account: String?
+    public var expiresAt: String?
+    public var channels: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case label
+        case plan
+        case providerType = "provider_type"
+        case defaultModel = "default_model"
+        case signedIn = "signed_in"
+        case account
+        case expiresAt = "expires_at"
+        case channels
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        label = (try? container.decodeIfPresent(String.self, forKey: .label)) ?? id
+        plan = (try? container.decodeIfPresent(String.self, forKey: .plan)) ?? ""
+        providerType = (try? container.decodeIfPresent(String.self, forKey: .providerType)) ?? ""
+        defaultModel = (try? container.decodeIfPresent(String.self, forKey: .defaultModel)) ?? ""
+        signedIn = (try? container.decodeIfPresent(Bool.self, forKey: .signedIn)) ?? false
+        account = try? container.decodeIfPresent(String.self, forKey: .account)
+        expiresAt = try? container.decodeIfPresent(String.self, forKey: .expiresAt)
+        channels = (try? container.decodeIfPresent([String].self, forKey: .channels)) ?? []
+    }
+
+    public var localizedLabel: String {
+        id == "chatgpt" ? String(localized: "ChatGPT") : label
+    }
+
+    public var localizedPlan: String {
+        plan == "ChatGPT Plus or Pro" ? String(localized: "ChatGPT Plus or Pro") : plan
+    }
+}
+
+public struct SetupCheck: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var required: Bool
+    public var status: String
+    public var title: String
+    public var detail: String?
+    public var fix: String?
+    public var link: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case required
+        case status
+        case title
+        case detail
+        case fix
+        case link
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        required = (try? container.decodeIfPresent(Bool.self, forKey: .required)) ?? false
+        status = (try? container.decodeIfPresent(String.self, forKey: .status)) ?? "warning"
+        title = (try? container.decodeIfPresent(String.self, forKey: .title)) ?? id
+        detail = try? container.decodeIfPresent(String.self, forKey: .detail)
+        fix = try? container.decodeIfPresent(String.self, forKey: .fix)
+        link = try? container.decodeIfPresent(String.self, forKey: .link)
+    }
+
+    public var isOk: Bool { status == "ok" }
+    public var isMissing: Bool { status == "missing" }
+}
+
+public struct SetupEnvironment: Codable, Hashable, Sendable {
+    public var checkedAt: String
+    public var checks: [SetupCheck]
+
+    enum CodingKeys: String, CodingKey {
+        case checkedAt = "checked_at"
+        case checks
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        checkedAt = (try? container.decodeIfPresent(String.self, forKey: .checkedAt)) ?? ""
+        checks = (try? container.decodeIfPresent(K9LossyArray<SetupCheck>.self, forKey: .checks))?.elements ?? []
+    }
+
+    public var hasMissingRequired: Bool {
+        checks.contains { $0.required && $0.isMissing }
+    }
+}
+
+public struct SubscriptionLoginOption: Decodable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let label: String
+    public let description: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case label
+        case description
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        label = (try? container.decodeIfPresent(String.self, forKey: .label)) ?? id
+        description = try? container.decodeIfPresent(String.self, forKey: .description)
+    }
+}
+
+public struct SubscriptionLoginPrompt: Decodable, Hashable, Sendable {
+    public let promptId: String
+    public let type: String
+    public let message: String
+    public let placeholder: String?
+    public let options: [SubscriptionLoginOption]
+
+    enum CodingKeys: String, CodingKey {
+        case promptId = "prompt_id"
+        case type
+        case message
+        case placeholder
+        case options
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        promptId = try container.decode(String.self, forKey: .promptId)
+        type = (try? container.decodeIfPresent(String.self, forKey: .type)) ?? "text"
+        message = (try? container.decodeIfPresent(String.self, forKey: .message)) ?? ""
+        placeholder = try? container.decodeIfPresent(String.self, forKey: .placeholder)
+        options = (try? container.decodeIfPresent(K9LossyArray<SubscriptionLoginOption>.self, forKey: .options))?.elements ?? []
+    }
+}
+
+public struct SubscriptionLoginDeviceCode: Decodable, Hashable, Sendable {
+    public let userCode: String
+    public let verificationUri: String
+    public let expiresAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case userCode = "user_code"
+        case verificationUri = "verification_uri"
+        case expiresAt = "expires_at"
+    }
+}
+
+public struct SubscriptionLoginFlow: Decodable, Hashable, Sendable, Identifiable {
+    public let flowId: String
+    public let subscription: String
+    public let status: String
+    public let authUrl: String?
+    public let instructions: String?
+    public let deviceCode: SubscriptionLoginDeviceCode?
+    public let prompt: SubscriptionLoginPrompt?
+    public let progress: String?
+    public let error: String?
+    public let channel: String?
+    public let activated: Bool
+    public let account: String?
+    public let startedAt: String
+    public let finishedAt: String?
+
+    public var id: String { flowId }
+    public var isRunning: Bool { status == "running" }
+    public var isSucceeded: Bool { status == "succeeded" }
+    public var isFailed: Bool { status == "failed" }
+    public var isCancelled: Bool { status == "cancelled" }
+
+    enum CodingKeys: String, CodingKey {
+        case flowId = "flow_id"
+        case subscription
+        case status
+        case authUrl = "auth_url"
+        case instructions
+        case deviceCode = "device_code"
+        case prompt
+        case progress
+        case error
+        case channel
+        case activated
+        case account
+        case startedAt = "started_at"
+        case finishedAt = "finished_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        flowId = try container.decode(String.self, forKey: .flowId)
+        subscription = (try? container.decodeIfPresent(String.self, forKey: .subscription)) ?? ""
+        status = (try? container.decodeIfPresent(String.self, forKey: .status)) ?? "running"
+        authUrl = try? container.decodeIfPresent(String.self, forKey: .authUrl)
+        instructions = try? container.decodeIfPresent(String.self, forKey: .instructions)
+        deviceCode = try? container.decodeIfPresent(SubscriptionLoginDeviceCode.self, forKey: .deviceCode)
+        prompt = try? container.decodeIfPresent(SubscriptionLoginPrompt.self, forKey: .prompt)
+        progress = try? container.decodeIfPresent(String.self, forKey: .progress)
+        error = try? container.decodeIfPresent(String.self, forKey: .error)
+        channel = try? container.decodeIfPresent(String.self, forKey: .channel)
+        activated = (try? container.decodeIfPresent(Bool.self, forKey: .activated)) ?? false
+        account = try? container.decodeIfPresent(String.self, forKey: .account)
+        startedAt = (try? container.decodeIfPresent(String.self, forKey: .startedAt)) ?? ""
+        finishedAt = try? container.decodeIfPresent(String.self, forKey: .finishedAt)
+    }
+
+    public init(failing flow: SubscriptionLoginFlow, error: String) {
+        flowId = flow.flowId
+        subscription = flow.subscription
+        status = "failed"
+        authUrl = flow.authUrl
+        instructions = flow.instructions
+        deviceCode = nil
+        prompt = nil
+        progress = nil
+        self.error = error
+        channel = nil
+        activated = false
+        account = nil
+        startedAt = flow.startedAt
+        finishedAt = flow.finishedAt
+    }
+}
+
+public struct ProviderTestResult: Decodable, Hashable, Sendable {
+    public let ok: Bool
+    public let latencyMs: Int
+    public let error: String?
+    public let model: String
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case latencyMs = "latency_ms"
+        case error
+        case model
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        ok = (try? container.decodeIfPresent(Bool.self, forKey: .ok)) ?? false
+        if let integer = try? container.decodeIfPresent(Int.self, forKey: .latencyMs) {
+            latencyMs = integer
+        } else {
+            latencyMs = Int(((try? container.decodeIfPresent(Double.self, forKey: .latencyMs)) ?? 0).rounded())
+        }
+        error = try? container.decodeIfPresent(String.self, forKey: .error)
+        model = (try? container.decodeIfPresent(String.self, forKey: .model)) ?? ""
     }
 }
 
@@ -4351,6 +4672,14 @@ public enum IpcAction: String, Codable, Sendable {
     case getTaskApiUsage = "get_task_api_usage"
     case getTaskComments = "get_task_comments"
     case setCommentsRead = "set_comments_read"
+    case settingsSetSecret = "settings_set_secret"
+    case subscriptionLoginStart = "subscription_login_start"
+    case subscriptionLoginRespond = "subscription_login_respond"
+    case subscriptionLoginCancel = "subscription_login_cancel"
+    case subscriptionLoginGet = "subscription_login_get"
+    case subscriptionLogout = "subscription_logout"
+    case providerTest = "provider_test"
+    case environmentCheck = "environment_check"
     case shutdown = "shutdown"
 }
 
