@@ -838,7 +838,9 @@ function resolveRunScreenshots(
   const pairs = sourcedPairs.map(({ pair }) => pair);
   const baselineSkipReason = trimmedString(latest?.result.baseline_skip_reason);
   const baselineRuleApplies = Boolean(
-    latest && Object.prototype.hasOwnProperty.call(latest.result, "baseline_skip_reason")
+    latest &&
+      latest.result.visual_change !== false &&
+      Object.prototype.hasOwnProperty.call(latest.result, "baseline_skip_reason")
   );
 
   return {

@@ -82,6 +82,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "visual_skip_reason": "Ad-hoc non-visual task or investigation",
   "screenshots": [],
   "screenshot_pairs": [],
+  "baseline_skip_reason": "",
   "summary": "Concise 1-2 sentence summary of findings or changes in {{REPORT_LANGUAGE}}",
   "decision_card": {
     "verdict": "needs_review",
@@ -100,4 +101,5 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 }
 ```
 
+`baseline_skip_reason` is optional: leave it `""` unless you skipped the before shot of a brand-new page.
 Valid `status` values: `"fix_ready_for_pr"`, `"needs_review"`, `"failed"`.
