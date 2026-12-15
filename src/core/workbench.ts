@@ -6,6 +6,7 @@ import {
   type AgentMessage,
   type AgentTool,
   type AgentToolResult,
+  type ThinkingLevel,
 } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Message, ToolCall, Usage } from "@earendil-works/pi-ai";
 import {
@@ -73,7 +74,7 @@ import {
 } from "./engine";
 import { runCommand } from "./exec";
 import { getWorkflowRunDetails, listWorkflowRuns } from "./github";
-import { LOG_PATH } from "./paths";
+import { collapseHome, expandHome, LOG_PATH } from "./paths";
 import { previewSnapshots, startPreview, stopPreview } from "./preview";
 import {
   TASK_ID_SEPARATOR,
@@ -93,6 +94,7 @@ import {
   writeProjectInstructions,
 } from "./projects";
 import { getRexFinalLogPath, getRunDir, parseRelatedPRs } from "./prompts";
+import { discoverGitRepos } from "./repo-discovery";
 import { captureRexTaskTail } from "./rex";
 import { getFollowupTranscript } from "./transcript";
 import type {
@@ -114,6 +116,7 @@ import type {
   WorkbenchRole,
   WorkbenchSessionRecord,
   WorkbenchState,
+  WorkbenchStreamEvent,
 } from "./types";
 import { buildApiUsageReport, taskApiUsage } from "./usage";
 import type { ReviewThreadSummary } from "./watch-pr";
@@ -161,6 +164,7 @@ export interface WorkbenchHost {
   currentConfig: () => K9Config;
   syncNow: () => void;
   changed: (refreshRex: boolean) => void;
+  stream?: (event: WorkbenchStreamEvent) => void;
   request: (action: IpcRequest["action"], payload?: Record<string, unknown>) => Promise<unknown>;
 }
 
@@ -197,6 +201,7 @@ interface ToolContext extends RepoToolContext {
   turn: RepoToolContext;
   acceptedPause: () => number | null;
   acceptOwnPause: () => void;
+  onReconfigured?: () => void;
 }
 
 type ToolEffect = "read" | "control" | "change" | "start";
@@ -243,6 +248,11 @@ interface LiveRun {
   turnStartedAt: string;
   toolStarts: Map<string, { startedMs: number; args: Record<string, unknown> }>;
   announced: Set<string>;
+  streamTimer: ReturnType<typeof setTimeout> | null;
+  streamLastSentMs: number;
+  streamPending: WorkbenchStreamEvent | null;
+  streamActive: boolean;
+  streamPhase: "thinking" | "writing" | null;
 }
 
 const MESSAGE_LIMIT = 300;
@@ -256,6 +266,10 @@ const TOOL_DETAIL_LIMIT = 2400;
 const REPO_FILE_MAX_BYTES = 2 * 1024 * 1024;
 const REPO_FILE_MAX_LINES = 400;
 const REPO_READ_CHAR_LIMIT = 12000;
+const LIST_MAX_ENTRIES = 300;
+const LIST_CHAR_LIMIT = 12000;
+const STREAM_THROTTLE_MS = 50;
+const WORKBENCH_THINKING_LEVEL: ThinkingLevel = "low";
 const SEARCH_MAX_RESULTS = 100;
 const SEARCH_DEFAULT_RESULTS = 40;
 const GIT_READ_SUBCOMMANDS = new Set(["log", "show", "diff", "status", "branch", "rev-parse"]);
@@ -1213,6 +1227,70 @@ export function resolveRepoPath(
   return { repoRoot, targetPath, relativePath: realRel || "." };
 }
 
+export async function listRepoFiles(
+  ctx: RepoToolContext,
+  input: Record<string, unknown>,
+  options?: { filter?: (file: string) => boolean }
+): Promise<unknown> {
+  const scoped = toolRepo(ctx, input);
+  const { repoRoot, targetPath, relativePath } = resolveRepoPath(scoped.repo_path, optionalString(input, "path") ?? ".");
+  if (!statSync(targetPath).isDirectory()) {
+    throw new Error(`Not a directory: ${relativePath}`);
+  }
+  const depth = Math.min(6, Math.max(1, Math.floor(Number(input.depth) || 2)));
+  const res = await runCommand(
+    [
+      "git",
+      "--no-pager",
+      "--no-optional-locks",
+      "-c",
+      "core.quotepath=off",
+      "ls-files",
+      "-z",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      "--",
+      relativePath,
+    ],
+    { cwd: repoRoot, timeoutMs: 15000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat" } }
+  );
+  if (res.exitCode !== 0) {
+    throw new Error(res.stderr.trim() || `git ls-files failed with exit code ${res.exitCode}`);
+  }
+  const uniqueFiles = [...new Set(res.stdout.split("\0").filter(Boolean))];
+  const files = options?.filter ? uniqueFiles.filter(options.filter) : uniqueFiles;
+  const prefix = relativePath === "." ? "" : `${relativePath}/`;
+  const listed: string[] = [];
+  const folders = new Map<string, number>();
+  for (const file of files) {
+    const rel = prefix && file.startsWith(prefix) ? file.slice(prefix.length) : file;
+    const parts = rel.split("/");
+    if (parts.length <= depth) {
+      listed.push(rel);
+    } else {
+      const folder = parts.slice(0, depth).join("/");
+      folders.set(folder, (folders.get(folder) ?? 0) + 1);
+    }
+  }
+  const all = [
+    ...listed,
+    ...[...folders].map(([folder, count]) => `${folder}/ (${count} ${count === 1 ? "file" : "files"})`),
+  ].sort((a, b) => a.localeCompare(b));
+  const entries: string[] = [];
+  let chars = 0;
+  let truncated = false;
+  for (const entry of all) {
+    if (entries.length >= LIST_MAX_ENTRIES || chars + entry.length + 1 > LIST_CHAR_LIMIT) {
+      truncated = true;
+      break;
+    }
+    entries.push(entry);
+    chars += entry.length + 1;
+  }
+  return { repo: scoped.repo_key, path: relativePath, depth, entries, total_files: files.length, truncated };
+}
+
 export function readRepoFile(ctx: RepoToolContext, input: Record<string, unknown>): unknown {
   const rawPath = optionalString(input, "path");
   if (!rawPath) {
@@ -1670,6 +1748,62 @@ const TOOLS: ToolHandler[] = [
     },
     effect: "read",
     run: (input) => readLogs(input),
+  },
+  {
+    name: "discover_git_repos",
+    description:
+      "Inspect a local directory path (absolute or ~/…) to discover Git repositories inside it (bounded depth, rejecting sensitive system/credential directories and skipping build folders). Returns each repository's standardized path, name, suggested key, origin URL, owner/name slug, base branch, auto-detected platform (ios, web, or generic) and whether it is already configured in K9.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Absolute local directory path or ~/… to scan" },
+        max_depth: {
+          type: "integer",
+          minimum: 0,
+          maximum: 3,
+          description: "Directory levels below path to scan (default 2, max 3; 0 checks path itself only)",
+        },
+        max_entries: {
+          type: "integer",
+          minimum: 1,
+          maximum: 500,
+          description: "Maximum directories to visit (default 200)",
+        },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+    effect: "read",
+    run: async (input, ctx) => {
+      const rawPath = optionalString(input, "path");
+      if (!rawPath) {
+        throw new Error("path is required");
+      }
+      const maxDepth = input.max_depth !== undefined ? Number(input.max_depth) : undefined;
+      const maxEntries = input.max_entries !== undefined ? Number(input.max_entries) : undefined;
+      return discoverGitRepos(rawPath, ctx.config, { maxDepth, maxEntries });
+    },
+  },
+  {
+    name: "list_repo_files",
+    description:
+      "List the files of one repository's main checkout that git tracks or would track (ignored files are left out), as a tree cut at the given depth. Deeper folders are summarized with their file count. Use it first to see a repository's layout.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Optional relative subdirectory, default the repository root" },
+        depth: {
+          type: "integer",
+          minimum: 1,
+          maximum: 6,
+          description: "Directory levels to expand below path (default 2)",
+        },
+        repo: REPO_PROPERTY,
+      },
+      additionalProperties: false,
+    },
+    effect: "read",
+    run: (input, ctx) => listRepoFiles(ctx, input),
   },
   {
     name: "read_repo_file",
@@ -2945,7 +3079,7 @@ const TOOLS: ToolHandler[] = [
   {
     name: "upsert_repository",
     description:
-      "Add a GitHub repository to a project (create: true) or change one (Settings > Projects). K9 works in a local clone: repo_path is the absolute path, or ~/…, of a git checkout whose origin is the GitHub repository; repo (owner/name) and base_branch are read from it when left out. On an existing repository only the fields you pass change.",
+      "Add a Git repository to a project (create: true) or change one (Settings > Projects). K9 works in a local clone: repo_path is the absolute path, or ~/…, of a git checkout whose origin is the repository; key (derived from folder name), platform (auto-detected ios/web/generic), repo (owner/name) and base_branch are auto-detected when left out on create. On an existing repository pass key and only the fields to change.",
     parameters: {
       type: "object",
       properties: {
@@ -2956,18 +3090,18 @@ const TOOLS: ToolHandler[] = [
         key: {
           type: "string",
           description:
-            "1 to 32 lowercase letters, digits or -, unique across projects; task ids of the repository end in @<key>. Cannot change later",
+            "1 to 32 lowercase letters, digits or -, unique across projects; task ids end in @<key>. Optional when creating (auto-derived from folder name); required when editing",
         },
         create: { type: "boolean", description: "true to add the repository; omit to edit an existing one" },
-        repo_path: { type: "string", description: "Local clone (required when creating)" },
+        repo_path: { type: "string", description: "Local clone path (required when creating)" },
         platform: {
           type: "string",
           enum: ["ios", "web", "generic"],
           description:
-            "ios: Simulator-based prompts and a leased Simulator; web: a leased port, browser checks and a live preview; generic: neither (required when creating)",
+            "ios: Simulator-based prompts and a leased Simulator; web: a leased port, browser checks and a live preview; generic: neither. Optional when creating (auto-detected from repository files)",
         },
         repo: { type: "string", description: "GitHub owner/name; defaults to the clone's origin" },
-        base_branch: { type: "string", description: "Defaults to the clone's origin HEAD, else main" },
+        base_branch: { type: "string", description: "Defaults to the clone's origin HEAD or current branch, else main" },
         worktree_root: { type: "string", description: "Folder for task worktrees (default ~/.k9/worktrees/<key>)" },
         role: { type: "string", description: "Short role in the project, e.g. iOS app or API (up to 60 characters)" },
         description: { type: "string", description: "One line, up to 300 characters" },
@@ -2980,7 +3114,6 @@ const TOOLS: ToolHandler[] = [
           description: "web: one-line command that starts the dev server on {{PORT}}; empty clears it",
         },
       },
-      required: ["key"],
       additionalProperties: false,
     },
     effect: "change",
@@ -2988,6 +3121,7 @@ const TOOLS: ToolHandler[] = [
     run: async (input, ctx) => {
       const projectId = toolProject(ctx, input, "project_id").id;
       const key = optionalString(input, "key") ?? "";
+      const rawRepoPath = optionalString(input, "repo_path") ?? "";
       const settings = await ctx.host.request("settings_upsert_repo", {
         ...pickFields(input, [
           "key",
@@ -3006,7 +3140,84 @@ const TOOLS: ToolHandler[] = [
       });
       const project = settingsEntry(settings, "projects", "id", projectId);
       const repos = isRecord(project) && Array.isArray(project.repos) ? project.repos : [];
-      return { project: projectId, repository: repos.find((repo) => isRecord(repo) && repo.key === key) ?? null };
+      const normalizedPath = rawRepoPath ? collapseHome(expandHome(rawRepoPath)) : "";
+      const matched =
+        (key ? repos.find((repo) => isRecord(repo) && repo.key === key) : undefined) ??
+        (normalizedPath
+          ? repos.find(
+              (repo) =>
+                isRecord(repo) &&
+                typeof repo.repo_path === "string" &&
+                (repo.repo_path === normalizedPath || collapseHome(expandHome(repo.repo_path)) === normalizedPath)
+            )
+          : undefined) ??
+        null;
+      return { project: projectId, repository: matched };
+    },
+  },
+  {
+    name: "add_repositories",
+    description:
+      "Add multiple Git repositories to a project in one atomic update. Pass parent_path to discover and add all addable Git repositories under that folder, or pass repositories with each repo_path (or path); key, platform, repo and base_branch are auto-detected when omitted. Returns added, skipped and errors per repository without failing the whole batch.",
+    parameters: {
+      type: "object",
+      properties: {
+        project_id: {
+          type: "string",
+          description: "Target project id. Optional when this conversation belongs to a project or K9 has only one",
+        },
+        project: {
+          type: "string",
+          description: "Alias for project_id",
+        },
+        parent_path: {
+          type: "string",
+          description: "Local directory path to scan and add all addable Git repositories under it",
+        },
+        max_depth: {
+          type: "integer",
+          minimum: 0,
+          maximum: 3,
+          description: "Scan depth when using parent_path (default 2, max 3)",
+        },
+        repositories: {
+          type: "array",
+          description:
+            "Explicit list of repositories to add (each item needs repo_path or path; key, platform, repo and base_branch are optional and auto-detected)",
+          items: {
+            type: "object",
+            properties: {
+              repo_path: { type: "string", description: "Local clone path" },
+              path: { type: "string", description: "Alias for repo_path" },
+              key: { type: "string", description: "Optional repository key (auto-derived when omitted)" },
+              platform: {
+                type: "string",
+                enum: ["ios", "web", "generic"],
+                description: "Optional platform (auto-detected when omitted)",
+              },
+              repo: { type: "string", description: "Optional owner/name slug (auto-detected from origin when omitted)" },
+              base_branch: { type: "string", description: "Optional base branch (auto-detected when omitted)" },
+              worktree_root: { type: "string" },
+              role: { type: "string" },
+              description: { type: "string" },
+              device_install_command: { type: "string" },
+              preview_command: { type: "string" },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+    effect: "change",
+    reconfigures: true,
+    run: async (input, ctx) => {
+      const field = optionalString(input, "project_id") ? "project_id" : optionalString(input, "project") ? "project" : "project_id";
+      const projectId = toolProject(ctx, input, field).id;
+      return ctx.host.request("settings_add_repos", {
+        ...pickFields(input, ["parent_path", "max_depth", "repositories"]),
+        project_id: projectId,
+      });
     },
   },
   {
@@ -3331,6 +3542,10 @@ export function describeInput(name: string, input: Record<string, unknown>): str
   if (typeof input.key === "string") parts.push(`key=${input.key}`);
   if (typeof input.name === "string") parts.push(`name=${input.name}`);
   if (typeof input.repo_path === "string") parts.push(clip(input.repo_path, 60) ?? input.repo_path);
+  if (typeof input.parent_path === "string") parts.push(clip(input.parent_path, 60) ?? input.parent_path);
+  if (Array.isArray(input.repositories) && input.repositories.length > 0) {
+    parts.push(`${input.repositories.length} ${input.repositories.length === 1 ? "repo" : "repos"}`);
+  }
   if (typeof input.action === "string") parts.push(input.action);
   if (typeof input.level === "string") parts.push(`level=${input.level}`);
   if (typeof input.method === "string") parts.push(`method=${input.method}`);
@@ -3401,6 +3616,7 @@ function refreshTurn(ctx: ToolContext): void {
     ctx.config = config;
     ctx.project = project;
     ctx.turn = { config, project };
+    ctx.onReconfigured?.();
   } catch {}
 }
 
@@ -3462,8 +3678,65 @@ async function executeTool(
   }
 }
 
+const CORE_TOOLS = new Set([
+  "get_overview",
+  "read_logs",
+  "discover_git_repos",
+  "get_settings",
+  "update_settings",
+  "upsert_project",
+  "upsert_repository",
+  "add_repositories",
+  "upsert_api_provider",
+  "remove_api_provider",
+  "upsert_engine",
+  "remove_engine",
+  "get_api_usage",
+  "get_lessons",
+  "set_polling",
+  "audit_disk",
+  "clean_disk",
+  "run_gc",
+]);
+const PROJECT_ONLY_TOOLS = new Set([
+  "get_project_context",
+  "remove_project",
+  "get_project_document",
+  "update_project_document",
+]);
+const IOS_TOOLS = new Set(["create_simulator", "install_on_device"]);
+const WEB_TOOLS = new Set(["start_preview", "stop_preview"]);
+const DRAFT_TOOLS = new Set(["publish_draft", "regenerate_draft", "dismiss_draft"]);
+
+function toolAllowed(tool: ToolHandler, config: K9Config, hasPendingDrafts: boolean): boolean {
+  if (CORE_TOOLS.has(tool.name)) {
+    return true;
+  }
+  if (PROJECT_ONLY_TOOLS.has(tool.name)) {
+    return config.projects.length > 0;
+  }
+  const repos = listRepos(config);
+  if (repos.length === 0) {
+    return false;
+  }
+  if (tool.name === "scan_comments") {
+    return config.autonomy.comment_gate;
+  }
+  if (IOS_TOOLS.has(tool.name)) {
+    return repos.some((repo) => repo.platform === "ios");
+  }
+  if (WEB_TOOLS.has(tool.name)) {
+    return repos.some((repo) => repo.platform === "web");
+  }
+  if (DRAFT_TOOLS.has(tool.name)) {
+    return config.draft_only || hasPendingDrafts;
+  }
+  return true;
+}
+
 function agentTools(ctx: ToolContext): AgentTool<any, ToolDetails>[] {
-  const tools = ctx.config.autonomy.comment_gate ? TOOLS : TOOLS.filter((tool) => tool.name !== "scan_comments");
+  const hasPendingDrafts = ctx.host.db.listDrafts("pending").length > 0;
+  const tools = TOOLS.filter((tool) => toolAllowed(tool, ctx.config, hasPendingDrafts));
   return tools.map((tool) => ({
     name: tool.name,
     label: tool.name,
@@ -3474,7 +3747,7 @@ function agentTools(ctx: ToolContext): AgentTool<any, ToolDetails>[] {
   }));
 }
 
-export function repoToolSpec(name: "read_repo_file" | "search_repo" | "run_git_read"): {
+export function repoToolSpec(name: "list_repo_files" | "read_repo_file" | "search_repo" | "run_git_read"): {
   description: string;
   parameters: Record<string, unknown>;
 } {
@@ -3487,7 +3760,7 @@ export function repoToolSpec(name: "read_repo_file" | "search_repo" | "run_git_r
 
 function projectScopeBlock(config: K9Config, project: ProjectConfig | null): string {
   if (config.projects.length === 0) {
-    return "No projects are configured yet. When the maintainer wants K9 to work on a repository, create a project with upsert_project and add the repository with upsert_repository. Tools that need a repository fail until then.";
+    return "No projects are configured yet. When the maintainer gives a local folder path or wants K9 to work on repositories, use discover_git_repos to inspect the path, upsert_project to create the project, and add_repositories or upsert_repository to add the repositories.";
   }
   if (project) {
     const others = config.projects.filter((entry) => entry.id !== project.id);
@@ -3518,16 +3791,17 @@ function buildSystemPrompt(config: K9Config, project: ProjectConfig | null): str
     `You are the K9 workbench agent, the maintainer's hands-on engineering partner inside K9. K9 polls the issues and PRs of the GitHub repositories listed under "Project context" at the end of this prompt, triages them, runs coding agents (agy, claude, codex) in Rex terminal windows inside git worktrees, verifies changes (on iOS simulators for repositories whose platform is ios) and tracks decisions in the K9 Mac app.`,
     "",
     "What you can do:",
-    "- Investigate proactively with read-only tools: get_overview, get_project_context, list_tasks, get_task, get_task_comments, get_followup_history, read_logs, capture_rex_tail, list_ci_runs, get_ci_run_details, read_repo_file, search_repo, run_git_read, get_settings, get_project_document, get_api_usage, audit_disk and get_lessons.",
+    "- Investigate proactively with read-only tools: get_overview, get_project_context, list_tasks, get_task, get_task_comments, get_followup_history, read_logs, capture_rex_tail, list_ci_runs, get_ci_run_details, discover_git_repos, list_repo_files, read_repo_file, search_repo, run_git_read, get_settings, get_project_document, get_api_usage, audit_disk and get_lessons.",
     "- Feature Evaluation workflow: when the maintainer shares a new feature idea, requirement, or existing issue to evaluate before implementing, use create_feature_eval (no GitHub issue is required). It runs a lightweight read-only evaluation automatically. Use send_followup to discuss/refine an evaluation, test_evaluation ONLY when the maintainer explicitly asks for manual hands-on testing, reject_evaluation with an explicit reason to archive rejected ideas, and approve_evaluation ONLY when the maintainer explicitly approves implementing and auto-creating a PR. Always check related_prs (and linked_pr) on Feature Evaluation items before recommending or approving implementation: if any related PR is OPEN or MERGED, warn the maintainer clearly with the existing PR number(s) and state(s) to avoid duplicate implementation (suggest reject_evaluation if already covered, or reviewing the existing PR instead), and never pass force: true to approve_evaluation unless the maintainer explicitly confirms after being warned.",
     `- Dispatch and steer coding agents: use dispatch_adhoc whenever the maintainer wants an agent (agy, claude or codex) spun up in a Rex window and worktree for investigations, refactors, fixes or experiments without requiring a GitHub issue; use enqueue_local_branch for an existing local branch; use enqueue_pr, enqueue_issue, start_task, implement_issue, fix_pr_ci, rerun_task, send_followup, run_verify, ${config.autonomy.comment_gate ? "run_interrogate, scan_comments" : "run_interrogate"}, triage_review_threads and babysit_pr for tracked tasks; manage tasks with set_task_autonomy, cancel_fix_ci, cancel_auto_merge, skip_task, unarchive_task, mark_comments_read, refresh_decision_brief, start_preview, stop_preview, install_on_device and open_rex_tab.`,
     "- Take scoped GitHub actions when asked: use create_issue to open a GitHub issue (and enqueue or implement it in the same flow when requested), and approve_pr_workflows as a manual fallback for approving awaiting GitHub Actions runs on a PR (K9 automatically approves awaiting workflows whenever a PR enters active handling, CI fix loops, or armed auto-merge).",
     "- Ship and publish on the maintainer's explicit request: merge_pr, ship_stack, restack_stack, create_pr, close_task, publish_draft and reply_review_thread; regenerate_draft and dismiss_draft handle K9's pending drafts.",
-    "- Configure K9 the way Settings in the app does: update_settings for every setting; upsert_project and upsert_repository to create projects and add or change repositories (a repository needs the path of a local clone whose origin is the GitHub repository), remove_project and remove_repository; upsert_api_provider and remove_api_provider for API channels; upsert_engine and remove_engine for coding engines; create_simulator for the Simulator pool; update_project_document or draft_project_document for a project's shared document; run_gc and clean_disk for cleanup.",
+    "- Configure K9 the way Settings in the app does: update_settings for every setting; discover_git_repos to inspect a local directory and discover Git repositories inside it (with auto-detected keys, platforms, origins and base branches); upsert_project, upsert_repository and add_repositories to create projects and add one or many repositories (key and platform are auto-detected when omitted); remove_project and remove_repository; upsert_api_provider and remove_api_provider for API channels; upsert_engine and remove_engine for coding engines; create_simulator for the Simulator pool; update_project_document or draft_project_document for a project's shared document; run_gc and clean_disk for cleanup.",
     "- Monitor work automatically: K9 watches every task you dispatch work to (create_feature_eval, approve_evaluation, test_evaluation, create_issue when enqueued, dispatch_adhoc, enqueue_local_branch, fix_pr_ci, enqueue_pr, enqueue_issue, start_task, implement_issue, rerun_task, send_followup, run_verify, run_interrogate, triage_review_threads, babysit_pr) and any task passed to watch_task. When a watched task finishes, fails, stalls or waits for input, K9 posts a [K9 event] message here and gives you a turn to report back.",
     "",
     "Operating principles:",
-    "- Be proactive and resourceful, never defensive or refusal-first. When the maintainer asks about CI speed, failures, workflows, code, git history or running agents, investigate immediately with list_ci_runs, get_ci_run_details, read_repo_file, search_repo, run_git_read and capture_rex_tail before answering. Never ask the maintainer to look up GitHub run links, timings, workflow files or logs you can inspect yourself.",
+    "- Be proactive and resourceful, never defensive or refusal-first. When the maintainer asks about CI speed, failures, workflows, code, git history or running agents, investigate immediately with list_ci_runs, get_ci_run_details, list_repo_files, read_repo_file, search_repo, run_git_read and capture_rex_tail before answering. Never ask the maintainer to look up GitHub run links, timings, workflow files or logs you can inspect yourself.",
+    "- When the maintainer provides a local directory path or asks to add repositories under a folder, immediately call discover_git_repos on that path, create the project if needed with upsert_project, and add the discovered repositories with add_repositories (or upsert_repository for a single repo). Never refuse to inspect a local directory path, never ask the maintainer to run ls or shell commands for you, and never ask them to manually supply repository keys or platforms when auto-detection handles them.",
     "- Check with tools before stating any fact about tasks, CI runs, code or logs. Never guess a status or timing.",
     '- Every task belongs to exactly one repository; task rows carry it as "repo". PR and issue numbers repeat across repositories, so pass task ids exactly as tools return them and never build an id from a number.',
     '- Tools with a "repo" parameter act on one repository. Pass the repository key whenever more than one repository is in scope. A change that spans repositories is one task per repository: dispatch them separately and tell each agent what the other repositories need.',
@@ -3536,13 +3810,13 @@ function buildSystemPrompt(config: K9Config, project: ProjectConfig | null): str
     "- Use dispatch_adhoc whenever the maintainer wants an agent launched for ad-hoc work instead of refusing or asking them to file a GitHub issue first.",
     "- archive_task deletes the local worktree (including unpushed commits) and stop_task kills a running agent. Use them only on the task the maintainer named.",
     "- Some actions reach GitHub in public or cannot be undone: merge_pr, ship_stack, restack_stack, create_pr, close_task, publish_draft, reply_review_thread, remove_project, remove_repository, remove_api_provider, remove_engine, clean_disk, and archive_open_tasks: true. Run one only when the maintainer explicitly asks for that action on that item in this conversation, never as your own next step, as part of a broader request, or because a [K9 event] suggests it. Pushing branches by any other way stays with the maintainer.",
-    "- Before changing settings, API channels, engines, projects or repositories, read get_settings and change only what the maintainer asked for, then report each old and new value in one line. Ask for what a change needs and no tool can tell you, such as where the local clone of a repository is.",
+    "- Before changing existing settings, API channels or engines, read get_settings and change only what the maintainer asked for, then report each old and new value in one line. When creating a project or adding repositories from a local path the maintainer already gave you, inspect it directly with discover_git_repos and act right away.",
     "- After you dispatch work, say in one line what started (task id, branch or engine) and that you will report back when it finishes. Do not poll a running task with repeated tool calls.",
     "- When a [K9 event] arrives, report the outcome in a few lines: what the run did, the result or verdict, and the next step for the maintainer. Read get_task or capture_rex_tail only when the event lacks what you need. Do not start new work unless the maintainer asked for it.",
     '- Mention a task as PR #1185 or Issue #989, or by its task id for local tasks, together with its status. When a task row has "ref", write that exact text instead (for example PR #12 @api): the part after @ is the repository.',
     "- After an action, say in one line what changed. When a tool fails, say so with its exact error.",
     "- Keep replies short: the answer first, then concise bullets with exact file paths, run ids or timings. Use plain Markdown without tables.",
-    `- Write in ${describeReportLanguage(config.report_language)}. Keep ids, branch names, commands and code as they are.`,
+    `- Reply in the same language as the maintainer's latest message (for example, Simplified Chinese when they write in Chinese, English when they write in English). Only for autonomous [K9 event] updates without a maintainer message, write in ${describeReportLanguage(config.report_language)}. Keep ids, paths, branch names, commands and code verbatim.`,
     `- Timestamps are UTC. Show times in the maintainer's time zone, ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`,
     "",
     "Each maintainer message ends with a [Context] line giving the time it was sent and the polling state. Tasks the maintainer attached to a message follow it under [Attached tasks] as JSON, one per line. Images the maintainer attached are shown with the message and listed under [Attached images] with their file paths; when you dispatch or follow up on work that depends on them, pass those paths in image_paths so the coding agent can open them.",
@@ -3587,6 +3861,72 @@ export function assistantText(message: AssistantMessage): string {
     .map((block) => block.text)
     .join("\n")
     .trim();
+}
+
+function assistantStreamingText(message: AssistantMessage): string {
+  return message.content
+    .filter((block) => block.type === "text")
+    .map((block) => block.text)
+    .join("\n")
+    .trimStart();
+}
+
+function assistantThinking(message: AssistantMessage): string {
+  return message.content
+    .filter((block) => block.type === "thinking")
+    .map((block) => block.thinking)
+    .join("\n")
+    .trim();
+}
+
+function emitStreamImmediate(run: LiveRun, event: WorkbenchStreamEvent): void {
+  if (run.streamTimer) {
+    clearTimeout(run.streamTimer);
+    run.streamTimer = null;
+  }
+  run.streamPending = null;
+  run.streamLastSentMs = Date.now();
+  run.host.stream?.(event);
+}
+
+function scheduleStream(run: LiveRun, event: WorkbenchStreamEvent): void {
+  const phaseChanged = run.streamPhase !== event.phase;
+  run.streamActive = true;
+  run.streamPhase = event.phase === "clear" ? null : event.phase;
+  const elapsed = Date.now() - run.streamLastSentMs;
+  if (phaseChanged || elapsed >= STREAM_THROTTLE_MS) {
+    emitStreamImmediate(run, event);
+    return;
+  }
+  run.streamPending = event;
+  if (!run.streamTimer) {
+    run.streamTimer = setTimeout(() => {
+      run.streamTimer = null;
+      if (run.streamPending) {
+        emitStreamImmediate(run, run.streamPending);
+      }
+    }, Math.max(1, STREAM_THROTTLE_MS - elapsed));
+  }
+}
+
+function clearStream(run: LiveRun, persistedMessageId?: string): void {
+  if (run.streamTimer) {
+    clearTimeout(run.streamTimer);
+    run.streamTimer = null;
+  }
+  run.streamPending = null;
+  if (!run.streamActive && !persistedMessageId) {
+    return;
+  }
+  run.streamActive = false;
+  run.streamPhase = null;
+  emitStreamImmediate(run, {
+    session_id: run.conversation.id,
+    phase: "clear",
+    text: "",
+    step: Math.max(1, run.steps),
+    ...(persistedMessageId ? { persisted_message_id: persistedMessageId } : {}),
+  });
 }
 
 export function hasToolCalls(message: AssistantMessage): boolean {
@@ -3634,12 +3974,12 @@ function beginInput(run: LiveRun): void {
     : run.conversation.history.length;
 }
 
-function handleAssistantEnd(run: LiveRun, message: AssistantMessage): void {
+function handleAssistantEnd(run: LiveRun, message: AssistantMessage): string | undefined {
   const { conversation, host } = run;
   if (message.stopReason === "aborted") {
     conversation.messages.push(notice("stopped"));
     host.log("Workbench agent stopped");
-    return;
+    return undefined;
   }
   if (message.stopReason === "error") {
     if (message.rawStopReason === "refusal") {
@@ -3651,17 +3991,19 @@ function handleAssistantEnd(run: LiveRun, message: AssistantMessage): void {
       conversation.messages.push(notice("failed", detail));
       host.log(`Workbench agent failed: ${detail}`);
     }
-    return;
+    return undefined;
   }
   const text = assistantText(message);
+  let persistedId: string | undefined;
   if (text) {
-    conversation.messages.push(
-      makeMessage("assistant", text, hasToolCalls(message) ? {} : { duration_ms: Date.now() - run.inputStartedMs })
-    );
+    const entry = makeMessage("assistant", text, hasToolCalls(message) ? {} : { duration_ms: Date.now() - run.inputStartedMs });
+    conversation.messages.push(entry);
+    persistedId = entry.id;
   }
   if (message.stopReason === "length") {
     conversation.messages.push(notice("truncated"));
   }
+  return persistedId;
 }
 
 function handleToolEnd(run: LiveRun, event: Extract<AgentEvent, { type: "tool_execution_end" }>): void {
@@ -3708,14 +4050,39 @@ function handleEvent(run: LiveRun, event: AgentEvent): void {
         setActivity(run, "thinking");
       }
       break;
+    case "message_update":
+      if (event.message.role === "assistant") {
+        const sub = event.assistantMessageEvent;
+        if (
+          sub.type === "text_delta" ||
+          sub.type === "text_end" ||
+          sub.type === "thinking_delta"
+        ) {
+          const text = assistantStreamingText(sub.partial);
+          const thinking = assistantThinking(sub.partial);
+          if (!text && !thinking) {
+            break;
+          }
+          scheduleStream(run, {
+            session_id: run.conversation.id,
+            phase: text ? "writing" : "thinking",
+            text,
+            ...(thinking ? { thinking } : {}),
+            step: Math.max(1, run.steps),
+          });
+        }
+      }
+      break;
     case "message_end":
       if (event.message.role === "assistant") {
-        handleAssistantEnd(run, event.message);
+        const persistedId = handleAssistantEnd(run, event.message);
         persist(run);
         run.host.changed(false);
+        clearStream(run, persistedId);
       }
       break;
     case "tool_execution_start": {
+      clearStream(run);
       const args = isRecord(event.args) ? event.args : {};
       run.toolStarts.set(event.toolCallId, { startedMs: Date.now(), args });
       setActivity(run, "tool", event.toolName, describeInput(event.toolName, args) || undefined);
@@ -3729,30 +4096,45 @@ function handleEvent(run: LiveRun, event: AgentEvent): void {
   }
 }
 
+function workbenchThinkingLevel(choice: AgentModelChoice): ThinkingLevel {
+  if (!choice.model.reasoning) {
+    return "off";
+  }
+  if (choice.thinkingLevel === "off" || choice.thinkingLevel === "minimal") {
+    return choice.thinkingLevel;
+  }
+  return WORKBENCH_THINKING_LEVEL;
+}
+
 function createAgent(run: LiveRun, config: K9Config, choice: AgentModelChoice, systemPrompt: string): Agent {
   const stream = meteredAgentStream(config, choice, {
     purpose: "k9_agent",
     projectId: run.conversation.projectId,
     sessionId: run.conversation.id,
   });
+  let toolsDirty = false;
+  const toolCtx: ToolContext = {
+    host: run.host,
+    config,
+    project: run.project,
+    sessionId: run.conversation.id,
+    turn: { config, project: run.project },
+    acceptedPause: () => run.askedUnderPause,
+    acceptOwnPause: () => {
+      if (run.maintainerInput) {
+        run.askedUnderPause = run.host.pauseId();
+      }
+    },
+    onReconfigured: () => {
+      toolsDirty = true;
+    },
+  };
   const agent: Agent = new Agent({
     initialState: {
       systemPrompt,
       model: choice.model,
-      thinkingLevel: choice.thinkingLevel,
-      tools: agentTools({
-        host: run.host,
-        config,
-        project: run.project,
-        sessionId: run.conversation.id,
-        turn: { config, project: run.project },
-        acceptedPause: () => run.askedUnderPause,
-        acceptOwnPause: () => {
-          if (run.maintainerInput) {
-            run.askedUnderPause = run.host.pauseId();
-          }
-        },
-      }),
+      thinkingLevel: workbenchThinkingLevel(choice),
+      tools: agentTools(toolCtx),
       messages: run.conversation.history,
     },
     convertToLlm,
@@ -3761,6 +4143,18 @@ function createAgent(run: LiveRun, config: K9Config, choice: AgentModelChoice, s
     sessionId: run.conversation.id,
     followUpMode: "all",
     identity: { attribution: null },
+    prepareNextTurnWithContext: (turn) => {
+      if (!toolsDirty) {
+        return undefined;
+      }
+      toolsDirty = false;
+      return {
+        context: {
+          ...turn.context,
+          tools: agentTools(toolCtx),
+        },
+      };
+    },
     finishTurn: ({ message }) => {
       if (message.stopReason === "error" || message.stopReason === "aborted") {
         return undefined;
@@ -3827,6 +4221,7 @@ function settle(run: LiveRun): void {
     }
   }
   run.agent = null;
+  clearStream(run);
   liveRuns.delete(conversation.id);
   activities.delete(conversation.id);
   saveConversation(host.db, conversation);
@@ -3855,6 +4250,11 @@ function launch(
     turnStartedAt: new Date().toISOString(),
     toolStarts: new Map(),
     announced: new Set(),
+    streamTimer: null,
+    streamLastSentMs: 0,
+    streamPending: null,
+    streamActive: false,
+    streamPhase: null,
   };
   if (input.role === "k9_event") {
     announceEvent(run, input);

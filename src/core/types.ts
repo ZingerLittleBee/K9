@@ -994,6 +994,7 @@ export const IPC_ACTIONS = [
   "settings_upsert_project",
   "settings_remove_project",
   "settings_upsert_repo",
+  "settings_add_repos",
   "settings_remove_repo",
   "settings_set_secret",
   "subscription_login_start",
@@ -1025,12 +1026,22 @@ export interface IpcRequest {
   payload?: Record<string, unknown>;
 }
 
+export interface WorkbenchStreamEvent {
+  session_id: string;
+  phase: "thinking" | "writing" | "clear";
+  text: string;
+  thinking?: string;
+  step: number;
+  persisted_message_id?: string;
+}
+
 export interface IpcEvent {
-  type: "response" | "snapshot" | "shutdown" | "log" | "settings_updated";
+  type: "response" | "snapshot" | "shutdown" | "log" | "settings_updated" | "workbench_stream";
   id?: string;
   ok?: boolean;
   error?: string;
   data?: unknown;
   snapshot?: ServerSnapshot;
   message?: string;
+  stream?: WorkbenchStreamEvent;
 }

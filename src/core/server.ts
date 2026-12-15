@@ -116,6 +116,7 @@ import { previewSnapshots, readPreviewLogTail, reconcilePreviews, startPreview, 
 import { getRexFinalLogPath, loadBundledPromptTemplates } from "./prompts";
 import {
   activateSubscriptionChannel,
+  addReposBatch,
   applySettingsMutation,
   buildSettingsPayload,
   ensureSubscriptionChannel,
@@ -167,6 +168,7 @@ import type {
   RepoConfig,
   RexSessionInfo,
   ServerSnapshot,
+  WorkbenchStreamEvent,
 } from "./types";
 import { IPC_ACTIONS } from "./types";
 
@@ -548,6 +550,17 @@ export async function runServerDaemon(): Promise<void> {
     }
   };
 
+  const broadcastWorkbenchStream = (stream: WorkbenchStreamEvent) => {
+    if (shuttingDown || subscribers.size === 0) return;
+    const ev: IpcEvent = { type: "workbench_stream", stream };
+    const encoded = `${JSON.stringify(ev)}\n`;
+    for (const sock of subscribers) {
+      try {
+        sock.write(encoded);
+      } catch {}
+    }
+  };
+
   const executeTick = async (manual = false) => {
     if (ticking || shuttingDown) return;
     if (paused && !manual) return;
@@ -720,6 +733,7 @@ export async function runServerDaemon(): Promise<void> {
         broadcastSnapshot();
       }
     },
+    stream: broadcastWorkbenchStream,
     request: async (action, payload) => {
       const response = await sendIpcRequest(action, payload, 300000);
       if (!response.ok) {
@@ -1897,6 +1911,16 @@ export async function runServerDaemon(): Promise<void> {
                   onProbeUpdated: broadcastSettingsUpdated,
                 })
               );
+              break;
+            }
+            case "settings_add_repos": {
+              const { effects, result } = await addReposBatch(req.payload, log, db);
+              syncPollingLifecycle(readConfig(), { triggerTickOnStart: !effects.tick });
+              applySettingsEffects(effects);
+              if (result.added.length > 0) {
+                broadcastSnapshot();
+              }
+              sendResp(true, result, undefined, buildSnapshot());
               break;
             }
             case "settings_set":
