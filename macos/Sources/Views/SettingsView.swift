@@ -73,6 +73,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
     case verification
     case afterMerge
     case risk
+    case subscriptions
     case providers
     case providerUsage
     case providerFallback
@@ -95,7 +96,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .projects: return .projects
         case .location, .myPRs: return .repository
         case .level, .advance, .gates, .verification, .afterMerge, .risk: return .autonomy
-        case .providers, .providerUsage, .providerFallback: return .providers
+        case .subscriptions, .providers, .providerUsage, .providerFallback: return .providers
         case .engines, .engineFallback: return .engines
         case .simulatorPool, .buildCache: return .simulators
         case .terminalFont, .terminalCursor, .terminalColors, .terminalPadding: return .terminal
@@ -118,6 +119,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .verification: return String(localized: "Independent Verification")
         case .afterMerge: return String(localized: "After Merge")
         case .risk: return String(localized: "Risk Assessment")
+        case .subscriptions: return String(localized: "Subscriptions")
         case .providers: return String(localized: "Providers")
         case .providerUsage: return String(localized: "Usage")
         case .providerFallback, .engineFallback: return String(localized: "Fallback & Effort")
@@ -150,6 +152,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .verification: return "eye"
         case .afterMerge: return "arrow.triangle.merge"
         case .risk: return "exclamationmark.shield"
+        case .subscriptions: return "person.crop.circle.badge.checkmark"
         case .providers: return "cpu"
         case .providerUsage: return "chart.bar"
         case .providerFallback, .engineFallback: return "list.number"
@@ -411,7 +414,7 @@ final class SettingsTerminalFontState {
     }
 }
 
-private struct SettingsRowDivider: View {
+struct SettingsRowDivider: View {
     var body: some View {
         Divider()
             .padding(.leading, 14)
@@ -484,6 +487,7 @@ struct SettingsView: View {
     @State private var rowErrors: [String: String] = [:]
     @State private var riskDraft: [String: Int] = [:]
     @State private var providerEditor: ProviderEditorContext?
+    @State private var subscriptionSignIn: SubscriptionSignInContext?
     @State private var engineEditor: EngineEditorContext?
     @State private var showsNewSimulator = false
     @State private var lastRemoval: SettingsRemoval?
@@ -586,6 +590,9 @@ struct SettingsView: View {
         }
         .sheet(item: $providerEditor) { context in
             ProviderEditorSheet(store: store, provider: context.provider)
+        }
+        .sheet(item: $subscriptionSignIn) { context in
+            SubscriptionLoginSheet(store: store, subscriptionId: context.subscriptionId)
         }
         .sheet(item: $engineEditor) { context in
             EngineEditorSheet(store: store, engine: context.engine)
@@ -814,7 +821,8 @@ struct SettingsView: View {
             kinds = settings == nil ? [] : [.level, .advance, .gates, .verification, .afterMerge, .risk]
         case .providers:
             if let settings {
-                kinds = settings.apiUsage == nil ? [.providers, .providerFallback] : [.providers, .providerUsage, .providerFallback]
+                let leading: [SettingsCardKind] = settings.subscriptions.isEmpty ? [.providers] : [.subscriptions, .providers]
+                kinds = leading + (settings.apiUsage == nil ? [.providerFallback] : [.providerUsage, .providerFallback])
             } else {
                 kinds = []
             }
@@ -864,6 +872,7 @@ struct SettingsView: View {
         case .server:
             SettingsServerCardView(
                 store: store,
+                filter: filter,
                 showsRow: filter.row("server"),
                 pendingPollInterval: pending["poll_interval_seconds"]?.intValue,
                 rowError: rowErrors["server"]
@@ -929,6 +938,17 @@ struct SettingsView: View {
             afterMergeCard(settings, filter)
         case .risk:
             riskCard(settings, filter)
+        case .subscriptions:
+            SettingsSubscriptionsCard(
+                store: store,
+                settings: settings,
+                filter: filter,
+                rowErrors: $rowErrors,
+                canWrite: canWrite,
+                onSignIn: { id in
+                    subscriptionSignIn = SubscriptionSignInContext(subscriptionId: id)
+                }
+            )
         case .providers:
             providersCard(settings, filter)
         case .providerUsage:
@@ -1634,12 +1654,7 @@ struct SettingsView: View {
                         if let channel = settings.apiUsage?.channel(named: provider.name) {
                             providerSpendBadges(channel)
                         }
-                        K9StatusBadge(
-                            text: provider.keyConfigured
-                                ? String(localized: "\(provider.apiKeyEnv) Configured")
-                                : String(localized: "\(provider.apiKeyEnv) Not Configured"),
-                            tone: provider.keyConfigured ? .green : .amber
-                        )
+                        providerCredentialBadge(provider, settings)
                     }
                 }
             }
@@ -1651,15 +1666,40 @@ struct SettingsView: View {
         }
     }
 
+    private func providerCredentialBadge(_ provider: SettingsProvider, _ settings: SettingsPayload) -> some View {
+        guard provider.isSubscription else {
+            return K9StatusBadge(
+                text: provider.keyConfigured
+                    ? String(localized: "\(provider.apiKeyEnv) Configured")
+                    : String(localized: "\(provider.apiKeyEnv) Not Configured"),
+                tone: provider.keyConfigured ? .green : .amber
+            )
+        }
+        let isChatGPT = (settings.subscription(for: provider)?.id ?? provider.subscription ?? "chatgpt") == "chatgpt"
+        let text: String
+        if provider.keyConfigured {
+            text = isChatGPT ? String(localized: "ChatGPT Signed In") : String(localized: "Signed In")
+        } else {
+            text = isChatGPT ? String(localized: "ChatGPT Not Signed In") : String(localized: "Not Signed In")
+        }
+        return K9StatusBadge(text: text, tone: provider.keyConfigured ? .green : .amber)
+    }
+
     @ViewBuilder
     private func providerSpendBadges(_ channel: ApiUsageChannelReport) -> some View {
         let spent = K9Formatter.usd(channel.month.costUsd)
-        if channel.pricing?.isUnknown == true {
+        if channel.pricing?.isSubscription == true {
+            K9StatusBadge(text: String(localized: "Subscription"), tone: .gray)
+                .fixedSize()
+                .help(channel.month.breakdownText)
+        } else if channel.pricing?.isUnknown == true {
             K9StatusBadge(text: String(localized: "No Price"), tone: .amber)
                 .fixedSize()
                 .help(String(localized: "K9 has no built-in price for this model, so its calls aren't counted toward spend. Set prices with Edit…"))
         }
-        if let budget = channel.monthlyBudgetUsd {
+        if channel.pricing?.isSubscription == true {
+            EmptyView()
+        } else if let budget = channel.monthlyBudgetUsd {
             let limit = K9Formatter.usd(budget)
             let ratio = channel.month.costUsd / budget
             K9StatusBadge(
@@ -1704,7 +1744,8 @@ struct SettingsView: View {
         let active = stringValue("dispatcher.active_provider", values.activeProvider)
         let fallback = stringsValue("dispatcher.fallback_providers", values.fallbackProviders)
         let candidates = settings.providers.map(\.name).filter { $0 != active && !fallback.contains($0) }
-        let keyless = Set(settings.providers.filter { !$0.keyConfigured }.map(\.name))
+        let keyless = Set(settings.providers.filter { !$0.keyConfigured && !$0.isSubscription }.map(\.name))
+        let signedOut = Set(settings.providers.filter { !$0.keyConfigured && $0.isSubscription }.map(\.name))
         let marks = Dictionary(settings.providers.map { ($0.name, providerMarkName($0)) }, uniquingKeysWith: { first, _ in first })
         let showFallback = filter.row("providerFallback")
         let showEffort = filter.row("providerEffort")
@@ -1719,7 +1760,12 @@ struct SettingsView: View {
                         candidates: candidates,
                         isEnabled: canWrite,
                         markName: { marks[$0] ?? $0 },
-                        warning: { keyless.contains($0) ? String(localized: "Missing key, skipped") : nil },
+                        warning: { name in
+                            if keyless.contains(name) {
+                                return String(localized: "Missing key, skipped")
+                            }
+                            return signedOut.contains(name) ? String(localized: "Not signed in, skipped") : nil
+                        },
                         onChange: { next in
                             apply(["dispatcher.fallback_providers": jsonArray(next)], row: "providerFallback")
                         }
@@ -2039,6 +2085,11 @@ struct SettingsView: View {
             ["server", "pid", "running", "stopped", "connected", String(localized: "Restart"), String(localized: "Stop"), String(localized: "Start Server")]
         )
         add(
+            "setupGuide", .server, String(localized: "Setup Guide"),
+            String(localized: "Walks you through checking this Mac, connecting a model and adding a repository."),
+            ["setup", "onboarding", "welcome", "doctor", String(localized: "Check This Mac"), String(localized: "Connect a Model"), String(localized: "Add a Repository")]
+        )
+        add(
             "interfaceLanguage", .language, String(localized: "Interface Language"),
             String(localized: "Language for K9's menus, labels and settings. Takes effect after K9 restarts."),
             ["language", "locale", "AppleLanguages", "English", "简体中文", String(localized: "Follow System"), String(localized: "Restart Now")]
@@ -2303,6 +2354,13 @@ struct SettingsView: View {
             ["risk.high_paths"] + stringsValue("risk.high_paths", values.riskHighPaths)
         )
 
+        for subscription in settings.subscriptions {
+            add(
+                SettingsSubscriptionsCard.rowID(subscription.id), .subscriptions, subscription.localizedLabel,
+                subscription.localizedPlan,
+                ["subscription", "sign in", "login", "oauth", "auth.json", subscription.id, subscription.label, subscription.providerType, subscription.account ?? ""] + subscription.channels
+            )
+        }
         if settings.providers.isEmpty {
             add(
                 "providersEmpty", .providers, SettingsCardKind.providers.title, nil,
@@ -2342,7 +2400,7 @@ struct SettingsView: View {
         )
         add(
             "agentModel", .providerFallback, String(localized: "K9 Agent Model"),
-            String(localized: "Uses the first Anthropic or Gemini provider with a configured key, checking the active provider and then the fallback order."),
+            String(localized: "Uses the first Anthropic or Gemini provider with a configured key, or a ChatGPT sign-in, checking the active provider and then the fallback order."),
             ["workbench.model", settings.agentModel ?? ""]
         )
 
@@ -3589,6 +3647,7 @@ private struct SettingsRemovalToastOverlay: View {
 
 private struct SettingsServerCardView: View {
     let store: K9Store
+    let filter: SettingsFilter
     let showsRow: Bool
     let pendingPollInterval: Int?
     let rowError: String?
@@ -3628,6 +3687,16 @@ private struct SettingsServerCardView: View {
                                 Task { await store.startServer() }
                             }
                         }
+                    }
+                }
+            }
+            if filter.row("setupGuide") {
+                if showsRow {
+                    SettingsRowDivider()
+                }
+                SettingsRow(title: filter.title("setupGuide"), detail: filter.detail("setupGuide")) {
+                    SettingsActionButton(title: String(localized: "Open"), symbolName: "checklist") {
+                        store.openSetupGuide()
                     }
                 }
             }

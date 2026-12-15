@@ -1,18 +1,20 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { agentBudgetBlocked, resolveAgentModel } from "./agent-model";
+import { agentBudgetBlocked, agentProviderLabel } from "./agent-model";
 import {
   DEFAULT_RISK_CONFIG,
   deviceInstallCommandProblem,
   previewCommandProblem,
   loadConfig,
-  resolveSecret,
   writeConfigEdits,
+  writeSecret,
   type ConfigEdit,
   type TomlValue,
 } from "./config";
+import { credentialStore, credentialSummarySync } from "./credentials";
 import type { K9Database } from "./db";
 import { DEMO_MODE, readDemoState } from "./demo";
+import { getProviderOrder } from "./dispatcher";
 import type { LogFn } from "./engine";
 import { runCommand } from "./exec";
 import { collapseHome, CONFIG_PATH, ENV_PATH, expandHome, K9_HOME, PROJECTS_DIR, WORKTREES_DIR } from "./paths";
@@ -42,6 +44,14 @@ import {
   type PoolReason,
   type SimDevice,
 } from "./sim-pool";
+import {
+  SUBSCRIPTIONS,
+  channelReadiness,
+  channelSubscription,
+  requireSubscription,
+  subscriptionForType,
+  type SubscriptionLoginResult,
+} from "./subscriptions";
 import type {
   ApiUsageReport,
   AutonomyConfig,
@@ -50,9 +60,12 @@ import type {
   K9Config,
   ProjectSummary,
   PromptMode,
+  ProviderAuth,
+  ProviderConfig,
   ProviderType,
   RepoSummary,
   SelfPRMode,
+  SetupEnvironment,
 } from "./types";
 import { buildApiUsageReport, renameApiUsageChannel } from "./usage";
 
@@ -93,6 +106,8 @@ export interface SettingsValues {
 export interface SettingsProvider {
   name: string;
   type: string;
+  auth: ProviderAuth;
+  subscription: string | null;
   model: string;
   api_key_env: string;
   base_url: string | null;
@@ -157,12 +172,25 @@ export interface SettingsProject extends Omit<ProjectSummary, "repos"> {
   instructions_error: string | null;
 }
 
+export interface SettingsSubscription {
+  id: string;
+  label: string;
+  plan: string;
+  provider_type: string;
+  default_model: string;
+  signed_in: boolean;
+  account: string | null;
+  expires_at: string | null;
+  channels: string[];
+}
+
 export interface SettingsPayload {
   config_path: string;
   k9_home: string;
   env_path: string;
   values: SettingsValues;
   providers: SettingsProvider[];
+  subscriptions: SettingsSubscription[];
   engines: SettingsEngine[];
   agent_model: string | null;
   agent_model_budget_blocked: boolean;
@@ -176,6 +204,7 @@ export interface SettingsPayload {
   config_problems: string[];
   document_inline_limit: number;
   api_usage: ApiUsageReport;
+  environment: SetupEnvironment | null;
 }
 
 export interface SettingsEffects {
@@ -201,7 +230,9 @@ export type SettingsMutation =
   | "settings_upsert_project"
   | "settings_remove_project"
   | "settings_upsert_repo"
-  | "settings_remove_repo";
+  | "settings_remove_repo"
+  | "settings_set_secret"
+  | "subscription_logout";
 
 type Payload = Record<string, unknown> | undefined;
 type SettingParser = (value: unknown, config: K9Config, key: string) => TomlValue;
@@ -302,6 +333,7 @@ function simulatorCatalogKey(catalog: SimulatorCatalog): string {
 
 const EMPTY_SIMULATOR_CATALOG_KEY = simulatorCatalogKey(EMPTY_SIMULATOR_CATALOG);
 
+let lastSetupEnvironment: SetupEnvironment | null = null;
 let githubLoginCache: { value: string | null; at: number } | null = null;
 let githubLoginPending: Promise<string | null> | null = null;
 const githubLoginListeners = new Set<() => void>();
@@ -323,6 +355,10 @@ function isGitHubLoginFresh(): boolean {
   if (!githubLoginCache) return false;
   const ttl = githubLoginCache.value ? GITHUB_LOGIN_TTL_MS : GITHUB_LOGIN_FAILURE_TTL_MS;
   return Date.now() - githubLoginCache.at < ttl;
+}
+
+export function rememberSetupEnvironment(environment: SetupEnvironment): void {
+  lastSetupEnvironment = environment;
 }
 
 export function refreshGitHubLogin(onUpdated?: () => void): Promise<string | null> {
@@ -609,15 +645,18 @@ function finiteNumber(value: unknown): number | null {
 
 function providerSettings(config: K9Config): SettingsProvider[] {
   return Object.entries(config.dispatcher.providers).map(([name, provider]) => {
-    const apiKeyEnv = typeof provider.api_key_env === "string" ? provider.api_key_env : "";
+    const subscription = provider.auth === "subscription";
+    const apiKeyEnv = !subscription && typeof provider.api_key_env === "string" ? provider.api_key_env : "";
     const baseUrl = typeof provider.base_url === "string" ? provider.base_url.trim() : "";
     return {
       name,
       type: typeof provider.type === "string" ? provider.type : "",
+      auth: subscription ? "subscription" : "api_key",
+      subscription: channelSubscription(provider)?.id ?? null,
       model: typeof provider.model === "string" ? provider.model : "",
       api_key_env: apiKeyEnv,
       base_url: baseUrl || null,
-      key_configured: apiKeyEnv ? Boolean(resolveSecret(apiKeyEnv)) : false,
+      key_configured: channelReadiness(provider).ready,
       monthly_budget_usd: finiteNumber(provider.monthly_budget_usd),
       input_usd_per_mtok: finiteNumber(provider.input_usd_per_mtok),
       output_usd_per_mtok: finiteNumber(provider.output_usd_per_mtok),
@@ -642,13 +681,23 @@ function engineSettings(config: K9Config): SettingsEngine[] {
   });
 }
 
-function agentModelLabel(config: K9Config): string | null {
-  try {
-    const choice = resolveAgentModel(config);
-    return `${choice.name} · ${config.dispatcher.providers[choice.name].model}`;
-  } catch {
-    return null;
-  }
+function subscriptionSettings(config: K9Config): SettingsSubscription[] {
+  return Object.values(SUBSCRIPTIONS).map((def) => {
+    const summary = credentialSummarySync(def.pi_provider);
+    return {
+      id: def.id,
+      label: def.label,
+      plan: def.plan,
+      provider_type: def.provider_type,
+      default_model: def.default_model,
+      signed_in: summary.signed_in,
+      account: summary.account,
+      expires_at: summary.expires_at,
+      channels: Object.entries(config.dispatcher.providers)
+        .filter(([, provider]) => channelSubscription(provider)?.id === def.id)
+        .map(([name]) => name),
+    };
+  });
 }
 
 function projectSettings(config: K9Config, db: K9Database): SettingsProject[] {
@@ -705,8 +754,9 @@ export async function buildSettingsPayload(
     env_path: ENV_PATH,
     values: settingsValues(config),
     providers: providerSettings(config),
+    subscriptions: subscriptionSettings(config),
     engines: engineSettings(config),
-    agent_model: agentModelLabel(config),
+    agent_model: agentProviderLabel(config),
     agent_model_budget_blocked: agentBudgetBlocked(config),
     github_login: githubLogin,
     server,
@@ -719,6 +769,7 @@ export async function buildSettingsPayload(
     ],
     document_inline_limit: PROJECT_DOCUMENT_INLINE_LIMIT,
     api_usage: buildApiUsageReport(db, config),
+    environment: lastSetupEnvironment,
   };
 }
 
@@ -1090,6 +1141,52 @@ function providerBillingValue(payload: Payload, field: ProviderBillingField): nu
   return value;
 }
 
+function providerAuthValue(payload: Payload): ProviderAuth {
+  const auth = payloadText(payload, "auth") || "api_key";
+  if (auth !== "api_key" && auth !== "subscription") {
+    throw new Error('Authentication must be "api_key" or "subscription"');
+  }
+  return auth;
+}
+
+function subscriptionChannelEdits(
+  payload: Payload,
+  section: string,
+  type: string,
+  model: string,
+  existing: ProviderConfig | null
+): ConfigEdit[] {
+  const def = subscriptionForType(type);
+  if (!def) {
+    const types = Object.values(SUBSCRIPTIONS).map((entry) => entry.provider_type);
+    throw new Error(`Sign-in is only available for API providers of type ${types.join(", ")}`);
+  }
+  const signIn = `API providers that use Sign in with ${def.label}`;
+  if (payloadText(payload, "api_key_env")) {
+    throw new Error(`${signIn} have no API key variable`);
+  }
+  if (payloadText(payload, "base_url")) {
+    throw new Error(`${signIn} have no base URL`);
+  }
+  for (const field of PROVIDER_BILLING_FIELDS) {
+    const raw = payload?.[field];
+    if (raw !== undefined && raw !== null && !(typeof raw === "string" && !raw.trim())) {
+      throw new Error(`${signIn} have no monthly budget or prices: calls draw on the ${def.label} plan`);
+    }
+  }
+  const edits: ConfigEdit[] = [
+    { section, key: "type", value: type },
+    { section, key: "auth", value: "subscription" },
+    { section, key: "model", value: model },
+  ];
+  for (const field of ["api_key_env", "base_url", ...PROVIDER_BILLING_FIELDS] as const) {
+    if (existing && existing[field] !== undefined) {
+      edits.push({ section, key: field, value: null });
+    }
+  }
+  return edits;
+}
+
 function upsertProvider(payload: Payload, log: LogFn, db: K9Database): SettingsEffects {
   const config = loadConfig();
   const { name, original } = entryNames(payload, config.dispatcher.providers, "provider");
@@ -1097,35 +1194,47 @@ function upsertProvider(payload: Payload, log: LogFn, db: K9Database): SettingsE
   if (!PROVIDER_TYPES.includes(type as ProviderType)) {
     throw new Error(`Provider type must be one of ${PROVIDER_TYPES.join(", ")}`);
   }
+  const auth = providerAuthValue(payload);
   const model = payloadText(payload, "model");
   if (!model) {
     throw new Error("Model cannot be empty");
   }
-  const apiKeyEnv = payloadText(payload, "api_key_env");
-  if (!ENV_NAME_PATTERN.test(apiKeyEnv)) {
-    throw new Error("API key variable names use uppercase letters, digits and _, and cannot start with a digit");
-  }
-  const baseUrl = payloadText(payload, "base_url");
-  if (baseUrl && !/^https?:\/\/\S+$/i.test(baseUrl)) {
-    throw new Error("Base URL must start with http:// or https://");
-  }
   const renamedFrom = original !== null && original !== name ? original : null;
-
   const section = `dispatcher.providers.${name}`;
-  const edits: ConfigEdit[] = [
-    { section, key: "type", value: type },
-    { section, key: "model", value: model },
-    { section, key: "api_key_env", value: apiKeyEnv },
-    { section, key: "base_url", value: baseUrl || null },
-  ];
-  for (const field of PROVIDER_BILLING_FIELDS) {
-    const value = providerBillingValue(payload, field);
-    if (value !== undefined) {
-      edits.push({ section, key: field, value });
-    } else if (renamedFrom !== null) {
-      const current = finiteNumber(config.dispatcher.providers[renamedFrom][field]);
-      if (current !== null) {
-        edits.push({ section, key: field, value: current });
+  const existing =
+    renamedFrom === null && Object.hasOwn(config.dispatcher.providers, name) ? config.dispatcher.providers[name] : null;
+
+  let edits: ConfigEdit[];
+  if (auth === "subscription") {
+    edits = subscriptionChannelEdits(payload, section, type, model, existing);
+  } else {
+    const apiKeyEnv = payloadText(payload, "api_key_env");
+    if (!ENV_NAME_PATTERN.test(apiKeyEnv)) {
+      throw new Error("API key variable names use uppercase letters, digits and _, and cannot start with a digit");
+    }
+    const baseUrl = payloadText(payload, "base_url");
+    if (baseUrl && !/^https?:\/\/\S+$/i.test(baseUrl)) {
+      throw new Error("Base URL must start with http:// or https://");
+    }
+    edits = [
+      { section, key: "type", value: type },
+      { section, key: "model", value: model },
+      { section, key: "api_key_env", value: apiKeyEnv },
+      { section, key: "base_url", value: baseUrl || null },
+    ];
+    if (existing?.auth !== undefined) {
+      edits.push({ section, key: "auth", value: null });
+    }
+    const previous = renamedFrom !== null ? config.dispatcher.providers[renamedFrom] : null;
+    for (const field of PROVIDER_BILLING_FIELDS) {
+      const value = providerBillingValue(payload, field);
+      if (value !== undefined) {
+        edits.push({ section, key: field, value });
+      } else if (previous && previous.auth !== "subscription") {
+        const current = finiteNumber(previous[field]);
+        if (current !== null) {
+          edits.push({ section, key: field, value: current });
+        }
       }
     }
   }
@@ -1179,6 +1288,132 @@ function removeProvider(payload: Payload, log: LogFn): SettingsEffects {
   writeConfigEdits(edits, removedTables);
   logEdits(edits, removedTables, log);
   return NO_EFFECTS;
+}
+
+function activateProvider(name: string, log: LogFn): void {
+  const config = loadConfig();
+  const previous = config.dispatcher.active_provider;
+  if (previous === name) {
+    return;
+  }
+  const changes: Array<{ key: string; value: TomlValue }> = [{ key: "dispatcher.active_provider", value: name }];
+  const fallbacks = config.dispatcher.fallback_providers;
+  if (!fallbacks.includes(name) && Object.hasOwn(config.dispatcher.providers, previous)) {
+    changes.push({
+      key: "dispatcher.fallback_providers",
+      value: [
+        previous,
+        ...fallbacks.filter(
+          (entry, index) =>
+            entry !== previous &&
+            entry !== name &&
+            Object.hasOwn(config.dispatcher.providers, entry) &&
+            fallbacks.indexOf(entry) === index
+        ),
+      ],
+    });
+  }
+  applySettingsChanges(changes, log);
+}
+
+function activeChannelReady(config: K9Config): boolean {
+  const name = config.dispatcher.active_provider;
+  return Object.hasOwn(config.dispatcher.providers, name) && channelReadiness(config.dispatcher.providers[name]).ready;
+}
+
+function secretValue(payload: Payload, name: string): string {
+  const raw = payload?.value;
+  if (typeof raw !== "string") {
+    throw new Error("The API key must be text");
+  }
+  const value = raw.trim();
+  if (/[\r\n\0]/.test(value)) {
+    throw new Error("The API key must be a single line");
+  }
+  if (value.startsWith("=") || new RegExp(`^(?:export\\s+)?${name}\\s*=`).test(value)) {
+    throw new Error(`Paste only the key, without "${name}="`);
+  }
+  return value;
+}
+
+function setSecret(payload: Payload, log: LogFn): SettingsEffects {
+  const name = payloadText(payload, "name");
+  if (!ENV_NAME_PATTERN.test(name)) {
+    throw new Error("API key variable names use uppercase letters, digits and _, and cannot start with a digit");
+  }
+  const before = loadConfig();
+  const channels = Object.entries(before.dispatcher.providers).filter(
+    ([, provider]) => provider.auth !== "subscription" && provider.api_key_env === name
+  );
+  if (channels.length === 0) {
+    throw new Error(`${name} is not the API key variable of an API provider`);
+  }
+  const value = secretValue(payload, name);
+  const readyBefore = new Set(channels.filter(([, provider]) => channelReadiness(provider).ready).map(([key]) => key));
+  writeSecret(name, value);
+  log(value ? `Settings: saved API key ${name}` : `Settings: removed API key ${name}`);
+  if (!value) {
+    return NO_EFFECTS;
+  }
+  const config = loadConfig();
+  if (activeChannelReady(config)) {
+    return NO_EFFECTS;
+  }
+  const order = getProviderOrder(config);
+  const candidates = Object.keys(config.dispatcher.providers)
+    .filter((key) => {
+      const provider = config.dispatcher.providers[key];
+      return (
+        provider.auth !== "subscription" &&
+        provider.api_key_env === name &&
+        !readyBefore.has(key) &&
+        channelReadiness(provider).ready
+      );
+    })
+    .sort((a, b) => {
+      const rank = (key: string) => (order.includes(key) ? order.indexOf(key) : order.length);
+      return rank(a) - rank(b);
+    });
+  if (candidates.length > 0) {
+    activateProvider(candidates[0], log);
+  }
+  return NO_EFFECTS;
+}
+
+async function signOutSubscription(payload: Payload, log: LogFn): Promise<SettingsEffects> {
+  const def = requireSubscription(payloadText(payload, "subscription"));
+  await credentialStore.delete(def.pi_provider);
+  log(`Subscription: signed out of ${def.label}`);
+  return NO_EFFECTS;
+}
+
+export function ensureSubscriptionChannel(
+  id: string,
+  options: { activate: boolean; log: LogFn }
+): SubscriptionLoginResult {
+  const def = requireSubscription(id);
+  const before = loadConfig();
+  const providers = before.dispatcher.providers;
+  let channel = Object.keys(providers).find((name) => channelSubscription(providers[name])?.id === def.id) ?? null;
+  if (channel === null) {
+    channel = def.default_channel;
+    for (let n = 2; Object.hasOwn(providers, channel); n++) {
+      channel = `${def.default_channel}-${n}`;
+    }
+    const section = `dispatcher.providers.${channel}`;
+    const edits: ConfigEdit[] = [
+      { section, key: "type", value: def.provider_type },
+      { section, key: "auth", value: "subscription" },
+      { section, key: "model", value: def.default_model },
+    ];
+    writeConfigEdits(edits);
+    logEdits(edits, [], options.log);
+  }
+  const config = loadConfig();
+  if (config.dispatcher.active_provider !== channel && (options.activate || !activeChannelReady(config))) {
+    activateProvider(channel, options.log);
+  }
+  return { channel, active: loadConfig().dispatcher.active_provider === channel };
 }
 
 function upsertEngine(payload: Payload, log: LogFn): SettingsEffects {
@@ -1685,5 +1920,9 @@ export async function applySettingsMutation(
       return upsertRepo(payload, log, db);
     case "settings_remove_repo":
       return removeRepo(payload, log, db);
+    case "settings_set_secret":
+      return setSecret(payload, log);
+    case "subscription_logout":
+      return signOutSubscription(payload, log);
   }
 }

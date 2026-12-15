@@ -67,8 +67,10 @@ These screenshots come from [demo mode](docs/demo-mode.md), which runs K9 on gen
 - At least one agent CLI on your login shell's `PATH`: `claude` (Claude Code) or `agy`. Ad-hoc tasks can also use `codex`.
 - `rg` (ripgrep), used by the K9 Agent's repository search.
 - For iOS repositories: Xcode with iOS Simulator runtimes.
-- API keys for the provider channels you configure.
+- API keys or a ChatGPT Plus or Pro sign-in for the API channel, which screens and triages work and runs the K9 Agent.
 - To run from source: [Bun](https://bun.sh) 1.4.1 or later, and Xcode and `xcodegen` to build the app.
+
+The Setup Guide in K9.app and `k9 doctor` check this Mac for these tools.
 
 ## Install
 
@@ -96,20 +98,22 @@ Agents call `k9 progress` from their Rex tab, so `k9` must be on `PATH`. See [De
 
 ## Quick start
 
-1. Open K9 once, or run `k9 config`. Either creates `~/.k9/` with a default `config.toml` and a `.env` template (mode 600); `k9 config` also prints both paths.
-2. Add your keys to `~/.k9/.env`, for example `ANTHROPIC_API_KEY=…` and `GEMINI_API_KEY=…`. Keys exported in your shell configuration work too, because K9.app starts the server with your login shell's environment and `k9` passes on the environment of its terminal. A key in `.env` wins over an exported one and works however the server was started, so prefer `.env`.
-3. Add a project and its repositories in K9.app under Settings > Projects, or in `config.toml` (see [Projects](docs/projects.md)).
-4. Open K9.app from Applications or with `k9 app`, or open the terminal board with `k9`.
+1. Open K9. It creates `~/.k9/` with a default `config.toml` and a `.env` file for API keys (mode 600), and opens the Setup Guide. The guide covers the next three steps (Check This Mac, Connect a Model, and Add a Repository) and then asks how much K9 should do on its own. Skip Setup closes it, and K9 > Setup Guide… reopens it. Without the app, `k9 config` creates the same files and prints both paths.
+2. Check this Mac. The guide's Check This Mac step looks for Git, the GitHub CLI and its sign-in, Rex, a coding agent, ripgrep, and Xcode, and says how to fix what is missing. From a terminal, `k9 doctor` runs the same checks, plus the readiness of each API channel.
+3. Connect a model. K9 calls it to screen PRs, triage issues, write summaries, and run the K9 Agent; coding agents keep their own sign-in. Either sign in with ChatGPT (a ChatGPT Plus or Pro plan) in the Setup Guide, in the Subscriptions card in Settings > API Providers, or with `k9 login`, or use an Anthropic or Gemini API key. Paste a key in the Setup Guide or in the API Key field of a channel's editor in Settings > API Providers, and K9 saves it to `~/.k9/.env`. You can also add keys to that file yourself, for example `ANTHROPIC_API_KEY=…` and `GEMINI_API_KEY=…`. Keys exported in your shell configuration work too, because K9.app starts the server with your login shell's environment and `k9` passes on the environment of its terminal. A key in `.env` wins over an exported one and works however the server was started, so prefer `.env`.
+4. Add a repository: pick a local clone in the Setup Guide, or add a project and its repositories under Settings > Projects or in `config.toml` (see [Projects](docs/projects.md)).
 5. Give K9 work: `k9 pr 123`, `k9 issue 45`, or `k9 local my-branch`. With `auto_poll_github` on (the default), K9 picks up PRs and issues opened after it first polls a repository. Items that were already open are left alone until you enqueue them this way or with Enqueue PR or Issue in the app; the server log says how many it left alone.
+
+Open K9.app from Applications or with `k9 app`, or open the terminal board with `k9`. To use `k9 doctor`, `k9 login`, and the other commands with the downloaded app, install the command-line tool first ([Install](#download-k9app)).
 
 ## Documentation
 
 - [How K9 works](docs/how-it-works.md): the server, the API dispatcher, Rex, and what each workflow does.
-- [The macOS app](docs/macos-app.md): building and opening K9.app, its views, and pointing it at another `K9_HOME`.
+- [The macOS app](docs/macos-app.md): building and opening K9.app, the Setup Guide, its views, and pointing it at another `K9_HOME`.
 - [The terminal board](docs/terminal-board.md): tabs and keyboard shortcuts.
 - [CLI](docs/cli.md): every `k9` command, and how it picks a repository.
 - [Projects](docs/projects.md): repositories, task ids, the shared project document, and what happens when you add a repository.
-- [Configuration](docs/configuration.md): `config.toml` keys for autonomy, risk, API providers, agent engines, Simulators, and the build cache, and the files under `~/.k9/`.
+- [Configuration](docs/configuration.md): `config.toml` keys for autonomy, risk, API providers and the ChatGPT sign-in, agent engines, Simulators, and the build cache, and the files under `~/.k9/`.
 - [API provider billing](docs/api-billing.md): metering, prices, and monthly budgets.
 - [Demo mode](docs/demo-mode.md): K9 on generated data, for screenshots and walkthroughs.
 - [Development](docs/development.md): running K9 from a checkout, and the Debug app.

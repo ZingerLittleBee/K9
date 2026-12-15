@@ -20,9 +20,23 @@ Task ids and repository keys are described in [Projects](projects.md), and engin
 | `k9 gc` | Archive merged and closed items and remove their worktrees and Rex tabs (works without the server) |
 | `k9 audit-disk` | Report worktree, Simulator, and DerivedData disk usage |
 | `k9 reflect` | Distill recurring lessons from task history into `~/.k9/lessons.json` |
-| `k9 config` | Print config and secrets paths, projects, providers, engines, and build cache paths |
+| `k9 config` | Print config and secrets paths, projects, each API channel with its readiness (as in `k9 doctor`), engines, and build cache paths |
+| `k9 doctor` | Check this Mac and the API channels (see below). Exits 1 when a required item is missing or no channel is ready. |
+| `k9 login [chatgpt] [--activate]` | Sign in with ChatGPT (ChatGPT Plus or Pro) and set up its channel ([Configuration](configuration.md)). Works without the server. |
+| `k9 logout [chatgpt]` | Sign out of ChatGPT. The channel stays in `config.toml`. |
 | `k9 demo [--home PATH] [--app] [--lang CODE]` / `k9 demo stop [--home PATH]` | Run or stop [demo mode](demo-mode.md), from a source checkout |
 | `k9 version` | Print the K9 version (`dev` from a source checkout) |
 | `k9 help` | Print usage |
 
 `k9 pr`, `k9 issue`, and `k9 local` pick the repository from `--repo` (a repository key or `owner/name`), else from the checkout or worktree root that contains the current directory, else the only configured repository. With several repositories and none of these, the command fails and lists the configured keys. `--engine` names an engine from `[executor.engines]`. `k9 pr` and `k9 issue` also hand K9 items that were already open before the repository's baseline, which polling leaves alone ([Projects](projects.md)).
+
+`k9 doctor` checks from the terminal it runs in, whose `PATH` can differ from the server's: K9.app starts its server with your login shell's environment, and the Setup Guide's Check This Mac step runs the same tool checks on that server. It prints one line per check, marked `✓` (ok), `!` (warning), or `✗` (missing), with what it found and, where one helps, an indented `run:` command or `see:` link:
+
+- **Required**: Git (from the Xcode Command Line Tools, which it checks first), the GitHub CLI, its sign-in to github.com, the `rex` CLI, and at least one configured engine command. It warns when the active engine is missing and names the engine K9 falls back to.
+- **Optional**: ripgrep, which the K9 Agent uses to search repositories, and Xcode, only needed for iOS repositories.
+- **API channels**: one line per channel with its type, model, and readiness: `ready`, `signed in as <account>` for a ChatGPT channel, or why it is not ready, such as `missing secret ANTHROPIC_API_KEY`.
+- **Projects**: how many projects and repositories are configured.
+
+It ends with `Ready.`, or with the number of required items missing, where having no ready channel in the provider order counts as one; it exits 1 unless it prints `Ready.`
+
+`k9 login` opens the ChatGPT sign-in page in your browser and prints its URL. When the browser cannot reach this Mac, paste the final redirect URL at the prompt instead; Ctrl+C cancels. The credential goes to `~/.k9/auth.json`, and a running server picks it up right away. K9 then reuses the ChatGPT channel or creates `chatgpt`, and makes it active with `--activate` or when the active channel is not ready; otherwise the active channel stays as it is, and the command says so.

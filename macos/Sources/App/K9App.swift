@@ -51,15 +51,18 @@ struct K9App: App {
         .defaultSize(width: 1320, height: 840)
         .windowStyle(.hiddenTitleBar)
         .commands {
-            #if !DEBUG
             CommandGroup(after: .appInfo) {
+                #if !DEBUG
                 CheckForUpdatesView(updater: appUpdater)
                 Button("Install Command Line Tool…") {
                     commandLineTool.install()
                 }
                 .disabled(!commandLineTool.canInstall)
+                #endif
+                Button("Setup Guide…") {
+                    store.openSetupGuide()
+                }
             }
-            #endif
 
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") {

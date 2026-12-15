@@ -44,10 +44,15 @@ enum K9HarnessMark {
             if normalized == "codex" || normalized == "openai" || normalized.hasPrefix("gpt-") || normalized.hasPrefix("o3") || normalized.hasPrefix("o4") {
                 return "codex"
             }
+            if normalized == "chatgpt" || normalized.hasPrefix("chatgpt-") {
+                return "chatgpt"
+            }
             return normalized
         }()
 
         switch canonical {
+        case "chatgpt":
+            return K9HarnessArtwork(key: "codex", displayName: "ChatGPT", art: true, tint: 0x5B6CFF)
         case "claude":
             return K9HarnessArtwork(key: "claude", displayName: "Claude", art: true, tint: 0xD97757)
         case "gemini":

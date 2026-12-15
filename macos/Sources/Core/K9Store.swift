@@ -207,7 +207,10 @@ public final class K9Store {
     public var isLoadingSettings: Bool = false
     public var settingsLoadError: String?
     public var editingDocumentProject: ProjectSummary?
+    public var setupGuidePresented = false
+    public var setupGuideStep: SetupGuideStep = .welcome
     public let projectDraftCenter = ProjectDraftCenter()
+    public let setupCenter: K9SetupCenter
     public var liveLogs: [String] = []
     public var artifactsByTaskId: [String: TaskArtifacts] = [:]
 
@@ -234,6 +237,7 @@ public final class K9Store {
 
     public init(client: K9SocketClient = K9SocketClient()) {
         self.client = client
+        self.setupCenter = K9SetupCenter(homePath: client.k9HomeURL.path)
         guard !K9DemoMode.isEnabled else { return }
         if let savedTexts = UserDefaults.standard.dictionary(forKey: Self.followupDraftTextsDefaultsKey) as? [String: String] {
             self.followupDraftTexts = savedTexts.filter { !$0.value.isEmpty }
@@ -3519,6 +3523,7 @@ public final class K9Store {
                             if settingsLoadError != nil {
                                 settingsLoadError = nil
                             }
+                            evaluateSetupGuideAutoPresentation(decoded)
                         }
                     } else {
                         let message = response.error ?? String(localized: "Failed to load settings")
@@ -3664,6 +3669,7 @@ public final class K9Store {
         name: String,
         type: String,
         model: String,
+        auth: String,
         apiKeyEnv: String,
         baseURL: String?,
         billing: ProviderBilling
@@ -3672,11 +3678,14 @@ public final class K9Store {
             "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
             "type": .string(type),
             "model": .string(model.trimmingCharacters(in: .whitespacesAndNewlines)),
-            "api_key_env": .string(apiKeyEnv.trimmingCharacters(in: .whitespacesAndNewlines)),
-            "base_url": .string(baseURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            "auth": .string(auth)
         ]
-        for (key, value) in billing.payloadValues {
-            payload[key] = value.map(JSONValue.double) ?? .null
+        if auth != ProviderAuth.subscription {
+            payload["api_key_env"] = .string(apiKeyEnv.trimmingCharacters(in: .whitespacesAndNewlines))
+            payload["base_url"] = .string(baseURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            for (key, value) in billing.payloadValues {
+                payload[key] = value.map(JSONValue.double) ?? .null
+            }
         }
         if let originalName, !originalName.isEmpty {
             payload["original_name"] = .string(originalName)
@@ -3756,7 +3765,7 @@ public final class K9Store {
         return created
     }
 
-    private func sendSettingsMutation(
+    func sendSettingsMutation(
         action: IpcAction,
         payload: [String: JSONValue],
         failureMessage: String,
@@ -4083,6 +4092,11 @@ public final class K9Store {
         }
         let finishedWorkbenchTurns = trackFinishedWorkbenchTurns(incoming)
         projectDraftCenter.observe(incoming, store: self)
+        let wasChannelReady = setupCenter.apiChannelReady
+        setupCenter.observe(incoming)
+        if settings != nil, wasChannelReady != setupCenter.apiChannelReady {
+            Task { [weak self] in await self?.loadSettings() }
+        }
         if reflectReport != nil, let previous = snapshot, previous.autonomy.commentGate != incoming.autonomy.commentGate {
             Task { [weak self] in await self?.loadReflectLessons() }
         }

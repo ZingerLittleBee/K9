@@ -694,17 +694,27 @@ struct WorkbenchAgentView: View {
                     .font(.system(size: 9.5, weight: .semibold))
                 Text(provider)
                     .font(.system(size: 10.5, design: .monospaced))
-                    .help(String(localized: "Runs on the first Anthropic or Gemini provider of the API channel"))
+                    .help(String(localized: "Runs on the first ready Anthropic, Gemini or ChatGPT channel"))
             } else {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(K9Hue.amber.symbolColor)
-                Text(
-                    store.workbench.providerBudgetBlocked == true
-                        ? String(localized: "Every K9 Agent provider reached its monthly budget")
-                        : String(localized: "No Anthropic or Gemini provider")
-                )
-                .foregroundStyle(K9Hue.amber.textColor)
+                if store.workbench.providerBudgetBlocked == true {
+                    Text(String(localized: "Every K9 Agent provider reached its monthly budget"))
+                        .foregroundStyle(K9Hue.amber.textColor)
+                } else {
+                    Text(String(localized: "No model connected"))
+                        .foregroundStyle(K9Hue.amber.textColor)
+                    Button {
+                        store.openSetupGuide(at: .connectModel)
+                    } label: {
+                        Text(String(localized: "Connect…"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
         .font(.system(size: 11))

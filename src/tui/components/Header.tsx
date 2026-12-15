@@ -3,6 +3,8 @@ import { Box, Text } from "ink";
 import type { ServerSnapshot } from "../../core/types";
 import { COMMENT_GLYPH, formatAge, headerScopeLabel, truncate } from "../format";
 
+const API_NOT_CONNECTED = "API not connected (run k9 login or k9 doctor)";
+
 export function Header(props: { snapshot: ServerSnapshot; width: number }): React.ReactElement {
   const { snapshot, width } = props;
   const innerWidth = Math.max(40, width - 4);
@@ -33,7 +35,9 @@ export function Header(props: { snapshot: ServerSnapshot; width: number }): Reac
   const repoLabel = headerScopeLabel(snapshot, compact);
 
   const pollSeconds = snapshot.poll_interval_effective_seconds ?? snapshot.poll_interval_seconds;
-  const leftLine2Plain = `API ${providerChain}(${snapshot.provider_effort})  Rex ${engineChain}(${snapshot.engine_effort})  Poll ${snapshot.paused ? "PAUSED" : `${pollSeconds}s`}`;
+  const apiConnected = snapshot.api_channel_ready !== false;
+  const apiPlain = apiConnected ? `API ${providerChain}(${snapshot.provider_effort})` : API_NOT_CONNECTED;
+  const leftLine2Plain = `${apiPlain}  Rex ${engineChain}(${snapshot.engine_effort})  Poll ${snapshot.paused ? "PAUSED" : `${pollSeconds}s`}`;
   const simBudget = innerWidth - leftLine2Plain.length - 7;
   const simSummary =
     snapshot.simulators.length > 0
@@ -98,9 +102,15 @@ export function Header(props: { snapshot: ServerSnapshot; width: number }): Reac
 
       <Box justifyContent="space-between" width={innerWidth}>
         <Text wrap="truncate-end">
-          <Text dimColor>API </Text>
-          <Text color="cyan">{providerChain}</Text>
-          <Text dimColor>({snapshot.provider_effort})</Text>
+          {apiConnected ? (
+            <>
+              <Text dimColor>API </Text>
+              <Text color="cyan">{providerChain}</Text>
+              <Text dimColor>({snapshot.provider_effort})</Text>
+            </>
+          ) : (
+            <Text color="yellow">{API_NOT_CONNECTED}</Text>
+          )}
           <Text dimColor>  Rex </Text>
           <Text color="green">{engineChain}</Text>
           <Text dimColor>({snapshot.engine_effort})</Text>

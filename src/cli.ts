@@ -3,13 +3,18 @@ import React from "react";
 import { render } from "ink";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { AuthInteraction, AuthPrompt } from "@earendil-works/pi-ai";
 import {
   ensureK9Home,
   loadConfig,
   resolveDeviceDerivedPath,
   resolveXcodeCasPath,
 } from "./core/config";
+import { credentialStore, credentialSummarySync } from "./core/credentials";
 import { K9Database } from "./core/db";
+import { DEMO_MODE, demoUnavailableMessage } from "./core/demo";
+import { apiChannelReady, getProviderOrder } from "./core/dispatcher";
+import { runEnvironmentCheck } from "./core/doctor";
 import { reportTaskProgress, runGC } from "./core/engine";
 import {
   getServerStatus,
@@ -19,6 +24,7 @@ import {
 } from "./core/ipc";
 import {
   APP_BUNDLE_PATH,
+  AUTH_PATH,
   CONFIG_PATH,
   ENV_PATH,
   EXECUTABLE_PATH,
@@ -39,7 +45,18 @@ import {
   summarizeProjects,
 } from "./core/projects";
 import { runServerDaemon } from "./core/server";
-import type { K9Config, ProjectConfig, RepoScopedConfig } from "./core/types";
+import { ensureSubscriptionChannel } from "./core/settings";
+import {
+  abortablePrompt,
+  channelReadiness,
+  channelStatusText,
+  loginControl,
+  loginErrorMessage,
+  loginSubscription,
+  requireSubscription,
+  type SubscriptionDef,
+} from "./core/subscriptions";
+import type { K9Config, ProjectConfig, RepoScopedConfig, SetupCheck } from "./core/types";
 import { K9_VERSION } from "./core/version";
 import { runDemo, stopDemo } from "./demo/command";
 import { App } from "./tui/App";
@@ -75,7 +92,10 @@ Usage:
   k9 gc                           Clean up Rex sessions and worktrees for merged/closed items
   k9 audit-disk                   Audit worktree, Simulator, and DerivedData disk usage
   k9 reflect                      Distill recurring lessons from task history
-  k9 config                       Show config and secret file paths
+  k9 login [chatgpt] [--activate]  Sign in with ChatGPT (Plus or Pro) for the API channel
+  k9 logout [chatgpt]             Sign out of ChatGPT
+  k9 doctor                       Check this Mac's tools, the API channel and repositories
+  k9 config                       Show config and secret file paths and API channel readiness
 ${demoUsage}  k9 version                      Print the K9 version
 `);
 }
@@ -201,6 +221,228 @@ function printProjects(cfg: K9Config): void {
   for (const problem of cfg.config_problems) {
     console.log(`Config problem: ${problem}`);
   }
+}
+
+interface ChannelLine {
+  name: string;
+  type: string;
+  model: string;
+  ready: boolean;
+  status: string;
+}
+
+function channelLines(cfg: K9Config): ChannelLine[] {
+  const order = getProviderOrder(cfg);
+  const names = [...order, ...Object.keys(cfg.dispatcher.providers).filter((name) => !order.includes(name))];
+  return names.map((name) => {
+    const provider = cfg.dispatcher.providers[name];
+    return {
+      name,
+      type: String(provider.type ?? ""),
+      model: String(provider.model ?? ""),
+      ready: channelReadiness(provider).ready,
+      status: channelStatusText(provider),
+    };
+  });
+}
+
+function formatChannelLines(lines: ChannelLine[], prefix: (line: ChannelLine) => string): string[] {
+  const nameWidth = Math.max(0, ...lines.map((line) => line.name.length));
+  const typeWidth = Math.max(0, ...lines.map((line) => line.type.length));
+  const modelWidth = Math.max(0, ...lines.map((line) => line.model.length));
+  return lines.map(
+    (line) =>
+      `${prefix(line)}${line.name.padEnd(nameWidth)}  ${line.type.padEnd(typeWidth)}  ${line.model.padEnd(modelWidth)}  ${line.status}`
+  );
+}
+
+const CHECK_MARKS: Record<SetupCheck["status"], string> = { ok: "✓", warning: "!", missing: "✗" };
+
+function printCheck(mark: string, title: string, detail: string | null, fix: string | null, link: string | null): void {
+  console.log(`${mark} ${title}${detail ? `  ${detail}` : ""}`);
+  if (fix) {
+    console.log(`    run: ${fix}`);
+  }
+  if (link) {
+    console.log(`    see: ${link}`);
+  }
+}
+
+async function runDoctor(): Promise<void> {
+  const cfg = loadConfig();
+  console.log("Checked from this terminal; K9.app starts its server with your login shell's environment.");
+  console.log("");
+  const environment = await runEnvironmentCheck(cfg);
+  let missing = 0;
+  for (const check of environment.checks) {
+    if (check.required && check.status === "missing") {
+      missing += 1;
+    }
+    printCheck(CHECK_MARKS[check.status], check.title, check.detail, check.fix, check.link);
+  }
+  console.log("");
+  console.log("API channel:");
+  const lines = channelLines(cfg);
+  if (lines.length === 0) {
+    console.log(`✗ No API providers are configured in ${CONFIG_PATH}`);
+  }
+  for (const line of formatChannelLines(lines, (entry) => `${entry.ready ? "✓" : "✗"} `)) {
+    console.log(line);
+  }
+  if (!apiChannelReady(cfg)) {
+    missing += 1;
+    console.log("✗ No API provider in the active and fallback order is ready");
+    console.log("    run: k9 login");
+    console.log(`    or add an API key to ${collapseHome(ENV_PATH)}, or in K9.app Settings > API Providers`);
+  }
+  console.log("");
+  const repoCount = listRepos(cfg).length;
+  if (repoCount === 0) {
+    printCheck("!", "Repositories", "No repositories yet. Add a project in K9.app Settings > Projects.", null, null);
+  } else {
+    const projects = cfg.projects.length;
+    printCheck(
+      "✓",
+      "Repositories",
+      `${projects} ${projects === 1 ? "project" : "projects"}, ${repoCount} ${repoCount === 1 ? "repository" : "repositories"}`,
+      null,
+      null
+    );
+  }
+  console.log("");
+  console.log(missing === 0 ? "Ready." : `${missing} required item(s) missing.`);
+  process.exit(missing === 0 ? 0 : 1);
+}
+
+function subscriptionArgs(args: string[], usage: string, flags: string[]): SubscriptionDef {
+  const positional = args.slice(1).filter((arg) => !arg.startsWith("-"));
+  const unknownFlag = args.slice(1).find((arg) => arg.startsWith("-") && !flags.includes(arg));
+  if (positional.length > 1 || unknownFlag) {
+    console.error(usage);
+    process.exit(1);
+  }
+  try {
+    return requireSubscription(positional[0] ?? "chatgpt");
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+}
+
+function readStdinLine(resolve: (value: string) => void): () => void {
+  let buffer = "";
+  const onData = (chunk: Buffer | string) => {
+    buffer += chunk.toString();
+    let end: number;
+    while ((end = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, end).trim();
+      buffer = buffer.slice(end + 1);
+      if (line) {
+        resolve(line);
+        return;
+      }
+    }
+  };
+  const stop = () => {
+    process.stdin.off("data", onData);
+    process.stdin.off("end", stop);
+    process.stdin.pause();
+  };
+  process.stdin.on("data", onData);
+  process.stdin.on("end", stop);
+  process.stdin.resume();
+  return stop;
+}
+
+function openInBrowser(url: string): void {
+  try {
+    Bun.spawn(["open", url], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  } catch {}
+}
+
+async function runLogin(args: string[]): Promise<void> {
+  if (DEMO_MODE) {
+    console.error(demoUnavailableMessage("sign-in"));
+    process.exit(1);
+  }
+  const def = subscriptionArgs(args, "Usage: k9 login [chatgpt] [--activate]", ["--activate"]);
+  const control = loginControl();
+  const onInterrupt = () => {
+    if (control.cancelled()) {
+      process.exit(130);
+    }
+    control.cancel();
+  };
+  process.on("SIGINT", onInterrupt);
+  let browserShown = false;
+  const interaction: AuthInteraction = {
+    signal: control.signal,
+    notify: (event) => {
+      if (event.type === "auth_url") {
+        browserShown = true;
+        console.log("Opening your browser. If it does not open, visit:");
+        console.log(`  ${event.url}`);
+        console.log("Waiting for the browser... (paste the final redirect URL here if the browser cannot reach this Mac)");
+        openInBrowser(event.url);
+      } else if (event.type === "device_code") {
+        browserShown = true;
+        console.log(`Open ${event.verificationUri} and enter the code ${event.userCode}`);
+        openInBrowser(event.verificationUri);
+      } else {
+        console.log(event.message);
+      }
+    },
+    prompt: (prompt: AuthPrompt) => {
+      if (prompt.type !== "manual_code" || !browserShown) {
+        console.log(prompt.message);
+        if (prompt.type === "select") {
+          for (const option of prompt.options) {
+            console.log(`  ${option.id}  ${option.label}`);
+          }
+        }
+      }
+      return abortablePrompt([prompt.signal, control.signal], readStdinLine);
+    },
+  };
+  console.log(`Signing in with ${def.label} (${def.plan}).`);
+  try {
+    await loginSubscription(def, interaction);
+  } catch (err) {
+    control.dispose();
+    process.off("SIGINT", onInterrupt);
+    console.error(control.cancelled() ? "Sign-in cancelled." : `Sign-in failed: ${loginErrorMessage(err, control)}`);
+    process.exit(1);
+  }
+  control.dispose();
+  process.off("SIGINT", onInterrupt);
+  const account = credentialSummarySync(def.pi_provider).account;
+  const who = account ? ` as ${account}` : "";
+  try {
+    const outcome = ensureSubscriptionChannel(def.id, { activate: args.includes("--activate"), log: () => {} });
+    const cfg = loadConfig();
+    const model = cfg.dispatcher.providers[outcome.channel]?.model ?? def.default_model;
+    console.log(
+      outcome.active
+        ? `Signed in with ${def.label}${who}. Channel "${outcome.channel}" (${model}) is active.`
+        : `Signed in with ${def.label}${who}. Channel "${outcome.channel}" (${model}) is ready; the active channel is still "${cfg.dispatcher.active_provider}".`
+    );
+  } catch (err) {
+    console.error(
+      `Signed in with ${def.label}${who}, but the channel could not be set up: ${err instanceof Error ? err.message : String(err)}`
+    );
+    process.exit(1);
+  }
+  process.exit(0);
+}
+
+async function runLogout(args: string[]): Promise<void> {
+  if (DEMO_MODE) {
+    console.error(demoUnavailableMessage("sign-out"));
+    process.exit(1);
+  }
+  const def = subscriptionArgs(args, "Usage: k9 logout [chatgpt]", []);
+  await credentialStore.delete(def.pi_provider);
+  console.log(`Signed out of ${def.label}.`);
 }
 
 async function runBoard(): Promise<void> {
@@ -675,14 +917,33 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (cmd === "login") {
+    await runLogin(args);
+    return;
+  }
+
+  if (cmd === "logout") {
+    await runLogout(args);
+    return;
+  }
+
+  if (cmd === "doctor") {
+    await runDoctor();
+    return;
+  }
+
   if (cmd === "config") {
     const cfg = loadConfig();
     console.log(`Config file: ${CONFIG_PATH}`);
     console.log(`Secrets file: ${ENV_PATH} (chmod 600, never passed to Rex)`);
+    console.log(`Sign-in file: ${AUTH_PATH} (chmod 600, written by k9 login)`);
     printProjects(cfg);
     console.log(
       `Active API provider: ${cfg.dispatcher.active_provider} (effort: ${cfg.dispatcher.effort}, fallback: ${cfg.dispatcher.fallback_providers.join(", ") || "none"})`
     );
+    for (const line of formatChannelLines(channelLines(cfg), () => "  ")) {
+      console.log(line);
+    }
     console.log(
       `Active Rex engine: ${cfg.executor.active_engine} (effort: ${cfg.executor.effort}, fallback: ${cfg.executor.fallback_engines.join(", ") || "none"})`
     );

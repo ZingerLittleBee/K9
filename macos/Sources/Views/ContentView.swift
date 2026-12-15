@@ -206,6 +206,9 @@ struct ContentView: View {
         .sheet(item: $store.editingDocumentProject) { project in
             ProjectDocumentEditor(store: store, project: project)
         }
+        .sheet(isPresented: $store.setupGuidePresented) {
+            SetupGuideView(store: store)
+        }
         .task(id: store.noticeMessage) {
             guard store.noticeMessage != nil else { return }
             try? await Task.sleep(for: .seconds(4))

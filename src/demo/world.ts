@@ -67,6 +67,7 @@ export const PROJECTS: DemoProject[] = [
 
 export interface DemoProvider extends ProviderConfig {
   name: string;
+  api_key_env: string;
 }
 
 export const PROVIDERS: DemoProvider[] = [

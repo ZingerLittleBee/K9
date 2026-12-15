@@ -105,7 +105,9 @@ public final class K9SocketClient: @unchecked Sendable {
         .auditDisk,
         .cleanDisk,
         .scanCommentSlop,
-        .runReflect
+        .runReflect,
+        .providerTest,
+        .environmentCheck
     ]
 
     public init(k9Home: String? = nil) {

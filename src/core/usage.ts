@@ -88,7 +88,23 @@ function rateValue(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
+function isSubscriptionChannel(provider: ProviderConfig | undefined): boolean {
+  return provider?.auth === "subscription";
+}
+
+export function tokenUsageFromPi(usage: Usage): TokenUsage {
+  return {
+    input: usage.input,
+    output: usage.output,
+    cacheRead: usage.cacheRead,
+    cacheWrite: usage.cacheWrite,
+    cacheWrite1h: usage.cacheWrite1h,
+    reasoning: usage.reasoning,
+  };
+}
+
 export function monthlyBudget(provider: ProviderConfig | undefined): number | null {
+  if (isSubscriptionChannel(provider)) return null;
   const value = provider?.monthly_budget_usd;
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
 }
@@ -109,6 +125,9 @@ function priceOverrides(provider: ProviderConfig): Record<keyof ApiPriceRates, n
 }
 
 export function channelPricing(provider: ProviderConfig): ApiChannelPricing {
+  if (isSubscriptionChannel(provider)) {
+    return { source: "subscription", rates: null, catalog: null };
+  }
   const model = catalogModel(provider);
   const catalog: ApiPriceRates | null = model
     ? {
@@ -180,6 +199,9 @@ export function usageCost(
   provider: ProviderConfig,
   tokens: TokenUsage
 ): { cost_usd: number | null; source: ApiPriceSource } {
+  if (isSubscriptionChannel(provider)) {
+    return { cost_usd: 0, source: "subscription" };
+  }
   const pricing = channelPricing(provider);
   if (!pricing.rates) {
     return { cost_usd: null, source: "unknown" };
@@ -338,6 +360,7 @@ export function taskApiUsage(db: K9Database, taskId: string): TaskApiUsage {
       cache_read_tokens: row.cache_read_tokens,
       cache_write_tokens: row.cache_write_tokens,
       cost_usd: row.cost_usd,
+      price_source: row.price_source,
       ok: row.ok === 1,
     })),
   };

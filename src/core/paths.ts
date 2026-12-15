@@ -26,6 +26,8 @@ export function collapseHome(inputPath: string): string {
 export const K9_HOME = resolve(expandHome(process.env.K9_HOME || "~/.k9"));
 export const CONFIG_PATH = join(K9_HOME, "config.toml");
 export const ENV_PATH = join(K9_HOME, ".env");
+export const AUTH_PATH = join(K9_HOME, "auth.json");
+export const INSTALLATION_ID_PATH = join(K9_HOME, "installation-id");
 export const DB_PATH = join(K9_HOME, "state.db");
 export const RUNTIME_DIR = join(K9_HOME, "runtime");
 export const PID_PATH = join(RUNTIME_DIR, "k9.pid");

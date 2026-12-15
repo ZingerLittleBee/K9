@@ -467,9 +467,15 @@ struct TaskApiUsageCardView: View {
             onToggle: { isExpanded.toggle() }
         ) {
             HStack(alignment: .center, spacing: 6) {
-                Text(verbatim: usage.totals.isFullyUnpriced ? String(localized: "No Price") : K9Formatter.usd(usage.totals.costUsd))
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(usage.totals.isFullyUnpriced ? K9Hue.amber.textColor : Color.primary)
+                if isFullySubscription {
+                    Text("Subscription")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(K9TextColor.secondary)
+                } else {
+                    Text(verbatim: usage.totals.isFullyUnpriced ? String(localized: "No Price") : K9Formatter.usd(usage.totals.costUsd))
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(usage.totals.isFullyUnpriced ? K9Hue.amber.textColor : Color.primary)
+                }
                 Text(verbatim: "·")
                     .foregroundStyle(K9TextColor.tertiary)
                 Text(String(localized: "\(usage.totals.calls) calls"))
@@ -487,6 +493,10 @@ struct TaskApiUsageCardView: View {
         }
     }
 
+    private var isFullySubscription: Bool {
+        !usage.entries.isEmpty && usage.entries.allSatisfy(\.isSubscription)
+    }
+
     private func entryRow(_ entry: ApiUsageEntry) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 6) {
@@ -501,7 +511,9 @@ struct TaskApiUsageCardView: View {
                         .help(String(localized: "The response was billed, but K9 couldn't use it."))
                 }
                 Spacer(minLength: 4)
-                if let cost = entry.costUsd {
+                if entry.isSubscription {
+                    K9MetaTag(text: String(localized: "Subscription"))
+                } else if let cost = entry.costUsd {
                     Text(verbatim: K9Formatter.usd(cost))
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                 } else {

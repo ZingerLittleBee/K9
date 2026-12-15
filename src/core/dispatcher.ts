@@ -1,10 +1,13 @@
-import { DEFAULT_REPORT_LANGUAGE, resolveSecret } from "./config";
+import { DEFAULT_REPORT_LANGUAGE } from "./config";
+import { redactCredentials } from "./credentials";
 import { DEMO_MODE, demoUnavailableMessage } from "./demo";
 import type { GitHubIssue, GitHubPR } from "./github";
 import { formatComments, visibleComments } from "./discussion";
+import { models } from "./pi-models";
 import { renderProjectBrief, requireRepoScope } from "./projects";
 import { formatRelatedPRs } from "./prompts";
-import { budgetBlockReason, recordApiUsage, type TokenUsage, type UsageContext } from "./usage";
+import { channelApiKey, channelReadiness, channelSubscription } from "./subscriptions";
+import { budgetBlockReason, recordApiUsage, tokenUsageFromPi, type TokenUsage, type UsageContext } from "./usage";
 import type {
   DecisionCard,
   DraftRecord,
@@ -12,6 +15,7 @@ import type {
   IssueBrief,
   K9Config,
   ProviderConfig,
+  ProviderTestResult,
   RelatedPRRecord,
   RepoPlatform,
   RepoScopedConfig,
@@ -274,6 +278,61 @@ async function callOpenAI(
   return { text, usage };
 }
 
+async function callSubscription(
+  provider: ProviderConfig,
+  systemPrompt: string,
+  userPrompt: string,
+  effort: EffortLevel
+): Promise<ProviderReply> {
+  const subscription = channelSubscription(provider);
+  if (!subscription) {
+    throw new Error(`${String(provider.type)} has no subscription sign-in`);
+  }
+  const model = models.getModel(subscription.pi_provider, provider.model);
+  if (!model) {
+    throw new Error(`model ${provider.model} is not available with Sign in with ${subscription.label}`);
+  }
+  const message = await models.completeSimple(
+    model,
+    { systemPrompt, messages: [{ role: "user", content: userPrompt, timestamp: Date.now() }] },
+    { reasoning: effort, signal: AbortSignal.timeout(45000) }
+  );
+  const usage = tokenUsageFromPi(message.usage);
+  if (message.stopReason === "error" || message.stopReason === "aborted") {
+    throw new BilledResponseError(
+      redactCredentials(message.errorMessage || `${subscription.label} request ${message.stopReason}`),
+      usage
+    );
+  }
+  if (message.stopReason === "length") {
+    throw new BilledResponseError(`${subscription.label} output was cut off at its length limit`, usage);
+  }
+  const text = message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
+  if (!text) {
+    throw new BilledResponseError(`${subscription.label} returned empty content`, usage);
+  }
+  return { text, usage };
+}
+
+function callChannel(
+  provider: ProviderConfig,
+  effort: EffortLevel,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<ProviderReply> {
+  if (provider.auth === "subscription") {
+    return callSubscription(provider, systemPrompt, userPrompt, effort);
+  }
+  const apiKey = channelApiKey(provider) ?? "";
+  if (provider.type === "anthropic") {
+    return callAnthropic(provider, apiKey, effort, systemPrompt, userPrompt);
+  }
+  if (provider.type === "gemini") {
+    return callGemini(provider, apiKey, effort, systemPrompt, userPrompt);
+  }
+  return callOpenAI(provider, apiKey, effort, systemPrompt, userPrompt);
+}
+
 export function getProviderOrder(config: K9Config): string[] {
   const raw = [config.dispatcher.active_provider, ...config.dispatcher.fallback_providers];
   const seen = new Set<string>();
@@ -304,9 +363,9 @@ export async function dispatchStructured<T>(
   const errors: string[] = [];
   for (const name of order) {
     const provider = config.dispatcher.providers[name];
-    const apiKey = resolveSecret(provider.api_key_env);
-    if (!apiKey) {
-      errors.push(`${name}: missing secret ${provider.api_key_env}`);
+    const readiness = channelReadiness(provider);
+    if (!readiness.ready) {
+      errors.push(`${name}: ${readiness.reason}`);
       continue;
     }
     const blocked = budgetBlockReason(config, name);
@@ -317,14 +376,7 @@ export async function dispatchStructured<T>(
 
     let reply: ProviderReply | null = null;
     try {
-      const effort = config.dispatcher.effort;
-      if (provider.type === "anthropic") {
-        reply = await callAnthropic(provider, apiKey, effort, systemPrompt, userPrompt);
-      } else if (provider.type === "gemini") {
-        reply = await callGemini(provider, apiKey, effort, systemPrompt, userPrompt);
-      } else {
-        reply = await callOpenAI(provider, apiKey, effort, systemPrompt, userPrompt);
-      }
+      reply = await callChannel(provider, config.dispatcher.effort, systemPrompt, userPrompt);
       const parsed = JSON.parse(extractJsonObject(reply.text)) as T;
       if (reply.usage) {
         recordApiUsage(config, name, provider, reply.usage, context, true);
@@ -340,6 +392,63 @@ export async function dispatchStructured<T>(
   }
 
   throw new Error(`All dispatcher providers failed (${errors.join(" | ")})`);
+}
+
+export function apiChannelReady(config: K9Config): boolean {
+  return getProviderOrder(config).some(
+    (name) => channelReadiness(config.dispatcher.providers[name]).ready && !budgetBlockReason(config, name)
+  );
+}
+
+const CONNECTION_TEST_PROMPT = 'You check that this API connection works. Reply with exactly this JSON object and nothing else: {"ok": true}';
+
+function scrubSecret(message: string, provider: ProviderConfig): string {
+  const apiKey = channelApiKey(provider);
+  const scrubbed = apiKey && apiKey.length >= 8 ? message.split(apiKey).join("[redacted]") : message;
+  return redactCredentials(scrubbed);
+}
+
+export async function testProviderChannel(config: K9Config, name: string): Promise<ProviderTestResult> {
+  if (DEMO_MODE) {
+    throw new Error(demoUnavailableMessage("model calls"));
+  }
+  if (!name || !Object.hasOwn(config.dispatcher.providers, name)) {
+    throw new Error(`Unknown API provider: ${name || "(empty)"}`);
+  }
+  const provider = config.dispatcher.providers[name];
+  const model = typeof provider.model === "string" ? provider.model : "";
+  const readiness = channelReadiness(provider);
+  if (!readiness.ready) {
+    return { ok: false, latency_ms: 0, error: readiness.reason, model };
+  }
+  const blocked = budgetBlockReason(config, name);
+  if (blocked) {
+    return { ok: false, latency_ms: 0, error: blocked, model };
+  }
+  const context: UsageContext = { purpose: "connection_test" };
+  const started = performance.now();
+  let reply: ProviderReply | null = null;
+  try {
+    reply = await callChannel(provider, "low", CONNECTION_TEST_PROMPT, "ping");
+    const latency = Math.round(performance.now() - started);
+    JSON.parse(extractJsonObject(reply.text));
+    if (reply.usage) {
+      recordApiUsage(config, name, provider, reply.usage, context, true);
+    }
+    return { ok: true, latency_ms: latency, error: null, model };
+  } catch (err) {
+    const latency = Math.round(performance.now() - started);
+    const usage = reply ? reply.usage : err instanceof BilledResponseError ? err.usage : null;
+    if (usage) {
+      recordApiUsage(config, name, provider, usage, context, false);
+    }
+    return {
+      ok: false,
+      latency_ms: latency,
+      error: scrubSecret(err instanceof Error ? err.message : String(err), provider),
+      model,
+    };
+  }
 }
 
 export function isChineseReportLanguage(reportLanguage: string): boolean {

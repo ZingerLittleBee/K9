@@ -10,7 +10,9 @@ export interface ExecResult {
 export function untrustedCodeEnv(config: K9Config): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = { ...process.env };
   for (const provider of Object.values(config.dispatcher.providers)) {
-    delete env[provider.api_key_env];
+    if (provider.api_key_env) {
+      delete env[provider.api_key_env];
+    }
   }
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;

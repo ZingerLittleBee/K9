@@ -180,11 +180,15 @@ struct ProviderEditorSheet: View {
     @State private var outputPrice: String
     @State private var cacheReadPrice: String
     @State private var cacheWritePrice: String
+    @State private var auth: String
+    @State private var apiKeyValue: String = ""
+    @State private var savedName: String?
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
     @State private var showsDeleteConfirmation: Bool = false
 
     private static let providerTypes = ["anthropic", "gemini", "openai"]
+    private static let subscriptionType = "openai"
 
     private enum AmountInput {
         case empty
@@ -204,13 +208,15 @@ struct ProviderEditorSheet: View {
         _name = State(initialValue: provider?.name ?? "")
         _type = State(initialValue: initialType)
         _model = State(initialValue: provider?.model ?? "")
-        _apiKeyEnv = State(initialValue: provider?.apiKeyEnv ?? Self.defaultKeyEnv(for: initialType))
+        let initialKeyEnv = provider?.apiKeyEnv.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        _apiKeyEnv = State(initialValue: initialKeyEnv.isEmpty ? Self.defaultKeyEnv(for: initialType) : initialKeyEnv)
         _baseURL = State(initialValue: provider?.baseUrl ?? "")
         _budget = State(initialValue: Self.editableAmount(provider?.monthlyBudgetUsd))
         _inputPrice = State(initialValue: Self.editableAmount(provider?.inputUsdPerMtok))
         _outputPrice = State(initialValue: Self.editableAmount(provider?.outputUsdPerMtok))
         _cacheReadPrice = State(initialValue: Self.editableAmount(provider?.cacheReadUsdPerMtok))
         _cacheWritePrice = State(initialValue: Self.editableAmount(provider?.cacheWriteUsdPerMtok))
+        _auth = State(initialValue: provider?.auth ?? ProviderAuth.apiKey)
     }
 
     private static func editableAmount(_ value: Double?) -> String {
@@ -257,15 +263,44 @@ struct ProviderEditorSheet: View {
         baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var trimmedKeyValue: String {
+        apiKeyValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var isSubscription: Bool {
+        type == Self.subscriptionType && auth == ProviderAuth.subscription
+    }
+
+    private var subscriptionDefaultModel: String? {
+        let model = store.settings?.subscriptions.first { $0.providerType == Self.subscriptionType }?.defaultModel
+        return model?.isEmpty == false ? model : nil
+    }
+
+    private var modelPlaceholder: String {
+        if isSubscription {
+            return subscriptionDefaultModel ?? "gpt-6.1-sol"
+        }
+        return "claude-opus-5-5"
+    }
+
+    private var apiKeyValueHint: String {
+        let envPath = SettingsPath.collapsed(store.settings?.envPath ?? "~/.k9/.env")
+        return String(localized: "Paste a key to save it to \(envPath). Leave empty to keep the current value.")
+    }
+
     private var isActive: Bool {
         guard let provider else { return false }
         return store.settings?.values.activeProvider == provider.name
     }
 
+    private var originalName: String? {
+        savedName ?? provider?.name
+    }
+
     private var nameError: String? {
         guard !trimmedName.isEmpty else { return nil }
         guard SettingsNameRule.isValid(trimmedName) else { return SettingsNameRule.formatMessage }
-        let others = (store.settings?.providers ?? []).filter { $0.name != provider?.name }
+        let others = (store.settings?.providers ?? []).filter { $0.name != originalName }
         if others.contains(where: { $0.name == trimmedName }) {
             return String(localized: "A provider named \(trimmedName) already exists.")
         }
@@ -284,7 +319,7 @@ struct ProviderEditorSheet: View {
 
     private var keyEnvHint: String {
         let envPath = SettingsPath.collapsed(store.settings?.envPath ?? "~/.k9/.env")
-        if let provider, trimmedKeyEnv == provider.apiKeyEnv {
+        if let provider, provider.auth == ProviderAuth.apiKey, !provider.apiKeyEnv.isEmpty, trimmedKeyEnv == provider.apiKeyEnv {
             return provider.keyConfigured
                 ? String(localized: "\(provider.apiKeyEnv) is configured. K9 only checks whether it is set.")
                 : String(localized: "\(provider.apiKeyEnv) isn't set. Add it to \(envPath) or the server's environment.")
@@ -352,12 +387,17 @@ struct ProviderEditorSheet: View {
     }
 
     private var canSave: Bool {
-        store.connectionState.isConnected
-            && !trimmedName.isEmpty
-            && nameError == nil
-            && !trimmedModel.isEmpty
-            && !trimmedKeyEnv.isEmpty
+        guard store.connectionState.isConnected,
+              !trimmedName.isEmpty,
+              nameError == nil,
+              !trimmedModel.isEmpty
+        else { return false }
+        if isSubscription {
+            return true
+        }
+        return !trimmedKeyEnv.isEmpty
             && keyEnvError == nil
+            && !trimmedKeyValue.contains(where: \.isNewline)
             && baseURLError == nil
             && budgetError == nil
             && !hasPriceError
@@ -396,31 +436,58 @@ struct ProviderEditorSheet: View {
                 .fixedSize()
             }
 
+            if type == Self.subscriptionType {
+                SettingsSheetField(title: String(localized: "Authentication")) {
+                    Picker("", selection: $auth) {
+                        Text("API Key")
+                            .tag(ProviderAuth.apiKey)
+                        Text("ChatGPT Sign-In")
+                            .tag(ProviderAuth.subscription)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+
             SettingsSheetField(title: String(localized: "Model")) {
-                TextField("", text: $model, prompt: Text(verbatim: "claude-opus-5-5"))
+                TextField("", text: $model, prompt: Text(verbatim: modelPlaceholder))
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12.5, design: .monospaced))
             }
 
-            SettingsSheetField(title: String(localized: "API Key Environment Variable"), hint: keyEnvHint, error: keyEnvError) {
-                TextField("", text: $apiKeyEnv, prompt: Text(verbatim: ProviderEditorSheet.defaultKeyEnv(for: type)))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12.5, design: .monospaced))
+            if isSubscription {
+                Text("Uses your ChatGPT sign-in. Calls draw on your ChatGPT plan and are not billed per token.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                SettingsSheetField(title: String(localized: "API Key Environment Variable"), hint: keyEnvHint, error: keyEnvError) {
+                    TextField("", text: $apiKeyEnv, prompt: Text(verbatim: ProviderEditorSheet.defaultKeyEnv(for: type)))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5, design: .monospaced))
+                }
+
+                SettingsSheetField(title: String(localized: "API Key"), hint: apiKeyValueHint) {
+                    SecureField("", text: $apiKeyValue)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5, design: .monospaced))
+                }
+
+                SettingsSheetField(
+                    title: String(localized: "Base URL (Optional)"),
+                    hint: String(localized: "Leave empty to use the provider's default endpoint."),
+                    error: baseURLError
+                ) {
+                    TextField("", text: $baseURL, prompt: Text(verbatim: "https://"))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5, design: .monospaced))
+                }
+
+                Divider()
+
+                billingSection
             }
-
-            SettingsSheetField(
-                title: String(localized: "Base URL (Optional)"),
-                hint: String(localized: "Leave empty to use the provider's default endpoint."),
-                error: baseURLError
-            ) {
-                TextField("", text: $baseURL, prompt: Text(verbatim: "https://"))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12.5, design: .monospaced))
-            }
-
-            Divider()
-
-            billingSection
 
             if let submitError {
                 SettingsSheetError(message: submitError)
@@ -444,6 +511,14 @@ struct ProviderEditorSheet: View {
         .onChange(of: type) { oldValue, newValue in
             if trimmedKeyEnv.isEmpty || trimmedKeyEnv == Self.defaultKeyEnv(for: oldValue) {
                 apiKeyEnv = Self.defaultKeyEnv(for: newValue)
+            }
+            if newValue != Self.subscriptionType {
+                auth = ProviderAuth.apiKey
+            }
+        }
+        .onChange(of: auth) { _, newValue in
+            if newValue == ProviderAuth.subscription, trimmedModel.isEmpty, let subscriptionDefaultModel {
+                model = subscriptionDefaultModel
             }
         }
         .confirmationDialog(
@@ -515,22 +590,36 @@ struct ProviderEditorSheet: View {
         guard canSave, !isSubmitting else { return }
         submitError = nil
         isSubmitting = true
+        let subscription = isSubscription
+        let keyValue = trimmedKeyValue
+        let name = trimmedName
         Task {
             let ok = await store.upsertProvider(
-                originalName: provider?.name,
-                name: trimmedName,
+                originalName: originalName,
+                name: name,
                 type: type,
                 model: trimmedModel,
+                auth: subscription ? ProviderAuth.subscription : ProviderAuth.apiKey,
                 apiKeyEnv: trimmedKeyEnv,
                 baseURL: trimmedBaseURL,
                 billing: billing
             )
-            isSubmitting = false
-            if ok {
-                dismiss()
-            } else {
+            guard ok else {
+                isSubmitting = false
                 submitError = settingsConsumeError(store, fallback: String(localized: "Couldn't save the provider."))
+                return
             }
+            savedName = name
+            if !subscription, !keyValue.isEmpty {
+                let saved = await store.saveSecret(name: trimmedKeyEnv, value: keyValue)
+                guard saved else {
+                    isSubmitting = false
+                    submitError = settingsConsumeError(store, fallback: String(localized: "Couldn't save the API key."))
+                    return
+                }
+            }
+            isSubmitting = false
+            dismiss()
         }
     }
 
