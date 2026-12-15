@@ -472,11 +472,159 @@ export async function approveWorkflowRun(repo: string, runId: number): Promise<v
   }
 }
 
+export const MAX_RUNNERLESS_RUN_ATTEMPTS = 3;
+
+export interface RunnerlessRetryEvent {
+  kind: "rerun" | "exhausted" | "failed";
+  runId: number;
+  attempt: number;
+  checks: string[];
+  error: string | null;
+}
+
+const RUNNER_NOT_ACQUIRED = /was not acquired by runner/i;
+const RUNNERLESS_RERUN_RETRY_MS = 5 * 60_000;
+const runnerlessJobs = new Map<string, boolean>();
+const runnerlessRerunRequests = new Map<string, number>();
+const reportedRunnerlessEvents = new Set<string>();
+
+function parseActionsJobUrl(url: string | null | undefined): { runId: number; jobId: number } | null {
+  const match = /\/actions\/runs\/(\d+)\/job\/(\d+)/.exec(url || "");
+  return match ? { runId: Number(match[1]), jobId: Number(match[2]) } : null;
+}
+
+async function wasRunnerNotAcquired(repo: string, jobId: number): Promise<boolean> {
+  const key = `${repo}#${jobId}`;
+  const known = runnerlessJobs.get(key);
+  if (known !== undefined) {
+    return known;
+  }
+  const res = await runCommand(["gh", "api", `repos/${repo}/check-runs/${jobId}/annotations`], {
+    timeoutMs: 20000,
+  });
+  if (res.exitCode !== 0) {
+    return false;
+  }
+  let annotations: Array<{ message?: string | null }>;
+  try {
+    const parsed = JSON.parse(res.stdout || "[]");
+    annotations = Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return false;
+  }
+  const runnerless = annotations.some((annotation) => RUNNER_NOT_ACQUIRED.test(annotation.message || ""));
+  runnerlessJobs.set(key, runnerless);
+  return runnerless;
+}
+
+async function readWorkflowRunAttempt(
+  repo: string,
+  runId: number
+): Promise<{ completed: boolean; attempt: number } | null> {
+  const res = await runCommand(["gh", "api", `repos/${repo}/actions/runs/${runId}`], { timeoutMs: 20000 });
+  if (res.exitCode !== 0) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(res.stdout) as { status?: string | null; run_attempt?: number | null };
+    return {
+      completed: (parsed.status || "").trim().toLowerCase() === "completed",
+      attempt: Number(parsed.run_attempt) || 1,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function rerunFailedWorkflowJobs(repo: string, runId: number): Promise<string | null> {
+  const res = await runCommand(
+    ["gh", "api", "--method", "POST", `repos/${repo}/actions/runs/${runId}/rerun-failed-jobs`],
+    { timeoutMs: 20000 }
+  );
+  return res.exitCode === 0 ? null : res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
+}
+
+function pushRunnerlessEventOnce(events: RunnerlessRetryEvent[], repo: string, event: RunnerlessRetryEvent): void {
+  const key = `${repo}#${event.runId}:${event.attempt}:${event.kind}:${event.error || ""}`;
+  if (!reportedRunnerlessEvents.has(key)) {
+    reportedRunnerlessEvents.add(key);
+    events.push(event);
+  }
+}
+
+async function retryRunnerlessChecks(
+  repo: string,
+  rollup: GitHubStatusCheckEntry[] | null | undefined
+): Promise<{ rollup: GitHubStatusCheckEntry[] | null | undefined; events: RunnerlessRetryEvent[] }> {
+  const events: RunnerlessRetryEvent[] = [];
+  if (!Array.isArray(rollup) || rollup.length === 0) {
+    return { rollup, events };
+  }
+  const runnerlessByRun = new Map<number, GitHubStatusCheckEntry[]>();
+  const runsWithOtherFailures = new Set<number>();
+  for (const entry of latestCheckEntries(rollup)) {
+    if (isStatusContextEntry(entry)) {
+      continue;
+    }
+    const conclusion = (entry.conclusion || "").trim().toUpperCase();
+    const ids = CI_FAIL_STATES.has(conclusion) ? parseActionsJobUrl(entry.detailsUrl) : null;
+    if (!ids) {
+      continue;
+    }
+    if (conclusion === "CANCELLED" && (await wasRunnerNotAcquired(repo, ids.jobId))) {
+      runnerlessByRun.set(ids.runId, [...(runnerlessByRun.get(ids.runId) || []), entry]);
+    } else {
+      runsWithOtherFailures.add(ids.runId);
+    }
+  }
+  const waiting = new Set<GitHubStatusCheckEntry>();
+  for (const [runId, entries] of runnerlessByRun) {
+    if (runsWithOtherFailures.has(runId)) {
+      continue;
+    }
+    for (const entry of entries) {
+      waiting.add(entry);
+    }
+    const run = await readWorkflowRunAttempt(repo, runId);
+    if (!run || !run.completed) {
+      continue;
+    }
+    const checks = entries.map((entry) => (entry.name || "Check").trim());
+    if (run.attempt >= MAX_RUNNERLESS_RUN_ATTEMPTS) {
+      pushRunnerlessEventOnce(events, repo, { kind: "exhausted", runId, attempt: run.attempt, checks, error: null });
+      continue;
+    }
+    const requestKey = `${repo}#${runId}:${run.attempt}`;
+    const requestedAt = runnerlessRerunRequests.get(requestKey);
+    if (requestedAt !== undefined && Date.now() - requestedAt < RUNNERLESS_RERUN_RETRY_MS) {
+      continue;
+    }
+    const error = await rerunFailedWorkflowJobs(repo, runId);
+    if (error) {
+      pushRunnerlessEventOnce(events, repo, { kind: "failed", runId, attempt: run.attempt, checks, error });
+      continue;
+    }
+    runnerlessRerunRequests.set(requestKey, Date.now());
+    pushRunnerlessEventOnce(events, repo, { kind: "rerun", runId, attempt: run.attempt, checks, error: null });
+  }
+  if (waiting.size === 0) {
+    return { rollup, events };
+  }
+  return {
+    rollup: rollup.map((entry) => (waiting.has(entry) ? { ...entry, status: "QUEUED", conclusion: null } : entry)),
+    events,
+  };
+}
+
 export async function resolvePRCIStatus(
   repo: string,
-  pr: Pick<GitHubPR, "statusCheckRollup" | "headRefOid" | "isCrossRepository" | "mergeStateStatus">
-): Promise<{ ciStatus: CIStatus; checks: CICheckItem[] }> {
-  const summarized = summarizePRChecks(pr.statusCheckRollup);
+  pr: Pick<GitHubPR, "statusCheckRollup" | "headRefOid" | "isCrossRepository" | "mergeStateStatus">,
+  options: { retryRunnerless?: boolean } = {}
+): Promise<{ ciStatus: CIStatus; checks: CICheckItem[]; runnerEvents: RunnerlessRetryEvent[] }> {
+  const retried = options.retryRunnerless
+    ? await retryRunnerlessChecks(repo, pr.statusCheckRollup)
+    : { rollup: pr.statusCheckRollup, events: [] };
+  const summarized = { ...summarizePRChecks(retried.rollup), runnerEvents: retried.events };
   const mergeState = (pr.mergeStateStatus || "").trim().toUpperCase();
   const shouldCheckWorkflowApproval =
     Boolean(pr.headRefOid) &&
@@ -517,6 +665,7 @@ export async function resolvePRCIStatus(
   return {
     ciStatus: "action_required",
     checks: [...summarized.checks, ...syntheticChecks],
+    runnerEvents: retried.events,
   };
 }
 

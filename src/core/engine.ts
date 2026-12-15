@@ -71,6 +71,7 @@ import {
   listOpenIssues,
   listOpenPRs,
   listOpenPRsWithHead,
+  MAX_RUNNERLESS_RUN_ATTEMPTS,
   mergePR,
   postComment,
   readBackPRMergeState,
@@ -90,6 +91,7 @@ import {
   type OpenPRHead,
   type PRBaseState,
   type PRMergeReadBack,
+  type RunnerlessRetryEvent,
 } from "./github";
 import { handedIssueKey, handedIssuesByPR, refreshCommentActivity } from "./comment-activity";
 import {
@@ -861,6 +863,86 @@ function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
+const RUNNERLESS_RETRY_BLOCKED_STATUSES = new Set<TaskStatus>([
+  "archived",
+  "tracking",
+  "on_hold",
+  "security_blocked",
+  "close_recommended",
+]);
+
+function mayRetryRunnerlessChecks(
+  config: RepoScopedConfig,
+  task: TaskRecord | null | undefined,
+  requested: boolean
+): boolean {
+  if (!task || task.kind !== "pr" || RUNNERLESS_RETRY_BLOCKED_STATUSES.has(task.status)) {
+    return false;
+  }
+  return (
+    requested ||
+    Boolean(task.auto_merge_method) ||
+    task.ci_fix_loop_active === 1 ||
+    effectiveAutonomyLevel(config, task) !== "manual"
+  );
+}
+
+function reportRunnerlessRetry(
+  config: RepoScopedConfig,
+  task: TaskRecord,
+  event: RunnerlessRetryEvent,
+  log: LogFn
+): void {
+  const checks = event.checks.join(", ");
+  const evidence = `run=${event.runId} attempt=${event.attempt}/${MAX_RUNNERLESS_RUN_ATTEMPTS} checks=${checks}`;
+  if (event.kind === "rerun") {
+    recordTaskDecision(task.id, {
+      phase: "ci",
+      decision: "rerun:no-runner",
+      why: `GitHub cancelled ${checks} because no runner picked it up, so K9 re-ran it on GitHub instead of treating it as a CI failure`,
+      evidence,
+      result: "rerun",
+    });
+    log(
+      `Re-ran ${checks} of PR #${task.number} on GitHub (attempt ${event.attempt + 1}/${MAX_RUNNERLESS_RUN_ATTEMPTS}): no runner picked it up`
+    );
+    return;
+  }
+  const why =
+    event.kind === "exhausted"
+      ? `GitHub found no runner for ${checks} in ${event.attempt} attempts, so K9 stopped re-running it; re-run it on GitHub once runners are available`
+      : `GitHub found no runner for ${checks} and K9 could not re-run it (${compactDetail(event.error || "")}); re-run it on GitHub`;
+  recordTaskDecision(task.id, {
+    phase: "ci",
+    decision: event.kind === "exhausted" ? "rerun-stopped:no-runner" : "rerun-failed:no-runner",
+    why,
+    evidence,
+    result: "waiting",
+  });
+  log(`PR #${task.number}: ${why}`);
+  if (config.notifications.macos_popup) {
+    notifyMacOS(`K9 · PR #${task.number} CI Runner Unavailable`, why.slice(0, 200), task.title);
+  }
+}
+
+async function resolveTaskCIStatus(
+  config: RepoScopedConfig,
+  task: TaskRecord | null | undefined,
+  pr: Parameters<typeof resolvePRCIStatus>[1],
+  log: LogFn,
+  options: { requested?: boolean } = {}
+): Promise<Awaited<ReturnType<typeof resolvePRCIStatus>>> {
+  const ci = await resolvePRCIStatus(config.repo, pr, {
+    retryRunnerless: mayRetryRunnerlessChecks(config, task, Boolean(options.requested)),
+  });
+  if (task) {
+    for (const event of ci.runnerEvents) {
+      reportRunnerlessRetry(config, task, event, log);
+    }
+  }
+  return ci;
+}
+
 function effectiveAutonomyLevel(config: K9Config, task: TaskRecord): AutonomyLevel {
   if (hasCompetingPR(task)) {
     return "manual";
@@ -1495,7 +1577,7 @@ async function enqueuePRAtHead(
   const log = options.log || (() => {});
   pr.url = await itemUrlInRepo(config, `PR #${pr.number}`, pr.url);
   const taskId = prTaskId(config, pr.number);
-  const ci = await resolvePRCIStatus(config.repo, pr);
+  const ci = await resolveTaskCIStatus(config, db.getTask(taskId), pr, log);
   const ciChecksJson = JSON.stringify(ci.checks);
   const seen = getRepoTask(config, db, taskId);
   assertExistingRowInRepo(config, seen);
@@ -7676,7 +7758,7 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
         tally.left += 1;
         continue;
       }
-      const ci = await resolvePRCIStatus(config.repo, pr);
+      const ci = await resolveTaskCIStatus(config, existing, pr, log);
       const ciChecksJson = JSON.stringify(ci.checks);
       const withinApprovalGrace = Boolean(
         existing && isWithinWorkflowApprovalGrace(taskId, pr.headRefOid, ci.ciStatus)
@@ -8577,7 +8659,7 @@ export async function createPRFromIssueAction(
   refreshTaskDecisionBrief(config, db, prTaskId);
 
   if (fetchedPR) {
-    const ci = await resolvePRCIStatus(config.repo, fetchedPR);
+    const ci = await resolveTaskCIStatus(config, db.getTask(prTaskId), fetchedPR, log);
     db.updateTaskCI(prTaskId, ci.ciStatus, JSON.stringify(ci.checks));
     await syncPRMergeState(config, db, prTaskId, fetchedPR);
   } else {
@@ -8963,7 +9045,7 @@ export async function fixPRCIAction(
   } catch {}
   try {
     livePR = await getPR(config.repo, task.number);
-    const ci = await resolvePRCIStatus(config.repo, livePR);
+    const ci = await resolveTaskCIStatus(config, task, livePR, log);
     liveChecks = ci.checks;
     liveCIStatus = ci.ciStatus;
     if (!isWithinWorkflowApprovalGrace(taskId, livePR.headRefOid, ci.ciStatus)) {
@@ -10054,7 +10136,7 @@ export async function checkActiveCIFixLoops(
       continue;
     }
 
-    const ci = await resolvePRCIStatus(config.repo, pr);
+    const ci = await resolveTaskCIStatus(config, task, pr, log);
     if (isWithinWorkflowApprovalGrace(task.id, pr.headRefOid, ci.ciStatus)) {
       continue;
     }
@@ -10625,7 +10707,7 @@ export async function approvePRWorkflowsAction(
 
   const awaitingRuns = await getAwaitingApprovalWorkflowRuns(config.repo, headSha);
   if (awaitingRuns.length === 0) {
-    const ci = await resolvePRCIStatus(config.repo, livePR);
+    const ci = await resolveTaskCIStatus(config, task, livePR, log);
     db.updateTaskCI(taskId, ci.ciStatus, JSON.stringify(ci.checks));
     await syncPRMergeState(config, db, taskId, livePR);
     await syncPRWatchMetadata(config, db, taskId, livePR, { fetchThreads: false, log });
@@ -10962,10 +11044,13 @@ export async function mergePRAction(
       remoteMergeable = liveInfo.mergeable;
       remoteMergeState = liveInfo.mergeStateStatus;
     }
-    const liveCi = await resolvePRCIStatus(config.repo, {
-      ...livePR,
-      mergeStateStatus: remoteMergeState ?? livePR.mergeStateStatus,
-    });
+    const liveCi = await resolveTaskCIStatus(
+      config,
+      task,
+      { ...livePR, mergeStateStatus: remoteMergeState ?? livePR.mergeStateStatus },
+      log,
+      { requested: true }
+    );
     const inGrace = isWithinWorkflowApprovalGrace(taskId, currentHeadSha, liveCi.ciStatus);
     currentCiStatus = inGrace ? "pending" : liveCi.ciStatus;
     if (!inGrace) {
@@ -11451,10 +11536,12 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
       changed = true;
     }
 
-    const ci = await resolvePRCIStatus(config.repo, {
-      ...pr,
-      mergeStateStatus: mergeStateStatus ?? pr.mergeStateStatus,
-    });
+    const ci = await resolveTaskCIStatus(
+      config,
+      latest,
+      { ...pr, mergeStateStatus: mergeStateStatus ?? pr.mergeStateStatus },
+      log
+    );
     if (isWithinWorkflowApprovalGrace(task.id, pr.headRefOid, ci.ciStatus)) {
       continue;
     }
@@ -12077,7 +12164,7 @@ export async function babysitPRAction(
   const config = scopeConfigForTask(cfg, task);
 
   const livePR = await getPR(config.repo, task.number);
-  const ci = await resolvePRCIStatus(config.repo, livePR);
+  const ci = await resolveTaskCIStatus(config, task, livePR, log, { requested: true });
   const inGrace = isWithinWorkflowApprovalGrace(taskId, livePR.headRefOid, ci.ciStatus);
   if (!inGrace) {
     db.updateTaskCI(taskId, ci.ciStatus, JSON.stringify(ci.checks));
@@ -13694,7 +13781,7 @@ export async function shipStackAction(
     }
 
     const livePR = await getPR(config.repo, current.number);
-    const ci = await resolvePRCIStatus(config.repo, livePR);
+    const ci = await resolveTaskCIStatus(config, current, livePR, log);
     db.updateTaskCI(current.id, ci.ciStatus, JSON.stringify(ci.checks));
     await syncPRMergeState(config, db, current.id, livePR);
     const decision =
