@@ -1,5 +1,7 @@
 import AppKit
+import GhosttyTerminal
 import SwiftUI
+import WebKit
 
 struct TaskListView: View {
     @Bindable var store: K9Store
@@ -335,20 +337,32 @@ struct TaskListView: View {
             guard flags.isEmpty || flags == [.numericPad, .function] || flags == [.function] else {
                 return event
             }
-            guard NSApp.keyWindow?.attachedSheet == nil else {
+            guard let keyWindow = NSApp.keyWindow,
+                  event.window === keyWindow,
+                  keyWindow.attachedSheet == nil,
+                  keyWindow.sheetParent == nil,
+                  keyWindow.parent == nil
+            else {
                 return event
             }
-            if NSApp.keyWindow?.firstResponder is NSTextView {
+            let tab = MainActor.assumeIsolated { store.selectedTab }
+            guard tab.showsTaskList else {
+                return event
+            }
+            if Self.isInteractiveSurfaceResponder(keyWindow.firstResponder) {
+                return event
+            }
+            if keyWindow.firstResponder is NSTextView {
+                let inSearchField = MainActor.assumeIsolated { isSearchFocused }
+                if !inSearchField {
+                    return event
+                }
                 if event.keyCode == 53 {
                     MainActor.assumeIsolated {
                         isSearchFocused = false
                     }
-                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    keyWindow.makeFirstResponder(nil)
                     return nil
-                }
-                let inSearchField = MainActor.assumeIsolated { isSearchFocused }
-                if !inSearchField {
-                    return event
                 }
             }
             if event.keyCode == 126 {
@@ -365,6 +379,17 @@ struct TaskListView: View {
             }
             return event
         }
+    }
+
+    private static func isInteractiveSurfaceResponder(_ responder: NSResponder?) -> Bool {
+        var current = responder as? NSView
+        while let view = current {
+            if view is TerminalView || view is K9SimulatorDisplayNSView || view is WKWebView {
+                return true
+            }
+            current = view.superview
+        }
+        return false
     }
 
     private func removeArrowKeyMonitor() {
