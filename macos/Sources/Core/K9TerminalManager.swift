@@ -255,7 +255,7 @@ private final class RexStreamRelay: @unchecked Sendable {
     }
 }
 
-private final class K9RexTerminalView: TerminalView {
+private final class K9TerminalView: TerminalView {
     var onAttachToWindow: (@MainActor () -> Void)?
 
     override func viewDidMoveToWindow() {
@@ -266,6 +266,13 @@ private final class K9RexTerminalView: TerminalView {
                 onAttachToWindow()
             }
         }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.command), !isMouseCaptured {
+            sendMousePos(x: -1, y: -1, modifiers: [])
+        }
+        super.mouseDown(with: event)
     }
 }
 
@@ -323,6 +330,9 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
             theme: Self.terminalTheme(appearance: appearance, remoteTheme: nil, lastRexTheme: lastRexTheme),
             terminalConfiguration: appearance.terminalConfiguration()
         )
+        state.onOpenURL = { url, kind in
+            Self.openTerminalURL(url, kind: kind)
+        }
         self.viewState = state
 
         switch kind {
@@ -378,6 +388,9 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
                 envVars: ["TERM_PROGRAM": "K9"],
                 context: .window
             )
+            state.makePlatformView = {
+                K9TerminalView(frame: .zero)
+            }
             state.onClose = { [weak self] _ in
                 Task { @MainActor in
                     self?.hasExited = true
@@ -395,7 +408,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         )
         relay.bind(self)
         viewState.makePlatformView = { [weak self] in
-            let view = K9RexTerminalView(frame: .zero)
+            let view = K9TerminalView(frame: .zero)
             view.onAttachToWindow = { [weak self] in
                 self?.checkSurfaceIdentity()
             }
@@ -568,6 +581,75 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         guard streamStarted, let demoReplay else { return }
         demoReplay.terminal.discardPendingOutput()
         demoReplay.terminal.receiveReplay(demoReplay.bytes)
+    }
+
+    private static func openTerminalURL(_ rawURL: String, kind: TerminalOpenURLKind) -> Bool {
+        switch kind {
+        case .text, .html:
+            return false
+        case .osc8, .unknown:
+            break
+        }
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+
+        if trimmed.hasPrefix("~/") || trimmed.hasPrefix("/") {
+            return openLocalPath(trimmed)
+        }
+
+        let parsed = URL(string: trimmed)
+            ?? trimmed.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:))
+        guard let url = parsed, let scheme = url.scheme?.lowercased() else {
+            return false
+        }
+
+        switch scheme {
+        case "http", "https", "mailto":
+            return NSWorkspace.shared.open(url)
+        case "file":
+            guard isLocalHostName(url.host ?? "") else {
+                return false
+            }
+            if url.host?.isEmpty != false, NSWorkspace.shared.open(url) {
+                return true
+            }
+            return openLocalPath(url.path)
+        default:
+            return false
+        }
+    }
+
+    private static func openLocalPath(_ rawPath: String) -> Bool {
+        let expanded = (rawPath as NSString).expandingTildeInPath
+        if FileManager.default.fileExists(atPath: expanded) {
+            return NSWorkspace.shared.open(URL(fileURLWithPath: expanded))
+        }
+        if let stripped = stripLineColumnSuffix(from: expanded),
+           FileManager.default.fileExists(atPath: stripped)
+        {
+            return NSWorkspace.shared.open(URL(fileURLWithPath: stripped))
+        }
+        return NSWorkspace.shared.open(URL(fileURLWithPath: expanded))
+    }
+
+    private static func stripLineColumnSuffix(from path: String) -> String? {
+        guard let range = path.range(of: #":\d+(?::\d+)?$"#, options: .regularExpression) else {
+            return nil
+        }
+        return String(path[..<range.lowerBound])
+    }
+
+    private static func isLocalHostName(_ host: String) -> Bool {
+        let normalized = host.lowercased()
+        if normalized.isEmpty || normalized == "localhost" {
+            return true
+        }
+        let localFull = ProcessInfo.processInfo.hostName.lowercased()
+        if normalized == localFull {
+            return true
+        }
+        let localShort = localFull.split(separator: ".").first.map(String.init) ?? localFull
+        return normalized == localShort || normalized == "\(localShort).local"
     }
 
     private static func message(for problem: RexStreamProblem) -> String {
