@@ -203,11 +203,13 @@ struct WorkbenchSubConversationView: View {
 
     private func openScreenshot(_ filename: String) {
         guard let onOpenLightbox, let task = store.task(for: taskId) else { return }
+        let artifacts = store.artifacts(for: task.id)
+        let simulatorName = store.simulator(for: task.simulatorUdid ?? artifacts.runResult?.simulatorUdid)?.name
         if let context = ScreenshotLightboxContext(
             reference: filename,
             task: task,
-            artifacts: store.artifacts(for: task.id),
-            simulatorName: store.simulator(for: task.simulatorUdid)?.name,
+            artifacts: artifacts,
+            simulatorName: simulatorName,
             workbenchSessionId: sessionId
         ) {
             onOpenLightbox(context)
