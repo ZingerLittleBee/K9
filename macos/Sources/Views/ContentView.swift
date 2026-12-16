@@ -24,6 +24,7 @@ struct ContentView: View {
     @AppStorage("k9.taskListWidth") private var taskListWidth: Double = 340
     @State private var taskListDragStartWidth: CGFloat?
     @State private var windowWidth: CGFloat = 1320
+    @State private var windowHeight: CGFloat = 860
     @State private var isSidebarDrawerPresented = false
     @State private var compactShowsDetail = false
     @State private var lastOpenedTaskId: String?
@@ -263,6 +264,13 @@ struct ContentView: View {
                 windowWidth = newWidth
             }
         }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { newHeight in
+            if abs(newHeight - windowHeight) >= 1 {
+                windowHeight = newHeight
+            }
+        }
         .onChange(of: usesInlineSidebar) { _, inline in
             if inline && isSidebarDrawerPresented {
                 isSidebarDrawerPresented = false
@@ -318,9 +326,13 @@ struct ContentView: View {
                 .k9PreventInitialAutoFocus()
         }
         .sheet(item: $lightboxContext) { context in
-            ScreenshotLightboxSheet(store: store, context: context)
-                .focusEffectDisabled()
-                .k9PreventInitialAutoFocus()
+            ScreenshotLightboxSheet(
+                store: store,
+                context: context,
+                availableSize: CGSize(width: windowWidth, height: windowHeight)
+            )
+            .focusEffectDisabled()
+            .k9PreventInitialAutoFocus()
         }
         .sheet(item: $pendingPublishDraft) { draft in
             DraftPublishConfirmationSheet(

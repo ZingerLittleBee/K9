@@ -810,7 +810,7 @@ struct K9ActionButtonLabel: View {
     }
 }
 
-private extension NSColor {
+extension NSColor {
     static func k9Dynamic(dark: NSColor, light: NSColor) -> NSColor {
         NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
@@ -1706,17 +1706,6 @@ struct K9ScreenshotLayout: Hashable {
         aspectRatio > 1.02
     }
 
-    var symbolName: String {
-        switch frame {
-        case .browser:
-            return "globe"
-        case .tablet:
-            return isLandscape ? "ipad.landscape" : "ipad"
-        case .phone:
-            return isLandscape ? "iphone.landscape" : "iphone"
-        }
-    }
-
     static func collectionSymbolName(
         task: TaskRecord,
         simulatorName: String?,
@@ -1737,154 +1726,6 @@ struct K9ScreenshotLayout: Hashable {
         }
         return K9ScreenshotFrame.symbolName(forSimulatorName: simulatorName)
     }
-
-    private func fittedSize(maxWidth: CGFloat, maxHeight: CGFloat) -> CGSize {
-        let ratio = max(0.25, min(4.0, aspectRatio))
-        let width: CGFloat
-        let height: CGFloat
-        if maxWidth / maxHeight > ratio {
-            height = maxHeight
-            width = round(height * ratio)
-        } else {
-            width = maxWidth
-            height = round(width / ratio)
-        }
-        return CGSize(width: max(1, width), height: max(1, height))
-    }
-
-    var compareImageSize: CGSize {
-        switch frame {
-        case .browser:
-            return CGSize(width: 220, height: 138)
-        case .phone:
-            if isLandscape {
-                return fittedSize(maxWidth: 260, maxHeight: 168)
-            }
-            return fittedSize(maxWidth: 168, maxHeight: 288)
-        case .tablet:
-            if isLandscape {
-                return fittedSize(maxWidth: 272, maxHeight: 204)
-            }
-            return fittedSize(maxWidth: 224, maxHeight: 286)
-        }
-    }
-
-    var thumbnailImageSize: CGSize {
-        switch frame {
-        case .browser:
-            return CGSize(width: 288, height: 180)
-        case .phone:
-            if isLandscape {
-                return fittedSize(maxWidth: 288, maxHeight: 180)
-            }
-            return fittedSize(maxWidth: 184, maxHeight: 318)
-        case .tablet:
-            if isLandscape {
-                return fittedSize(maxWidth: 296, maxHeight: 222)
-            }
-            return fittedSize(maxWidth: 244, maxHeight: 316)
-        }
-    }
-
-    var railThumbnailSize: CGSize {
-        switch frame {
-        case .browser:
-            return CGSize(width: 64, height: 40)
-        case .phone:
-            if isLandscape {
-                return fittedSize(maxWidth: 64, maxHeight: 44)
-            }
-            return fittedSize(maxWidth: 54, maxHeight: 112)
-        case .tablet:
-            if isLandscape {
-                return fittedSize(maxWidth: 64, maxHeight: 52)
-            }
-            return fittedSize(maxWidth: 64, maxHeight: 86)
-        }
-    }
-
-    var railCornerRadius: CGFloat {
-        switch frame {
-        case .browser: return 6
-        case .tablet: return 6
-        case .phone: return isLandscape ? 6 : 8
-        }
-    }
-
-    var cardBezelPadding: CGFloat {
-        switch frame {
-        case .browser: return 4
-        case .phone: return 4
-        case .tablet: return 5
-        }
-    }
-
-    var cardInnerRadius: CGFloat {
-        switch frame {
-        case .browser: return 6
-        case .phone: return isLandscape ? 14 : 18
-        case .tablet: return 9
-        }
-    }
-
-    var cardOuterRadius: CGFloat {
-        switch frame {
-        case .browser: return 9
-        case .phone: return cardInnerRadius + cardBezelPadding
-        case .tablet: return cardInnerRadius + cardBezelPadding
-        }
-    }
-
-    var compareBoxHeight: CGFloat {
-        compareImageSize.height + cardBezelPadding * 2
-    }
-
-    var thumbnailBoxHeight: CGFloat {
-        thumbnailImageSize.height + cardBezelPadding * 2
-    }
-
-    var thumbnailContentMode: ContentMode {
-        frame == .browser ? .fill : .fit
-    }
-
-    func lightboxMetrics(
-        maxWidth: CGFloat,
-        maxHeight: CGFloat
-    ) -> (imageSize: CGSize, bezelPadding: CGFloat, innerRadius: CGFloat, outerRadius: CGFloat) {
-        let initialBezel: CGFloat
-        switch frame {
-        case .browser: initialBezel = 5
-        case .phone: initialBezel = 7
-        case .tablet: initialBezel = 9
-        }
-        let availW = max(40, maxWidth - initialBezel * 2)
-        let availH = max(40, maxHeight - initialBezel * 2)
-        let fitted = fittedSize(maxWidth: availW, maxHeight: availH)
-        let shortEdge = min(fitted.width, fitted.height)
-
-        let bezelPadding: CGFloat
-        let innerRadius: CGFloat
-        let outerRadius: CGFloat
-        switch frame {
-        case .browser:
-            bezelPadding = 5
-            innerRadius = 8
-            outerRadius = 12
-        case .phone:
-            bezelPadding = 7
-            innerRadius = min(max(round(shortEdge * 0.12), 14), 24)
-            outerRadius = innerRadius + bezelPadding
-        case .tablet:
-            bezelPadding = min(max(round(shortEdge * 0.026), 7), 12)
-            innerRadius = min(max(round(shortEdge * 0.044), 8), 16)
-            outerRadius = innerRadius + bezelPadding
-        }
-
-        let finalAvailW = max(40, maxWidth - bezelPadding * 2)
-        let finalAvailH = max(40, maxHeight - bezelPadding * 2)
-        let finalSize = fittedSize(maxWidth: finalAvailW, maxHeight: finalAvailH)
-        return (finalSize, bezelPadding, innerRadius, outerRadius)
-    }
 }
 
 struct ScreenshotLightboxContext: Identifiable, Equatable {
@@ -1895,9 +1736,8 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
     let simulatorName: String?
     let initialIndex: Int
     let initialCompareMode: Bool
-    let initialCompareLeftIndex: Int?
-    let initialCompareRightIndex: Int?
     let pairs: [TaskScreenshotPair]
+    let allowsChat: Bool
     let workbenchSessionId: String?
 
     init(
@@ -1907,9 +1747,8 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
         simulatorName: String?,
         initialIndex: Int,
         initialCompareMode: Bool = false,
-        initialCompareLeftIndex: Int? = nil,
-        initialCompareRightIndex: Int? = nil,
         pairs: [TaskScreenshotPair] = [],
+        allowsChat: Bool = true,
         workbenchSessionId: String? = nil
     ) {
         self.task = task
@@ -1918,9 +1757,8 @@ struct ScreenshotLightboxContext: Identifiable, Equatable {
         self.simulatorName = simulatorName
         self.initialIndex = initialIndex
         self.initialCompareMode = initialCompareMode
-        self.initialCompareLeftIndex = initialCompareLeftIndex
-        self.initialCompareRightIndex = initialCompareRightIndex
         self.pairs = pairs
+        self.allowsChat = allowsChat
         self.workbenchSessionId = workbenchSessionId
     }
 
