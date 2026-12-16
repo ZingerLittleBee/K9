@@ -85,7 +85,7 @@ import {
 import { getCanonicalRepoSlug } from "./github";
 import { closeIdleFinishedTabs } from "./idle-tabs";
 import { isServerAlive, sendIpcRequest } from "./ipc";
-import { AUTH_PATH, CONFIG_PATH, EXECUTABLE_PATH, IS_STANDALONE, LOG_PATH, PID_PATH, SOCK_PATH } from "./paths";
+import { AUTH_PATH, CONFIG_PATH, EXECUTABLE_PATH, IS_STANDALONE, LOG_PATH, PID_PATH, RUNS_DIR, SOCK_PATH } from "./paths";
 import {
   dismissProjectDraft,
   dropProjectDraft,
@@ -185,6 +185,8 @@ import type {
   WorkbenchStreamEvent,
 } from "./types";
 import { IPC_ACTIONS } from "./types";
+import { startWebConsoleServer } from "../web/server";
+import type { WebConsoleHandle, WebStreamEvent } from "../web/types";
 
 const DEMO_ACTIONS = new Set<IpcRequest["action"]>([
   "ping",
@@ -257,6 +259,8 @@ export async function runServerDaemon(): Promise<void> {
   let onConfigRecovered: ((cfg: K9Config) => void) | null = null;
   let pollIntervalEffectiveSeconds = lastValidConfig.poll_interval_seconds;
   const subscribers = new Set<net.Socket>();
+  const webListeners = new Set<(event: WebStreamEvent) => void>();
+  let webConsole: WebConsoleHandle | null = null;
   let paused = false;
   let pauseCount = 0;
   let ticking = false;
@@ -324,6 +328,11 @@ export async function runServerDaemon(): Promise<void> {
     for (const sock of subscribers) {
       try {
         sock.write(encoded);
+      } catch {}
+    }
+    for (const listener of webListeners) {
+      try {
+        listener({ type: "log", message: stamped });
       } catch {}
     }
   };
@@ -572,9 +581,11 @@ export async function runServerDaemon(): Promise<void> {
   };
 
   const broadcastSnapshot = () => {
+    let snapshot: ServerSnapshot;
     let encoded: string;
     try {
-      const ev: IpcEvent = { type: "snapshot", snapshot: buildSnapshot() };
+      snapshot = buildSnapshot();
+      const ev: IpcEvent = { type: "snapshot", snapshot };
       encoded = `${JSON.stringify(ev)}\n`;
     } catch (err) {
       log(`Snapshot error: ${err instanceof Error ? err.message : String(err)}`);
@@ -583,6 +594,11 @@ export async function runServerDaemon(): Promise<void> {
     for (const sock of subscribers) {
       try {
         sock.write(encoded);
+      } catch {}
+    }
+    for (const listener of webListeners) {
+      try {
+        listener({ type: "snapshot", snapshot });
       } catch {}
     }
   };
@@ -2481,6 +2497,11 @@ export async function runServerDaemon(): Promise<void> {
     stopWorkbenchMonitor = null;
     stopAllProjectDrafts();
     stopAllSubscriptionLogins();
+    if (webConsole) {
+      webConsole.stop();
+      webConsole = null;
+    }
+    webListeners.clear();
 
     const ev: IpcEvent = { type: "shutdown", message: reason };
     const encoded = `${JSON.stringify(ev)}\n`;
@@ -2517,6 +2538,47 @@ export async function runServerDaemon(): Promise<void> {
   process.on("SIGTERM", () => shutdown("Received SIGTERM"));
   process.on("SIGINT", () => shutdown("Received SIGINT"));
 
+  const startEmbeddedWebConsole = (cfg: K9Config) => {
+    if (webConsole) return;
+    const envEnabled = process.env.K9_WEB_ENABLED === "1" || process.env.K9_WEB_ENABLED === "true";
+    if (!cfg.web.enabled && !envEnabled) {
+      return;
+    }
+    const host = (process.env.K9_WEB_HOST || "").trim() || cfg.web.host;
+    const rawEnvPort = process.env.K9_WEB_PORT ? Number(process.env.K9_WEB_PORT) : Number.NaN;
+    const port =
+      Number.isInteger(rawEnvPort) && rawEnvPort >= 0 && rawEnvPort <= 65535
+        ? rawEnvPort
+        : cfg.web.port;
+    try {
+      webConsole = startWebConsoleServer(
+        {
+          demoMode: DEMO_MODE,
+          runsDir: RUNS_DIR,
+          getSnapshot: async () => buildSnapshot(),
+          subscribe: (listener) => {
+            webListeners.add(listener);
+            return () => {
+              webListeners.delete(listener);
+            };
+          },
+          request: async (action, payload) => {
+            const res = await sendIpcRequest(action, payload, 60000);
+            return {
+              ok: res.ok === true,
+              data: res.data,
+              error: res.error,
+              snapshot: res.snapshot,
+            };
+          },
+        },
+        { host, port, log }
+      );
+    } catch (err) {
+      log(`Web Console failed to start on ${host}:${port}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
   server.listen(SOCK_PATH, async () => {
     let bootCfg: K9Config | null = null;
     if (!DEMO_MODE) {
@@ -2526,6 +2588,7 @@ export async function runServerDaemon(): Promise<void> {
         includeGitHub: Boolean(bootCfg && hasAnyGitHubSyncRepo(bootCfg)),
       });
     }
+    startEmbeddedWebConsole(bootCfg ?? readConfig() ?? lastValidConfig);
     try {
       if (bootCfg) {
         runPendingBackfill(bootCfg);

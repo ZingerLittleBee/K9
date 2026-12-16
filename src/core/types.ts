@@ -207,6 +207,12 @@ export interface BuildCacheConfig {
   enable_cas: boolean;
 }
 
+export interface WebConsoleConfig {
+  enabled: boolean;
+  host: string;
+  port: number;
+}
+
 export type SelfPRMode = "track_only" | "ignore" | "auto";
 export type AutonomyLevel = "manual" | "babysit" | "autopilot";
 export type BlockerTier = "merge-conflicts" | "review-threads" | "failing-checks" | "merge-gate" | "ready";
@@ -300,6 +306,7 @@ export interface K9Config {
     names: string[];
   };
   build_cache: BuildCacheConfig;
+  web: WebConsoleConfig;
 }
 
 export interface RepoScopedConfig extends K9Config {
