@@ -262,11 +262,12 @@ struct InspectorView: View {
     }
 
     private func openScreenshot(_ filename: String, task: TaskRecord, artifacts: TaskArtifacts) {
+        let simulatorName = store.simulator(for: task.simulatorUdid ?? artifacts.runResult?.simulatorUdid)?.name
         if let context = ScreenshotLightboxContext(
             reference: filename,
             task: task,
             artifacts: artifacts,
-            simulatorName: store.simulator(for: task.simulatorUdid)?.name
+            simulatorName: simulatorName
         ) {
             onOpenLightbox(context)
         }
@@ -444,6 +445,8 @@ struct InspectorView: View {
                         draftCard(draft: draft, task: task, highlighted: focusedDraft?.id == draft.id)
                     }
 
+                    let screenshotSimulatorName = simulator?.name ?? store.simulator(for: runResult?.simulatorUdid)?.name
+
                     if task.capturesScreenshots && artifacts.noVisualChange {
                         NonVisualVerificationCardView(reason: artifacts.visualSkipReason)
                     }
@@ -453,7 +456,7 @@ struct InspectorView: View {
                             task: task,
                             artifacts: artifacts,
                             checks: artifacts.screenshotChecks.isEmpty ? checks : artifacts.screenshotChecks,
-                            simulatorName: simulator?.name
+                            simulatorName: screenshotSimulatorName
                         )
                     }
 
@@ -463,7 +466,7 @@ struct InspectorView: View {
                             checks: checks,
                             screenshotChecks: artifacts.screenshotChecks,
                             screenshots: artifacts.screenshots,
-                            simulatorName: simulator?.name,
+                            simulatorName: screenshotSimulatorName,
                             pairs: artifacts.screenshotPairs
                         )
                     }
@@ -564,7 +567,7 @@ struct InspectorView: View {
                         } label: {
                             K9MetaTag(
                                 text: sim.name,
-                                symbolName: "iphone"
+                                symbolName: K9ScreenshotFrame.symbolName(forSimulatorName: sim.name)
                             )
                         }
                         .buttonStyle(K9PressableStyle())
@@ -3100,8 +3103,37 @@ struct InspectorView: View {
             ? Set(pairs.flatMap { [$0.before.shot.id, $0.after.shot.id] })
             : []
         let groups = screenshotGroups(screenshots: screenshots, excluding: pairedIds, unpaired: showPairedLayout)
-        let shotFrame = K9ScreenshotFrame(task: task)
-        let stripHeight: CGFloat = (shotFrame == .browser ? 294 : 432) + (groups.contains { $0.title != nil } ? 24 : 0)
+        let layoutsById: [String: K9ScreenshotLayout] = Dictionary(
+            uniqueKeysWithValues: screenshots.map { shot in
+                (shot.id, K9ScreenshotLayout(task: task, simulatorName: simulatorName, url: shot.url))
+            }
+        )
+        let fallbackLayout = K9ScreenshotLayout(task: task, simulatorName: simulatorName)
+        let layoutFor: (TaskScreenshot) -> K9ScreenshotLayout = { shot in
+            layoutsById[shot.id] ?? fallbackLayout
+        }
+        let headerSymbolName = K9ScreenshotLayout.collectionSymbolName(
+            task: task,
+            simulatorName: simulatorName,
+            layouts: screenshots.map(layoutFor)
+        )
+        let pairCardHeights: [CGFloat] = showPairedLayout
+            ? pairs.map { pair in
+                104 + max(layoutFor(pair.before.shot).compareBoxHeight, layoutFor(pair.after.shot).compareBoxHeight)
+            }
+            : []
+        let groupCardHeights: [CGFloat] = groups.flatMap { group in
+            group.entries.map { entry in
+                74 + layoutFor(entry.shot).thumbnailBoxHeight
+            }
+        }
+        let maxPairCardHeight = pairCardHeights.max() ?? 0
+        let maxGroupCardHeight = groupCardHeights.max() ?? 0
+        let groupHeaderExtra: CGFloat = groups.contains { $0.title != nil } ? 24 : 0
+        let pairCardHeight = maxPairCardHeight > 0 ? maxPairCardHeight : maxGroupCardHeight
+        let groupCardHeight = maxGroupCardHeight > 0 ? maxGroupCardHeight : maxPairCardHeight
+        let stripContentHeight = max(maxPairCardHeight, maxGroupCardHeight + groupHeaderExtra)
+        let stripHeight: CGFloat = (stripContentHeight > 0 ? stripContentHeight : 400) + 32
         let openLightbox: (Int, Bool, ScreenshotComparePair?) -> Void = { index, compare, pair in
             onOpenLightbox(
                 ScreenshotLightboxContext(
@@ -3122,7 +3154,7 @@ struct InspectorView: View {
             title: task.isWebRepo
                 ? String(localized: "Browser Screenshot Gallery")
                 : String(localized: "Simulator Screenshot Gallery"),
-            symbolName: shotFrame.symbolName,
+            symbolName: headerSymbolName,
             isExpanded: isScreenshotsExpanded,
             reduceMotion: reduceMotion,
             onToggle: { isScreenshotsExpanded.toggle() }
@@ -3201,7 +3233,9 @@ struct InspectorView: View {
                             ForEach(pairs) { pair in
                                 ScreenshotComparePairCard(
                                     pair: pair,
-                                    shotFrame: shotFrame,
+                                    beforeLayout: layoutFor(pair.before.shot),
+                                    afterLayout: layoutFor(pair.after.shot),
+                                    cardHeight: pairCardHeight,
                                     reduceMotion: reduceMotion,
                                     onTapShot: { index in
                                         openLightbox(index, false, pair)
@@ -3214,7 +3248,12 @@ struct InspectorView: View {
                         }
 
                         ForEach(groups) { group in
-                            screenshotGroupColumn(group: group, shotFrame: shotFrame) { index in
+                            screenshotGroupColumn(
+                                group: group,
+                                cardHeight: groupCardHeight,
+                                layoutsById: layoutsById,
+                                fallbackLayout: fallbackLayout
+                            ) { index in
                                 openLightbox(index, false, nil)
                             }
                         }
@@ -3278,7 +3317,9 @@ struct InspectorView: View {
 
     private func screenshotGroupColumn(
         group: ScreenshotGroup,
-        shotFrame: K9ScreenshotFrame,
+        cardHeight: CGFloat,
+        layoutsById: [String: K9ScreenshotLayout],
+        fallbackLayout: K9ScreenshotLayout,
         onTap: @escaping (Int) -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -3303,7 +3344,8 @@ struct InspectorView: View {
                     ScreenshotThumbnailCard(
                         index: entry.index,
                         shot: entry.shot,
-                        shotFrame: shotFrame,
+                        layout: layoutsById[entry.shot.id] ?? fallbackLayout,
+                        cardHeight: cardHeight,
                         reduceMotion: reduceMotion
                     ) {
                         onTap(entry.index)
@@ -4960,7 +5002,9 @@ private struct ScreenshotGroup: Identifiable {
 
 private struct ScreenshotComparePairCard: View {
     let pair: ScreenshotComparePair
-    let shotFrame: K9ScreenshotFrame
+    let beforeLayout: K9ScreenshotLayout
+    let afterLayout: K9ScreenshotLayout
+    let cardHeight: CGFloat
     let reduceMotion: Bool
     let onTapShot: (Int) -> Void
     let onExpandCompare: () -> Void
@@ -4968,6 +5012,14 @@ private struct ScreenshotComparePairCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredSide: String?
     @State private var isCardHovered = false
+
+    private var visualSlotHeight: CGFloat {
+        max(cardHeight - 104, max(beforeLayout.compareBoxHeight, afterLayout.compareBoxHeight))
+    }
+
+    private var arrowTopOffset: CGFloat {
+        20 + max(0, (visualSlotHeight - 22) / 2)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -5013,13 +5065,14 @@ private struct ScreenshotComparePairCard: View {
                 compareColumn(
                     sideId: "before",
                     entry: pair.before,
+                    layout: beforeLayout,
                     phaseLabel: String(localized: "Before"),
                     hue: .amber
                 )
 
                 VStack {
                     Spacer()
-                        .frame(height: shotFrame == .browser ? 82 : 144)
+                        .frame(height: arrowTopOffset)
                     Image(systemName: "arrow.right")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(K9TextColor.secondary)
@@ -5031,13 +5084,14 @@ private struct ScreenshotComparePairCard: View {
                 compareColumn(
                     sideId: "after",
                     entry: pair.after,
+                    layout: afterLayout,
                     phaseLabel: String(localized: "After"),
                     hue: .green
                 )
             }
         }
         .padding(10)
-        .frame(height: shotFrame == .browser ? 250 : 400, alignment: .top)
+        .frame(height: cardHeight, alignment: .top)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(K9Surface.cardFill(colorScheme))
@@ -5056,25 +5110,19 @@ private struct ScreenshotComparePairCard: View {
         }
     }
 
-    private var imageSize: CGSize {
-        shotFrame == .browser ? CGSize(width: 220, height: 138) : CGSize(width: 134, height: 288)
-    }
-
-    private var innerRadius: CGFloat {
-        shotFrame == .browser ? 6 : 18
-    }
-
-    private var outerRadius: CGFloat {
-        shotFrame == .browser ? 9 : 22
-    }
-
     private func compareColumn(
         sideId: String,
         entry: (index: Int, shot: TaskScreenshot),
+        layout: K9ScreenshotLayout,
         phaseLabel: String,
         hue: K9Hue
     ) -> some View {
         let isSideHovered = hoveredSide == sideId
+        let imageSize = layout.compareImageSize
+        let bezelPadding = layout.cardBezelPadding
+        let innerRadius = layout.cardInnerRadius
+        let outerRadius = layout.cardOuterRadius
+        let columnWidth = imageSize.width + bezelPadding * 2
         return Button {
             onTapShot(entry.index)
         } label: {
@@ -5095,32 +5143,35 @@ private struct ScreenshotComparePairCard: View {
                 }
                 .frame(height: 14)
 
-                K9AsyncThumbnailImage(url: entry.shot.url)
-                    .frame(width: imageSize.width, height: imageSize.height, alignment: .top)
-                    .clipShape(RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
-                    .padding(4)
-                    .background(
-                        RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
-                            .fill(Color(red: 0.06, green: 0.06, blue: 0.075))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
-                            .strokeBorder(
-                                isSideHovered ? hue.baseColor.opacity(0.65) : hue.baseColor.opacity(0.24),
-                                lineWidth: isSideHovered ? 1.25 : 0.75
-                            )
-                    )
-                    .shadow(color: Color.black.opacity(isSideHovered ? 0.28 : 0.14), radius: isSideHovered ? 10 : 4, y: isSideHovered ? 4 : 2)
-                    .offset(y: (!reduceMotion && isSideHovered) ? -2 : 0)
+                ZStack {
+                    K9AsyncThumbnailImage(url: entry.shot.url, contentMode: layout.thumbnailContentMode)
+                        .frame(width: imageSize.width, height: imageSize.height, alignment: .center)
+                        .clipShape(RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
+                        .padding(bezelPadding)
+                        .background(
+                            RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
+                                .fill(Color(red: 0.06, green: 0.06, blue: 0.075))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
+                                .strokeBorder(
+                                    isSideHovered ? hue.baseColor.opacity(0.65) : hue.baseColor.opacity(0.24),
+                                    lineWidth: isSideHovered ? 1.25 : 0.75
+                                )
+                        )
+                        .shadow(color: Color.black.opacity(isSideHovered ? 0.28 : 0.14), radius: isSideHovered ? 10 : 4, y: isSideHovered ? 4 : 2)
+                        .offset(y: (!reduceMotion && isSideHovered) ? -2 : 0)
+                }
+                .frame(width: columnWidth, height: visualSlotHeight, alignment: .center)
 
                 Text(entry.shot.caption ?? entry.shot.filename)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                    .frame(width: imageSize.width + 8, height: 28, alignment: .topLeading)
+                    .frame(width: columnWidth, height: 28, alignment: .topLeading)
             }
-            .frame(width: imageSize.width + 8, alignment: .topLeading)
+            .frame(width: columnWidth, alignment: .topLeading)
             .contentShape(Rectangle())
         }
         .buttonStyle(K9PressableStyle(pressedScale: 0.985))
@@ -5136,7 +5187,8 @@ private struct ScreenshotComparePairCard: View {
 private struct ScreenshotThumbnailCard: View {
     let index: Int
     let shot: TaskScreenshot
-    let shotFrame: K9ScreenshotFrame
+    let layout: K9ScreenshotLayout
+    let cardHeight: CGFloat
     let reduceMotion: Bool
     let onTap: () -> Void
 
@@ -5148,15 +5200,27 @@ private struct ScreenshotThumbnailCard: View {
     }
 
     private var imageSize: CGSize {
-        shotFrame == .browser ? CGSize(width: 288, height: 180) : CGSize(width: 148, height: 318)
+        layout.thumbnailImageSize
+    }
+
+    private var bezelPadding: CGFloat {
+        layout.cardBezelPadding
     }
 
     private var innerRadius: CGFloat {
-        shotFrame == .browser ? 6 : 18
+        layout.cardInnerRadius
     }
 
     private var outerRadius: CGFloat {
-        shotFrame == .browser ? 9 : 22
+        layout.cardOuterRadius
+    }
+
+    private var columnWidth: CGFloat {
+        imageSize.width + bezelPadding * 2
+    }
+
+    private var visualSlotHeight: CGFloat {
+        max(cardHeight - 74, layout.thumbnailBoxHeight)
     }
 
     var body: some View {
@@ -5180,23 +5244,26 @@ private struct ScreenshotThumbnailCard: View {
                     .frame(height: 14)
                 }
 
-                K9AsyncThumbnailImage(url: shot.url)
-                    .frame(width: imageSize.width, height: imageSize.height, alignment: .top)
-                    .clipShape(RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
-                    .padding(4)
-                    .background(
-                        RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
-                            .fill(Color(red: 0.06, green: 0.06, blue: 0.075))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
-                            .strokeBorder(
-                                isHovered
-                                    ? (phaseHue?.baseColor.opacity(0.6) ?? Color.accentColor.opacity(0.55))
-                                    : Color.white.opacity(0.14),
-                                lineWidth: isHovered ? 1.1 : 0.75
-                            )
-                    )
+                ZStack {
+                    K9AsyncThumbnailImage(url: shot.url, contentMode: layout.thumbnailContentMode)
+                        .frame(width: imageSize.width, height: imageSize.height, alignment: .center)
+                        .clipShape(RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
+                        .padding(bezelPadding)
+                        .background(
+                            RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
+                                .fill(Color(red: 0.06, green: 0.06, blue: 0.075))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
+                                .strokeBorder(
+                                    isHovered
+                                        ? (phaseHue?.baseColor.opacity(0.6) ?? Color.accentColor.opacity(0.55))
+                                        : Color.white.opacity(0.14),
+                                    lineWidth: isHovered ? 1.1 : 0.75
+                                )
+                        )
+                }
+                .frame(width: columnWidth, height: visualSlotHeight, alignment: .center)
 
                 Text("\(String(index + 1)). \(shot.caption ?? shot.filename)")
                     .font(.system(size: 11, weight: .semibold))
@@ -5215,9 +5282,9 @@ private struct ScreenshotThumbnailCard: View {
                         .frame(height: 14, alignment: .leading)
                 }
             }
-            .frame(width: imageSize.width + 8, alignment: .topLeading)
+            .frame(width: columnWidth, alignment: .topLeading)
             .padding(10)
-            .frame(height: shotFrame == .browser ? 262 : 400, alignment: .top)
+            .frame(height: cardHeight, alignment: .top)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(K9Surface.cardFill(colorScheme))
