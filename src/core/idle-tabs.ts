@@ -1,6 +1,7 @@
 import type { K9Database } from "./db";
 import {
   captureRexBlock,
+  clearLiveRexBinding,
   closeRexTaskTab,
   inspectRexSession,
   listRexSessionsResult,
@@ -33,6 +34,7 @@ function forgetTab(db: K9Database, taskId: string, windowId: string): boolean {
     return false;
   }
   db.updateTask(taskId, { rex_session_id: null, rex_window_id: null, rex_session_label: null });
+  clearLiveRexBinding(taskId, windowId);
   watches.delete(taskId);
   return true;
 }

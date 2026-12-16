@@ -14,7 +14,7 @@ import { basename, dirname } from "node:path";
 import { agentProviderLabel } from "./agent-model";
 import { markCommentsRead, taskCommentsResponse } from "./comment-activity";
 import { defaultConfig, ensureK9Home, loadConfig } from "./config";
-import { getTaskConversation } from "./conversation";
+import { getTaskConversation, getTaskRexConversations, inspectTaskRexConversations, type ResolvedTaskRexConversation } from "./conversation";
 import { K9Database } from "./db";
 import { DEMO_MODE, demoUnavailableMessage, readDemoState } from "./demo";
 import { apiChannelReady, testProviderChannel } from "./dispatcher";
@@ -158,10 +158,19 @@ import {
 } from "./workbench";
 import {
   buildAgentResumeCommand,
+  buildStrictAgentResumeCommand,
   captureRexTaskTail,
+  clearLiveRexBinding,
+  closeRexTaskTab,
   focusRexTaskTab,
   formatRexTabLabel,
+  formatRunRexTabLabel,
+  getLiveRexBinding,
+  inspectLiveRexTaskTab,
   listRexSessionsWithWindows,
+  recordLiveRexBinding,
+  waitForAgentSessionRelease,
+  type RexFocusResult,
 } from "./rex";
 import type {
   AgentCli,
@@ -182,6 +191,7 @@ const DEMO_ACTIONS = new Set<IpcRequest["action"]>([
   "status",
   "subscribe",
   "get_task_conversation",
+  "get_task_rex_conversations",
   "get_followup_transcript",
   "get_decision_log",
   "get_reflect_lessons",
@@ -264,6 +274,25 @@ export async function runServerDaemon(): Promise<void> {
   let configWatchDebounce: ReturnType<typeof setTimeout> | null = null;
   let authWatchDebounce: ReturnType<typeof setTimeout> | null = null;
   let cachedRexSessions: RexSessionInfo[] = [];
+  const focusRexLocks = new Map<string, Promise<unknown>>();
+  const serializeFocusRex = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+    const previous = focusRexLocks.get(key) ?? Promise.resolve();
+    const next = previous.catch(() => {}).then(fn);
+    const tail = next.then(
+      () => {
+        if (focusRexLocks.get(key) === tail) {
+          focusRexLocks.delete(key);
+        }
+      },
+      () => {
+        if (focusRexLocks.get(key) === tail) {
+          focusRexLocks.delete(key);
+        }
+      }
+    );
+    focusRexLocks.set(key, tail);
+    return next;
+  };
   const recentLogs: string[] = [];
 
   if (existsSync(LOG_PATH)) {
@@ -1111,50 +1140,260 @@ export async function runServerDaemon(): Promise<void> {
             }
             case "focus_rex": {
               const cfg = loadConfig();
-              const taskId = String(req.payload?.task_id || "");
+              const taskId = String(req.payload?.task_id || "").trim();
               const openExternal = req.payload?.open_external !== false;
               const explicitSessionId =
                 typeof req.payload?.session_id === "string" ? req.payload.session_id : null;
               const explicitWindowId =
                 typeof req.payload?.window_id === "string" ? req.payload.window_id : null;
-              const task = taskId ? db.getTask(taskId) : null;
-              const scoped = task ? tryScopeConfigForTask(cfg, task) : null;
-              const tabLabel = task
-                ? scoped
-                  ? formatRexTabLabel(task.kind, task.number, false, task.branch_name, rexLabelSuffix(scoped))
-                  : task.rex_session_label || task.id
-                : String(req.payload?.label || taskId || "Shell");
-              const agentCommand = task
-                ? () =>
-                    buildAgentResumeCommand(cfg, task.engine, latestTaskAgentSession(cfg, db, task))
-                : null;
-              const result = await focusRexTaskTab({
-                sessionId: explicitSessionId || task?.rex_session_id || null,
-                windowId: explicitWindowId || task?.rex_window_id || null,
-                tabLabel,
-                worktreePath: task?.worktree_path || null,
-                openExternal,
-                agentCommand,
-              });
-              if (!result.focused) {
-                sendResp(false, result, result.error || `Could not focus Rex tab for ${taskId || tabLabel}`);
-                break;
+              const preferPrimary = req.payload?.prefer_primary === true;
+              const rawRunId = req.payload?.run_id;
+              let requestedRunId: number | null = null;
+              if (rawRunId !== undefined && rawRunId !== null) {
+                if (typeof rawRunId !== "number" || !Number.isSafeInteger(rawRunId) || rawRunId <= 0) {
+                  sendResp(false, { focused: false, error: "run_id must be a positive integer" }, "run_id must be a positive integer");
+                  break;
+                }
+                requestedRunId = rawRunId;
               }
-              if (result.openedFresh && task && result.sessionId) {
-                db.updateTask(taskId, {
-                  rex_session_id: result.sessionId,
-                  rex_window_id: result.windowId || null,
-                  rex_session_label: result.label || tabLabel,
+              const lockKey = taskId || explicitWindowId || explicitSessionId || "__shell__";
+              const result = await serializeFocusRex<RexFocusResult>(lockKey, async () => {
+                const task = taskId ? db.getTask(taskId) : null;
+                if (requestedRunId !== null && !task) {
+                  return {
+                    focused: false,
+                    error: taskId ? `Task ${taskId} not found` : "task_id is required when run_id is specified",
+                  };
+                }
+                if (!task) {
+                  const tabLabel = String(req.payload?.label || taskId || "Shell");
+                  return focusRexTaskTab({
+                    sessionId: explicitSessionId,
+                    windowId: explicitWindowId,
+                    tabLabel,
+                    worktreePath: null,
+                    openExternal,
+                    agentCommand: null,
+                  });
+                }
+
+                const scoped = tryScopeConfigForTask(cfg, task);
+                const primaryTabLabel = scoped
+                  ? formatRexTabLabel(task.kind, task.number, false, task.branch_name, rexLabelSuffix(scoped))
+                  : task.rex_session_label || task.id;
+                const liveWindow = await inspectLiveRexTaskTab(
+                  explicitSessionId || task.rex_session_id || null,
+                  explicitWindowId || task.rex_window_id || null,
+                  task.rex_session_label || primaryTabLabel
+                );
+                if (!liveWindow) {
+                  clearLiveRexBinding(task.id);
+                }
+                const inspected = inspectTaskRexConversations(cfg, db, task, cachedRexSessions, { liveWindow });
+                const currentGroup = inspected.groups.find((g) => g.item.is_current_rex) ?? null;
+                const taskBusy =
+                  task.status === "running" || task.status === "awaiting_input" || inspected.activeRun !== null;
+
+                const openConversationTarget = async (target: ResolvedTaskRexConversation): Promise<RexFocusResult> => {
+                  const sessionId = target.item.agent_session_id;
+                  if (!target.agentSessionKind || !sessionId || !target.resumableCwd) {
+                    return {
+                      focused: false,
+                      error: `Cannot resume run #${target.item.run_id}: no resumable ${target.item.engine} session available`,
+                    };
+                  }
+                  const resumeCmd = await buildStrictAgentResumeCommand(cfg, target.item.engine, sessionId);
+                  if (!resumeCmd) {
+                    return {
+                      focused: false,
+                      error: `Cannot resume run #${target.item.run_id}: engine "${target.item.engine}" cannot resume sessions`,
+                    };
+                  }
+                  if (liveWindow) {
+                    await closeRexTaskTab(liveWindow.sessionId, liveWindow.windowId, liveWindow.label);
+                  } else if (task.rex_session_id) {
+                    await closeRexTaskTab(task.rex_session_id, task.rex_window_id, task.rex_session_label);
+                  }
+                  clearLiveRexBinding(task.id);
+                  await waitForAgentSessionRelease(sessionId);
+
+                  const targetLabel = scoped
+                    ? formatRunRexTabLabel(
+                        task.kind,
+                        task.number,
+                        false,
+                        task.branch_name,
+                        rexLabelSuffix(scoped),
+                        target.item.primary_run_kind
+                      )
+                    : primaryTabLabel;
+                  const launched = await focusRexTaskTab({
+                    sessionId: null,
+                    windowId: null,
+                    tabLabel: targetLabel,
+                    worktreePath: target.resumableCwd,
+                    openExternal,
+                    forceFresh: true,
+                    agentCommand: async () => resumeCmd,
+                  });
+                  if (!launched.focused || !launched.sessionId) {
+                    return launched;
+                  }
+                  db.updateTask(task.id, {
+                    rex_session_id: launched.sessionId,
+                    rex_window_id: launched.windowId || null,
+                    rex_session_label: launched.label || targetLabel,
+                  });
+                  recordLiveRexBinding({
+                    taskId: task.id,
+                    sessionId: launched.sessionId,
+                    windowId: launched.windowId || null,
+                    runId: target.item.run_id,
+                    agentSessionId: sessionId,
+                  });
+                  return {
+                    ...launched,
+                    runId: target.item.run_id,
+                    agentSessionId: sessionId,
+                  };
+                };
+
+                if (requestedRunId !== null) {
+                  const target = inspected.groups.find((g) => g.runIds.includes(requestedRunId));
+                  if (!target) {
+                    return {
+                      focused: false,
+                      error: `Run #${requestedRunId} not found for task ${task.id}`,
+                    };
+                  }
+                  const liveBinding = liveWindow ? getLiveRexBinding(task.id, liveWindow.windowId) : null;
+                  const alreadyShowingTarget = Boolean(
+                    liveWindow &&
+                      (target.item.is_current_rex ||
+                        (liveBinding?.agentSessionId &&
+                          target.item.agent_session_id &&
+                          liveBinding.agentSessionId === target.item.agent_session_id))
+                  );
+                  if (alreadyShowingTarget && liveWindow) {
+                    const focused = await focusRexTaskTab({
+                      sessionId: liveWindow.sessionId,
+                      windowId: liveWindow.windowId,
+                      tabLabel: liveWindow.label || primaryTabLabel,
+                      worktreePath: null,
+                      openExternal,
+                    });
+                    if (focused.focused && focused.sessionId) {
+                      recordLiveRexBinding({
+                        taskId: task.id,
+                        sessionId: focused.sessionId,
+                        windowId: focused.windowId || null,
+                        runId: target.item.run_id,
+                        agentSessionId: target.item.agent_session_id,
+                      });
+                    }
+                    return {
+                      ...focused,
+                      runId: target.item.run_id,
+                      agentSessionId: target.item.agent_session_id,
+                    };
+                  }
+                  if (taskBusy && !target.item.is_active) {
+                    return {
+                      focused: false,
+                      error: "Cannot switch Rex conversation while another run is active on this task",
+                    };
+                  }
+                  return openConversationTarget(target);
+                }
+
+                if (preferPrimary) {
+                  const primaryTarget =
+                    inspected.groups.find((g) => !g.item.is_review && g.item.resumable) ?? null;
+                  if (!taskBusy && liveWindow && currentGroup?.item.is_review && primaryTarget) {
+                    return openConversationTarget(primaryTarget);
+                  }
+                  if (!liveWindow && primaryTarget) {
+                    return openConversationTarget(primaryTarget);
+                  }
+                }
+
+                if (liveWindow) {
+                  const focused = await focusRexTaskTab({
+                    sessionId: liveWindow.sessionId,
+                    windowId: liveWindow.windowId,
+                    tabLabel: liveWindow.label || primaryTabLabel,
+                    worktreePath: null,
+                    openExternal,
+                  });
+                  const resolvedRunId = currentGroup?.item.run_id ?? inspected.activeRun?.id ?? null;
+                  const resolvedAgentSessionId = currentGroup?.item.agent_session_id ?? null;
+                  if (focused.focused && focused.sessionId) {
+                    if (task.rex_session_id !== focused.sessionId || task.rex_window_id !== (focused.windowId || null)) {
+                      db.updateTask(task.id, {
+                        rex_session_id: focused.sessionId,
+                        rex_window_id: focused.windowId || null,
+                        rex_session_label: focused.label || primaryTabLabel,
+                      });
+                    }
+                    recordLiveRexBinding({
+                      taskId: task.id,
+                      sessionId: focused.sessionId,
+                      windowId: focused.windowId || null,
+                      runId: resolvedRunId,
+                      agentSessionId: resolvedAgentSessionId,
+                    });
+                  }
+                  return {
+                    ...focused,
+                    runId: resolvedRunId,
+                    agentSessionId: resolvedAgentSessionId,
+                  };
+                }
+
+                const latestSession = latestTaskAgentSession(cfg, db, task);
+                const latestGroup = latestSession
+                  ? inspected.groups.find((g) => g.item.agent_session_id === latestSession.id) ?? null
+                  : null;
+                const opened = await focusRexTaskTab({
+                  sessionId: explicitSessionId || task.rex_session_id || null,
+                  windowId: explicitWindowId || task.rex_window_id || null,
+                  tabLabel: primaryTabLabel,
+                  worktreePath: task.worktree_path || null,
+                  openExternal,
+                  agentCommand: () => buildAgentResumeCommand(cfg, task.engine, latestSession),
                 });
-                await refreshRexSessions();
-                broadcastSnapshot();
-                log(`Opened fresh Rex tab "${result.label || tabLabel}" (${result.windowId || result.sessionId})`);
-                sendResp(true, result, undefined, buildSnapshot());
+                const resolvedRunId = latestGroup?.item.run_id ?? null;
+                const resolvedAgentSessionId = latestSession?.id ?? null;
+                if (opened.focused && opened.openedFresh && opened.sessionId) {
+                  db.updateTask(task.id, {
+                    rex_session_id: opened.sessionId,
+                    rex_window_id: opened.windowId || null,
+                    rex_session_label: opened.label || primaryTabLabel,
+                  });
+                  recordLiveRexBinding({
+                    taskId: task.id,
+                    sessionId: opened.sessionId,
+                    windowId: opened.windowId || null,
+                    runId: resolvedRunId,
+                    agentSessionId: resolvedAgentSessionId,
+                  });
+                }
+                return {
+                  ...opened,
+                  runId: resolvedRunId,
+                  agentSessionId: resolvedAgentSessionId,
+                };
+              });
+
+              if (!result.focused) {
+                sendResp(false, result, result.error || `Could not focus Rex tab for ${taskId || "Shell"}`);
                 break;
               }
               await refreshRexSessions();
               broadcastSnapshot();
-              log(`Focused Rex tab "${result.label || tabLabel}" (${result.windowId || result.sessionId})`);
+              log(
+                `${result.openedFresh ? "Opened fresh" : "Focused"} Rex tab "${result.label || taskId || "Shell"}" (${result.windowId || result.sessionId})`
+              );
               sendResp(true, result, undefined, buildSnapshot());
               break;
             }
@@ -1531,6 +1770,14 @@ export async function runServerDaemon(): Promise<void> {
                 throw new Error("task_id is required");
               }
               sendResp(true, { task_id: taskId, messages: getTaskConversation(db, taskId) });
+              break;
+            }
+            case "get_task_rex_conversations": {
+              const taskId = String(req.payload?.task_id || "").trim();
+              if (!taskId) {
+                throw new Error("task_id is required");
+              }
+              sendResp(true, getTaskRexConversations(loadConfig(), db, taskId, cachedRexSessions));
               break;
             }
             case "get_followup_transcript": {

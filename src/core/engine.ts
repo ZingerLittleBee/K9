@@ -170,15 +170,19 @@ import {
 import {
   agentSessionKind,
   captureRexTaskTail,
+  clearLiveRexBinding,
   closeRexTaskTab,
   focusRexTaskTab,
   formatRexTabLabel,
+  formatRunRexTabLabel,
   getEngineOrder,
   isRexTaskTabAlive,
   launchRexAgent,
+  recordLiveRexBinding,
   renameRexTaskTab,
   restoreK9RexSessionLabel,
   sendRexTaskMessage,
+  transferLiveRexBinding,
 } from "./rex";
 import { leasePreviewPort, previewPromptVars, releasePreview } from "./preview";
 import { discoverSimulators } from "./sim-pool";
@@ -3753,13 +3757,7 @@ async function dispatchQueuedTasksOnce(
 
       const chosenEngine = preferredRunEngine || config.executor.active_engine;
       const baseTabLabel = formatRexTabLabel(task.kind, task.number, false, branchName, rexLabelSuffix(config));
-      const tabLabel = isVerifyMode
-        ? `${baseTabLabel} · Verify`
-        : isInterrogateMode
-          ? `${baseTabLabel} · Interrogate`
-          : isEvalTestMode
-            ? `${baseTabLabel} · Test`
-            : baseTabLabel;
+      const tabLabel = formatRunRexTabLabel(task.kind, task.number, false, branchName, rexLabelSuffix(config), run.kind);
       const effectiveBranchName =
         branchName || (task.kind === "pr" ? `k9/pr-${task.number}` : evalDefaultBranchName(task));
       const existingFixRule =
@@ -3989,6 +3987,13 @@ async function dispatchQueuedTasksOnce(
           ? { followup_messages_json: updatedFollowupEngineJson }
           : {}),
         summary: stepLabel,
+      });
+      recordLiveRexBinding({
+        taskId: task.id,
+        sessionId: rex.sessionId,
+        windowId: rex.windowId,
+        runId: run.id,
+        agentSessionId: agentSession.id,
       });
 
       recordTaskDecision(task.id, {
@@ -4446,9 +4451,10 @@ async function requeueTaskForAutoRetry(
 }
 
 async function stopOwnedRexSession(
-  task: Pick<TaskRecord, "rex_session_id" | "rex_window_id" | "rex_session_label">
+  task: Pick<TaskRecord, "id" | "rex_session_id" | "rex_window_id" | "rex_session_label">
 ): Promise<void> {
   await closeRexTaskTab(task.rex_session_id, task.rex_window_id, task.rex_session_label);
+  clearLiveRexBinding(task.id, task.rex_window_id);
 }
 
 async function stopTaskRexUntilSettled(db: K9Database, task: TaskRecord): Promise<TaskRecord> {
@@ -4555,7 +4561,7 @@ function mergeFollowupRequest(
   };
 }
 
-function isReviewRunKind(kind: RunKind): boolean {
+export function isReviewRunKind(kind: RunKind): boolean {
   return kind === "verify" || kind === "interrogate";
 }
 
@@ -6344,7 +6350,14 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           }
         } catch {}
 
-        const cleanTabLabel = formatRexTabLabel(task.kind, task.number, false, task.branch_name, rexLabelSuffix(config));
+        const cleanTabLabel = formatRunRexTabLabel(
+          task.kind,
+          task.number,
+          false,
+          task.branch_name,
+          rexLabelSuffix(config),
+          runKind
+        );
         if (task.rex_session_id && task.rex_window_id && task.rex_session_label !== cleanTabLabel) {
           await renameRexTaskTab(task.rex_session_id, task.rex_window_id, cleanTabLabel);
         }
@@ -6791,6 +6804,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
       notifiedInputForTask.delete(task.id);
       lastTailHash.delete(task.id);
       transientErrorSeenAt.delete(task.id);
+      clearLiveRexBinding(task.id);
       db.updateTask(task.id, {
         status: "stalled",
         rex_session_id: null,
@@ -6893,7 +6907,14 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
 
     if (waitingLabel) {
       if (task.status !== "awaiting_input") {
-        const alertTabLabel = formatRexTabLabel(task.kind, task.number, true, task.branch_name, rexLabelSuffix(config));
+        const alertTabLabel = formatRunRexTabLabel(
+          task.kind,
+          task.number,
+          true,
+          task.branch_name,
+          rexLabelSuffix(config),
+          activeRun?.kind
+        );
         await renameRexTaskTab(task.rex_session_id, effectiveWindowId, alertTabLabel);
         patch.status = "awaiting_input";
         patch.rex_session_label = alertTabLabel;
@@ -6914,7 +6935,14 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
     } else {
       if (task.status === "awaiting_input") {
         notifiedInputForTask.delete(task.id);
-        const normalTabLabel = formatRexTabLabel(task.kind, task.number, false, task.branch_name, rexLabelSuffix(config));
+        const normalTabLabel = formatRunRexTabLabel(
+          task.kind,
+          task.number,
+          false,
+          task.branch_name,
+          rexLabelSuffix(config),
+          activeRun?.kind
+        );
         await renameRexTaskTab(task.rex_session_id, effectiveWindowId, normalTabLabel);
         patch.status = "running";
         patch.rex_session_label = normalTabLabel;
@@ -8709,6 +8737,7 @@ export async function createPRFromIssueAction(
     last_activity_at: nowIso,
     finished_at: nowIso,
   });
+  transferLiveRexBinding(taskId, prTaskId);
   if (db.listRuns(prTaskId).length === 0) {
     db.copyFinishedRuns(taskId, prTaskId);
   }
@@ -14777,6 +14806,13 @@ export async function dispatchAdhocTaskAction(
         screenshot_count: 0,
         summary: stepLabel,
       })!;
+      recordLiveRexBinding({
+        taskId,
+        sessionId: rex.sessionId,
+        windowId: rex.windowId,
+        runId: run.id,
+        agentSessionId: agentSession.id,
+      });
 
       recordTaskDecision(taskId, {
         phase: "start",

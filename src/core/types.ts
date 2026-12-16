@@ -795,6 +795,34 @@ export interface AgentSessionRecord {
   resumed_from_run_id?: string;
 }
 
+export type TaskRexConversationRunKind = RunKind | "adhoc";
+
+export interface TaskRexConversation {
+  run_id: number;
+  primary_run_kind: TaskRexConversationRunKind;
+  latest_run_kind: TaskRexConversationRunKind;
+  run_count: number;
+  engine: string;
+  status: RunStatus;
+  started_at: string | null;
+  finished_at: string | null;
+  agent_session_id: string | null;
+  resumable: boolean;
+  is_active: boolean;
+  is_current_rex: boolean;
+  is_default: boolean;
+  is_review: boolean;
+}
+
+export interface TaskRexConversationsResponse {
+  task_id: string;
+  default_run_id: number | null;
+  current_rex_run_id: number | null;
+  has_live_rex: boolean;
+  can_open_terminal: boolean;
+  conversations: TaskRexConversation[];
+}
+
 export interface RexWindowInfo {
   window_id: string;
   label: string;
@@ -983,6 +1011,7 @@ export const IPC_ACTIONS = [
   "test_evaluation",
   "followup_task",
   "get_task_conversation",
+  "get_task_rex_conversations",
   "get_followup_transcript",
   "fix_ci",
   "cancel_fix_ci",
