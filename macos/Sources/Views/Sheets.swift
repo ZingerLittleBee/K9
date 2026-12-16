@@ -146,6 +146,8 @@ struct EnqueueTaskSheet: View {
                 }
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: .infinity)
             .onChange(of: targetKind) {
                 if validationError != nil {
                     validationError = nil
@@ -173,6 +175,7 @@ struct EnqueueTaskSheet: View {
                         }
                     }
                     .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .onChange(of: repoKey) {
                         if validationError != nil {
                             validationError = nil
@@ -390,7 +393,7 @@ struct EnqueueTaskSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 500)
+        .frame(width: 560)
     }
 
     private var parsedNumber: Int? {
