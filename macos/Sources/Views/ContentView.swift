@@ -68,20 +68,37 @@ struct ContentView: View {
         usesInlineSidebar && !store.isSidebarCollapsed
     }
 
+    private var rightPaneWidth: CGFloat {
+        let sidebarReservation: CGFloat = showsInlineSidebar ? Self.sidebarWidth + 0.5 : 0
+        let livePanelReservation: CGFloat = dockedLivePanelWidth > 0 ? dockedLivePanelWidth + 0.5 : 0
+        return max(0, windowWidth - sidebarReservation - livePanelReservation)
+    }
+
     private var showsNavigationControls: Bool {
-        windowWidth >= 540
+        showsInlineSidebar || rightPaneWidth >= 560
+    }
+
+    private var topBarTitleLeading: CGFloat {
+        if showsInlineSidebar {
+            return 14
+        }
+        return showsNavigationControls ? Self.collapsedTitleLeading : Self.compactTitleLeading
+    }
+
+    private var topBarContentWidth: CGFloat {
+        max(0, rightPaneWidth - topBarTitleLeading)
     }
 
     private var showsHeaderSubtitle: Bool {
-        windowWidth >= 860
+        topBarContentWidth >= 680
     }
 
     private var usesCompactHarnessMenus: Bool {
-        windowWidth < 760
+        topBarContentWidth < 530
     }
 
     private var collapsesTopActionsIntoMenu: Bool {
-        windowWidth < 520
+        topBarContentWidth < 370
     }
 
     private var compactListBackLabel: String {
@@ -188,7 +205,8 @@ struct ContentView: View {
                     }
 
                     rightPane
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
 
                     if isLiveSimulatorDocked, let activeSimUdid = store.activeSimulatorUdid {
                         Rectangle()
@@ -208,6 +226,8 @@ struct ContentView: View {
                             .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
                 .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: showsInlineSidebar)
                 .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.activeSimulatorUdid)
                 .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.activePreviewTaskId)
@@ -281,7 +301,7 @@ struct ContentView: View {
             }
         }
         .onChange(of: store.isSecondarySidebarCollapsed) { _, _ in
-            guard layoutMode == .compact else { return }
+            guard layoutMode == .compact || rightPaneWidth < 600 else { return }
             if store.selectedTab == .workbench {
                 withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                     compactShowsDetail.toggle()
@@ -729,11 +749,7 @@ struct ContentView: View {
     }
 
     private var topChromeBar: some View {
-        let titleLeading: CGFloat = showsInlineSidebar
-            ? 14
-            : (showsNavigationControls ? Self.collapsedTitleLeading : Self.compactTitleLeading)
-
-        return HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .center, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
                 Text(store.selectedTab.title)
                     .font(.system(size: 13, weight: .semibold))
@@ -756,10 +772,9 @@ struct ContentView: View {
                         .frame(width: 14, height: 14, alignment: .center)
                 }
             }
-            .padding(.leading, titleLeading)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, topBarTitleLeading)
             .allowsHitTesting(false)
-
-            Spacer(minLength: 6)
 
             HStack(alignment: .center, spacing: usesCompactHarnessMenus ? 2 : 4) {
                 topHarnessMenu(
@@ -944,9 +959,12 @@ struct ContentView: View {
                     }
                 }
             }
-            .padding(.trailing, layoutMode.isCompact ? 8 : 12)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.trailing, collapsesTopActionsIntoMenu ? 8 : 12)
         }
+        .frame(minWidth: 0, maxWidth: .infinity)
         .frame(height: K9Surface.topChromeHeight)
+        .clipped()
         .padding(.top, 0)
         .background(K9WindowDragArea())
     }
