@@ -23,7 +23,6 @@ struct InspectorView: View {
     @K9StoredExpansion("k9.inspector.screenshotsExpanded") private var isScreenshotsExpanded = true
     @State private var issueGuidanceByTaskId: [String: String] = [:]
     @State private var screenshotStripModeByTaskId: [String: Bool] = [:]
-    @State private var selectedTab: InspectorTab = .overview
     @State private var hoveredTab: InspectorTab?
     @Namespace private var tabNamespace
 
@@ -52,11 +51,27 @@ struct InspectorView: View {
         let hasWorktree = worktreeExists(for: task)
         let conflictState = task.isPR ? task.mergeConflictState(diffSummary: artifacts.diffSummary) : .unknown
         let showsAgentTab = task.isFeatureEval || task.status != .archived || !store.followupMessages(for: task).isEmpty
-        let tab = showsAgentTab ? selectedTab : .overview
+        let showsLiveRexTab = task.canOpenInRex || task.status != .archived
+        let showsTabBar = showsAgentTab || showsLiveRexTab
+        let tab: InspectorTab = {
+            switch store.inspectorTab {
+            case .overview:
+                return .overview
+            case .agent:
+                return showsAgentTab ? .agent : .overview
+            case .liveRex:
+                return showsLiveRexTab ? .liveRex : .overview
+            }
+        }()
 
         return VStack(spacing: 0) {
-            if showsAgentTab {
-                inspectorTabBar(task: task, selection: tab)
+            if showsTabBar {
+                inspectorTabBar(
+                    task: task,
+                    selection: tab,
+                    showsAgentTab: showsAgentTab,
+                    showsLiveRexTab: showsLiveRexTab
+                )
                 Rectangle()
                     .fill(K9Surface.columnSeam(colorScheme))
                     .frame(height: 0.5)
@@ -80,6 +95,12 @@ struct InspectorView: View {
                     }
                 )
                 .id(task.id)
+            case .liveRex:
+                InspectorLiveRexPane(
+                    store: store,
+                    task: task
+                )
+                .id(task.id)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -95,30 +116,55 @@ struct InspectorView: View {
         }
     }
 
-    private func inspectorTabBar(task: TaskRecord, selection: InspectorTab) -> some View {
+    private func inspectorTabBar(
+        task: TaskRecord,
+        selection: InspectorTab,
+        showsAgentTab: Bool,
+        showsLiveRexTab: Bool
+    ) -> some View {
         let messages = store.followupMessages(for: task)
         let isReplying = !store.openRuns(for: task.id).isEmpty && messages.contains { $0.status == .running }
         let followupCount = messages.filter { $0.runId == nil || $0.runKind == "followup" }.count
+        let rexStatusDotColor: Color? = {
+            if task.status == .awaitingInput {
+                return K9Hue.amber.symbolColor
+            }
+            if task.status == .running {
+                return K9Hue.green.symbolColor
+            }
+            return nil
+        }()
         return HStack(spacing: 6) {
             inspectorTabPill(.overview, isActive: selection == .overview) {
                 EmptyView()
             }
-            inspectorTabPill(.agent, isActive: selection == .agent) {
-                if isReplying || followupCount > 0 {
-                    ZStack {
-                        if isReplying {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .scaleEffect(0.75)
-                                .accessibilityLabel(String(localized: "Replying..."))
-                        } else {
-                            Text(String(followupCount))
-                                .font(K9Type.micro)
-                                .monospacedDigit()
-                                .foregroundStyle(selection == .agent ? K9TextColor.secondary : K9TextColor.tertiary)
+            if showsAgentTab {
+                inspectorTabPill(.agent, isActive: selection == .agent) {
+                    if isReplying || followupCount > 0 {
+                        ZStack {
+                            if isReplying {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .scaleEffect(0.75)
+                                    .accessibilityLabel(String(localized: "Replying..."))
+                            } else {
+                                Text(String(followupCount))
+                                    .font(K9Type.micro)
+                                    .monospacedDigit()
+                                    .foregroundStyle(selection == .agent ? K9TextColor.secondary : K9TextColor.tertiary)
+                            }
                         }
+                        .frame(minWidth: 14, minHeight: 14, maxHeight: 14, alignment: .center)
                     }
-                    .frame(minWidth: 14, minHeight: 14, maxHeight: 14, alignment: .center)
+                }
+            }
+            if showsLiveRexTab {
+                inspectorTabPill(.liveRex, isActive: selection == .liveRex) {
+                    if let rexStatusDotColor {
+                        Circle()
+                            .fill(rexStatusDotColor)
+                            .frame(width: 6, height: 6)
+                    }
                 }
             }
             Spacer(minLength: 0)
@@ -127,6 +173,7 @@ struct InspectorView: View {
         .frame(height: 42)
         .animation(nil, value: isReplying)
         .animation(nil, value: followupCount)
+        .animation(nil, value: task.status)
     }
 
     private func inspectorTabPill<Accessory: View>(
@@ -137,7 +184,7 @@ struct InspectorView: View {
         let isHovered = hoveredTab == tab
         return Button {
             withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                selectedTab = tab
+                store.inspectorTab = tab
             }
         } label: {
             HStack(alignment: .center, spacing: 4) {
@@ -1794,7 +1841,9 @@ struct InspectorView: View {
 
                     if task.rexSessionId != nil {
                         Button {
-                            Task { await store.openTaskInLiveRex(task) }
+                            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                store.inspectorTab = .liveRex
+                            }
                         } label: {
                             K9ActionButtonLabel(
                                 title: String(localized: "Inspect Live Output"),
@@ -1849,7 +1898,9 @@ struct InspectorView: View {
                         K9MetaTag(text: "rex session: \(label)", symbolName: "terminal", monospaced: true)
                     }
                     Button {
-                        Task { await store.openTaskInLiveRex(task) }
+                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                            store.inspectorTab = .liveRex
+                        }
                     } label: {
                         K9ActionButtonLabel(
                             title: String(localized: "Inspect Live Output"),
@@ -2239,7 +2290,7 @@ struct InspectorView: View {
 
                     Button {
                         withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                            selectedTab = .agent
+                            store.inspectorTab = .agent
                         }
                     } label: {
                         K9ActionButtonLabel(
@@ -4982,25 +5033,6 @@ private struct ScreenshotThumbnailCard: View {
             withAnimation(K9Motion.hoverEase) {
                 isHovered = hovering
             }
-        }
-    }
-}
-
-enum InspectorTab: Hashable {
-    case overview
-    case agent
-
-    var title: String {
-        switch self {
-        case .overview: String(localized: "Overview")
-        case .agent: String(localized: "Agent Follow-up")
-        }
-    }
-
-    var symbolName: String {
-        switch self {
-        case .overview: "doc.text"
-        case .agent: "ellipsis.bubble"
         }
     }
 }

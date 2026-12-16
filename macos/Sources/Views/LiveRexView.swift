@@ -75,11 +75,12 @@ struct LiveRexView: View {
         .background(K9Surface.canvasBackground(colorScheme))
         .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: manager.isRailCollapsed)
         .onAppear {
+            manager.setLiveRexTabVisible(true)
             manager.syncWithStore(store)
             if k9Descriptors.isEmpty && localDescriptors.isEmpty && !otherRexDescriptors.isEmpty {
                 otherSessionsExpanded = true
             }
-            manager.setLiveRexTabVisible(true)
+            manager.activeSession?.focusTerminal()
             Task { await store.refreshSnapshot() }
         }
         .onDisappear {
@@ -809,7 +810,7 @@ private struct LiveRexSessionControls: View {
     }
 }
 
-private struct LiveRexCanvasBackground: View {
+struct LiveRexCanvasBackground: View {
     @ObservedObject var viewState: TerminalViewState
 
     var body: some View {
@@ -817,7 +818,7 @@ private struct LiveRexCanvasBackground: View {
     }
 }
 
-private struct LiveRexSurfaceContainer: View {
+struct LiveRexSurfaceContainer: View {
     @ObservedObject var session: K9TerminalSession
     let isActive: Bool
 

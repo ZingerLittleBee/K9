@@ -1912,6 +1912,8 @@ struct FollowupRunKindLabel: View {
         case "verify": return String(localized: "Independent Verification")
         case "interrogate": return String(localized: "Adversarial review")
         case "threads": return String(localized: "Review Threads")
+        case "eval_test": return String(localized: "Evaluation Test")
+        case "followup": return String(localized: "Follow-up")
         default: return kind
         }
     }
@@ -1926,6 +1928,8 @@ struct FollowupRunKindLabel: View {
         case "verify": return "checkmark.seal.fill"
         case "interrogate": return "person.fill.questionmark"
         case "threads": return "text.bubble.fill"
+        case "eval_test": return "flask.fill"
+        case "followup": return "ellipsis.bubble.fill"
         default: return "circle.fill"
         }
     }
@@ -2698,7 +2702,11 @@ struct FollowupConversationPane: View {
                         .controlSize(.small)
 
                         Button {
-                            Task { await store.openTaskInLiveRex(task) }
+                            if workbenchSessionId == nil {
+                                store.inspectorTab = .liveRex
+                            } else {
+                                Task { await store.openTaskInLiveRex(task) }
+                            }
                         } label: {
                             K9ActionButtonLabel(
                                 title: String(localized: "Live Rex"),

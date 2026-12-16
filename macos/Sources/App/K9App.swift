@@ -180,10 +180,13 @@ struct K9App: App {
                 Divider()
 
                 Button("Open Live Rex Terminal") {
-                    let task = store.selectedTab == .workbench
-                        ? store.selectedWorkbenchTaskId.flatMap { store.task(for: $0) }
-                        : store.selectedTask
-                    if let task, store.selectedTab != .liveRex {
+                    if store.selectedTab.showsTaskList, store.activeInspectorTask != nil {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                            store.inspectorTab = .liveRex
+                        }
+                    } else if store.selectedTab == .workbench,
+                              let task = store.selectedWorkbenchTaskId.flatMap({ store.task(for: $0) })
+                    {
                         Task { await store.openTaskInLiveRex(task) }
                     } else {
                         store.selectTab(.liveRex)

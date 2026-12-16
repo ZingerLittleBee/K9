@@ -2531,6 +2531,60 @@ public struct RexSessionInfo: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+public struct TaskRexConversation: Codable, Identifiable, Hashable, Sendable {
+    public let runId: Int
+    public let primaryRunKind: String
+    public let latestRunKind: String
+    public let runCount: Int
+    public let engine: String
+    public let status: String
+    public let startedAt: String?
+    public let finishedAt: String?
+    public let agentSessionId: String?
+    public let resumable: Bool
+    public let isActive: Bool
+    public let isCurrentRex: Bool
+    public let isDefault: Bool
+    public let isReview: Bool
+
+    public var id: Int { runId }
+
+    enum CodingKeys: String, CodingKey {
+        case runId = "run_id"
+        case primaryRunKind = "primary_run_kind"
+        case latestRunKind = "latest_run_kind"
+        case runCount = "run_count"
+        case engine
+        case status
+        case startedAt = "started_at"
+        case finishedAt = "finished_at"
+        case agentSessionId = "agent_session_id"
+        case resumable
+        case isActive = "is_active"
+        case isCurrentRex = "is_current_rex"
+        case isDefault = "is_default"
+        case isReview = "is_review"
+    }
+}
+
+public struct TaskRexConversationsResponse: Codable, Hashable, Sendable {
+    public let taskId: String
+    public let defaultRunId: Int?
+    public let currentRexRunId: Int?
+    public let hasLiveRex: Bool
+    public let canOpenTerminal: Bool
+    public let conversations: [TaskRexConversation]
+
+    enum CodingKeys: String, CodingKey {
+        case taskId = "task_id"
+        case defaultRunId = "default_run_id"
+        case currentRexRunId = "current_rex_run_id"
+        case hasLiveRex = "has_live_rex"
+        case canOpenTerminal = "can_open_terminal"
+        case conversations
+    }
+}
+
 public enum ScreenshotPhase: String, Codable, CaseIterable, Hashable, Sendable {
     case before = "before"
     case after = "after"
@@ -4882,6 +4936,7 @@ public enum IpcAction: String, Codable, Sendable, CaseIterable {
     case testEvaluation = "test_evaluation"
     case followupTask = "followup_task"
     case getTaskConversation = "get_task_conversation"
+    case getTaskRexConversations = "get_task_rex_conversations"
     case getFollowupTranscript = "get_followup_transcript"
     case fixCi = "fix_ci"
     case cancelFixCi = "cancel_fix_ci"
@@ -5139,6 +5194,28 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .liveRex: return "terminal.fill"
         case .runtime: return "waveform.path.ecg"
         case .settings: return "gearshape"
+        }
+    }
+}
+
+public enum InspectorTab: Hashable, Sendable {
+    case overview
+    case agent
+    case liveRex
+
+    public var title: String {
+        switch self {
+        case .overview: String(localized: "Overview")
+        case .agent: String(localized: "Agent Follow-up")
+        case .liveRex: String(localized: "Live Rex")
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .overview: "doc.text"
+        case .agent: "ellipsis.bubble"
+        case .liveRex: "terminal"
         }
     }
 }

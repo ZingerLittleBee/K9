@@ -37,16 +37,7 @@ struct ContentView: View {
     }
 
     private var activeInspectorTask: TaskRecord? {
-        guard store.selectedTab.showsTaskList else {
-            return nil
-        }
-        guard let selection = store.inspectorSelection else { return nil }
-        switch selection {
-        case .task(let task):
-            return task
-        case .draft(_, let relatedTask):
-            return relatedTask
-        }
+        store.activeInspectorTask
     }
 
     private var currentListCount: Int? {
@@ -471,34 +462,6 @@ struct ContentView: View {
             Spacer(minLength: 12)
 
             HStack(alignment: .center, spacing: 4) {
-                if let task = activeInspectorTask {
-                    Button {
-                        Task { await store.openTaskInLiveRex(task) }
-                    } label: {
-                        HStack(alignment: .center, spacing: 5) {
-                            Image(systemName: "terminal")
-                                .font(.system(size: 11, weight: .medium))
-                            Text("Live Rex")
-                                .font(.system(size: 11.5, weight: .medium))
-                        }
-                        .foregroundStyle(hoveredTopAction == "liveRex" ? Color.primary : K9TextColor.secondary)
-                        .padding(.horizontal, 9)
-                        .frame(height: 24)
-                        .background(
-                            Capsule()
-                                .fill(hoveredTopAction == "liveRex" ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
-                        )
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { hovering in
-                        withAnimation(K9Motion.hoverEase) {
-                            hoveredTopAction = hovering ? "liveRex" : (hoveredTopAction == "liveRex" ? nil : hoveredTopAction)
-                        }
-                    }
-                    .help(String(localized: "Open this task in the Live Rex terminal tab (⌘L)"))
-                }
-
                 topHarnessMenu(
                     id: "provider",
                     activeValue: store.activeProvider,

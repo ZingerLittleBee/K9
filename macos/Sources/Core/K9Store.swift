@@ -45,6 +45,7 @@ public final class K9Store {
     public private(set) var evaluationFilterCounts: [K9FilterMode: Int] = [:]
     public private(set) var localFilterCounts: [K9FilterMode: Int] = [:]
     public var connectionState: K9ConnectionState = .connecting
+    public var inspectorTab: InspectorTab = .overview
     public var selectedTab: K9Tab = .prs {
         didSet {
             if oldValue != selectedTab {
@@ -187,6 +188,7 @@ public final class K9Store {
     public private(set) var taskCommentsByTaskId: [String: TaskCommentsResponse] = [:]
     private var commentsReadRequests: [String: String] = [:]
     public var taskConversationByTaskId: [String: [FollowupMessage]] = [:]
+    public var rexConversationsByTaskId: [String: TaskRexConversationsResponse] = [:]
     public var followupTranscriptsByMessageId: [String: FollowupTranscript] = [:]
     public var followupDraftTexts: [String: String] = [:] {
         didSet {
@@ -775,6 +777,18 @@ public final class K9Store {
         return nil
     }
 
+    public var activeInspectorTask: TaskRecord? {
+        guard selectedTab.showsTaskList, let selection = inspectorSelection else {
+            return nil
+        }
+        switch selection {
+        case .task(let task):
+            return task
+        case .draft(_, let relatedTask):
+            return relatedTask
+        }
+    }
+
     public var selectedTaskArtifacts: TaskArtifacts? {
         guard let taskId = selectedTask?.id else { return nil }
         return artifacts(for: taskId)
@@ -837,6 +851,31 @@ public final class K9Store {
         } else if taskConversationByTaskId[taskId] == nil {
             taskConversationByTaskId[taskId] = []
         }
+    }
+
+    public func rexConversations(for taskId: String) -> TaskRexConversationsResponse? {
+        rexConversationsByTaskId[taskId]
+    }
+
+    @discardableResult
+    public func fetchTaskRexConversations(for taskId: String) async -> TaskRexConversationsResponse? {
+        guard connectionState.isConnected else { return rexConversationsByTaskId[taskId] }
+        do {
+            let response = try await client.send(
+                action: .getTaskRexConversations,
+                payload: ["task_id": .string(taskId)],
+                timeoutSeconds: 15.0
+            )
+            if response.ok == true,
+               let decoded = response.data?.decoded(as: TaskRexConversationsResponse.self)
+            {
+                if rexConversationsByTaskId[taskId] != decoded {
+                    rexConversationsByTaskId[taskId] = decoded
+                }
+                return decoded
+            }
+        } catch {}
+        return rexConversationsByTaskId[taskId]
     }
 
     public func fetchFollowupTranscript(taskId: String, messageId: String) async {
@@ -1278,6 +1317,9 @@ public final class K9Store {
     }
 
     public func jumpToTaskDetail(_ task: TaskRecord) {
+        if selectedTab == .liveRex && inspectorTab == .liveRex {
+            inspectorTab = .overview
+        }
         if !isInScope(task) {
             if projectScopeId != nil, task.repoConfigured, task.projectId != projectScopeId {
                 applyScope(task.projectId)
@@ -1337,6 +1379,7 @@ public final class K9Store {
                     payload: [
                         "task_id": .string(task.id),
                         "open_external": .bool(false),
+                        "prefer_primary": .bool(true),
                     ],
                     timeoutSeconds: 20.0
                 )
@@ -1377,6 +1420,93 @@ public final class K9Store {
         }
 
         noticeMessage = String(localized: "Switched to Live Rex tab")
+    }
+
+    public func attachTaskRexInInspector(
+        _ task: TaskRecord,
+        runId: Int? = nil,
+        preferPrimary: Bool = true
+    ) async -> (descriptor: K9TerminalDescriptor?, runId: Int?, error: String?) {
+        if K9DemoMode.isEnabled {
+            terminalManager.syncWithStore(self)
+            if let existing = terminalManager.descriptor(forTaskId: task.id, in: self) {
+                _ = terminalManager.ensureSession(for: existing)
+                return (existing, runId, nil)
+            }
+            return (nil, nil, K9DemoMode.unavailableMessage("Rex"))
+        }
+
+        guard connectionState.isConnected else {
+            return (nil, nil, String(localized: "K9 server is disconnected"))
+        }
+
+        var payload: [String: JSONValue] = [
+            "task_id": .string(task.id),
+            "open_external": .bool(false),
+        ]
+        if let runId {
+            payload["run_id"] = .int(runId)
+        } else if preferPrimary {
+            payload["prefer_primary"] = .bool(true)
+        }
+
+        do {
+            let response = try await client.send(
+                action: .focusRex,
+                payload: payload,
+                timeoutSeconds: 30.0
+            )
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                }
+                terminalManager.syncWithStore(self)
+                let resolvedRunId = response.data?["runId"]?.intValue ?? runId
+                let descriptor: K9TerminalDescriptor? = {
+                    if let sid = response.data?["sessionId"]?.stringValue,
+                       let wid = response.data?["windowId"]?.stringValue
+                    {
+                        let targetId = "rex:\(sid):\(wid)"
+                        if let existing = terminalManager.descriptors(from: self).first(where: { $0.id == targetId }) {
+                            _ = terminalManager.ensureSession(for: existing)
+                            return existing
+                        }
+                        let bid = response.data?["blockId"]?.stringValue ?? ""
+                        let lbl = response.data?["label"]?.stringValue ?? task.rexDisplayTabLabel
+                        return terminalManager.ensureRexWindowSession(
+                            sessionId: sid,
+                            sessionLabel: "k9",
+                            windowId: wid,
+                            blockId: bid,
+                            label: lbl,
+                            matchedTaskId: task.id
+                        )
+                    }
+                    if let matched = terminalManager.descriptor(forTaskId: task.id, in: self) {
+                        _ = terminalManager.ensureSession(for: matched)
+                        return matched
+                    }
+                    return nil
+                }()
+                _ = await fetchTaskRexConversations(for: task.id)
+                if let descriptor {
+                    return (descriptor, resolvedRunId, nil)
+                }
+                return (nil, resolvedRunId, String(localized: "Unable to attach to Rex terminal for this task"))
+            }
+            return (nil, nil, response.error ?? String(localized: "Unable to open Rex terminal for this task"))
+        } catch {
+            return (nil, nil, error.localizedDescription)
+        }
+    }
+
+    public func expandTaskToSidebarLiveRex(descriptor: K9TerminalDescriptor?, task: TaskRecord) async {
+        if let descriptor {
+            terminalManager.selectDescriptor(descriptor)
+            selectedTab = .liveRex
+            return
+        }
+        await openTaskInLiveRex(task)
     }
 
     public func openRexWindowInExternalApp(

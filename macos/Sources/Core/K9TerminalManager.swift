@@ -616,6 +616,8 @@ public final class K9TerminalManager {
     @ObservationIgnored private var appAppearanceObservation: NSKeyValueObservation?
     @ObservationIgnored private var prefersDarkColors = false
     private var isLiveRexTabVisible: Bool = false
+    private var inspectorVisibleTabId: String?
+    private var inspectorVisibilityOwner: UUID?
     private var localCounter: Int = 0
 
     public init() {
@@ -628,17 +630,45 @@ public final class K9TerminalManager {
         return sessionsById[activeTabId]
     }
 
+    public var isAnyRexSurfaceVisible: Bool {
+        isLiveRexTabVisible || inspectorVisibleTabId != nil
+    }
+
     public func setLiveRexTabVisible(_ visible: Bool) {
         isLiveRexTabVisible = visible
-        if !visible {
+        if !isAnyRexSurfaceVisible {
             tearDownRexSessions()
-        } else if !K9DemoMode.isEnabled {
+        } else if visible, !K9DemoMode.isEnabled {
             rexControl.allowAutostart()
         }
         updateSurfaceVisibility()
         if visible {
             activeSession?.focusTerminal()
         }
+    }
+
+    public func setInspectorVisibleTab(_ tabId: String?, owner: UUID) {
+        inspectorVisibleTabId = tabId
+        inspectorVisibilityOwner = tabId != nil ? owner : nil
+        if !isAnyRexSurfaceVisible {
+            tearDownRexSessions()
+        } else if tabId != nil, !K9DemoMode.isEnabled {
+            rexControl.allowAutostart()
+        }
+        updateSurfaceVisibility()
+        if let tabId {
+            sessionsById[tabId]?.focusTerminal()
+        }
+    }
+
+    public func clearInspectorVisibleTab(owner: UUID) {
+        guard inspectorVisibilityOwner == owner else { return }
+        inspectorVisibleTabId = nil
+        inspectorVisibilityOwner = nil
+        if !isAnyRexSurfaceVisible {
+            tearDownRexSessions()
+        }
+        updateSurfaceVisibility()
     }
 
     public func descriptors(from store: K9Store) -> [K9TerminalDescriptor] {
@@ -696,6 +726,10 @@ public final class K9TerminalManager {
         for (id, session) in sessionsById where !validIds.contains(id) {
             session.cleanup()
             sessionsById.removeValue(forKey: id)
+            if inspectorVisibleTabId == id {
+                inspectorVisibleTabId = nil
+                inspectorVisibilityOwner = nil
+            }
         }
 
         if let activeTabId, !validIds.contains(activeTabId) {
@@ -704,7 +738,15 @@ public final class K9TerminalManager {
             self.activeTabId = first.id
         }
 
-        if let activeTabId, let descriptor = current.first(where: { $0.id == activeTabId }) {
+        if isLiveRexTabVisible,
+           let activeTabId,
+           let descriptor = current.first(where: { $0.id == activeTabId })
+        {
+            _ = ensureSession(for: descriptor)
+        }
+        if let inspectorVisibleTabId,
+           let descriptor = current.first(where: { $0.id == inspectorVisibleTabId })
+        {
             _ = ensureSession(for: descriptor)
         }
         updateSurfaceVisibility()
@@ -767,6 +809,40 @@ public final class K9TerminalManager {
             isK9Session: sessionLabel == "k9"
         )
         selectDescriptor(descriptor)
+    }
+
+    @discardableResult
+    public func ensureRexWindowSession(
+        sessionId: String,
+        sessionLabel: String,
+        windowId: String,
+        blockId: String,
+        label: String,
+        matchedTaskId: String? = nil
+    ) -> K9TerminalDescriptor {
+        let descriptor = K9TerminalDescriptor(
+            kind: .rex(
+                sessionId: sessionId,
+                sessionLabel: sessionLabel,
+                windowId: windowId,
+                blockId: blockId
+            ),
+            title: label,
+            subtitle: sessionLabel,
+            sessionLabel: sessionLabel,
+            matchedTaskId: matchedTaskId,
+            isK9Session: sessionLabel == "k9"
+        )
+        _ = ensureSession(for: descriptor)
+        return descriptor
+    }
+
+    public func descriptor(forTaskId taskId: String, in store: K9Store) -> K9TerminalDescriptor? {
+        let all = descriptors(from: store)
+        if let rexMatch = all.first(where: { $0.kind.isRex && $0.matchedTaskId == taskId }) {
+            return rexMatch
+        }
+        return all.first(where: { $0.matchedTaskId == taskId })
     }
 
     @discardableResult
@@ -945,8 +1021,9 @@ public final class K9TerminalManager {
 
     private func updateSurfaceVisibility() {
         for (id, session) in sessionsById {
-            let shouldBeVisible = isLiveRexTabVisible && (id == activeTabId)
-            session.setVisible(shouldBeVisible)
+            let visibleInSidebar = isLiveRexTabVisible && (id == activeTabId)
+            let visibleInInspector = !isLiveRexTabVisible && (id == inspectorVisibleTabId)
+            session.setVisible(visibleInSidebar || visibleInInspector)
         }
     }
 
