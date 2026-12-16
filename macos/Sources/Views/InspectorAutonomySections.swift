@@ -2652,6 +2652,13 @@ struct FollowupConversationPane: View {
         .task(id: refreshKey) {
             await store.fetchTaskConversation(for: task.id)
         }
+        .task(id: store.followupComposerFocusRequestTaskId) {
+            guard store.followupComposerFocusRequestTaskId == task.id else { return }
+            try? await Task.sleep(for: .milliseconds(320))
+            guard !Task.isCancelled else { return }
+            composerController.focus()
+            store.followupComposerFocusRequestTaskId = nil
+        }
     }
 
     private var emptyState: some View {
@@ -2855,8 +2862,10 @@ struct FollowupConversationPane: View {
         let message = (store.followupDraftTexts[task.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let currentAttachments = store.followupDraftAttachments[task.id] ?? []
         guard !currentAttachments.contains(where: \.isPreparing) else { return }
-        let readyPaths = currentAttachments.filter(\.isReady).map(\.url.path)
-        guard !message.isEmpty || !readyPaths.isEmpty else { return }
+        let readyAttachments = currentAttachments.filter(\.isReady)
+        let screenshotReferences = readyAttachments.compactMap(\.screenshotReference)
+        let readyPaths = readyAttachments.filter { $0.screenshotReference == nil }.map(\.url.path)
+        guard !message.isEmpty || !readyAttachments.isEmpty else { return }
         let selectedEngine = store.followupDraftEngine[task.id]
         let shouldOpenRex = store.followupDraftOpenInRex[task.id] ?? false
 
@@ -2864,7 +2873,7 @@ struct FollowupConversationPane: View {
             let ok = await store.followupTask(
                 task,
                 message: message,
-                screenshots: [],
+                screenshots: screenshotReferences,
                 attachments: readyPaths,
                 openInRex: shouldOpenRex,
                 engine: selectedEngine,
@@ -2906,11 +2915,12 @@ struct FollowupConversationPane: View {
             store.followupDraftEngine[task.id] = engine
         }
         let taskId = task.id
-        let resolvedURLs: [(url: URL, filename: String)] = turn.rawAttachments.compactMap { raw in
+        let resolvedURLs: [(url: URL, filename: String, reference: String?)] = turn.rawAttachments.compactMap { raw in
             guard let url = store.resolveFollowupAttachmentURL(taskId: taskId, attachment: raw) else {
                 return nil
             }
-            return (url, URL(fileURLWithPath: raw).lastPathComponent)
+            let reference = raw.hasPrefix("attachments/") ? nil : raw
+            return (url, URL(fileURLWithPath: raw).lastPathComponent, reference)
         }
         if resolvedURLs.isEmpty {
             store.followupDraftAttachments.removeValue(forKey: taskId)
@@ -2920,7 +2930,8 @@ struct FollowupConversationPane: View {
         Task {
             var restored: [K9ComposerAttachment] = []
             for item in resolvedURLs {
-                let attachment = await K9ComposerAttachment.fromExistingFile(url: item.url, filename: item.filename)
+                var attachment = await K9ComposerAttachment.fromExistingFile(url: item.url, filename: item.filename)
+                attachment.screenshotReference = item.reference
                 restored.append(attachment)
             }
             store.followupDraftAttachments[taskId] = restored

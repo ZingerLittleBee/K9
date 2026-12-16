@@ -212,6 +212,7 @@ public final class K9Store {
         }
     }
     public var followupDraftOpenInRex: [String: Bool] = [:]
+    public var followupComposerFocusRequestTaskId: String?
     public var diskAuditReport: DiskAuditReport?
     public var lastDiskCleanupResult: DiskCleanupResult?
     public var reflectReport: ReflectReport?

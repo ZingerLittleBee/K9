@@ -20,6 +20,8 @@ public struct K9ComposerAttachment: Identifiable, Hashable {
     public var byteSize: Int64?
     public var thumbnail: NSImage?
     public var state: State
+    public var screenshotReference: String?
+    public var displayTitle: String?
 
     public init(
         id: UUID = UUID(),
@@ -29,7 +31,9 @@ public struct K9ComposerAttachment: Identifiable, Hashable {
         pixelHeight: Int? = nil,
         byteSize: Int64? = nil,
         thumbnail: NSImage? = nil,
-        state: State = .preparing
+        state: State = .preparing,
+        screenshotReference: String? = nil,
+        displayTitle: String? = nil
     ) {
         self.id = id
         self.url = url
@@ -39,6 +43,8 @@ public struct K9ComposerAttachment: Identifiable, Hashable {
         self.byteSize = byteSize
         self.thumbnail = thumbnail
         self.state = state
+        self.screenshotReference = screenshotReference
+        self.displayTitle = displayTitle
     }
 
     public var isReady: Bool {
@@ -88,6 +94,8 @@ public struct K9ComposerAttachment: Identifiable, Hashable {
             && lhs.pixelHeight == rhs.pixelHeight
             && lhs.byteSize == rhs.byteSize
             && lhs.state == rhs.state
+            && lhs.screenshotReference == rhs.screenshotReference
+            && lhs.displayTitle == rhs.displayTitle
             && lhs.thumbnail === rhs.thumbnail
     }
 
@@ -99,6 +107,8 @@ public struct K9ComposerAttachment: Identifiable, Hashable {
         hasher.combine(pixelHeight)
         hasher.combine(byteSize)
         hasher.combine(state)
+        hasher.combine(screenshotReference)
+        hasher.combine(displayTitle)
         hasher.combine(thumbnail.map(ObjectIdentifier.init))
     }
 
@@ -794,18 +804,25 @@ private struct K9ComposerImagePill: View {
         attachment.failureMessage != nil
     }
 
+    private var subtitle: String {
+        if attachment.displayTitle != nil, attachment.isReady {
+            return attachment.filename
+        }
+        return attachment.formattedMetadata
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             Button(action: onPreview) {
                 HStack(spacing: 8) {
                     thumbnailView
                     VStack(alignment: .leading, spacing: 1.5) {
-                        Text(attachment.filename)
+                        Text(attachment.displayTitle ?? attachment.filename)
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(isFailed ? K9Hue.red.textColor : Color.primary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Text(attachment.formattedMetadata)
+                        Text(subtitle)
                             .font(.system(size: 10))
                             .monospacedDigit()
                             .foregroundStyle(isFailed ? K9Hue.red.textColor : K9TextColor.tertiary)
