@@ -63,7 +63,11 @@ struct LiveRexView: View {
                 terminalRail
                     .frame(width: 248)
                     .background(K9Surface.listBackground(colorScheme))
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .move(edge: .leading).combined(with: .opacity)
+                    )
                 Rectangle()
                     .fill(K9Surface.columnSeam(colorScheme))
                     .frame(width: 0.5)
@@ -72,6 +76,7 @@ struct LiveRexView: View {
             terminalWorkspace
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .clipped()
         .background(K9Surface.canvasBackground(colorScheme))
         .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: manager.isRailCollapsed)
         .onAppear {
@@ -456,16 +461,6 @@ struct LiveRexView: View {
         let linkedTask = descriptor?.matchedTaskId.flatMap { store.task(for: $0) }
 
         return HStack(spacing: 8) {
-            Button {
-                manager.isRailCollapsed.toggle()
-            } label: {
-                Image(systemName: "sidebar.squares.leading")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.borderless)
-            .help(manager.isRailCollapsed ? String(localized: "Show Terminal List") : String(localized: "Hide Terminal List"))
-
             if let descriptor {
                 if let session {
                     LiveRexHeaderMetaView(
@@ -524,6 +519,16 @@ struct LiveRexView: View {
                     .buttonStyle(.borderless)
                     .help(String(localized: "Close Terminal Tab"))
                 }
+            }
+
+            K9FocusExpandButton(
+                isCollapsed: manager.isRailCollapsed,
+                expandHelp: String(localized: "Expand Terminal (⌘B)"),
+                restoreHelp: String(localized: "Show Terminal List (⌘B)"),
+                expandAccessibilityLabel: String(localized: "Expand Terminal"),
+                restoreAccessibilityLabel: String(localized: "Show Terminal List")
+            ) {
+                store.toggleSecondarySidebar()
             }
         }
         .padding(.horizontal, 12)

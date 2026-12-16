@@ -105,6 +105,12 @@ public final class K9Store {
     public var outdatedServer: K9OutdatedServer?
     public var errorMessage: String?
     public var isSidebarCollapsed: Bool = false
+    public var isSecondarySidebarCollapsed: Bool = false {
+        didSet {
+            guard oldValue != isSecondarySidebarCollapsed, !K9DemoMode.isEnabled else { return }
+            UserDefaults.standard.set(isSecondarySidebarCollapsed, forKey: Self.secondarySidebarCollapsedDefaultsKey)
+        }
+    }
     public private(set) var navigationBackStack: [K9NavigationLocation] = []
     public private(set) var navigationForwardStack: [K9NavigationLocation] = []
     private var committedNavigationLocation: K9NavigationLocation?
@@ -241,11 +247,13 @@ public final class K9Store {
     private static let followupDraftTextsDefaultsKey = "k9.followup.draftTexts.v1"
     private static let followupDraftEnginesDefaultsKey = "k9.followup.draftEngines.v1"
     private static let scopeDefaultsKey = "k9.projectScope.v1"
+    private static let secondarySidebarCollapsedDefaultsKey = "k9.secondarySidebarCollapsed"
 
     public init(client: K9SocketClient = K9SocketClient()) {
         self.client = client
         self.setupCenter = K9SetupCenter(homePath: client.k9HomeURL.path)
         guard !K9DemoMode.isEnabled else { return }
+        self.isSecondarySidebarCollapsed = UserDefaults.standard.bool(forKey: Self.secondarySidebarCollapsedDefaultsKey)
         if let savedTexts = UserDefaults.standard.dictionary(forKey: Self.followupDraftTextsDefaultsKey) as? [String: String] {
             self.followupDraftTexts = savedTexts.filter { !$0.value.isEmpty }
         }
@@ -1088,6 +1096,35 @@ public final class K9Store {
 
     public func toggleSidebar() {
         isSidebarCollapsed.toggle()
+    }
+
+    public var canToggleSecondarySidebar: Bool {
+        if selectedTab == .workbench || selectedTab == .liveRex {
+            return true
+        }
+        return selectedTab.showsTaskList && inspectorSelection != nil
+    }
+
+    public var isSecondarySidebarEffectivelyCollapsed: Bool {
+        if selectedTab == .liveRex {
+            return terminalManager.isRailCollapsed
+        }
+        if selectedTab == .workbench {
+            return isSecondarySidebarCollapsed
+        }
+        if selectedTab.showsTaskList {
+            return isSecondarySidebarCollapsed && inspectorSelection != nil
+        }
+        return false
+    }
+
+    public func toggleSecondarySidebar() {
+        guard canToggleSecondarySidebar else { return }
+        if selectedTab == .liveRex {
+            terminalManager.isRailCollapsed.toggle()
+        } else if selectedTab.showsTaskList || selectedTab == .workbench {
+            isSecondarySidebarCollapsed.toggle()
+        }
     }
 
     public var canGoBack: Bool {

@@ -342,8 +342,8 @@ struct InspectorLiveRexPane: View {
                     await store.expandTaskToSidebarLiveRex(descriptor: boundDescriptor, task: task)
                 }
             } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 10.5, weight: .medium))
+                Image(systemName: "macwindow.on.rectangle")
+                    .font(.system(size: 11.5, weight: .medium))
                     .frame(width: 22, height: 22)
             }
             .buttonStyle(.borderless)

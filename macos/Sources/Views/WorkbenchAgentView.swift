@@ -812,6 +812,15 @@ struct WorkbenchAgentView: View {
                 .fixedSize()
                 .help(String(localized: "Conversation actions"))
             }
+            K9FocusExpandButton(
+                isCollapsed: store.isSecondarySidebarCollapsed,
+                expandHelp: String(localized: "Expand Conversation (⌘B)"),
+                restoreHelp: String(localized: "Show Sessions (⌘B)"),
+                expandAccessibilityLabel: String(localized: "Expand Conversation"),
+                restoreAccessibilityLabel: String(localized: "Show Sessions")
+            ) {
+                store.toggleSecondarySidebar()
+            }
         }
         .padding(.horizontal, 16)
         .frame(height: 54)

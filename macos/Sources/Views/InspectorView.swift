@@ -52,7 +52,7 @@ struct InspectorView: View {
         let conflictState = task.isPR ? task.mergeConflictState(diffSummary: artifacts.diffSummary) : .unknown
         let showsAgentTab = task.isFeatureEval || task.status != .archived || !store.followupMessages(for: task).isEmpty
         let showsLiveRexTab = task.canOpenInRex || task.status != .archived
-        let showsTabBar = showsAgentTab || showsLiveRexTab
+        let showsTabBar = showsAgentTab || showsLiveRexTab || store.isSecondarySidebarCollapsed
         let tab: InspectorTab = {
             switch store.inspectorTab {
             case .overview:
@@ -168,6 +168,15 @@ struct InspectorView: View {
                 }
             }
             Spacer(minLength: 0)
+            K9FocusExpandButton(
+                isCollapsed: store.isSecondarySidebarCollapsed,
+                expandHelp: String(localized: "Expand Details (⌘B)"),
+                restoreHelp: String(localized: "Show List (⌘B)"),
+                expandAccessibilityLabel: String(localized: "Expand Details"),
+                restoreAccessibilityLabel: String(localized: "Show List")
+            ) {
+                store.toggleSecondarySidebar()
+            }
         }
         .padding(.horizontal, 20)
         .frame(height: 42)
@@ -471,6 +480,15 @@ struct InspectorView: View {
                         .font(.system(size: 12, weight: .semibold))
                     K9MetaTag(text: store.targetLabel(for: draft), monospaced: true)
                     Spacer()
+                    K9FocusExpandButton(
+                        isCollapsed: store.isSecondarySidebarCollapsed,
+                        expandHelp: String(localized: "Expand Details (⌘B)"),
+                        restoreHelp: String(localized: "Show List (⌘B)"),
+                        expandAccessibilityLabel: String(localized: "Expand Details"),
+                        restoreAccessibilityLabel: String(localized: "Show List")
+                    ) {
+                        store.toggleSecondarySidebar()
+                    }
                 }
                 draftCard(draft: draft, task: nil, highlighted: true)
             }

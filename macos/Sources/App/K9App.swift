@@ -92,11 +92,23 @@ struct K9App: App {
 
             CommandGroup(replacing: .sidebar) {
                 Button("Toggle Sidebar") {
-                    withAnimation(.spring(response: 0.26, dampingFraction: 0.90)) {
+                    withAnimation(K9Motion.sidebarSpring(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) {
                         store.toggleSidebar()
                     }
                 }
                 .keyboardShortcut("/", modifiers: [.command])
+
+                Button(
+                    store.isSecondarySidebarEffectivelyCollapsed
+                        ? String(localized: "Show List Sidebar")
+                        : String(localized: "Hide List Sidebar")
+                ) {
+                    withAnimation(K9Motion.sidebarSpring(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) {
+                        store.toggleSecondarySidebar()
+                    }
+                }
+                .keyboardShortcut("b", modifiers: [.command])
+                .disabled(!store.canToggleSecondarySidebar)
 
                 Divider()
 

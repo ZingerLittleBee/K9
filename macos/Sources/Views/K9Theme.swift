@@ -634,6 +634,64 @@ struct K9PressableStyle: ButtonStyle {
     }
 }
 
+struct K9FocusExpandButton: View {
+    let isCollapsed: Bool
+    let expandHelp: String
+    let restoreHelp: String
+    let expandAccessibilityLabel: String
+    let restoreAccessibilityLabel: String
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    private var symbolName: String {
+        isCollapsed ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+    }
+
+    private var fillColor: Color {
+        if isHovered {
+            return K9Surface.hoverFill(colorScheme)
+        }
+        return isCollapsed ? K9Surface.subtleFill(colorScheme) : Color.clear
+    }
+
+    private var borderColor: Color {
+        isCollapsed ? K9Surface.hairlineBorder(colorScheme) : Color.clear
+    }
+
+    var body: some View {
+        Button {
+            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                action()
+            }
+        } label: {
+            Image(systemName: symbolName)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(isHovered || isCollapsed ? Color.primary : K9TextColor.secondary)
+                .frame(width: 26, height: 24, alignment: .center)
+                .background(
+                    RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                        .fill(fillColor)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                        .strokeBorder(borderColor, lineWidth: 0.5)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
+        .accessibilityLabel(isCollapsed ? restoreAccessibilityLabel : expandAccessibilityLabel)
+        .help(isCollapsed ? restoreHelp : expandHelp)
+    }
+}
+
 struct K9LineAlignedIcon: View {
     let symbolName: String
     let color: Color

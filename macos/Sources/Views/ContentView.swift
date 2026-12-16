@@ -349,41 +349,51 @@ struct ContentView: View {
                     GeometryReader { splitGeo in
                         let maxAllowedList = max(260, min(460, splitGeo.size.width - 420))
                         let resolvedListWidth = min(max(CGFloat(taskListWidth), 260), maxAllowedList)
+                        let isSecondaryCollapsed = store.selectedTab == .workbench
+                            ? store.isSecondarySidebarCollapsed
+                            : (store.isSecondarySidebarCollapsed && store.inspectorSelection != nil)
                         HStack(spacing: 0) {
-                            Group {
-                                if store.selectedTab == .workbench {
-                                    WorkbenchSessionListView(store: store)
-                                } else {
-                                    TaskListView(
-                                        store: store,
-                                        onRequestForceApproveEvaluation: { context in
-                                            forceApproveEvalContext = context
-                                        }
-                                    )
-                                }
-                            }
-                            .frame(width: resolvedListWidth)
-                            .frame(maxHeight: .infinity)
-
-                            K9ColumnResizeDivider(
-                                seamColor: K9Surface.columnSeam(colorScheme),
-                                onDragBegan: {
-                                    taskListDragStartWidth = resolvedListWidth
-                                },
-                                onDragChanged: { delta in
-                                    let base = taskListDragStartWidth ?? resolvedListWidth
-                                    let next = min(max(base + delta, 260), maxAllowedList)
-                                    taskListWidth = Double(next)
-                                },
-                                onDragEnded: {
-                                    taskListDragStartWidth = nil
-                                },
-                                onReset: {
-                                    withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                        taskListWidth = 340
+                            if !isSecondaryCollapsed {
+                                Group {
+                                    if store.selectedTab == .workbench {
+                                        WorkbenchSessionListView(store: store)
+                                    } else {
+                                        TaskListView(
+                                            store: store,
+                                            onRequestForceApproveEvaluation: { context in
+                                                forceApproveEvalContext = context
+                                            }
+                                        )
                                     }
                                 }
-                            )
+                                .frame(width: resolvedListWidth)
+                                .frame(maxHeight: .infinity)
+                                .transition(
+                                    reduceMotion
+                                        ? .opacity
+                                        : .move(edge: .leading).combined(with: .opacity)
+                                )
+
+                                K9ColumnResizeDivider(
+                                    seamColor: K9Surface.columnSeam(colorScheme),
+                                    onDragBegan: {
+                                        taskListDragStartWidth = resolvedListWidth
+                                    },
+                                    onDragChanged: { delta in
+                                        let base = taskListDragStartWidth ?? resolvedListWidth
+                                        let next = min(max(base + delta, 260), maxAllowedList)
+                                        taskListWidth = Double(next)
+                                    },
+                                    onDragEnded: {
+                                        taskListDragStartWidth = nil
+                                    },
+                                    onReset: {
+                                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                            taskListWidth = 340
+                                        }
+                                    }
+                                )
+                            }
 
                             if store.selectedTab == .workbench {
                                 WorkbenchAgentView(
@@ -424,6 +434,9 @@ struct ContentView: View {
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                             }
                         }
+                        .clipped()
+                        .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: isSecondaryCollapsed)
+                        .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.isSecondarySidebarCollapsed)
                     }
                 }
             }
@@ -737,7 +750,16 @@ struct ContentView: View {
                 let tab = MainActor.assumeIsolated { store.selectedTab }
                 if tab.showsTaskList || tab == .settings {
                     MainActor.assumeIsolated {
-                        store.searchFocusRequestId += 1
+                        if tab.showsTaskList && store.isSecondarySidebarCollapsed {
+                            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                                store.isSecondarySidebarCollapsed = false
+                            }
+                            DispatchQueue.main.async {
+                                store.searchFocusRequestId += 1
+                            }
+                        } else {
+                            store.searchFocusRequestId += 1
+                        }
                     }
                     return nil
                 }
