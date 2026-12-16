@@ -109,7 +109,7 @@ struct EnqueueTaskSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
                 K9BrandGlyph(size: 30)
                 VStack(alignment: .leading, spacing: 2) {
@@ -123,6 +123,7 @@ struct EnqueueTaskSheet: View {
                                     : String(localized: "Enqueue PR or Issue")))
                     )
                     .font(K9Type.heroTitle)
+                    .lineLimit(1)
                     Text(
                         targetKind == .task
                             ? String(localized: "Dispatch Rex on a fresh local branch to implement, verify, and commit locally.")
@@ -134,7 +135,9 @@ struct EnqueueTaskSheet: View {
                     )
                     .font(K9Type.subhead)
                     .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 32, alignment: .topLeading)
                 }
                 Spacer(minLength: 8)
                 K9SheetCloseButton { dismiss() }
@@ -151,163 +154,179 @@ struct EnqueueTaskSheet: View {
                 }
             }
 
-            if showsRepoPicker {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Repository")
-                        .font(K9Type.subhead)
-                    Picker("Repository", selection: $repoKey) {
-                        if !isRepoKeyValid {
-                            Text(String(localized: "Choose a repository."))
-                                .tag(repoKey)
-                        }
-                        ForEach(repoPickerProjects) { project in
-                            Section {
-                                ForEach(project.repos) { repo in
-                                    Text(verbatim: repoPickerTitle(repo))
-                                        .tag(Optional(repo.key))
-                                }
-                            } header: {
-                                Text(verbatim: project.name)
-                            }
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .onChange(of: repoKey) {
-                        if validationError != nil {
-                            validationError = nil
-                        }
-                        if !availableKinds.contains(targetKind) {
-                            targetKind = .task
-                        }
-                        if selectedRepo?.isIOS != true {
-                            taskNeedsSimulator = false
-                        }
-                    }
-                }
-            }
-
-            if targetKind == .task {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Task Title")
-                        .font(K9Type.subhead)
-                    TextField("e.g. Fix login validation edge cases", text: $taskTitleText)
-                        .textFieldStyle(.roundedBorder)
-                        .font(K9Type.body)
-                        .onChange(of: taskTitleText) {
-                            if validationError != nil {
-                                validationError = nil
-                            }
-                        }
-                        .onSubmit { submit() }
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Instructions")
-                        .font(K9Type.subhead)
-                    TextEditor(text: $taskInstructionsText)
-                        .font(K9Type.body)
-                        .frame(minHeight: 86, maxHeight: 140)
-                        .padding(5)
-                        .scrollContentBackground(.hidden)
-                        .background(
-                            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                                .fill(Color(nsColor: .textBackgroundColor))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.8), lineWidth: 0.5)
-                        )
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Base Branch (Optional)")
-                        .font(K9Type.subhead)
-                    TextField(selectedRepo?.baseBranch ?? "main", text: $taskBaseBranchText)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 13, design: .monospaced))
-                        .onSubmit { submit() }
-                }
-
-                if selectedRepo?.isIOS == true {
-                    HStack(alignment: .center, spacing: 8) {
-                        K9Checkbox(
-                            isOn: $taskNeedsSimulator,
-                            isDisabled: isSubmitting,
-                            accessibilityTitle: String(localized: "Lease an iOS Simulator for this task")
-                        )
-                        Text("Lease an iOS Simulator for this task")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.primary)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                if !isSubmitting {
-                                    taskNeedsSimulator.toggle()
-                                }
-                            }
-                    }
-                }
-            } else if targetKind == .local {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Local Git Branch")
-                        .font(K9Type.subhead)
-                    TextField("e.g. feat/stacked-pr-qa", text: $branchText)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 13, design: .monospaced))
-                        .onChange(of: branchText) {
-                            if validationError != nil {
-                                validationError = nil
-                            }
-                        }
-                        .onSubmit { submit() }
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("QA Focus / Guidance (Optional)")
-                        .font(K9Type.subhead)
-                    TextField("e.g. Verify onboarding and dark mode layout", text: $guidanceText)
-                        .textFieldStyle(.roundedBorder)
-                        .font(K9Type.body)
-                        .onSubmit { submit() }
-                }
-            } else if targetKind == .featureEval {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Feature Title")
-                        .font(K9Type.subhead)
-                    TextField("e.g. Support keyboard shortcut for quick filter", text: $evalTitleText)
-                        .textFieldStyle(.roundedBorder)
-                        .font(K9Type.body)
-                        .onChange(of: evalTitleText) {
-                            if validationError != nil {
-                                validationError = nil
-                            }
-                        }
-                        .onSubmit { submit() }
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Requirement Details (Optional)")
-                        .font(K9Type.subhead)
-                    TextEditor(text: $evalDescriptionText)
-                        .font(K9Type.body)
-                        .frame(minHeight: 78, maxHeight: 130)
-                        .padding(5)
-                        .scrollContentBackground(.hidden)
-                        .background(
-                            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                                .fill(Color(nsColor: .textBackgroundColor))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.8), lineWidth: 0.5)
-                        )
-                }
-
-                if selectedRepoGitHubSync {
+            VStack(alignment: .leading, spacing: 12) {
+                if showsRepoPicker {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("GitHub Issue Number (Optional)")
+                        Text("Repository")
                             .font(K9Type.subhead)
-                        TextField("Leave empty for a standalone idea, or e.g. 1162", text: $numberText)
+                        Picker("Repository", selection: $repoKey) {
+                            if !isRepoKeyValid {
+                                Text(String(localized: "Choose a repository."))
+                                    .tag(repoKey)
+                            }
+                            ForEach(repoPickerProjects) { project in
+                                Section {
+                                    ForEach(project.repos) { repo in
+                                        Text(verbatim: repoPickerTitle(repo))
+                                            .tag(Optional(repo.key))
+                                    }
+                                } header: {
+                                    Text(verbatim: project.name)
+                                }
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .onChange(of: repoKey) {
+                            if validationError != nil {
+                                validationError = nil
+                            }
+                            if !availableKinds.contains(targetKind) {
+                                targetKind = .task
+                            }
+                            if selectedRepo?.isIOS != true {
+                                taskNeedsSimulator = false
+                            }
+                        }
+                    }
+                }
+
+                if targetKind == .task {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Task Title")
+                            .font(K9Type.subhead)
+                        TextField("e.g. Fix login validation edge cases", text: $taskTitleText)
+                            .textFieldStyle(.roundedBorder)
+                            .font(K9Type.body)
+                            .onChange(of: taskTitleText) {
+                                if validationError != nil {
+                                    validationError = nil
+                                }
+                            }
+                            .onSubmit { submit() }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Instructions")
+                            .font(K9Type.subhead)
+                        TextEditor(text: $taskInstructionsText)
+                            .font(K9Type.body)
+                            .frame(height: 86)
+                            .padding(5)
+                            .scrollContentBackground(.hidden)
+                            .background(
+                                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                                    .fill(Color(nsColor: .textBackgroundColor))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.8), lineWidth: 0.5)
+                            )
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Base Branch (Optional)")
+                            .font(K9Type.subhead)
+                        TextField(selectedRepo?.baseBranch ?? "main", text: $taskBaseBranchText)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 13, design: .monospaced))
+                            .onSubmit { submit() }
+                    }
+
+                    if selectedRepo?.isIOS == true {
+                        HStack(alignment: .center, spacing: 8) {
+                            K9Checkbox(
+                                isOn: $taskNeedsSimulator,
+                                isDisabled: isSubmitting,
+                                accessibilityTitle: String(localized: "Lease an iOS Simulator for this task")
+                            )
+                            Text("Lease an iOS Simulator for this task")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.primary)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    if !isSubmitting {
+                                        taskNeedsSimulator.toggle()
+                                    }
+                                }
+                        }
+                    }
+                } else if targetKind == .local {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Local Git Branch")
+                            .font(K9Type.subhead)
+                        TextField("e.g. feat/stacked-pr-qa", text: $branchText)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 13, design: .monospaced))
+                            .onChange(of: branchText) {
+                                if validationError != nil {
+                                    validationError = nil
+                                }
+                            }
+                            .onSubmit { submit() }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("QA Focus / Guidance (Optional)")
+                            .font(K9Type.subhead)
+                        TextField("e.g. Verify onboarding and dark mode layout", text: $guidanceText)
+                            .textFieldStyle(.roundedBorder)
+                            .font(K9Type.body)
+                            .onSubmit { submit() }
+                    }
+                } else if targetKind == .featureEval {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Feature Title")
+                            .font(K9Type.subhead)
+                        TextField("e.g. Support keyboard shortcut for quick filter", text: $evalTitleText)
+                            .textFieldStyle(.roundedBorder)
+                            .font(K9Type.body)
+                            .onChange(of: evalTitleText) {
+                                if validationError != nil {
+                                    validationError = nil
+                                }
+                            }
+                            .onSubmit { submit() }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Requirement Details (Optional)")
+                            .font(K9Type.subhead)
+                        TextEditor(text: $evalDescriptionText)
+                            .font(K9Type.body)
+                            .frame(height: 86)
+                            .padding(5)
+                            .scrollContentBackground(.hidden)
+                            .background(
+                                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                                    .fill(Color(nsColor: .textBackgroundColor))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.8), lineWidth: 0.5)
+                            )
+                    }
+
+                    if selectedRepoGitHubSync {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("GitHub Issue Number (Optional)")
+                                .font(K9Type.subhead)
+                            TextField("Leave empty for a standalone idea, or e.g. 1162", text: $numberText)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 13, design: .monospaced))
+                                .onChange(of: numberText) {
+                                    if validationError != nil {
+                                        validationError = nil
+                                    }
+                                }
+                                .onSubmit { submit() }
+                        }
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(targetKind == .pr ? String(localized: "Pull Request Number") : String(localized: "Issue Number"))
+                            .font(K9Type.subhead)
+                        TextField("e.g. 1162", text: $numberText)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 13, design: .monospaced))
                             .onChange(of: numberText) {
@@ -318,33 +337,22 @@ struct EnqueueTaskSheet: View {
                             .onSubmit { submit() }
                     }
                 }
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(targetKind == .pr ? String(localized: "Pull Request Number") : String(localized: "Issue Number"))
-                        .font(K9Type.subhead)
-                    TextField("e.g. 1162", text: $numberText)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 13, design: .monospaced))
-                        .onChange(of: numberText) {
-                            if validationError != nil {
-                                validationError = nil
-                            }
-                        }
-                        .onSubmit { submit() }
-                }
-            }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Rex Engine")
-                    .font(K9Type.subhead)
-                Picker("Rex Engine", selection: $selectedEngine) {
-                    Text(String(localized: "Default (\(K9HarnessMark.displayTitle(for: store.snapshot?.activeEngine)))")).tag("")
-                    ForEach(store.snapshot?.availableEngines ?? [], id: \.self) { engine in
-                        Text(K9HarnessMark.displayTitle(for: engine)).tag(engine)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Rex Engine")
+                        .font(K9Type.subhead)
+                    Picker("Rex Engine", selection: $selectedEngine) {
+                        Text(String(localized: "Default (\(K9HarnessMark.displayTitle(for: store.snapshot?.activeEngine)))")).tag("")
+                        ForEach(store.snapshot?.availableEngines ?? [], id: \.self) { engine in
+                            Text(K9HarnessMark.displayTitle(for: engine)).tag(engine)
+                        }
                     }
+                    .labelsHidden()
                 }
-                .labelsHidden()
             }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+
+            Spacer(minLength: 0)
 
             if let validationError {
                 HStack(alignment: .top, spacing: 7) {
@@ -390,7 +398,7 @@ struct EnqueueTaskSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 560)
+        .frame(width: 560, height: 600, alignment: .topLeading)
     }
 
     private var parsedNumber: Int? {
