@@ -427,6 +427,7 @@ struct WorkbenchComposer: View {
     @State private var controller = WorkbenchEditorController()
     @State private var isDropTargeted = false
     @State private var imageTasks: [UUID: Task<Void, Never>] = [:]
+    @State private var composerWidth: CGFloat = 680
 
     private static let attachmentThreshold = 1200
     private static let attachmentLineThreshold = 15
@@ -563,6 +564,13 @@ struct WorkbenchComposer: View {
         }
         .animation(K9Motion.hoverEase, value: isDropTargeted)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: draft.images.map(\.id))
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            if abs(width - composerWidth) >= 1 {
+                composerWidth = width
+            }
+        }
     }
 
     private var borderColor: Color {
@@ -666,7 +674,7 @@ struct WorkbenchComposer: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
                     }
-                    .frame(width: 520, height: 320)
+                    .frame(minWidth: 280, idealWidth: 440, maxWidth: 520, minHeight: 220, idealHeight: 320)
                     .focusEffectDisabled()
                 }
                 .help(String(localized: "Click to preview"))
@@ -738,11 +746,13 @@ struct WorkbenchComposer: View {
                 startTrigger("/")
             }
             Spacer(minLength: 8)
-            Text(hint)
-                .font(.system(size: 10.5))
-                .foregroundStyle(K9TextColor.tertiary)
-                .lineLimit(1)
-                .truncationMode(.head)
+            if composerWidth >= 460 {
+                Text(hint)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+            }
             if isBusy {
                 Button {
                     Task { await store.stopWorkbench() }

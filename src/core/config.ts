@@ -44,6 +44,7 @@ import type {
   RepoPlatform,
   RiskConfig,
   SelfPRMode,
+  WebConsoleConfig,
 } from "./types";
 
 export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
@@ -78,6 +79,12 @@ export const DEFAULT_RISK_CONFIG: RiskConfig = {
 };
 
 export const DEFAULT_REPORT_LANGUAGE = "en";
+
+export const DEFAULT_WEB_CONFIG: WebConsoleConfig = {
+  enabled: false,
+  host: "127.0.0.1",
+  port: 9099,
+};
 
 const DEFAULT_CONFIG_TOML = `max_concurrency = 2
 poll_interval_seconds = 120
@@ -152,6 +159,11 @@ enabled = true
 root = "~/.k9/cache"
 device_derived_path = ""
 enable_cas = true
+
+[web]
+enabled = false
+host = "127.0.0.1"
+port = 9099
 `;
 
 const DEFAULT_ENV_TEMPLATE = `ANTHROPIC_API_KEY=
@@ -547,6 +559,19 @@ function parseConfig(raw: string): K9Config {
         : DEFAULT_AUTONOMY_CONFIG.auto_restack_children,
   };
 
+  const rawWebHost = typeof parsed.web?.host === "string" ? parsed.web.host.trim() : "";
+  const webHost = rawWebHost || DEFAULT_WEB_CONFIG.host;
+  const rawWebPort = parsed.web?.port;
+  let webPort = DEFAULT_WEB_CONFIG.port;
+  if (rawWebPort !== undefined) {
+    const parsedPort = Number(rawWebPort);
+    if (Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535) {
+      webPort = parsedPort;
+    } else {
+      problems.push(`[web]: port must be an integer between 1 and 65535; using ${DEFAULT_WEB_CONFIG.port}`);
+    }
+  }
+
   return guardInstanceConfig({
     ...(rest as unknown as K9Config),
     projects,
@@ -604,6 +629,11 @@ function parseConfig(raw: string): K9Config {
       root: cacheRoot,
       device_derived_path: deviceDerivedPath,
       enable_cas: parsed.build_cache?.enable_cas !== false,
+    },
+    web: {
+      enabled: parsed.web?.enabled === true,
+      host: webHost,
+      port: webPort,
     },
   });
 }

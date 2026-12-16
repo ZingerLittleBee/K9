@@ -4,14 +4,20 @@ struct DiskAuditCardView: View {
     @Bindable var store: K9Store
     @Environment(\.colorScheme) private var colorScheme
     @State private var showSafeItems = false
+    @State private var cardWidth: CGFloat = 760
 
     private var report: DiskAuditReport? {
         store.diskAuditReport
     }
 
+    private var gridColumns: [GridItem] {
+        let count = cardWidth >= 640 ? 4 : 2
+        return Array(repeating: GridItem(.flexible(), spacing: 10), count: count)
+    }
+
     var body: some View {
         K9SectionCard(title: String(localized: "Worktree & Simulator Disk Audit"), symbolName: "internaldrive") {
-            HStack(alignment: .center, spacing: 8) {
+            K9FlowLayout(spacing: 8, lineSpacing: 6) {
                 if let report {
                     K9MetaTag(
                         text: String(localized: "\(K9Formatter.formatBytes(report.reclaimableBytes)) reclaimable"),
@@ -63,12 +69,7 @@ struct DiskAuditCardView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let report {
                     LazyVGrid(
-                        columns: [
-                            GridItem(.flexible(), spacing: 10),
-                            GridItem(.flexible(), spacing: 10),
-                            GridItem(.flexible(), spacing: 10),
-                            GridItem(.flexible(), spacing: 10)
-                        ],
+                        columns: gridColumns,
                         spacing: 10
                     ) {
                         bucketTile(bucket: .activeTask, count: report.worktreeCount(for: .activeTask))
@@ -77,7 +78,10 @@ struct DiskAuditCardView: View {
                         bucketTile(bucket: .safe, count: report.safeCleanItemsCount())
                     }
 
-                    HStack(alignment: .center, spacing: 12) {
+                    LazyVGrid(
+                        columns: gridColumns,
+                        spacing: 10
+                    ) {
                         sizeSummaryChip(
                             label: String(localized: "Worktrees"),
                             value: K9Formatter.formatBytes(report.worktreesTotalBytes),
@@ -177,6 +181,13 @@ struct DiskAuditCardView: View {
             }
             .padding(14)
         }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            if abs(width - cardWidth) >= 1 {
+                cardWidth = width
+            }
+        }
     }
 
     private func bucketTile(bucket: WorktreeSafetyBucket, count: Int) -> some View {
@@ -269,7 +280,7 @@ struct ReflectLessonsCardView: View {
 
     var body: some View {
         K9SectionCard(title: String(localized: "Lessons Distillation (Reflect)"), symbolName: "brain.head.profile") {
-            HStack(alignment: .center, spacing: 8) {
+            K9FlowLayout(spacing: 8, lineSpacing: 6) {
                 if let report {
                     K9MetaTag(
                         text: String(localized: "\(String(report.summary.totalLessons)) lessons · \(String(report.tasksAnalyzed)) tasks"),
@@ -297,20 +308,22 @@ struct ReflectLessonsCardView: View {
         } content: {
             VStack(alignment: .leading, spacing: 10) {
                 if let report {
-                    HStack(alignment: .center, spacing: 8) {
-                        K9StatusBadge(
-                            text: String(localized: "Strong: \(String(report.summary.strongCount))"),
-                            tone: report.summary.strongCount > 0 ? .red : .gray
-                        )
-                        K9StatusBadge(
-                            text: String(localized: "Recurring: \(String(report.summary.recurringCount))"),
-                            tone: report.summary.recurringCount > 0 ? .amber : .gray
-                        )
-                        K9StatusBadge(
-                            text: String(localized: "Candidate: \(String(report.summary.candidateCount))"),
-                            tone: report.summary.candidateCount > 0 ? .blue : .gray
-                        )
-                        Spacer(minLength: 4)
+                    K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 6) {
+                        K9FlowLayout(spacing: 8, lineSpacing: 6) {
+                            K9StatusBadge(
+                                text: String(localized: "Strong: \(String(report.summary.strongCount))"),
+                                tone: report.summary.strongCount > 0 ? .red : .gray
+                            )
+                            K9StatusBadge(
+                                text: String(localized: "Recurring: \(String(report.summary.recurringCount))"),
+                                tone: report.summary.recurringCount > 0 ? .amber : .gray
+                            )
+                            K9StatusBadge(
+                                text: String(localized: "Candidate: \(String(report.summary.candidateCount))"),
+                                tone: report.summary.candidateCount > 0 ? .blue : .gray
+                            )
+                        }
+                    } trailing: {
                         Text(String(localized: "\(String(report.decisionRowsAnalyzed)) decision rows"))
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(K9TextColor.tertiary)
@@ -324,14 +337,14 @@ struct ReflectLessonsCardView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(report.lessons.prefix(8)) { lesson in
                                 VStack(alignment: .leading, spacing: 5) {
-                                    HStack(alignment: .center, spacing: 6) {
+                                    K9FlowLayout(spacing: 6, lineSpacing: 4) {
                                         K9StatusBadge(text: lesson.confidenceLabel, tone: lesson.confidenceTone)
                                         K9MetaTag(text: lesson.tierLabel, symbolName: "shield")
                                         K9MetaTag(text: "x\(String(lesson.occurrences))", monospaced: true)
                                         Text(lesson.title)
                                             .font(.system(size: 12, weight: .semibold))
-                                            .lineLimit(1)
-                                        Spacer(minLength: 4)
+                                            .lineLimit(2)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
                                     if !lesson.summary.isEmpty {
                                         Text(lesson.summary)

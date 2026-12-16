@@ -2,7 +2,7 @@
 import React from "react";
 import { render } from "ink";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { AuthInteraction, AuthPrompt } from "@earendil-works/pi-ai";
 import {
   defaultConfig,
@@ -29,6 +29,7 @@ import {
   CONFIG_PATH,
   ENV_PATH,
   EXECUTABLE_PATH,
+  K9_HOME,
   LOG_PATH,
   RUNS_DIR,
   SOURCE_ROOT,
@@ -60,8 +61,9 @@ import {
 } from "./core/subscriptions";
 import type { K9Config, ProjectConfig, RepoScopedConfig, SetupCheck } from "./core/types";
 import { K9_VERSION } from "./core/version";
-import { runDemo, stopDemo } from "./demo/command";
+import { DEFAULT_DEMO_HOME, runDemo, stopDemo } from "./demo/command";
 import { App } from "./tui/App";
+import { createIpcWebBackend, startWebConsoleServer } from "./web/server";
 
 function printHelp(): void {
   const appUsage = SOURCE_ROOT
@@ -77,7 +79,9 @@ function printHelp(): void {
 Usage:
   k9                              Open TUI board (auto-starts server if stopped)
   ${appUsage}
-  k9 server start                 Start persistent background server
+  k9 web [--host HOST] [--port PORT] [--demo] [--home PATH] [--reseed] [--open]
+                                  Start mobile-friendly local Web Console (default 127.0.0.1:9099)
+  k9 server start [--web] [--host HOST] [--port PORT]  Start persistent background server
   k9 server stop                  Stop server (connected TUI boards exit automatically)
   k9 server status                Show server and queue status
   k9 server logs                  Print recent server logs
@@ -168,6 +172,143 @@ function parseCommandArgs(
 
 const DEMO_USAGE = `Usage: k9 demo [--home PATH] [--app] [--lang CODE]
        k9 demo stop [--home PATH]`;
+
+const WEB_USAGE = `Usage: k9 web [--host HOST] [--port PORT] [--demo] [--home PATH] [--reseed] [--open]`;
+
+async function runWebCommand(args: string[]): Promise<void> {
+  if (args.includes("-h") || args.includes("--help")) {
+    console.log(WEB_USAGE);
+    return;
+  }
+  let parsed: { positionals: string[]; values: Map<string, string>; flags: Set<string> };
+  try {
+    parsed = parseCommandArgs(
+      args,
+      ["--host", "--port", "--home"],
+      ["--demo", "--reseed", "--open"]
+    );
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    console.error(WEB_USAGE);
+    process.exit(1);
+  }
+  if (parsed.positionals.length > 0) {
+    console.error(WEB_USAGE);
+    process.exit(1);
+  }
+
+  const hostFlag = parsed.values.get("--host")?.trim();
+  const portFlag = parsed.values.get("--port")?.trim();
+  const homeFlag = parsed.values.get("--home")?.trim() ?? null;
+  const demoFlag = parsed.flags.has("--demo");
+  const reseedFlag = parsed.flags.has("--reseed");
+  const openFlag = parsed.flags.has("--open");
+
+  if (portFlag !== undefined) {
+    const parsedPort = Number(portFlag);
+    if (!Number.isInteger(parsedPort) || parsedPort < 0 || parsedPort > 65535) {
+      console.error(`Invalid --port "${portFlag}". Use an integer between 0 and 65535`);
+      process.exit(1);
+    }
+  }
+
+  if (reseedFlag && !demoFlag) {
+    console.error("--reseed requires --demo");
+    process.exit(1);
+  }
+
+  if (demoFlag) {
+    const targetHome = resolve(expandHome(homeFlag ?? DEFAULT_DEMO_HOME));
+    const alreadySeeded = existsSync(join(targetHome, "demo.json")) && existsSync(join(targetHome, "state.db"));
+    if (reseedFlag || !alreadySeeded) {
+      runDemo({ home: homeFlag, app: false, lang: null });
+    }
+    const childArgs = ["web"];
+    if (hostFlag) childArgs.push("--host", hostFlag);
+    if (portFlag !== undefined) childArgs.push("--port", portFlag);
+    if (openFlag) childArgs.push("--open");
+    const cmd = SOURCE_ROOT
+      ? [process.execPath, join(SOURCE_ROOT, "src", "cli.ts"), ...childArgs]
+      : [EXECUTABLE_PATH, ...childArgs];
+    const proc = Bun.spawn(cmd, {
+      cwd: SOURCE_ROOT ?? targetHome,
+      env: { ...process.env, K9_HOME: targetHome },
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+    });
+    const forward = (signal: NodeJS.Signals) => {
+      try {
+        proc.kill(signal);
+      } catch {}
+    };
+    process.on("SIGINT", () => forward("SIGINT"));
+    process.on("SIGTERM", () => forward("SIGTERM"));
+    const code = await proc.exited;
+    process.exit(code);
+  }
+
+  if (homeFlag) {
+    console.error("--home is only supported with --demo (or set K9_HOME directly)");
+    process.exit(1);
+  }
+
+  ensureK9Home();
+  let cfg: K9Config;
+  try {
+    cfg = loadConfig();
+  } catch {
+    cfg = defaultConfig();
+  }
+
+  const host = hostFlag || cfg.web.host;
+  const port = portFlag !== undefined ? Number(portFlag) : cfg.web.port;
+
+  const { pid, alreadyRunning } = await startServerDetached();
+  if (!alreadyRunning) {
+    console.log(`Started K9 server (pid=${pid})`);
+  }
+
+  const backend = createIpcWebBackend();
+  let handle: ReturnType<typeof startWebConsoleServer>;
+  try {
+    handle = startWebConsoleServer(backend, { host, port });
+  } catch (err) {
+    backend.close?.();
+    console.error(
+      `Failed to start K9 Web Console on ${host}:${port}: ${err instanceof Error ? err.message : String(err)}`
+    );
+    process.exit(1);
+  }
+
+  console.log("");
+  console.log(`K9 Web Console (${DEMO_MODE ? "demo mode" : "live"})`);
+  console.log(`  Home:    ${collapseHome(K9_HOME)}`);
+  console.log(`  Local:   ${handle.localUrl}`);
+  for (const lanUrl of handle.lanUrls) {
+    console.log(`  Network: ${lanUrl}`);
+  }
+  if (handle.lanUrls.length === 0 && (host === "127.0.0.1" || host === "localhost")) {
+    console.log("  Tip:     pass --host 0.0.0.0 to access from a phone on your local network");
+  }
+  console.log("Press Ctrl+C to stop.");
+
+  if (openFlag) {
+    openInBrowser(handle.localUrl);
+  }
+
+  await new Promise<void>((resolveStop) => {
+    let stopping = false;
+    const stop = () => {
+      if (stopping) return;
+      stopping = true;
+      handle.stop();
+      resolveStop();
+    };
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+  });
+}
 
 function runDemoCommand(args: string[]): void {
   if (args.includes("-h") || args.includes("--help")) {
@@ -582,6 +723,11 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (cmd === "web") {
+    await runWebCommand(args);
+    return;
+  }
+
   ensureK9Home();
 
   if (!cmd) {
@@ -619,7 +765,25 @@ async function main(): Promise<void> {
       return;
     }
     if (sub === "start") {
-      const res = await startServerDetached();
+      const webEnabled = args.includes("--web");
+      const webHost = flagValueOrExit(args, "--host");
+      const webPort = flagValueOrExit(args, "--port");
+      if (webPort !== null) {
+        const parsedPort = Number(webPort);
+        if (!Number.isInteger(parsedPort) || parsedPort < 0 || parsedPort > 65535) {
+          console.error(`Invalid --port "${webPort}". Use an integer between 0 and 65535`);
+          process.exit(1);
+        }
+      }
+      const extraEnv: Record<string, string> | undefined =
+        webEnabled || webHost || webPort
+          ? {
+              ...(webEnabled ? { K9_WEB_ENABLED: "1" } : {}),
+              ...(webHost ? { K9_WEB_HOST: webHost } : {}),
+              ...(webPort ? { K9_WEB_PORT: webPort } : {}),
+            }
+          : undefined;
+      const res = await startServerDetached(extraEnv);
       console.log(
         res.alreadyRunning
           ? `K9 server is already running (pid=${res.pid})`

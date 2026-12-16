@@ -9,6 +9,16 @@ struct LiveRexView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredTabId: String?
     @State private var otherSessionsExpanded: Bool = false
+    @State private var viewWidth: CGFloat = 960
+    @State private var isCompactRailPresented: Bool = false
+
+    private var usesCompactRail: Bool {
+        viewWidth < 700
+    }
+
+    private var isCompactHeader: Bool {
+        viewWidth < 560
+    }
 
     private var manager: K9TerminalManager {
         store.terminalManager
@@ -58,27 +68,72 @@ struct LiveRexView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            if !manager.isRailCollapsed {
-                terminalRail
-                    .frame(width: 248)
-                    .background(K9Surface.listBackground(colorScheme))
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .move(edge: .leading).combined(with: .opacity)
-                    )
-                Rectangle()
-                    .fill(K9Surface.columnSeam(colorScheme))
-                    .frame(width: 0.5)
+        ZStack(alignment: .leading) {
+            HStack(spacing: 0) {
+                if !usesCompactRail && !manager.isRailCollapsed {
+                    terminalRail
+                        .frame(width: 248)
+                        .background(K9Surface.listBackground(colorScheme))
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .move(edge: .leading).combined(with: .opacity)
+                        )
+                    Rectangle()
+                        .fill(K9Surface.columnSeam(colorScheme))
+                        .frame(width: 0.5)
+                }
+
+                terminalWorkspace
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-            terminalWorkspace
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if usesCompactRail && isCompactRailPresented {
+                ZStack(alignment: .leading) {
+                    Color.black.opacity(colorScheme == .dark ? 0.42 : 0.20)
+                        .onTapGesture {
+                            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                                isCompactRailPresented = false
+                            }
+                        }
+                        .transition(.opacity)
+
+                    HStack(spacing: 0) {
+                        terminalRail
+                            .frame(width: min(260, max(220, viewWidth - 48)))
+                            .background(K9Surface.listBackground(colorScheme))
+                        Rectangle()
+                            .fill(K9Surface.columnSeam(colorScheme))
+                            .frame(width: 0.5)
+                    }
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.16), radius: 18, x: 4, y: 0)
+                    .transition(.move(edge: .leading))
+                }
+                .zIndex(15)
+            }
         }
         .clipped()
         .background(K9Surface.canvasBackground(colorScheme))
         .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: manager.isRailCollapsed)
+        .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: isCompactRailPresented)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            if abs(width - viewWidth) >= 1 {
+                viewWidth = width
+            }
+        }
+        .onChange(of: usesCompactRail) { _, compact in
+            if !compact && isCompactRailPresented {
+                isCompactRailPresented = false
+            }
+        }
+        .onChange(of: manager.isRailCollapsed) { _, _ in
+            guard usesCompactRail else { return }
+            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                isCompactRailPresented.toggle()
+            }
+        }
         .onAppear {
             manager.setLiveRexTabVisible(true)
             manager.syncWithStore(store)
@@ -335,6 +390,11 @@ struct LiveRexView: View {
 
         return Button {
             manager.selectDescriptor(descriptor)
+            if usesCompactRail && isCompactRailPresented {
+                withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                    isCompactRailPresented = false
+                }
+            }
         } label: {
             HStack(alignment: .center, spacing: 8) {
                 Circle()
@@ -460,14 +520,36 @@ struct LiveRexView: View {
         let session = manager.activeSession
         let linkedTask = descriptor?.matchedTaskId.flatMap { store.task(for: $0) }
 
-        return HStack(spacing: 8) {
+        return HStack(spacing: isCompactHeader ? 6 : 8) {
+            if usesCompactRail {
+                Button {
+                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                        isCompactRailPresented.toggle()
+                    }
+                } label: {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(isCompactRailPresented ? Color.primary : K9TextColor.secondary)
+                        .frame(width: 26, height: 24, alignment: .center)
+                        .background(
+                            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                                .fill(K9Surface.subtleFill(colorScheme))
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help(String(localized: "Show Terminal List (⌘B)"))
+                .accessibilityLabel(String(localized: "Show Terminal List"))
+            }
+
             if let descriptor {
                 if let session {
                     LiveRexHeaderMetaView(
                         descriptor: descriptor,
                         session: session,
                         viewState: session.viewState,
-                        linkedTask: linkedTask
+                        linkedTask: linkedTask,
+                        compact: isCompactHeader
                     )
                 } else {
                     Text(descriptor.title)
@@ -479,24 +561,32 @@ struct LiveRexView: View {
                     Button {
                         store.jumpToTaskDetail(linkedTask)
                     } label: {
-                        K9ActionButtonLabel(
-                            title: String(localized: "View Task"),
-                            symbolName: "arrow.uturn.left",
-                            iconSize: 10,
-                            fontSize: 11
-                        )
+                        if isCompactHeader {
+                            Image(systemName: "arrow.uturn.left")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .frame(width: 14, height: 14)
+                        } else {
+                            K9ActionButtonLabel(
+                                title: String(localized: "View Task"),
+                                symbolName: "arrow.uturn.left",
+                                iconSize: 10,
+                                fontSize: 11
+                            )
+                        }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .fixedSize(horizontal: true, vertical: false)
+                    .help(String(localized: "View Task"))
                 }
             } else {
                 Text("Live Rex Terminal")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
 
             if let session, let descriptor {
                 if descriptor.kind.isRex {
@@ -504,10 +594,13 @@ struct LiveRexView: View {
                         session: session,
                         descriptor: descriptor,
                         manager: manager,
-                        store: store
+                        store: store,
+                        compact: isCompactHeader
                     )
                 } else {
-                    fontZoomControls
+                    if !isCompactHeader {
+                        fontZoomControls
+                    }
 
                     Button {
                         Task { await manager.closeTab(descriptor, store: store) }
@@ -521,17 +614,19 @@ struct LiveRexView: View {
                 }
             }
 
-            K9FocusExpandButton(
-                isCollapsed: manager.isRailCollapsed,
-                expandHelp: String(localized: "Expand Terminal (⌘B)"),
-                restoreHelp: String(localized: "Show Terminal List (⌘B)"),
-                expandAccessibilityLabel: String(localized: "Expand Terminal"),
-                restoreAccessibilityLabel: String(localized: "Show Terminal List")
-            ) {
-                store.toggleSecondarySidebar()
+            if !usesCompactRail {
+                K9FocusExpandButton(
+                    isCollapsed: manager.isRailCollapsed,
+                    expandHelp: String(localized: "Expand Terminal (⌘B)"),
+                    restoreHelp: String(localized: "Show Terminal List (⌘B)"),
+                    expandAccessibilityLabel: String(localized: "Expand Terminal"),
+                    restoreAccessibilityLabel: String(localized: "Show Terminal List")
+                ) {
+                    store.toggleSecondarySidebar()
+                }
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, isCompactHeader ? 10 : 12)
         .frame(height: 40)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
     }
@@ -623,7 +718,7 @@ struct LiveRexView: View {
                     .frame(maxWidth: 380)
             }
 
-            HStack(spacing: 10) {
+            K9FlowLayout(spacing: 10, lineSpacing: 8) {
                 Button {
                     Task {
                         await manager.createNewRexTab(
@@ -666,6 +761,7 @@ private struct LiveRexHeaderMetaView: View {
     @ObservedObject var session: K9TerminalSession
     @ObservedObject var viewState: TerminalViewState
     let linkedTask: TaskRecord?
+    var compact: Bool = false
 
     private var dotColor: Color {
         if descriptor.kind.isLocalShell {
@@ -697,19 +793,21 @@ private struct LiveRexHeaderMetaView: View {
                 .font(.system(size: 12.5, weight: .semibold))
                 .lineLimit(1)
 
-            K9MetaTag(
-                text: descriptor.kind.isLocalShell
-                    ? String(localized: "Ghostty PTY")
-                    : "Rex · \(descriptor.sessionLabel)",
-                symbolName: descriptor.kind.isLocalShell ? "bolt.fill" : "terminal",
-                monospaced: true
-            )
+            if !compact {
+                K9MetaTag(
+                    text: descriptor.kind.isLocalShell
+                        ? String(localized: "Ghostty PTY")
+                        : "Rex · \(descriptor.sessionLabel)",
+                    symbolName: descriptor.kind.isLocalShell ? "bolt.fill" : "terminal",
+                    monospaced: true
+                )
+            }
 
             if descriptor.kind.isRex, session.hasExited {
                 K9MetaTag(text: String(localized: "Process exited"), symbolName: "stop.circle")
             }
 
-            if let size = viewState.surfaceSize, size.columns > 0, size.rows > 0 {
+            if !compact, let size = viewState.surfaceSize, size.columns > 0, size.rows > 0 {
                 Text("\(String(size.columns))×\(String(size.rows))")
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
@@ -723,47 +821,50 @@ private struct LiveRexSessionControls: View {
     let descriptor: K9TerminalDescriptor
     @Bindable var manager: K9TerminalManager
     @Bindable var store: K9Store
+    var compact: Bool = false
 
     var body: some View {
         HStack(spacing: 6) {
-            HStack(spacing: 1) {
-                Button {
-                    manager.zoomOut()
-                } label: {
-                    Image(systemName: "minus")
-                        .font(.system(size: 10, weight: .semibold))
-                        .frame(width: 20, height: 22)
-                }
-                .buttonStyle(.borderless)
-                .help(String(localized: "Decrease Terminal Font Size"))
+            if !compact {
+                HStack(spacing: 1) {
+                    Button {
+                        manager.zoomOut()
+                    } label: {
+                        Image(systemName: "minus")
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: 20, height: 22)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(String(localized: "Decrease Terminal Font Size"))
 
-                Button {
-                    manager.resetZoom()
-                } label: {
-                    Text("\(String(manager.appearance.fontSize))pt")
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(K9TextColor.secondary)
-                        .frame(width: 34, height: 22, alignment: .center)
-                }
-                .buttonStyle(.borderless)
-                .help(String(localized: "Reset Terminal Font Size"))
+                    Button {
+                        manager.resetZoom()
+                    } label: {
+                        Text("\(String(manager.appearance.fontSize))pt")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(K9TextColor.secondary)
+                            .frame(width: 34, height: 22, alignment: .center)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(String(localized: "Reset Terminal Font Size"))
 
-                Button {
-                    manager.zoomIn()
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 10, weight: .semibold))
-                        .frame(width: 20, height: 22)
+                    Button {
+                        manager.zoomIn()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: 20, height: 22)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(String(localized: "Increase Terminal Font Size"))
                 }
-                .buttonStyle(.borderless)
-                .help(String(localized: "Increase Terminal Font Size"))
+                .padding(.horizontal, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                )
             }
-            .padding(.horizontal, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-            )
 
             if case .rex(let sessionId, _, let windowId, _) = descriptor.kind {
                 Button {
@@ -787,12 +888,18 @@ private struct LiveRexSessionControls: View {
                         )
                     }
                 } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Rex.app"),
-                        symbolName: "arrow.up.forward.app",
-                        iconSize: 10,
-                        fontSize: 11
-                    )
+                    if compact {
+                        Image(systemName: "arrow.up.forward.app")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .frame(width: 14, height: 14)
+                    } else {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Rex.app"),
+                            symbolName: "arrow.up.forward.app",
+                            iconSize: 10,
+                            fontSize: 11
+                        )
+                    }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)

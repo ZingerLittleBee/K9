@@ -7,6 +7,7 @@ struct WorkbenchSubConversationView: View {
     let sessionId: String?
     let sessionTitle: String
     var onOpenLightbox: ((ScreenshotLightboxContext) -> Void)?
+    var hidesSecondaryToggle: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var headerWidth: CGFloat = 0
@@ -57,17 +58,19 @@ struct WorkbenchSubConversationView: View {
             }
             Spacer(minLength: 8)
             actions(task, iconOnly: isCompact)
-            K9FocusExpandButton(
-                isCollapsed: store.isSecondarySidebarCollapsed,
-                expandHelp: String(localized: "Expand Conversation (⌘B)"),
-                restoreHelp: String(localized: "Show Sessions (⌘B)"),
-                expandAccessibilityLabel: String(localized: "Expand Conversation"),
-                restoreAccessibilityLabel: String(localized: "Show Sessions")
-            ) {
-                store.toggleSecondarySidebar()
+            if !hidesSecondaryToggle {
+                K9FocusExpandButton(
+                    isCollapsed: store.isSecondarySidebarCollapsed,
+                    expandHelp: String(localized: "Expand Conversation (⌘B)"),
+                    restoreHelp: String(localized: "Show Sessions (⌘B)"),
+                    expandAccessibilityLabel: String(localized: "Expand Conversation"),
+                    restoreAccessibilityLabel: String(localized: "Show Sessions")
+                ) {
+                    store.toggleSecondarySidebar()
+                }
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, isCompact ? 12 : 16)
         .frame(height: 54)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
@@ -342,7 +345,7 @@ struct WorkbenchSubConversationsButton: View {
             }
         }
         .padding(8)
-        .frame(width: 400)
+        .frame(minWidth: 280, idealWidth: 360, maxWidth: 400)
     }
 
     private var rows: some View {

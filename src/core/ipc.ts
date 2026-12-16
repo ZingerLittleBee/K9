@@ -96,7 +96,9 @@ export async function getServerStatus(): Promise<ServerSnapshot | null> {
   }
 }
 
-export async function startServerDetached(): Promise<{ pid: number; alreadyRunning: boolean }> {
+export async function startServerDetached(
+  extraEnv?: Record<string, string>
+): Promise<{ pid: number; alreadyRunning: boolean }> {
   ensureK9Home();
   if (await isServerAlive()) {
     const pid = existsSync(PID_PATH) ? Number(readFileSync(PID_PATH, "utf8").trim()) : 0;
@@ -117,7 +119,7 @@ export async function startServerDetached(): Promise<{ pid: number; alreadyRunni
   try {
     proc = Bun.spawn(command, {
       cwd: SOURCE_ROOT ?? RUNTIME_DIR,
-      env: process.env,
+      env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
       stdin: "ignore",
       stdout: logFd,
       stderr: logFd,

@@ -23,6 +23,87 @@ struct ContentView: View {
     @State private var openTopPopoverId: String?
     @AppStorage("k9.taskListWidth") private var taskListWidth: Double = 340
     @State private var taskListDragStartWidth: CGFloat?
+    @State private var windowWidth: CGFloat = 1320
+    @State private var isSidebarDrawerPresented = false
+    @State private var compactShowsDetail = false
+    @State private var lastOpenedTaskId: String?
+
+    private var layoutMode: K9LayoutMode {
+        K9LayoutMode.forWidth(windowWidth)
+    }
+
+    private var isLiveSimulatorDocked: Bool {
+        store.activeSimulatorUdid != nil && windowWidth >= 900
+    }
+
+    private var isLivePreviewDocked: Bool {
+        store.activeSimulatorUdid == nil && store.activePreviewTaskId != nil && windowWidth >= 960
+    }
+
+    private var dockedLivePanelWidth: CGFloat {
+        if isLiveSimulatorDocked {
+            return min(336, max(280, floor(windowWidth * 0.34)))
+        }
+        if isLivePreviewDocked {
+            return min(K9LivePreviewPanel.width, max(360, floor(windowWidth * 0.46)))
+        }
+        return 0
+    }
+
+    private var hasOverlayLivePanel: Bool {
+        (store.activeSimulatorUdid != nil && !isLiveSimulatorDocked)
+            || (store.activeSimulatorUdid == nil && store.activePreviewTaskId != nil && !isLivePreviewDocked)
+    }
+
+    private var shouldAutoHideSidebarForDockedPanel: Bool {
+        (isLivePreviewDocked && windowWidth < 1260)
+            || (isLiveSimulatorDocked && windowWidth < 1120)
+    }
+
+    private var usesInlineSidebar: Bool {
+        layoutMode == .regular && !shouldAutoHideSidebarForDockedPanel
+    }
+
+    private var showsInlineSidebar: Bool {
+        usesInlineSidebar && !store.isSidebarCollapsed
+    }
+
+    private var rightPaneWidth: CGFloat {
+        let sidebarReservation: CGFloat = showsInlineSidebar ? Self.sidebarWidth + 0.5 : 0
+        let livePanelReservation: CGFloat = dockedLivePanelWidth > 0 ? dockedLivePanelWidth + 0.5 : 0
+        return max(0, windowWidth - sidebarReservation - livePanelReservation)
+    }
+
+    private var showsNavigationControls: Bool {
+        showsInlineSidebar || rightPaneWidth >= 560
+    }
+
+    private var topBarTitleLeading: CGFloat {
+        if showsInlineSidebar {
+            return 14
+        }
+        return showsNavigationControls ? Self.collapsedTitleLeading : Self.compactTitleLeading
+    }
+
+    private var topBarContentWidth: CGFloat {
+        max(0, rightPaneWidth - topBarTitleLeading)
+    }
+
+    private var showsHeaderSubtitle: Bool {
+        topBarContentWidth >= 680
+    }
+
+    private var usesCompactHarnessMenus: Bool {
+        topBarContentWidth < 530
+    }
+
+    private var collapsesTopActionsIntoMenu: Bool {
+        topBarContentWidth < 370
+    }
+
+    private var compactListBackLabel: String {
+        store.selectedTab == .workbench ? String(localized: "Sessions") : store.selectedTab.title
+    }
 
     private var isServerStopped: Bool {
         store.connectionState == .serverStopped
@@ -113,7 +194,7 @@ struct ContentView: View {
         ZStack(alignment: .bottomTrailing) {
             ZStack(alignment: .topLeading) {
                 HStack(spacing: 0) {
-                    if !store.isSidebarCollapsed {
+                    if showsInlineSidebar {
                         SidebarView(store: store)
                             .frame(width: Self.sidebarWidth)
                             .transition(.move(edge: .leading).combined(with: .opacity))
@@ -124,43 +205,113 @@ struct ContentView: View {
                     }
 
                     rightPane
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
 
-                    if let activeSimUdid = store.activeSimulatorUdid {
+                    if isLiveSimulatorDocked, let activeSimUdid = store.activeSimulatorUdid {
                         Rectangle()
                             .fill(K9Surface.columnSeam(colorScheme))
                             .frame(width: 0.5)
 
                         K9LiveSimulatorPanel(store: store, udid: activeSimUdid)
-                            .frame(width: 336)
+                            .frame(width: dockedLivePanelWidth)
                             .transition(.move(edge: .trailing).combined(with: .opacity))
-                    } else if let previewTaskId = store.activePreviewTaskId {
+                    } else if isLivePreviewDocked, let previewTaskId = store.activePreviewTaskId {
                         Rectangle()
                             .fill(K9Surface.columnSeam(colorScheme))
                             .frame(width: 0.5)
 
                         K9LivePreviewPanel(store: store, taskId: previewTaskId)
-                            .frame(width: K9LivePreviewPanel.width)
+                            .frame(width: dockedLivePanelWidth)
                             .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
-                .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.isSidebarCollapsed)
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: showsInlineSidebar)
                 .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.activeSimulatorUdid)
                 .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.activePreviewTaskId)
 
-                sidebarToggleControl
+                if !usesInlineSidebar && isSidebarDrawerPresented {
+                    sidebarDrawerOverlay
+                        .zIndex(20)
+                }
 
-                navigationControls
+                sidebarToggleControl
+                    .zIndex(30)
+
+                if showsNavigationControls {
+                    navigationControls
+                        .zIndex(30)
+                }
             }
             .ignoresSafeArea(.all, edges: .top)
 
             toastOverlay
+                .zIndex(40)
         }
+        .environment(\.k9LayoutMode, layoutMode)
         .background(K9Surface.canvasBackground(colorScheme).ignoresSafeArea())
         .background(K9FramelessWindowConfigurator(colorScheme: colorScheme))
         .focusEffectDisabled()
         .k9PreventInitialAutoFocus()
-        .frame(minWidth: 960, minHeight: 620)
+        .frame(minWidth: 420, minHeight: 520)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            if abs(newWidth - windowWidth) >= 1 {
+                windowWidth = newWidth
+            }
+        }
+        .onChange(of: usesInlineSidebar) { _, inline in
+            if inline && isSidebarDrawerPresented {
+                isSidebarDrawerPresented = false
+            }
+        }
+        .onChange(of: store.isSidebarCollapsed) { _, _ in
+            guard !usesInlineSidebar else { return }
+            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                isSidebarDrawerPresented.toggle()
+            }
+        }
+        .onChange(of: store.selectedTab) { _, _ in
+            if isSidebarDrawerPresented {
+                withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                    isSidebarDrawerPresented = false
+                }
+            }
+            if store.userOpenedTaskId == lastOpenedTaskId {
+                compactShowsDetail = false
+            }
+        }
+        .onChange(of: store.userOpenedTaskId) { _, newId in
+            lastOpenedTaskId = newId
+            if newId != nil, store.selectedTab.showsTaskList {
+                compactShowsDetail = true
+            }
+        }
+        .onChange(of: store.selectedDraftId) { _, newId in
+            if newId != nil, store.selectedTab == .inbox {
+                compactShowsDetail = true
+            }
+        }
+        .onChange(of: store.selectedWorkbenchTaskId) { _, newId in
+            if newId != nil, store.selectedTab == .workbench {
+                compactShowsDetail = true
+            }
+        }
+        .onChange(of: store.isSecondarySidebarCollapsed) { _, _ in
+            guard layoutMode == .compact || rightPaneWidth < 600 else { return }
+            if store.selectedTab == .workbench {
+                withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                    compactShowsDetail.toggle()
+                }
+            } else if store.selectedTab.showsTaskList, store.inspectorSelection != nil {
+                withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                    compactShowsDetail.toggle()
+                }
+            }
+        }
         .sheet(isPresented: $isEnqueueSheetPresented) {
             EnqueueTaskSheet(store: store, initialTab: store.selectedTab)
                 .focusEffectDisabled()
@@ -238,19 +389,57 @@ struct ContentView: View {
         }
     }
 
+    private var sidebarDrawerOverlay: some View {
+        let drawerWidth = min(256, max(220, windowWidth - 52))
+        return ZStack(alignment: .leading) {
+            Color.black.opacity(colorScheme == .dark ? 0.44 : 0.22)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                        isSidebarDrawerPresented = false
+                    }
+                }
+                .transition(.opacity)
+
+            HStack(spacing: 0) {
+                SidebarView(store: store) {
+                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                        isSidebarDrawerPresented = false
+                    }
+                }
+                .frame(width: drawerWidth)
+
+                Rectangle()
+                    .fill(K9Surface.columnSeam(colorScheme))
+                    .frame(width: 0.5)
+            }
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.16), radius: 20, x: 4, y: 0)
+            .transition(.move(edge: .leading))
+        }
+    }
+
     private var sidebarToggleControl: some View {
-        Button {
+        let isShown = usesInlineSidebar ? !store.isSidebarCollapsed : isSidebarDrawerPresented
+        return Button {
             withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                store.toggleSidebar()
+                if usesInlineSidebar {
+                    store.toggleSidebar()
+                } else {
+                    isSidebarDrawerPresented.toggle()
+                }
             }
         } label: {
             Image(systemName: "sidebar.left")
                 .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(isSidebarToggleHovered ? Color.primary : K9TextColor.secondary)
+                .foregroundStyle(isSidebarToggleHovered || (!usesInlineSidebar && isSidebarDrawerPresented) ? Color.primary : K9TextColor.secondary)
                 .frame(width: 26, height: 24, alignment: .center)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isSidebarToggleHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
+                        .fill(
+                            isSidebarToggleHovered
+                                ? K9Surface.hoverFill(colorScheme)
+                                : (!usesInlineSidebar && isSidebarDrawerPresented ? K9Surface.subtleFill(colorScheme) : Color.clear)
+                        )
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
@@ -261,11 +450,11 @@ struct ContentView: View {
             }
         }
         .accessibilityLabel(
-            store.isSidebarCollapsed
-                ? String(localized: "Show Sidebar")
-                : String(localized: "Hide Sidebar")
+            isShown
+                ? String(localized: "Hide Sidebar")
+                : String(localized: "Show Sidebar")
         )
-        .help(store.isSidebarCollapsed ? String(localized: "Show Sidebar (⌘/)") : String(localized: "Hide Sidebar (⌘/)"))
+        .help(isShown ? String(localized: "Hide Sidebar (⌘/)") : String(localized: "Show Sidebar (⌘/)"))
         .frame(height: K9Surface.topChromeHeight, alignment: .center)
         .padding(.leading, Self.sidebarToggleLeading)
     }
@@ -294,7 +483,7 @@ struct ContentView: View {
         .frame(height: K9Surface.topChromeHeight, alignment: .center)
         .padding(
             .leading,
-            store.isSidebarCollapsed ? Self.collapsedNavigationLeading : Self.expandedNavigationLeading
+            showsInlineSidebar ? Self.expandedNavigationLeading : Self.collapsedNavigationLeading
         )
     }
 
@@ -306,6 +495,7 @@ struct ContentView: View {
     private static let expandedNavigationLeading = sidebarWidth - 10 - navigationWidth
     private static let collapsedNavigationLeading = sidebarToggleLeading + chromeButtonWidth + 6
     private static let collapsedTitleLeading = collapsedNavigationLeading + navigationWidth + 12
+    private static let compactTitleLeading = sidebarToggleLeading + chromeButtonWidth + 10
 
     private var rightPane: some View {
         VStack(spacing: 0) {
@@ -335,146 +525,258 @@ struct ContentView: View {
                     .frame(height: 0.5)
             }
 
-            Group {
-                if store.selectedTab == .liveRex {
-                    LiveRexView(store: store)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if store.selectedTab == .runtime {
-                    RuntimeView(store: store)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if store.selectedTab == .settings {
-                    SettingsView(store: store)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    GeometryReader { splitGeo in
-                        let maxAllowedList = max(260, min(460, splitGeo.size.width - 420))
-                        let resolvedListWidth = min(max(CGFloat(taskListWidth), 260), maxAllowedList)
-                        let isSecondaryCollapsed = store.selectedTab == .workbench
-                            ? store.isSecondarySidebarCollapsed
-                            : (store.isSecondarySidebarCollapsed && store.inspectorSelection != nil)
-                        HStack(spacing: 0) {
-                            if !isSecondaryCollapsed {
-                                Group {
-                                    if store.selectedTab == .workbench {
-                                        WorkbenchSessionListView(store: store)
-                                    } else {
-                                        TaskListView(
-                                            store: store,
-                                            onRequestForceApproveEvaluation: { context in
-                                                forceApproveEvalContext = context
+            ZStack {
+                Group {
+                    if store.selectedTab == .liveRex {
+                        LiveRexView(store: store)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if store.selectedTab == .runtime {
+                        RuntimeView(store: store)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if store.selectedTab == .settings {
+                        SettingsView(store: store)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        GeometryReader { splitGeo in
+                            let usesSinglePane = layoutMode == .compact || splitGeo.size.width < 600
+                            if usesSinglePane {
+                                singlePaneSplitContent
+                            } else {
+                                let minListWidth: CGFloat = splitGeo.size.width < 760 ? 228 : 260
+                                let minDetailWidth: CGFloat = splitGeo.size.width < 760 ? 340 : 420
+                                let maxAllowedList = max(minListWidth, min(460, splitGeo.size.width - minDetailWidth))
+                                let resolvedListWidth = min(max(CGFloat(taskListWidth), minListWidth), maxAllowedList)
+                                let isSecondaryCollapsed = store.selectedTab == .workbench
+                                    ? store.isSecondarySidebarCollapsed
+                                    : (store.isSecondarySidebarCollapsed && store.inspectorSelection != nil)
+                                HStack(spacing: 0) {
+                                    if !isSecondaryCollapsed {
+                                        Group {
+                                            if store.selectedTab == .workbench {
+                                                WorkbenchSessionListView(store: store)
+                                            } else {
+                                                TaskListView(
+                                                    store: store,
+                                                    onRequestForceApproveEvaluation: { context in
+                                                        forceApproveEvalContext = context
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        .frame(width: resolvedListWidth)
+                                        .frame(maxHeight: .infinity)
+                                        .transition(
+                                            reduceMotion
+                                                ? .opacity
+                                                : .move(edge: .leading).combined(with: .opacity)
+                                        )
+
+                                        K9ColumnResizeDivider(
+                                            seamColor: K9Surface.columnSeam(colorScheme),
+                                            onDragBegan: {
+                                                taskListDragStartWidth = resolvedListWidth
+                                            },
+                                            onDragChanged: { delta in
+                                                let base = taskListDragStartWidth ?? resolvedListWidth
+                                                let next = min(max(base + delta, minListWidth), maxAllowedList)
+                                                taskListWidth = Double(next)
+                                            },
+                                            onDragEnded: {
+                                                taskListDragStartWidth = nil
+                                            },
+                                            onReset: {
+                                                withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                                    taskListWidth = 340
+                                                }
                                             }
                                         )
                                     }
+
+                                    detailPaneView(onBackToList: nil)
                                 }
-                                .frame(width: resolvedListWidth)
-                                .frame(maxHeight: .infinity)
-                                .transition(
-                                    reduceMotion
-                                        ? .opacity
-                                        : .move(edge: .leading).combined(with: .opacity)
-                                )
-
-                                K9ColumnResizeDivider(
-                                    seamColor: K9Surface.columnSeam(colorScheme),
-                                    onDragBegan: {
-                                        taskListDragStartWidth = resolvedListWidth
-                                    },
-                                    onDragChanged: { delta in
-                                        let base = taskListDragStartWidth ?? resolvedListWidth
-                                        let next = min(max(base + delta, 260), maxAllowedList)
-                                        taskListWidth = Double(next)
-                                    },
-                                    onDragEnded: {
-                                        taskListDragStartWidth = nil
-                                    },
-                                    onReset: {
-                                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                            taskListWidth = 340
-                                        }
-                                    }
-                                )
-                            }
-
-                            if store.selectedTab == .workbench {
-                                WorkbenchAgentView(
-                                    store: store,
-                                    onOpenLightbox: { context in
-                                        lightboxContext = context
-                                    }
-                                )
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            } else {
-                                InspectorView(
-                                    store: store,
-                                    onOpenLightbox: { context in
-                                        lightboxContext = context
-                                    },
-                                    onRequestPublishDraft: { draft in
-                                        pendingPublishDraft = draft
-                                    },
-                                    onRequestMergePR: { context in
-                                        mergePRContext = context
-                                    },
-                                    onRequestCreatePR: { context in
-                                        createPRContext = context
-                                    },
-                                    onRequestMergeLocal: { context in
-                                        mergeLocalContext = context
-                                    },
-                                    onRequestCloseTask: { context in
-                                        closeTaskContext = context
-                                    },
-                                    onRequestRejectEvaluation: { context in
-                                        rejectEvalContext = context
-                                    },
-                                    onRequestForceApproveEvaluation: { context in
-                                        forceApproveEvalContext = context
-                                    }
-                                )
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
+                                .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: isSecondaryCollapsed)
+                                .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.isSecondarySidebarCollapsed)
                             }
                         }
-                        .clipped()
-                        .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: isSecondaryCollapsed)
-                        .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.isSecondarySidebarCollapsed)
                     }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if hasOverlayLivePanel {
+                    livePanelOverlay
+                        .zIndex(15)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: hasOverlayLivePanel)
         }
         .background(K9Surface.canvasBackground(colorScheme))
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: showsServerStoppedBanner)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: showsOutdatedServerBanner)
     }
 
+    @ViewBuilder
+    private var singlePaneSplitContent: some View {
+        let showDetail: Bool = {
+            if store.selectedTab == .workbench {
+                return compactShowsDetail
+            }
+            return compactShowsDetail && store.inspectorSelection != nil
+        }()
+
+        ZStack {
+            if showDetail {
+                detailPaneView(onBackToList: {
+                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                        compactShowsDetail = false
+                    }
+                })
+                .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+            } else {
+                Group {
+                    if store.selectedTab == .workbench {
+                        WorkbenchSessionListView(store: store) {
+                            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                                compactShowsDetail = true
+                            }
+                        }
+                    } else {
+                        TaskListView(
+                            store: store,
+                            onRequestForceApproveEvaluation: { context in
+                                forceApproveEvalContext = context
+                            },
+                            onOpenDetail: {
+                                withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                                    compactShowsDetail = true
+                                }
+                            }
+                        )
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
+            }
+        }
+        .clipped()
+        .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: showDetail)
+    }
+
+    @ViewBuilder
+    private func detailPaneView(onBackToList: (() -> Void)?) -> some View {
+        if store.selectedTab == .workbench {
+            WorkbenchAgentView(
+                store: store,
+                onOpenLightbox: { context in
+                    lightboxContext = context
+                },
+                onBackToList: onBackToList
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            InspectorView(
+                store: store,
+                onOpenLightbox: { context in
+                    lightboxContext = context
+                },
+                onRequestPublishDraft: { draft in
+                    pendingPublishDraft = draft
+                },
+                onRequestMergePR: { context in
+                    mergePRContext = context
+                },
+                onRequestCreatePR: { context in
+                    createPRContext = context
+                },
+                onRequestMergeLocal: { context in
+                    mergeLocalContext = context
+                },
+                onRequestCloseTask: { context in
+                    closeTaskContext = context
+                },
+                onRequestRejectEvaluation: { context in
+                    rejectEvalContext = context
+                },
+                onRequestForceApproveEvaluation: { context in
+                    forceApproveEvalContext = context
+                },
+                onBackToList: onBackToList,
+                backLabel: compactListBackLabel
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private var livePanelOverlay: some View {
+        let isFullWidthOverlay = layoutMode == .compact
+        ZStack(alignment: .trailing) {
+            if !isFullWidthOverlay {
+                Color.black.opacity(colorScheme == .dark ? 0.40 : 0.18)
+                    .onTapGesture {
+                        withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                            if store.activeSimulatorUdid != nil {
+                                store.closeSimulator()
+                            } else {
+                                store.closePreview()
+                            }
+                        }
+                    }
+                    .transition(.opacity)
+            }
+
+            HStack(spacing: 0) {
+                if !isFullWidthOverlay {
+                    Rectangle()
+                        .fill(K9Surface.columnSeam(colorScheme))
+                        .frame(width: 0.5)
+                }
+
+                if let activeSimUdid = store.activeSimulatorUdid {
+                    K9LiveSimulatorPanel(store: store, udid: activeSimUdid)
+                        .frame(width: isFullWidthOverlay ? nil : min(340, max(280, windowWidth - 44)))
+                        .frame(maxWidth: isFullWidthOverlay ? .infinity : nil, maxHeight: .infinity)
+                } else if let previewTaskId = store.activePreviewTaskId {
+                    K9LivePreviewPanel(store: store, taskId: previewTaskId)
+                        .frame(width: isFullWidthOverlay ? nil : min(K9LivePreviewPanel.width, max(340, windowWidth - 44)))
+                        .frame(maxWidth: isFullWidthOverlay ? .infinity : nil, maxHeight: .infinity)
+                }
+            }
+            .shadow(color: isFullWidthOverlay ? .clear : .black.opacity(colorScheme == .dark ? 0.45 : 0.16), radius: 20, x: -4, y: 0)
+            .transition(.move(edge: .trailing))
+        }
+    }
+
     private var topChromeBar: some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .center, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
                 Text(store.selectedTab.title)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
 
-                Text(headerSubtitleText)
-                    .font(.system(size: 11.5, weight: .regular))
-                    .monospacedDigit()
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .lineLimit(1)
-
-                Group {
-                    if store.isPerformingAction {
-                        ProgressView()
-                            .controlSize(.mini)
-                    }
+                if showsHeaderSubtitle {
+                    Text(headerSubtitleText)
+                        .font(.system(size: 11.5, weight: .regular))
+                        .monospacedDigit()
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                .frame(width: 14, height: 14, alignment: .center)
+
+                if store.isPerformingAction {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .frame(width: 14, height: 14, alignment: .center)
+                }
             }
-            .padding(.leading, store.isSidebarCollapsed ? Self.collapsedTitleLeading : 14)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, topBarTitleLeading)
             .allowsHitTesting(false)
 
-            Spacer(minLength: 12)
-
-            HStack(alignment: .center, spacing: 4) {
+            HStack(alignment: .center, spacing: usesCompactHarnessMenus ? 2 : 4) {
                 topHarnessMenu(
                     id: "provider",
                     activeValue: store.activeProvider,
@@ -484,6 +786,7 @@ struct ContentView: View {
                     effort: store.providerEffort,
                     fallbackSymbol: "cpu",
                     tooltip: String(localized: "API Provider: \(store.providerChainLabel ?? "-") (Click to choose)"),
+                    compact: usesCompactHarnessMenus,
                     onSelect: { provider in
                         Task { await store.setProvider(provider) }
                     }
@@ -498,6 +801,7 @@ struct ContentView: View {
                     effort: store.engineEffort,
                     fallbackSymbol: "bolt.horizontal.circle",
                     tooltip: String(localized: "Rex Engine: \(store.engineChainLabel ?? "-") (Click to choose)"),
+                    compact: usesCompactHarnessMenus,
                     onSelect: { engine in
                         Task { await store.setEngine(engine) }
                     }
@@ -574,11 +878,13 @@ struct ContentView: View {
                     .help(isPreviewOpen ? String(localized: "Hide Live Preview") : String(localized: "Show this task's live preview inside K9"))
                 }
 
-                Rectangle()
-                    .fill(K9Surface.hairlineBorder(colorScheme))
-                    .frame(width: 1, height: 13)
-                    .padding(.horizontal, 3)
-                    .allowsHitTesting(false)
+                if !collapsesTopActionsIntoMenu {
+                    Rectangle()
+                        .fill(K9Surface.hairlineBorder(colorScheme))
+                        .frame(width: 1, height: 13)
+                        .padding(.horizontal, 3)
+                        .allowsHitTesting(false)
+                }
 
                 topIconButton(
                     id: "enqueue",
@@ -595,34 +901,70 @@ struct ContentView: View {
                 }
 
                 if store.scopeHasGitHubRepo {
-                    topIconButton(
-                        id: "sync",
-                        symbol: "arrow.clockwise",
-                        disabled: !store.connectionState.isConnected || store.isPerformingAction,
-                        label: String(localized: "Sync Now"),
-                        help: String(localized: "Sync Now with GitHub (⌘R)")
-                    ) {
-                        Task { await store.syncNow() }
-                    }
+                    if collapsesTopActionsIntoMenu {
+                        Menu {
+                            Button {
+                                Task { await store.syncNow() }
+                            } label: {
+                                Label(String(localized: "Sync Now"), systemImage: "arrow.clockwise")
+                            }
+                            .disabled(!store.connectionState.isConnected || store.isPerformingAction)
 
-                    topIconButton(
-                        id: "pause",
-                        symbol: store.serverPaused == true ? "play.fill" : "pause.fill",
-                        disabled: !store.connectionState.isConnected || store.isPerformingAction,
-                        label: store.serverPaused == true
-                            ? String(localized: "Resume Polling")
-                            : String(localized: "Pause Polling"),
-                        help: store.serverPaused == true
-                            ? String(localized: "Resume Polling (⌘P)")
-                            : String(localized: "Pause Polling (⌘P)")
-                    ) {
-                        Task { await store.togglePausePolling() }
+                            Button {
+                                Task { await store.togglePausePolling() }
+                            } label: {
+                                Label(
+                                    store.serverPaused == true
+                                        ? String(localized: "Resume Polling")
+                                        : String(localized: "Pause Polling"),
+                                    systemImage: store.serverPaused == true ? "play.fill" : "pause.fill"
+                                )
+                            }
+                            .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(K9TextColor.secondary)
+                                .frame(width: 26, height: 24, alignment: .center)
+                                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help(String(localized: "More Actions"))
+                    } else {
+                        topIconButton(
+                            id: "sync",
+                            symbol: "arrow.clockwise",
+                            disabled: !store.connectionState.isConnected || store.isPerformingAction,
+                            label: String(localized: "Sync Now"),
+                            help: String(localized: "Sync Now with GitHub (⌘R)")
+                        ) {
+                            Task { await store.syncNow() }
+                        }
+
+                        topIconButton(
+                            id: "pause",
+                            symbol: store.serverPaused == true ? "play.fill" : "pause.fill",
+                            disabled: !store.connectionState.isConnected || store.isPerformingAction,
+                            label: store.serverPaused == true
+                                ? String(localized: "Resume Polling")
+                                : String(localized: "Pause Polling"),
+                            help: store.serverPaused == true
+                                ? String(localized: "Resume Polling (⌘P)")
+                                : String(localized: "Pause Polling (⌘P)")
+                        ) {
+                            Task { await store.togglePausePolling() }
+                        }
                     }
                 }
             }
-            .padding(.trailing, 12)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.trailing, collapsesTopActionsIntoMenu ? 8 : 12)
         }
+        .frame(minWidth: 0, maxWidth: .infinity)
         .frame(height: K9Surface.topChromeHeight)
+        .clipped()
         .padding(.top, 0)
         .background(K9WindowDragArea())
     }
@@ -636,6 +978,7 @@ struct ContentView: View {
         effort: String?,
         fallbackSymbol: String,
         tooltip: String,
+        compact: Bool = false,
         onSelect: @escaping (String) -> Void
     ) -> some View {
         let isHovered = hoveredTopAction == id
@@ -655,23 +998,25 @@ struct ContentView: View {
         return Button {
             openTopPopoverId = isOpen ? nil : id
         } label: {
-            HStack(alignment: .center, spacing: 5) {
+            HStack(alignment: .center, spacing: compact ? 3 : 5) {
                 K9HarnessIcon(name: activeValue, size: 13, fallbackSymbol: fallbackSymbol)
-                ZStack(alignment: .leading) {
-                    ForEach(options, id: \.self) { option in
-                        Text(K9HarnessMark.displayTitle(for: option))
+                if !compact {
+                    ZStack(alignment: .leading) {
+                        ForEach(options, id: \.self) { option in
+                            Text(K9HarnessMark.displayTitle(for: option))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .hidden()
+                        }
+                        Text(K9HarnessMark.displayTitle(for: activeValue))
                             .font(.system(size: 11.5, weight: .medium))
-                            .hidden()
+                            .foregroundStyle((isHovered || isOpen) ? Color.primary : K9TextColor.secondary)
                     }
-                    Text(K9HarnessMark.displayTitle(for: activeValue))
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle((isHovered || isOpen) ? Color.primary : K9TextColor.secondary)
                 }
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(K9TextColor.tertiary)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, compact ? 5 : 8)
             .frame(height: 24)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -743,6 +1088,20 @@ struct ContentView: View {
         shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let keyChar = event.charactersIgnoringModifiers?.lowercased()
+            if flags.isEmpty, event.keyCode == 53, NSApp.keyWindow?.attachedSheet == nil {
+                let closedDrawer = MainActor.assumeIsolated { () -> Bool in
+                    if isSidebarDrawerPresented {
+                        withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                            isSidebarDrawerPresented = false
+                        }
+                        return true
+                    }
+                    return false
+                }
+                if closedDrawer {
+                    return nil
+                }
+            }
             if flags == [.command], keyChar == "f" {
                 guard NSApp.keyWindow?.attachedSheet == nil else {
                     return event
@@ -750,7 +1109,14 @@ struct ContentView: View {
                 let tab = MainActor.assumeIsolated { store.selectedTab }
                 if tab.showsTaskList || tab == .settings {
                     MainActor.assumeIsolated {
-                        if tab.showsTaskList && store.isSecondarySidebarCollapsed {
+                        if tab.showsTaskList && layoutMode == .compact && compactShowsDetail {
+                            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                                compactShowsDetail = false
+                            }
+                            DispatchQueue.main.async {
+                                store.searchFocusRequestId += 1
+                            }
+                        } else if tab.showsTaskList && store.isSecondarySidebarCollapsed {
                             withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                                 store.isSecondarySidebarCollapsed = false
                             }
@@ -776,17 +1142,20 @@ struct ContentView: View {
     }
 
     private var serverStoppedBanner: some View {
-        HStack(alignment: .center, spacing: 10) {
-            K9LineAlignedIcon(
-                symbolName: "bolt.slash.circle.fill",
-                color: K9Hue.amber.symbolColor,
-                iconSize: 14,
-                boxWidth: 16,
-                lineHeight: 16
-            )
-            Text("K9 server is stopped. Start the daemon to resume live polling, Rex monitoring, and IPC actions.")
-                .font(.system(size: 12, weight: .medium))
-            Spacer()
+        K9AdaptiveRow(alignment: .center, horizontalSpacing: 10, verticalSpacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                K9LineAlignedIcon(
+                    symbolName: "bolt.slash.circle.fill",
+                    color: K9Hue.amber.symbolColor,
+                    iconSize: 14,
+                    boxWidth: 16,
+                    lineHeight: 16
+                )
+                Text("K9 server is stopped. Start the daemon to resume live polling, Rex monitoring, and IPC actions.")
+                    .font(.system(size: 12, weight: .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } trailing: {
             Button {
                 Task { await store.startServer() }
             } label: {
@@ -809,6 +1178,9 @@ struct ContentView: View {
 
     @ViewBuilder
     private var toastOverlay: some View {
+        let toastMaxWidth = min(380, max(220, windowWidth - 28))
+        let toastTrailing: CGFloat = dockedLivePanelWidth > 0 ? dockedLivePanelWidth + 18 : 14
+
         VStack(alignment: .trailing, spacing: 8) {
             if let error = store.errorMessage {
                 HStack(alignment: .center, spacing: 8) {
@@ -838,7 +1210,7 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 13)
                 .padding(.vertical, 9)
-                .frame(maxWidth: 380, alignment: .leading)
+                .frame(maxWidth: toastMaxWidth, alignment: .leading)
                 .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
@@ -864,7 +1236,7 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 13)
                 .padding(.vertical, 8)
-                .frame(maxWidth: 340, alignment: .leading)
+                .frame(maxWidth: min(340, toastMaxWidth), alignment: .leading)
                 .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
@@ -874,10 +1246,7 @@ struct ContentView: View {
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .padding(
-            .trailing,
-            store.activeSimulatorUdid != nil ? 354 : (store.activePreviewTaskId != nil ? K9LivePreviewPanel.width + 18 : 18)
-        )
+        .padding(.trailing, toastTrailing)
         .padding(.bottom, 58)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: store.errorMessage)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: store.noticeMessage)
