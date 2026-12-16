@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 enum K9Type {
@@ -1142,6 +1143,11 @@ final class K9ImageCache: @unchecked Sendable {
         c.countLimit = 128
         return c
     }()
+    private let sizeCache: NSCache<NSString, NSValue> = {
+        let c = NSCache<NSString, NSValue>()
+        c.countLimit = 512
+        return c
+    }()
 
     static func cacheKey(for url: URL) -> String {
         let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
@@ -1164,6 +1170,32 @@ final class K9ImageCache: @unchecked Sendable {
 
     func store(_ image: NSImage, for url: URL) {
         store(image, forKey: Self.cacheKey(for: url))
+    }
+
+    func pixelSize(for url: URL) -> CGSize? {
+        let key = Self.cacheKey(for: url)
+        if let cached = sizeCache.object(forKey: key as NSString) {
+            return cached.sizeValue
+        }
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           var width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+           var height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+           width > 0, height > 0 {
+            if let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue,
+               (5...8).contains(orientation) {
+                swap(&width, &height)
+            }
+            let size = CGSize(width: width, height: height)
+            sizeCache.setObject(NSValue(size: size), forKey: key as NSString)
+            return size
+        }
+        if let cachedImage = image(forKey: key),
+           cachedImage.size.width > 0, cachedImage.size.height > 0 {
+            sizeCache.setObject(NSValue(size: cachedImage.size), forKey: key as NSString)
+            return cachedImage.size
+        }
+        return nil
     }
 }
 
@@ -1449,16 +1481,255 @@ struct K9BrandGlyph: View {
     }
 }
 
-enum K9ScreenshotFrame {
+enum K9ScreenshotFrame: Hashable {
     case phone
+    case tablet
     case browser
 
-    init(task: TaskRecord) {
-        self = task.isWebRepo ? .browser : .phone
+    init(task: TaskRecord, simulatorName: String? = nil, imageSize: CGSize? = nil) {
+        if task.isWebRepo {
+            self = .browser
+            return
+        }
+        if let imageSize, imageSize.width > 0, imageSize.height > 0 {
+            let shortEdge = min(imageSize.width, imageSize.height)
+            let longEdge = max(imageSize.width, imageSize.height)
+            let shortRatio = shortEdge / longEdge
+            if shortRatio >= 0.62 {
+                self = .tablet
+                return
+            }
+            if shortRatio <= 0.58 {
+                self = .phone
+                return
+            }
+        }
+        if let simulatorName, simulatorName.localizedCaseInsensitiveContains("ipad") {
+            self = .tablet
+            return
+        }
+        self = .phone
     }
 
     var symbolName: String {
-        self == .browser ? "globe" : "iphone"
+        switch self {
+        case .browser: return "globe"
+        case .tablet: return "ipad"
+        case .phone: return "iphone"
+        }
+    }
+
+    static func symbolName(forSimulatorName name: String?) -> String {
+        if let name, name.localizedCaseInsensitiveContains("ipad") {
+            return "ipad"
+        }
+        return "iphone"
+    }
+}
+
+struct K9ScreenshotLayout: Hashable {
+    let frame: K9ScreenshotFrame
+    let imageSize: CGSize?
+
+    init(task: TaskRecord, simulatorName: String? = nil, url: URL? = nil, imageSize: CGSize? = nil) {
+        let resolvedSize = imageSize ?? url.flatMap { K9ImageCache.shared.pixelSize(for: $0) }
+        self.imageSize = resolvedSize
+        self.frame = K9ScreenshotFrame(task: task, simulatorName: simulatorName, imageSize: resolvedSize)
+    }
+
+    var aspectRatio: CGFloat {
+        if let imageSize, imageSize.width > 0, imageSize.height > 0 {
+            return imageSize.width / imageSize.height
+        }
+        switch frame {
+        case .browser: return 220.0 / 138.0
+        case .tablet: return 3.0 / 4.0
+        case .phone: return 134.0 / 288.0
+        }
+    }
+
+    var isLandscape: Bool {
+        aspectRatio > 1.02
+    }
+
+    var symbolName: String {
+        switch frame {
+        case .browser:
+            return "globe"
+        case .tablet:
+            return isLandscape ? "ipad.landscape" : "ipad"
+        case .phone:
+            return isLandscape ? "iphone.landscape" : "iphone"
+        }
+    }
+
+    static func collectionSymbolName(
+        task: TaskRecord,
+        simulatorName: String?,
+        layouts: [K9ScreenshotLayout]
+    ) -> String {
+        if task.isWebRepo {
+            return "globe"
+        }
+        let frames = Set(layouts.map(\.frame))
+        if frames.contains(.tablet) && frames.contains(.phone) {
+            return "ipad.and.iphone"
+        }
+        if frames.contains(.tablet) {
+            return !layouts.isEmpty && layouts.allSatisfy(\.isLandscape) ? "ipad.landscape" : "ipad"
+        }
+        if frames.contains(.phone) {
+            return !layouts.isEmpty && layouts.allSatisfy(\.isLandscape) ? "iphone.landscape" : "iphone"
+        }
+        return K9ScreenshotFrame.symbolName(forSimulatorName: simulatorName)
+    }
+
+    private func fittedSize(maxWidth: CGFloat, maxHeight: CGFloat) -> CGSize {
+        let ratio = max(0.25, min(4.0, aspectRatio))
+        let width: CGFloat
+        let height: CGFloat
+        if maxWidth / maxHeight > ratio {
+            height = maxHeight
+            width = round(height * ratio)
+        } else {
+            width = maxWidth
+            height = round(width / ratio)
+        }
+        return CGSize(width: max(1, width), height: max(1, height))
+    }
+
+    var compareImageSize: CGSize {
+        switch frame {
+        case .browser:
+            return CGSize(width: 220, height: 138)
+        case .phone:
+            if isLandscape {
+                return fittedSize(maxWidth: 260, maxHeight: 168)
+            }
+            return fittedSize(maxWidth: 168, maxHeight: 288)
+        case .tablet:
+            if isLandscape {
+                return fittedSize(maxWidth: 272, maxHeight: 204)
+            }
+            return fittedSize(maxWidth: 224, maxHeight: 286)
+        }
+    }
+
+    var thumbnailImageSize: CGSize {
+        switch frame {
+        case .browser:
+            return CGSize(width: 288, height: 180)
+        case .phone:
+            if isLandscape {
+                return fittedSize(maxWidth: 288, maxHeight: 180)
+            }
+            return fittedSize(maxWidth: 184, maxHeight: 318)
+        case .tablet:
+            if isLandscape {
+                return fittedSize(maxWidth: 296, maxHeight: 222)
+            }
+            return fittedSize(maxWidth: 244, maxHeight: 316)
+        }
+    }
+
+    var railThumbnailSize: CGSize {
+        switch frame {
+        case .browser:
+            return CGSize(width: 64, height: 40)
+        case .phone:
+            if isLandscape {
+                return fittedSize(maxWidth: 64, maxHeight: 44)
+            }
+            return fittedSize(maxWidth: 54, maxHeight: 112)
+        case .tablet:
+            if isLandscape {
+                return fittedSize(maxWidth: 64, maxHeight: 52)
+            }
+            return fittedSize(maxWidth: 64, maxHeight: 86)
+        }
+    }
+
+    var railCornerRadius: CGFloat {
+        switch frame {
+        case .browser: return 6
+        case .tablet: return 6
+        case .phone: return isLandscape ? 6 : 8
+        }
+    }
+
+    var cardBezelPadding: CGFloat {
+        switch frame {
+        case .browser: return 4
+        case .phone: return 4
+        case .tablet: return 5
+        }
+    }
+
+    var cardInnerRadius: CGFloat {
+        switch frame {
+        case .browser: return 6
+        case .phone: return isLandscape ? 14 : 18
+        case .tablet: return 9
+        }
+    }
+
+    var cardOuterRadius: CGFloat {
+        switch frame {
+        case .browser: return 9
+        case .phone: return cardInnerRadius + cardBezelPadding
+        case .tablet: return cardInnerRadius + cardBezelPadding
+        }
+    }
+
+    var compareBoxHeight: CGFloat {
+        compareImageSize.height + cardBezelPadding * 2
+    }
+
+    var thumbnailBoxHeight: CGFloat {
+        thumbnailImageSize.height + cardBezelPadding * 2
+    }
+
+    var thumbnailContentMode: ContentMode {
+        frame == .browser ? .fill : .fit
+    }
+
+    func lightboxMetrics(
+        maxWidth: CGFloat,
+        maxHeight: CGFloat
+    ) -> (imageSize: CGSize, bezelPadding: CGFloat, innerRadius: CGFloat, outerRadius: CGFloat) {
+        let initialBezel: CGFloat
+        switch frame {
+        case .browser: initialBezel = 5
+        case .phone: initialBezel = 7
+        case .tablet: initialBezel = 9
+        }
+        let availW = max(40, maxWidth - initialBezel * 2)
+        let availH = max(40, maxHeight - initialBezel * 2)
+        let fitted = fittedSize(maxWidth: availW, maxHeight: availH)
+        let shortEdge = min(fitted.width, fitted.height)
+
+        let bezelPadding: CGFloat
+        let innerRadius: CGFloat
+        let outerRadius: CGFloat
+        switch frame {
+        case .browser:
+            bezelPadding = 5
+            innerRadius = 8
+            outerRadius = 12
+        case .phone:
+            bezelPadding = 7
+            innerRadius = min(max(round(shortEdge * 0.12), 14), 24)
+            outerRadius = innerRadius + bezelPadding
+        case .tablet:
+            bezelPadding = min(max(round(shortEdge * 0.026), 7), 12)
+            innerRadius = min(max(round(shortEdge * 0.044), 8), 16)
+            outerRadius = innerRadius + bezelPadding
+        }
+
+        let finalAvailW = max(40, maxWidth - bezelPadding * 2)
+        let finalAvailH = max(40, maxHeight - bezelPadding * 2)
+        let finalSize = fittedSize(maxWidth: finalAvailW, maxHeight: finalAvailH)
+        return (finalSize, bezelPadding, innerRadius, outerRadius)
     }
 }
 

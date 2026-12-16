@@ -2583,8 +2583,26 @@ struct ScreenshotLightboxSheet: View {
         }
     }
 
-    private var shotFrame: K9ScreenshotFrame {
-        K9ScreenshotFrame(task: context.task)
+    private func screenshotLayout(for shot: TaskScreenshot?, image: NSImage? = nil) -> K9ScreenshotLayout {
+        let size = shot.flatMap { K9ImageCache.shared.pixelSize(for: $0.url) } ?? image?.size
+        return K9ScreenshotLayout(
+            task: context.task,
+            simulatorName: context.simulatorName,
+            url: shot?.url,
+            imageSize: size
+        )
+    }
+
+    private var toolbarSymbolName: String {
+        if viewMode == .compare && context.screenshots.count >= 2 {
+            let layouts = [compareLeftShot, compareRightShot].compactMap { $0 }.map { screenshotLayout(for: $0) }
+            return K9ScreenshotLayout.collectionSymbolName(
+                task: context.task,
+                simulatorName: context.simulatorName,
+                layouts: layouts
+            )
+        }
+        return screenshotLayout(for: currentShot, image: currentImage).symbolName
     }
 
     private var taskTag: String {
@@ -2594,7 +2612,7 @@ struct ScreenshotLightboxSheet: View {
 
     private var topToolbar: some View {
         HStack(alignment: .center, spacing: 8) {
-            Image(systemName: shotFrame.symbolName)
+            Image(systemName: toolbarSymbolName)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
                 .frame(width: 16, height: 16, alignment: .center)
@@ -2807,21 +2825,25 @@ struct ScreenshotLightboxSheet: View {
                             : (isHovered ? Color.primary.opacity(0.32) : Color.primary.opacity(0.14))
                         let borderWidth: CGFloat = isViewing ? 1.5 : 0.75
 
+                        let thumbLayout = screenshotLayout(for: shot)
+                        let thumbSize = thumbLayout.railThumbnailSize
+                        let thumbRadius = thumbLayout.railCornerRadius
+
                         VStack(spacing: 4) {
                             ZStack(alignment: .topTrailing) {
                                 Button {
                                     handleRailTap(index: idx, shot: shot)
                                 } label: {
                                     ZStack(alignment: .bottomLeading) {
-                                        K9AsyncThumbnailImage(url: shot.url)
+                                        K9AsyncThumbnailImage(url: shot.url, contentMode: thumbLayout.thumbnailContentMode)
                                             .frame(
-                                                width: shotFrame == .browser ? 64 : 54,
-                                                height: shotFrame == .browser ? 40 : 112,
-                                                alignment: .top
+                                                width: thumbSize.width,
+                                                height: thumbSize.height,
+                                                alignment: .center
                                             )
-                                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                            .clipShape(RoundedRectangle(cornerRadius: thumbRadius, style: .continuous))
                                             .overlay(
-                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                RoundedRectangle(cornerRadius: thumbRadius, style: .continuous)
                                                     .strokeBorder(borderColor, lineWidth: borderWidth)
                                             )
 
@@ -2956,12 +2978,18 @@ struct ScreenshotLightboxSheet: View {
                         let fitMaxWidth = max(180, geo.size.width - 48)
                         if let img = currentImage {
                             if zoomScale <= 1.01 {
-                                screenshotBezel(image: img, maxWidth: fitMaxWidth, maxHeight: fitMaxHeight)
+                                screenshotBezel(
+                                    image: img,
+                                    shot: currentShot,
+                                    maxWidth: fitMaxWidth,
+                                    maxHeight: fitMaxHeight
+                                )
                                     .frame(width: geo.size.width, height: geo.size.height)
                             } else {
                                 ScrollView([.horizontal, .vertical], showsIndicators: true) {
                                     screenshotBezel(
                                         image: img,
+                                        shot: currentShot,
                                         maxWidth: fitMaxWidth * zoomScale,
                                         maxHeight: fitMaxHeight * zoomScale
                                     )
@@ -3138,7 +3166,7 @@ struct ScreenshotLightboxSheet: View {
             .frame(height: 26)
 
             if let img = image(for: shot) {
-                screenshotBezel(image: img, maxWidth: maxWidth, maxHeight: maxHeight)
+                screenshotBezel(image: img, shot: shot, maxWidth: maxWidth, maxHeight: maxHeight)
             } else {
                 ProgressView()
                     .frame(width: min(220, maxWidth), height: min(380, maxHeight))
@@ -3153,29 +3181,27 @@ struct ScreenshotLightboxSheet: View {
         }
     }
 
-    private func bezelImageSize(image: NSImage, maxWidth: CGFloat, maxHeight: CGFloat) -> CGSize {
-        guard shotFrame == .browser, image.size.width > 0, image.size.height > 0 else {
-            return CGSize(width: maxWidth, height: maxHeight)
-        }
-        let scale = min(maxWidth / image.size.width, maxHeight / image.size.height)
-        return CGSize(width: image.size.width * scale, height: image.size.height * scale)
-    }
-
-    private func screenshotBezel(image: NSImage, maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
-        let size = bezelImageSize(image: image, maxWidth: maxWidth, maxHeight: maxHeight)
+    private func screenshotBezel(
+        image: NSImage,
+        shot: TaskScreenshot?,
+        maxWidth: CGFloat,
+        maxHeight: CGFloat
+    ) -> some View {
+        let layout = screenshotLayout(for: shot, image: image)
+        let metrics = layout.lightboxMetrics(maxWidth: maxWidth, maxHeight: maxHeight)
         return Image(nsImage: image)
             .resizable()
             .aspectRatio(contentMode: .fit)
-            .frame(maxWidth: size.width, maxHeight: size.height)
-            .clipShape(RoundedRectangle(cornerRadius: shotFrame == .browser ? 8 : 24, style: .continuous))
-            .padding(shotFrame == .browser ? 5 : 7)
+            .frame(width: metrics.imageSize.width, height: metrics.imageSize.height)
+            .clipShape(RoundedRectangle(cornerRadius: metrics.innerRadius, style: .continuous))
+            .padding(metrics.bezelPadding)
             .background(
-                RoundedRectangle(cornerRadius: shotFrame == .browser ? 12 : 30, style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.outerRadius, style: .continuous)
                     .fill(Color(red: 0.08, green: 0.085, blue: 0.1))
                     .shadow(color: .black.opacity(0.30), radius: 18, y: 8)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: shotFrame == .browser ? 12 : 30, style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.outerRadius, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
             )
             .onTapGesture {
@@ -3272,7 +3298,7 @@ struct ScreenshotLightboxSheet: View {
                         }
                         if let simName = context.simulatorName {
                             HStack(alignment: .center, spacing: 4) {
-                                Image(systemName: "iphone")
+                                Image(systemName: K9ScreenshotFrame.symbolName(forSimulatorName: simName))
                                     .font(.system(size: 10.5, weight: .medium))
                                     .frame(height: 14, alignment: .center)
                                 Text(simName)
@@ -3449,7 +3475,7 @@ struct ScreenshotLightboxSheet: View {
 
                     if messageText.isEmpty {
                         Text(
-                            shotFrame == .browser
+                            context.task.isWebRepo
                                 ? String(localized: "Describe an issue in the selected screenshots, ask a question, or request a UI fix and new browser capture...")
                                 : String(localized: "Describe an issue in the selected screenshots, ask a question, or request a UI fix and new simulator capture...")
                         )
