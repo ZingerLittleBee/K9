@@ -140,14 +140,11 @@ struct EnqueueTaskSheet: View {
                 K9SheetCloseButton { dismiss() }
             }
 
-            Picker("Type", selection: $targetKind) {
-                ForEach(availableKinds) { kind in
-                    Text(kind.title).tag(kind)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: .infinity)
+            K9FullWidthSegmentedControl(
+                options: availableKinds,
+                title: \.title,
+                selection: $targetKind
+            )
             .onChange(of: targetKind) {
                 if validationError != nil {
                     validationError = nil
@@ -521,6 +518,73 @@ struct EnqueueTaskSheet: View {
                 dismiss()
             } else {
                 validationError = store.errorMessage ?? String(localized: "Failed to enqueue #\(String(number)).")
+            }
+        }
+    }
+}
+
+private struct K9FullWidthSegmentedControl<Option: Hashable>: NSViewRepresentable {
+    let options: [Option]
+    let title: (Option) -> String
+    @Binding var selection: Option
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl()
+        control.segmentStyle = .automatic
+        control.segmentDistribution = .fillEqually
+        control.trackingMode = .selectOne
+        control.target = context.coordinator
+        control.action = #selector(Coordinator.selectionChanged(_:))
+        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        sync(control)
+        return control
+    }
+
+    func updateNSView(_ nsView: NSSegmentedControl, context: Context) {
+        context.coordinator.parent = self
+        sync(nsView)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSSegmentedControl, context: Context) -> CGSize? {
+        let intrinsic = nsView.fittingSize
+        let width = proposal.width.map { max($0, intrinsic.width) } ?? intrinsic.width
+        return CGSize(width: width, height: intrinsic.height)
+    }
+
+    private func sync(_ control: NSSegmentedControl) {
+        let labels = options.map(title)
+        if control.segmentCount != labels.count {
+            control.segmentCount = labels.count
+        }
+        for (index, label) in labels.enumerated() {
+            if control.label(forSegment: index) != label {
+                control.setLabel(label, forSegment: index)
+            }
+        }
+        let targetIndex = options.firstIndex(of: selection) ?? -1
+        if control.selectedSegment != targetIndex {
+            control.selectedSegment = targetIndex
+        }
+    }
+
+    final class Coordinator: NSObject {
+        var parent: K9FullWidthSegmentedControl
+
+        init(parent: K9FullWidthSegmentedControl) {
+            self.parent = parent
+        }
+
+        @objc func selectionChanged(_ sender: NSSegmentedControl) {
+            let index = sender.selectedSegment
+            guard parent.options.indices.contains(index) else { return }
+            let chosen = parent.options[index]
+            if parent.selection != chosen {
+                parent.selection = chosen
             }
         }
     }
