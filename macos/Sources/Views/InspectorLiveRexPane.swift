@@ -14,6 +14,7 @@ struct InspectorLiveRexPane: View {
     @State private var isSwitching = false
     @State private var attachError: String?
     @State private var requestGeneration = 0
+    @State private var headerWidth: CGFloat = 680
 
     private var manager: K9TerminalManager {
         store.terminalManager
@@ -94,7 +95,8 @@ struct InspectorLiveRexPane: View {
     }
 
     private var headerBar: some View {
-        HStack(spacing: 8) {
+        let isCompactHeader = headerWidth < 520
+        return HStack(spacing: isCompactHeader ? 6 : 8) {
             if let session = activeSession {
                 InspectorLiveRexStatusDot(
                     session: session,
@@ -113,20 +115,27 @@ struct InspectorLiveRexPane: View {
 
             conversationHeaderControl
 
-            if let session = activeSession {
+            if !isCompactHeader, let session = activeSession {
                 InspectorLiveRexSessionBadges(
                     session: session,
                     viewState: session.viewState
                 )
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
 
-            headerControls
+            headerControls(compact: isCompactHeader)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, isCompactHeader ? 10 : 14)
         .frame(height: 38)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            if abs(width - headerWidth) >= 1 {
+                headerWidth = width
+            }
+        }
     }
 
     @ViewBuilder
@@ -247,9 +256,9 @@ struct InspectorLiveRexPane: View {
         }
     }
 
-    private var headerControls: some View {
+    private func headerControls(compact: Bool) -> some View {
         HStack(spacing: 6) {
-            if activeSession != nil {
+            if !compact, activeSession != nil {
                 HStack(spacing: 1) {
                     Button {
                         manager.zoomOut()
@@ -324,12 +333,18 @@ struct InspectorLiveRexPane: View {
                     store.openInRex(for: task)
                 }
             } label: {
-                K9ActionButtonLabel(
-                    title: String(localized: "Rex.app"),
-                    symbolName: "arrow.up.forward.app",
-                    iconSize: 10,
-                    fontSize: 11
-                )
+                if compact {
+                    Image(systemName: "arrow.up.forward.app")
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 22, height: 22)
+                } else {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Rex.app"),
+                        symbolName: "arrow.up.forward.app",
+                        iconSize: 10,
+                        fontSize: 11
+                    )
+                }
             }
             .buttonStyle(.bordered)
             .controlSize(.small)

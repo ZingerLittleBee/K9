@@ -493,6 +493,7 @@ struct SettingsView: View {
     @State private var lastRemoval: SettingsRemoval?
     @State private var interfaceLanguage: K9InterfaceLanguage = K9InterfaceLanguage.currentSelection()
     @State private var systemLocalization: String = K9InterfaceLanguage.systemPreferredLocalization()
+    @State private var viewWidth: CGFloat = 960
 
     private static let mediumRiskKey = "risk.medium_changed_lines"
     private static let highRiskKey = "risk.high_changed_lines"
@@ -534,23 +535,51 @@ struct SettingsView: View {
                 searchEntries(store.settings, terminalTerms: terminalTerms)
             }
         )
-        HStack(spacing: 0) {
-            categoryColumn(filter)
-                .frame(width: 212)
-            Rectangle()
-                .fill(K9Surface.columnSeam(colorScheme))
-                .frame(width: 0.5)
-            contentColumn(filter)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .bottomTrailing) {
-                    SettingsRemovalToastOverlay(
-                        lastRemoval: lastRemoval,
-                        canWrite: canWrite,
-                        onUndo: undoRemoval
-                    )
+        let usesCompactLayout = viewWidth < 720
+        Group {
+            if usesCompactLayout {
+                VStack(spacing: 0) {
+                    compactCategoryBar(filter)
+                    Rectangle()
+                        .fill(K9Surface.columnSeam(colorScheme))
+                        .frame(height: 0.5)
+                    contentColumn(filter)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .bottomTrailing) {
+                            SettingsRemovalToastOverlay(
+                                lastRemoval: lastRemoval,
+                                canWrite: canWrite,
+                                onUndo: undoRemoval
+                            )
+                        }
                 }
+            } else {
+                HStack(spacing: 0) {
+                    categoryColumn(filter)
+                        .frame(width: 212)
+                    Rectangle()
+                        .fill(K9Surface.columnSeam(colorScheme))
+                        .frame(width: 0.5)
+                    contentColumn(filter)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .bottomTrailing) {
+                            SettingsRemovalToastOverlay(
+                                lastRemoval: lastRemoval,
+                                canWrite: canWrite,
+                                onUndo: undoRemoval
+                            )
+                        }
+                }
+            }
         }
         .background(K9Surface.canvasBackground(colorScheme))
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            if abs(width - viewWidth) >= 1 {
+                viewWidth = width
+            }
+        }
         .background(SettingsCommandLineToolRefresher())
         .environment(\.settingsSearchQuery, queryText)
         .modifier(ProjectSettingsModalHost(store: store, state: projectModals))
@@ -615,6 +644,100 @@ struct SettingsView: View {
                 await store.loadSettings()
             }
         }
+    }
+
+    private func compactCategoryBar(_ filter: SettingsFilter) -> some View {
+        let sections = SettingsSection.allCases.filter { $0 != .repository || store.settings?.projects == nil }
+        let availableSections = Set(SettingsSection.allCases.filter { filter.section($0) })
+        let hasConfigProblems = store.settings?.configProblems?.isEmpty == false
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                searchField
+                Menu {
+                    Button {
+                        store.openConfigFile()
+                    } label: {
+                        Label(String(localized: "Open Config File"), systemImage: "doc")
+                    }
+                    if let settings = store.settings {
+                        Button {
+                            store.revealPathInFinder(settings.configPath)
+                        } label: {
+                            Label(String(localized: "Reveal in Finder"), systemImage: "folder")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .frame(width: 28, height: 28, alignment: .center)
+                        .background(
+                            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                                .fill(K9Surface.inputFill(colorScheme))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(String(localized: "Config File"))
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(sections) { section in
+                        let isAvailable = availableSections.contains(section)
+                        let isActive = spy.activeSection == section
+                        Button {
+                            jump(to: section)
+                        } label: {
+                            HStack(alignment: .center, spacing: 4) {
+                                Image(systemName: section.symbolName)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                Text(section.title)
+                                    .font(isActive ? K9Type.captionSemibold : K9Type.caption)
+                                    .lineLimit(1)
+                                if section == .general && hasConfigProblems {
+                                    Circle()
+                                        .fill(K9Hue.amber.symbolColor)
+                                        .frame(width: 5.5, height: 5.5)
+                                }
+                            }
+                            .foregroundStyle(isActive ? Color.primary : K9TextColor.secondary)
+                            .padding(.horizontal, 8.5)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule()
+                                    .fill(
+                                        isActive
+                                            ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10))
+                                            : K9Surface.subtleFill(colorScheme)
+                                    )
+                            )
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(
+                                        isActive ? K9Surface.strongBorder(colorScheme) : Color.clear,
+                                        lineWidth: 0.5
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!isAvailable)
+                        .opacity(isAvailable ? 1 : 0.4)
+                    }
+                }
+                .padding(.vertical, 1)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(K9Surface.listBackground(colorScheme))
     }
 
     private func categoryColumn(_ filter: SettingsFilter) -> some View {
@@ -3186,7 +3309,8 @@ private struct SettingsNativeScrollView: NSViewRepresentable {
             let oldContentWidth = contentWidth
             viewportWidth = width
             let paddedWidth = min(width, Self.maxPaddedWidth)
-            contentWidth = max(1, paddedWidth - Self.horizontalPadding * 2)
+            let effectiveHorizontalPadding: CGFloat = width < 560 ? 14 : Self.horizontalPadding
+            contentWidth = max(1, paddedWidth - effectiveHorizontalPadding * 2)
             contentX = floor((width - contentWidth) / 2)
 
             if abs(contentWidth - oldContentWidth) >= 0.5 {
@@ -4585,48 +4709,27 @@ struct SettingsRow<Control: View, Footer: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Group {
-                        if chips.isEmpty {
-                            titleText
-                        } else {
-                            ViewThatFits(in: .horizontal) {
-                                HStack(alignment: .center, spacing: 6) {
-                                    titleText
-                                    ForEach(chips, id: \.self) { chip in
-                                        SettingsChipView(chip: chip)
-                                            .fixedSize()
-                                    }
-                                }
-                                VStack(alignment: .leading, spacing: 4) {
-                                    titleText
-                                    ForEach(chips, id: \.self) { chip in
-                                        SettingsChipView(chip: chip, wraps: true)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .opacity(isDimmed ? 0.45 : 1)
-                    if let detail, !detail.isEmpty {
-                        SettingsDetailText(text: detail)
-                            .opacity(isDimmed ? 0.45 : 1)
-                    }
-                    if let error, !error.isEmpty {
-                        Text(error)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(K9Hue.red.textColor)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .frame(minWidth: 120, maxWidth: .infinity, alignment: .leading)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 12) {
+                    labelBlock
+                        .frame(minWidth: 160, maxWidth: .infinity, alignment: .leading)
 
-                HStack(alignment: .center, spacing: 8) {
-                    control
+                    HStack(alignment: .center, spacing: 8) {
+                        control
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
                 }
-                .layoutPriority(1)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    labelBlock
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    HStack(alignment: .center, spacing: 8) {
+                        control
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             footer
         }
@@ -4634,6 +4737,44 @@ struct SettingsRow<Control: View, Footer: View>: View {
         .padding(.trailing, 14)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+    }
+
+    private var labelBlock: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Group {
+                if chips.isEmpty {
+                    titleText
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center, spacing: 6) {
+                            titleText
+                            ForEach(chips, id: \.self) { chip in
+                                SettingsChipView(chip: chip)
+                                    .fixedSize()
+                            }
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            titleText
+                            ForEach(chips, id: \.self) { chip in
+                                SettingsChipView(chip: chip, wraps: true)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+            }
+            .opacity(isDimmed ? 0.45 : 1)
+            if let detail, !detail.isEmpty {
+                SettingsDetailText(text: detail)
+                    .opacity(isDimmed ? 0.45 : 1)
+            }
+            if let error, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(K9Hue.red.textColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     private var titleText: some View {

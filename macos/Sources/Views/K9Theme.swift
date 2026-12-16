@@ -1009,6 +1009,105 @@ struct K9MetaTag: View {
     }
 }
 
+enum K9LayoutMode: Equatable {
+    case compact
+    case medium
+    case regular
+
+    var isCompact: Bool {
+        self == .compact
+    }
+
+    var isNarrow: Bool {
+        self != .regular
+    }
+
+    static func forWidth(_ width: CGFloat) -> K9LayoutMode {
+        if width < 680 {
+            return .compact
+        }
+        if width < 1020 {
+            return .medium
+        }
+        return .regular
+    }
+}
+
+private struct K9LayoutModeKey: EnvironmentKey {
+    static let defaultValue: K9LayoutMode = .regular
+}
+
+extension EnvironmentValues {
+    var k9LayoutMode: K9LayoutMode {
+        get { self[K9LayoutModeKey.self] }
+        set { self[K9LayoutModeKey.self] = newValue }
+    }
+}
+
+struct K9AdaptiveRow<Leading: View, Trailing: View>: View {
+    var alignment: VerticalAlignment = .center
+    var horizontalSpacing: CGFloat = 10
+    var verticalSpacing: CGFloat = 8
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: alignment, spacing: horizontalSpacing) {
+                leading()
+                Spacer(minLength: horizontalSpacing)
+                trailing()
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: verticalSpacing) {
+                leading()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                trailing()
+            }
+        }
+    }
+}
+
+struct K9CompactBackButton: View {
+    let title: String
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 4) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text(title)
+                    .font(K9Type.captionSemibold)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                    .fill(isHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
+        }
+        .buttonStyle(K9PressableStyle(pressedScale: 0.96))
+        .fixedSize(horizontal: true, vertical: false)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
+        .accessibilityLabel(title)
+    }
+}
+
 struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
     let title: String
     let symbolName: String
@@ -1017,21 +1116,33 @@ struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
     @ViewBuilder let content: () -> Content
     @Environment(\.colorScheme) private var colorScheme
 
+    private var hasTrailing: Bool {
+        HeaderTrailing.self != EmptyView.self
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
-                HStack(alignment: .center, spacing: 6) {
-                    Image(systemName: symbolName)
-                        .font(.system(size: K9IconSize.standard, weight: .medium))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .frame(width: 15, height: 15, alignment: .center)
-                    Text(title)
-                        .font(K9Type.sectionTitle)
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(1)
+            Group {
+                if hasTrailing {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center, spacing: 8) {
+                            titleGroup(fixed: true)
+                            Spacer(minLength: 8)
+                            headerTrailing()
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            titleGroup(fixed: false)
+                            headerTrailing()
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    HStack(alignment: .center, spacing: 8) {
+                        titleGroup(fixed: false)
+                        Spacer(minLength: 0)
+                    }
                 }
-                Spacer(minLength: 8)
-                headerTrailing()
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -1065,6 +1176,21 @@ struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
                 .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
     }
+
+    private func titleGroup(fixed: Bool) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Image(systemName: symbolName)
+                .font(.system(size: K9IconSize.standard, weight: .medium))
+                .foregroundStyle(K9TextColor.secondary)
+                .frame(width: 15, height: 15, alignment: .center)
+            Text(title)
+                .font(K9Type.sectionTitle)
+                .foregroundStyle(Color.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: fixed, vertical: false)
+        }
+    }
 }
 
 struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
@@ -1078,39 +1204,33 @@ struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHeaderHovered: Bool = false
 
+    private var hasTrailing: Bool {
+        HeaderTrailing.self != EmptyView.self
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
-                Button {
-                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                        onToggle()
+            Group {
+                if hasTrailing {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center, spacing: 8) {
+                            headerToggleButton(fixedTitle: true)
+                            headerTrailing()
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.trailing, 14)
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            headerToggleButton(fixedTitle: false, verticalPadding: 8)
+                            headerTrailing()
+                                .padding(.leading, 32)
+                                .padding(.trailing, 14)
+                                .padding(.bottom, 10)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                } label: {
-                    HStack(alignment: .center, spacing: 6) {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(isHeaderHovered ? Color.primary : K9TextColor.secondary)
-                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                            .frame(width: 12, height: 15, alignment: .center)
-                        Image(systemName: symbolName)
-                            .font(.system(size: K9IconSize.standard, weight: .medium))
-                            .foregroundStyle(K9TextColor.secondary)
-                            .frame(width: 15, height: 15, alignment: .center)
-                        Text(title)
-                            .font(K9Type.sectionTitle)
-                            .foregroundStyle(Color.primary)
-                            .lineLimit(1)
-                        Spacer(minLength: 8)
-                    }
-                    .padding(.leading, 14)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                } else {
+                    headerToggleButton(fixedTitle: false)
                 }
-                .buttonStyle(.plain)
-                .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
-                headerTrailing()
-                    .padding(.trailing, 14)
             }
             .background(isHeaderHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.cardHeaderFill(colorScheme))
             .onHover { hovering in
@@ -1132,6 +1252,40 @@ struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
             RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
                 .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
+    }
+
+    private func headerToggleButton(fixedTitle: Bool, verticalPadding: CGFloat = 10) -> some View {
+        Button {
+            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                onToggle()
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(isHeaderHovered ? Color.primary : K9TextColor.secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 12, height: 15, alignment: .center)
+                Image(systemName: symbolName)
+                    .font(.system(size: K9IconSize.standard, weight: .medium))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .frame(width: 15, height: 15, alignment: .center)
+                Text(title)
+                    .font(K9Type.sectionTitle)
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: fixedTitle, vertical: false)
+                Spacer(minLength: 8)
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, hasTrailing ? 0 : 14)
+            .padding(.vertical, verticalPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
     }
 }
 

@@ -29,6 +29,7 @@ private enum WorkbenchSessionGroup: Int, CaseIterable, Identifiable {
 
 struct WorkbenchSessionListView: View {
     @Bindable var store: K9Store
+    var onOpenDetail: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.controlActiveState) private var controlActiveState
@@ -269,6 +270,7 @@ struct WorkbenchSessionListView: View {
         return Button {
             store.selectedWorkbenchSessionId = session.id
             store.closeWorkbenchSubConversation()
+            onOpenDetail?()
         } label: {
             HStack(alignment: .top, spacing: 8) {
                 leadingIndicator(session, isUnread: isUnread)
@@ -425,6 +427,7 @@ struct WorkbenchSessionListView: View {
         withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
             store.startWorkbenchConversation()
         }
+        onOpenDetail?()
     }
 
     private func setHovered(_ id: String, _ hovering: Bool) {

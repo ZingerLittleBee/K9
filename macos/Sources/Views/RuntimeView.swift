@@ -7,63 +7,89 @@ struct RuntimeView: View {
     @State private var logFilter: String = ""
     @State private var hoveredSimId: String?
     @State private var hoveredSessionId: String?
+    @State private var contentWidth: CGFloat = 960
+
+    private var horizontalPadding: CGFloat {
+        contentWidth < 520 ? 12 : 20
+    }
+
+    private var telemetryColumnCount: Int {
+        if contentWidth >= 820 {
+            return 4
+        }
+        if contentWidth >= 460 {
+            return 2
+        }
+        return 1
+    }
 
     var body: some View {
-        ScrollView {
+        let stacksCards = contentWidth < 760
+        let cardsContainer = stacksCards
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+
+        return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 headerRow
                 telemetryGrid
-                HStack(alignment: .top, spacing: 14) {
+                cardsContainer {
                     if store.hasIOSRepo {
                         simulatorsCard
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .frame(maxWidth: .infinity, maxHeight: stacksCards ? nil : .infinity, alignment: .topLeading)
                     }
                     rexSessionsCard
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .frame(maxWidth: .infinity, maxHeight: stacksCards ? nil : .infinity, alignment: .topLeading)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 DiskAuditCardView(store: store)
                 ReflectLessonsCardView(store: store)
                 logsConsoleCard
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, horizontalPadding)
             .padding(.top, 12)
             .padding(.bottom, 20)
         }
         .background(K9Surface.canvasBackground(colorScheme))
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            if abs(width - contentWidth) >= 1 {
+                contentWidth = width
+            }
+        }
     }
 
     private var headerRow: some View {
-        HStack(spacing: 12) {
+        K9AdaptiveRow(alignment: .center, horizontalSpacing: 12, verticalSpacing: 8) {
             Text("Live daemon telemetry, leased simulators, active Rex sessions, and server event stream.")
                 .font(K9Type.subhead)
                 .foregroundStyle(K9TextColor.secondary)
-            Spacer()
-            Button {
-                Task { await store.runGC() }
-            } label: {
-                K9ActionButtonLabel(title: String(localized: "Run GC"), symbolName: "trash")
-            }
-            .buttonStyle(.bordered)
-            .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+                .fixedSize(horizontal: false, vertical: true)
+        } trailing: {
+            K9FlowLayout(spacing: 8, lineSpacing: 6) {
+                Button {
+                    Task { await store.runGC() }
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Run GC"), symbolName: "trash")
+                }
+                .buttonStyle(.bordered)
+                .disabled(!store.connectionState.isConnected || store.isPerformingAction)
 
-            Button {
-                store.openServerLog()
-            } label: {
-                K9ActionButtonLabel(title: String(localized: "Open server.log"), symbolName: "doc.text")
+                Button {
+                    store.openServerLog()
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Open server.log"), symbolName: "doc.text")
+                }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.bordered)
         }
     }
 
     private var telemetryGrid: some View {
-        LazyVGrid(
-            columns: [
-                GridItem(.flexible(), spacing: 12),
-                GridItem(.flexible(), spacing: 12),
-                GridItem(.flexible(), spacing: 12),
-                GridItem(.flexible(), spacing: 12)
-            ],
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: telemetryColumnCount)
+        return LazyVGrid(
+            columns: columns,
             spacing: 12
         ) {
             telemetryCard(
@@ -275,50 +301,55 @@ struct RuntimeView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(store.simulators.enumerated()), id: \.element.id) { idx, sim in
                         let isHovered = hoveredSimId == sim.id
-                        HStack(alignment: .center, spacing: 10) {
-                            Image(systemName: "iphone")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(sim.isBusy ? Color.accentColor : K9Hue.green.symbolColor)
-                                .frame(width: 18, height: 18, alignment: .center)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(sim.name)
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                Text(sim.udid)
-                                    .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(K9TextColor.tertiary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                            Spacer()
-                            Button {
-                                withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                                    store.openSimulator(sim.udid)
+                        K9AdaptiveRow(alignment: .center, horizontalSpacing: 10, verticalSpacing: 8) {
+                            HStack(alignment: .center, spacing: 10) {
+                                Image(systemName: "iphone")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(sim.isBusy ? Color.accentColor : K9Hue.green.symbolColor)
+                                    .frame(width: 18, height: 18, alignment: .center)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(sim.name)
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .lineLimit(1)
+                                    Text(sim.udid)
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(K9TextColor.tertiary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
                                 }
-                            } label: {
-                                K9ActionButtonLabel(
-                                    title: String(localized: "View"),
-                                    symbolName: "iphone",
-                                    iconSize: 10.5,
-                                    fontSize: 11
-                                )
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .help(String(localized: "Open live simulator inside K9"))
-
-                            if let taskId = sim.taskId {
+                        } trailing: {
+                            HStack(spacing: 8) {
                                 Button {
-                                    if let task = store.task(for: taskId) {
-                                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                            store.jumpToTaskDetail(task)
-                                        }
+                                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                                        store.openSimulator(sim.udid)
                                     }
                                 } label: {
-                                    K9StatusBadge(text: taskId, tone: .blue)
+                                    K9ActionButtonLabel(
+                                        title: String(localized: "View"),
+                                        symbolName: "iphone",
+                                        iconSize: 10.5,
+                                        fontSize: 11
+                                    )
                                 }
-                                .buttonStyle(K9PressableStyle())
-                            } else {
-                                K9StatusBadge(text: String(localized: "Ready"), tone: .green)
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help(String(localized: "Open live simulator inside K9"))
+
+                                if let taskId = sim.taskId {
+                                    Button {
+                                        if let task = store.task(for: taskId) {
+                                            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                                store.jumpToTaskDetail(task)
+                                            }
+                                        }
+                                    } label: {
+                                        K9StatusBadge(text: taskId, tone: .blue)
+                                    }
+                                    .buttonStyle(K9PressableStyle())
+                                } else {
+                                    K9StatusBadge(text: String(localized: "Ready"), tone: .green)
+                                }
                             }
                         }
                         .padding(.horizontal, 13)
@@ -462,20 +493,24 @@ struct RuntimeView: View {
         }()
 
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 10) {
-                HStack(alignment: .center, spacing: 6) {
-                    Image(systemName: "text.alignleft")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 14, height: 14, alignment: .center)
-                    Text("Server Logs")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
+            K9AdaptiveRow(alignment: .center, horizontalSpacing: 10, verticalSpacing: 8) {
+                HStack(alignment: .center, spacing: 10) {
+                    HStack(alignment: .center, spacing: 6) {
+                        Image(systemName: "text.alignleft")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 14, height: 14, alignment: .center)
+                        Text("Server Logs")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    }
+                    Text(String(localized: "\(String(filteredLogs.count)) lines"))
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.6))
+                        .lineLimit(1)
                 }
-                Text(String(localized: "\(String(filteredLogs.count)) lines"))
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.6))
-                Spacer()
+            } trailing: {
                 HStack(alignment: .center, spacing: 5) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 10.5))
@@ -485,7 +520,7 @@ struct RuntimeView: View {
                         .textFieldStyle(.plain)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.white)
-                        .frame(width: 170)
+                        .frame(minWidth: 110, idealWidth: 160, maxWidth: 180)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)

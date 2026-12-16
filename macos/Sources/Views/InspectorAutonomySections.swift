@@ -531,7 +531,7 @@ struct StackedPRCardView: View {
             reduceMotion: reduceMotion,
             onToggle: { isExpanded.toggle() }
         ) {
-            HStack(alignment: .center, spacing: 6) {
+            K9FlowLayout(spacing: 6, lineSpacing: 4) {
                 if let pos = task.stackPositionLabel {
                     K9StatusBadge(text: pos, tone: .purple, symbolName: "square.stack.3d.up")
                 }
@@ -541,7 +541,7 @@ struct StackedPRCardView: View {
             }
         } content: {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 8) {
+                K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(String(localized: "Base branch: \(task.effectiveBaseBranch)"))
                             .font(.system(size: 12, weight: .semibold))
@@ -566,10 +566,8 @@ struct StackedPRCardView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-
-                    Spacer(minLength: 8)
-
-                    HStack(spacing: 8) {
+                } trailing: {
+                    K9FlowLayout(spacing: 8, lineSpacing: 6) {
                         Button {
                             Task { await store.restackStack(for: task) }
                         } label: {
@@ -642,7 +640,7 @@ struct ReviewThreadsCardView: View {
             reduceMotion: reduceMotion,
             onToggle: { isExpanded.toggle() }
         ) {
-            HStack(alignment: .center, spacing: 6) {
+            K9FlowLayout(spacing: 6, lineSpacing: 5) {
                 if let tier = task.blockerTierEnum {
                     K9StatusBadge(
                         text: tier.shortLabel,
@@ -678,13 +676,15 @@ struct ReviewThreadsCardView: View {
         } content: {
             VStack(alignment: .leading, spacing: 10) {
                 if let tier = task.blockerTierEnum {
-                    HStack(alignment: .center, spacing: 6) {
-                        Image(systemName: tier.symbolName)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(tier.tone.symbolColor)
-                        Text(tier.displayLabel)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.primary)
+                    K9FlowLayout(spacing: 6, lineSpacing: 5) {
+                        HStack(alignment: .center, spacing: 6) {
+                            Image(systemName: tier.symbolName)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(tier.tone.symbolColor)
+                            Text(tier.displayLabel)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                        }
                         if let reviewDecision = task.reviewDecision, !reviewDecision.isEmpty {
                             K9MetaTag(text: reviewDecision, monospaced: true)
                         }
@@ -694,7 +694,6 @@ struct ReviewThreadsCardView: View {
                                 monospaced: true
                             )
                         }
-                        Spacer(minLength: 4)
                     }
                 }
 
@@ -724,22 +723,24 @@ struct ReviewThreadsCardView: View {
         let trimmedReply = (replyDraftByThreadId[thread.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
         return VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .center, spacing: 6) {
-                Text("@\(thread.author)")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-                if thread.isBugbot {
-                    K9StatusBadge(text: "Bugbot", tone: .amber, symbolName: "ant.fill")
-                } else if thread.isBot {
-                    K9StatusBadge(text: "Bot", tone: .blue, symbolName: "cpu")
+            K9AdaptiveRow(alignment: .center, horizontalSpacing: 6, verticalSpacing: 4) {
+                K9FlowLayout(spacing: 6, lineSpacing: 4) {
+                    Text("@\(thread.author)")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    if thread.isBugbot {
+                        K9StatusBadge(text: "Bugbot", tone: .amber, symbolName: "ant.fill")
+                    } else if thread.isBot {
+                        K9StatusBadge(text: "Bot", tone: .blue, symbolName: "cpu")
+                    }
+                    if let loc = thread.locationLabel {
+                        K9MetaTag(text: loc, symbolName: "doc.text", monospaced: true)
+                    }
+                    if thread.isOutdated {
+                        K9MetaTag(text: String(localized: "Outdated"))
+                    }
                 }
-                if let loc = thread.locationLabel {
-                    K9MetaTag(text: loc, symbolName: "doc.text", monospaced: true)
-                }
-                if thread.isOutdated {
-                    K9MetaTag(text: String(localized: "Outdated"))
-                }
-                Spacer(minLength: 4)
+            } trailing: {
                 if let urlStr = thread.url, let url = URL(string: urlStr) {
                     Link(destination: url) {
                         Image(systemName: "arrow.up.right.square")
@@ -757,11 +758,12 @@ struct ReviewThreadsCardView: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
 
-            HStack(alignment: .center, spacing: 6) {
+            K9AdaptiveRow(alignment: .center, horizontalSpacing: 6, verticalSpacing: 6) {
                 TextField(String(localized: "Reply to thread..."), text: replyBinding)
                     .textFieldStyle(.plain)
                     .font(.system(size: 11.5))
                     .padding(.horizontal, 8)
+                    .frame(minWidth: 140, maxWidth: .infinity)
                     .frame(height: 26)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -772,40 +774,42 @@ struct ReviewThreadsCardView: View {
                             .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
                     )
                     .disabled(isReplying || !store.connectionState.isConnected)
+            } trailing: {
+                K9FlowLayout(spacing: 6, lineSpacing: 6) {
+                    Button {
+                        sendReply(thread: thread, resolve: false)
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Reply"),
+                            symbolName: "arrowshape.turn.up.left",
+                            iconSize: 10,
+                            fontSize: 11,
+                            weight: .medium,
+                            isLoading: isReplying
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(trimmedReply.isEmpty || isReplying || store.isPerformingAction || !store.connectionState.isConnected)
 
-                Button {
-                    sendReply(thread: thread, resolve: false)
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Reply"),
-                        symbolName: "arrowshape.turn.up.left",
-                        iconSize: 10,
-                        fontSize: 11,
-                        weight: .medium,
-                        isLoading: isReplying
-                    )
+                    Button {
+                        sendReply(thread: thread, resolve: true)
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Reply & Resolve"),
+                            symbolName: "checkmark.circle",
+                            iconSize: 10,
+                            fontSize: 11,
+                            weight: .semibold,
+                            isLoading: isReplying
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(trimmedReply.isEmpty || isReplying || store.isPerformingAction || !store.connectionState.isConnected)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(trimmedReply.isEmpty || isReplying || store.isPerformingAction || !store.connectionState.isConnected)
-
-                Button {
-                    sendReply(thread: thread, resolve: true)
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Reply & Resolve"),
-                        symbolName: "checkmark.circle",
-                        iconSize: 10,
-                        fontSize: 11,
-                        weight: .semibold,
-                        isLoading: isReplying
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(trimmedReply.isEmpty || isReplying || store.isPerformingAction || !store.connectionState.isConnected)
             }
         }
         .padding(10)
@@ -998,7 +1002,7 @@ struct QualityGatesCardView: View {
         }()
 
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
+            K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 6) {
                 Button {
                     if hasExpandableFindings {
                         withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
@@ -1012,61 +1016,64 @@ struct QualityGatesCardView: View {
                             .foregroundStyle(iconColor)
                             .frame(width: 18, height: 18, alignment: .center)
 
-                        Text(String(localized: "Comment Hygiene"))
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
+                        K9FlowLayout(spacing: 6, lineSpacing: 4) {
+                            Text(String(localized: "Comment Hygiene"))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
 
-                        if let slop {
-                            if slop.passed {
-                                K9StatusBadge(
-                                    text: String(localized: "Passed · \(String(slop.scannedFiles)) files"),
-                                    tone: .green
-                                )
+                            if let slop {
+                                if slop.passed {
+                                    K9StatusBadge(
+                                        text: String(localized: "Passed · \(String(slop.scannedFiles)) files"),
+                                        tone: .green
+                                    )
+                                } else {
+                                    K9StatusBadge(
+                                        text: String(localized: "\(String(slop.totalFindings)) to clean"),
+                                        tone: slop.mustKillCount > 0 ? .red : .amber
+                                    )
+                                }
                             } else {
-                                K9StatusBadge(
-                                    text: String(localized: "\(String(slop.totalFindings)) to clean"),
-                                    tone: slop.mustKillCount > 0 ? .red : .amber
-                                )
+                                K9MetaTag(text: String(localized: "Auto Scan"))
                             }
-                        } else {
-                            K9MetaTag(text: String(localized: "Auto Scan"))
-                        }
 
-                        if hasExpandableFindings {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(K9TextColor.tertiary)
-                                .rotationEffect(.degrees(isSlopExpanded ? 90 : 0))
+                            if hasExpandableFindings {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(K9TextColor.tertiary)
+                                    .rotationEffect(.degrees(isSlopExpanded ? 90 : 0))
+                            }
                         }
-
-                        Spacer(minLength: 4)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-
-                gateMicroButton(
-                    id: "slop",
-                    title: slop != nil ? String(localized: "Rescan") : String(localized: "Scan"),
-                    symbolName: "arrow.clockwise",
-                    isLoading: isScanningSlop,
-                    disabled: isScanningSlop || store.isPerformingAction || !store.connectionState.isConnected
-                ) {
-                    Task { await store.scanCommentSlop(task) }
-                }
-
-                if let slop, !slop.passed {
+            } trailing: {
+                HStack(spacing: 6) {
                     gateMicroButton(
-                        id: "slop-fix",
-                        title: String(localized: "Clean Up"),
-                        symbolName: "wand.and.stars",
-                        isLoading: isRequestingFix,
-                        disabled: isFixUnavailable
+                        id: "slop",
+                        title: slop != nil ? String(localized: "Rescan") : String(localized: "Scan"),
+                        symbolName: "arrow.clockwise",
+                        isLoading: isScanningSlop,
+                        disabled: isScanningSlop || store.isPerformingAction || !store.connectionState.isConnected
                     ) {
-                        requestFix(commentCleanupRequest(slop))
+                        Task { await store.scanCommentSlop(task) }
                     }
-                    .help(String(localized: "Ask the agent to remove the flagged items in a follow-up run"))
+
+                    if let slop, !slop.passed {
+                        gateMicroButton(
+                            id: "slop-fix",
+                            title: String(localized: "Clean Up"),
+                            symbolName: "wand.and.stars",
+                            isLoading: isRequestingFix,
+                            disabled: isFixUnavailable
+                        ) {
+                            requestFix(commentCleanupRequest(slop))
+                        }
+                        .help(String(localized: "Ask the agent to remove the flagged items in a follow-up run"))
+                    }
                 }
             }
             .padding(.horizontal, 12)
@@ -1125,7 +1132,7 @@ struct QualityGatesCardView: View {
         }()
 
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
+            K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 6) {
                 Button {
                     if hasSummary {
                         withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
@@ -1139,75 +1146,78 @@ struct QualityGatesCardView: View {
                             .foregroundStyle(iconColor)
                             .frame(width: 18, height: 18, alignment: .center)
 
-                        Text(String(localized: "Independent Verify"))
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
+                        K9FlowLayout(spacing: 6, lineSpacing: 4) {
+                            Text(String(localized: "Independent Verify"))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
 
-                        if let verifyRun {
-                            K9StatusBadge(
-                                text: verifyRun == .running ? String(localized: "Verifying") : String(localized: "Queued"),
-                                tone: .blue
-                            )
-                        } else if let verdict {
-                            if verdict == .fail {
-                                K9StatusBadge(text: String(localized: "Failed"), tone: .red)
-                            } else if let engine = task.verifierEngine, !engine.isEmpty {
+                            if let verifyRun {
                                 K9StatusBadge(
-                                    text: String(localized: "Passed · \(K9HarnessMark.displayTitle(for: engine))"),
-                                    tone: verdict.tone
+                                    text: verifyRun == .running ? String(localized: "Verifying") : String(localized: "Queued"),
+                                    tone: .blue
                                 )
+                            } else if let verdict {
+                                if verdict == .fail {
+                                    K9StatusBadge(text: String(localized: "Failed"), tone: .red)
+                                } else if let engine = task.verifierEngine, !engine.isEmpty {
+                                    K9StatusBadge(
+                                        text: String(localized: "Passed · \(K9HarnessMark.displayTitle(for: engine))"),
+                                        tone: verdict.tone
+                                    )
+                                } else {
+                                    K9StatusBadge(text: String(localized: "Passed"), tone: verdict.tone)
+                                }
+
+                                if task.isVerdictRetainedViaPatchId {
+                                    K9MetaTag(
+                                        text: String(localized: "Patch-ID Retained"),
+                                        symbolName: "link.badge.plus",
+                                        hue: .green
+                                    )
+                                }
+                            } else if isAutoAfterQA {
+                                K9MetaTag(text: String(localized: "Auto after QA"), hue: .blue)
                             } else {
-                                K9StatusBadge(text: String(localized: "Passed"), tone: verdict.tone)
+                                K9MetaTag(text: String(localized: "On Demand"))
                             }
 
-                            if task.isVerdictRetainedViaPatchId {
-                                K9MetaTag(
-                                    text: String(localized: "Patch-ID Retained"),
-                                    symbolName: "link.badge.plus",
-                                    hue: .green
-                                )
+                            if hasSummary {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(K9TextColor.tertiary)
+                                    .rotationEffect(.degrees(isVerifierExpanded ? 90 : 0))
                             }
-                        } else if isAutoAfterQA {
-                            K9MetaTag(text: String(localized: "Auto after QA"), hue: .blue)
-                        } else {
-                            K9MetaTag(text: String(localized: "On Demand"))
                         }
-
-                        if hasSummary {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(K9TextColor.tertiary)
-                                .rotationEffect(.degrees(isVerifierExpanded ? 90 : 0))
-                        }
-
-                        Spacer(minLength: 4)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-
-                gateMicroButton(
-                    id: "verify",
-                    title: verdict != nil ? String(localized: "Re-verify") : String(localized: "Verify"),
-                    symbolName: "checkmark.shield",
-                    isLoading: isVerifying || verifyRun != nil,
-                    disabled: isVerifying || verifyRun != nil || store.isPerformingAction || !store.connectionState.isConnected
-                ) {
-                    Task { await store.runIndependentVerify(task) }
-                }
-
-                if verdict == .fail, hasSummary, verifyRun == nil {
+            } trailing: {
+                HStack(spacing: 6) {
                     gateMicroButton(
-                        id: "verify-fix",
-                        title: String(localized: "Fix"),
-                        symbolName: "wand.and.stars",
-                        isLoading: isRequestingFix,
-                        disabled: isFixUnavailable
+                        id: "verify",
+                        title: verdict != nil ? String(localized: "Re-verify") : String(localized: "Verify"),
+                        symbolName: "checkmark.shield",
+                        isLoading: isVerifying || verifyRun != nil,
+                        disabled: isVerifying || verifyRun != nil || store.isPerformingAction || !store.connectionState.isConnected
                     ) {
-                        requestFix(verifierFixRequest(summaryText))
+                        Task { await store.runIndependentVerify(task) }
                     }
-                    .help(String(localized: "Ask the agent to fix what the verifier reported in a follow-up run"))
+
+                    if verdict == .fail, hasSummary, verifyRun == nil {
+                        gateMicroButton(
+                            id: "verify-fix",
+                            title: String(localized: "Fix"),
+                            symbolName: "wand.and.stars",
+                            isLoading: isRequestingFix,
+                            disabled: isFixUnavailable
+                        ) {
+                            requestFix(verifierFixRequest(summaryText))
+                        }
+                        .help(String(localized: "Ask the agent to fix what the verifier reported in a follow-up run"))
+                    }
                 }
             }
             .padding(.horizontal, 12)
@@ -1258,7 +1268,7 @@ struct QualityGatesCardView: View {
         }()
 
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
+            K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 6) {
                 Button {
                     if hasExpandable {
                         withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
@@ -1272,70 +1282,73 @@ struct QualityGatesCardView: View {
                             .foregroundStyle(iconColor)
                             .frame(width: 18, height: 18, alignment: .center)
 
-                        Text(String(localized: "Interrogate"))
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
+                        K9FlowLayout(spacing: 6, lineSpacing: 4) {
+                            Text(String(localized: "Interrogate"))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
 
-                        if let interrogateRun {
-                            K9StatusBadge(
-                                text: interrogateRun == .running ? String(localized: "Interrogating") : String(localized: "Queued"),
-                                tone: .blue
-                            )
-                        } else if let report {
-                            if report.findings.isEmpty {
-                                K9StatusBadge(text: String(localized: "No Issues"), tone: .green)
-                            } else {
+                            if let interrogateRun {
                                 K9StatusBadge(
-                                    text: String(localized: "\(String(report.findings.count)) findings"),
-                                    tone: .amber
+                                    text: interrogateRun == .running ? String(localized: "Interrogating") : String(localized: "Queued"),
+                                    tone: .blue
                                 )
+                            } else if let report {
+                                if report.findings.isEmpty {
+                                    K9StatusBadge(text: String(localized: "No Issues"), tone: .green)
+                                } else {
+                                    K9StatusBadge(
+                                        text: String(localized: "\(String(report.findings.count)) findings"),
+                                        tone: .amber
+                                    )
+                                }
+                                if let engine = report.engine, !engine.isEmpty {
+                                    K9HarnessMetaTag(name: engine)
+                                }
+                            } else if isAutoRiskGated {
+                                K9MetaTag(text: String(localized: "Auto on Med/High"), hue: .blue)
+                            } else if riskLevelNormalized == "low" {
+                                K9MetaTag(text: String(localized: "Low Risk · On Demand"))
+                            } else {
+                                K9MetaTag(text: String(localized: "On Demand"))
                             }
-                            if let engine = report.engine, !engine.isEmpty {
-                                K9HarnessMetaTag(name: engine)
+
+                            if hasExpandable {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(K9TextColor.tertiary)
+                                    .rotationEffect(.degrees(isInterrogateExpanded ? 90 : 0))
                             }
-                        } else if isAutoRiskGated {
-                            K9MetaTag(text: String(localized: "Auto on Med/High"), hue: .blue)
-                        } else if riskLevelNormalized == "low" {
-                            K9MetaTag(text: String(localized: "Low Risk · On Demand"))
-                        } else {
-                            K9MetaTag(text: String(localized: "On Demand"))
                         }
-
-                        if hasExpandable {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(K9TextColor.tertiary)
-                                .rotationEffect(.degrees(isInterrogateExpanded ? 90 : 0))
-                        }
-
-                        Spacer(minLength: 4)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-
-                gateMicroButton(
-                    id: "interrogate",
-                    title: report != nil ? String(localized: "Re-audit") : String(localized: "Audit"),
-                    symbolName: "magnifyingglass",
-                    isLoading: isInterrogating || interrogateRun != nil,
-                    disabled: isInterrogating || interrogateRun != nil || store.isPerformingAction || !store.connectionState.isConnected
-                ) {
-                    Task { await store.runInterrogate(task) }
-                }
-
-                if let report, !report.findings.isEmpty, interrogateRun == nil {
+            } trailing: {
+                HStack(spacing: 6) {
                     gateMicroButton(
-                        id: "interrogate-fix",
-                        title: String(localized: "Fix"),
-                        symbolName: "wand.and.stars",
-                        isLoading: isRequestingFix,
-                        disabled: isFixUnavailable
+                        id: "interrogate",
+                        title: report != nil ? String(localized: "Re-audit") : String(localized: "Audit"),
+                        symbolName: "magnifyingglass",
+                        isLoading: isInterrogating || interrogateRun != nil,
+                        disabled: isInterrogating || interrogateRun != nil || store.isPerformingAction || !store.connectionState.isConnected
                     ) {
-                        requestFix(interrogateFixRequest(report))
+                        Task { await store.runInterrogate(task) }
                     }
-                    .help(String(localized: "Ask the agent to fix these findings in a follow-up run"))
+
+                    if let report, !report.findings.isEmpty, interrogateRun == nil {
+                        gateMicroButton(
+                            id: "interrogate-fix",
+                            title: String(localized: "Fix"),
+                            symbolName: "wand.and.stars",
+                            isLoading: isRequestingFix,
+                            disabled: isFixUnavailable
+                        ) {
+                            requestFix(interrogateFixRequest(report))
+                        }
+                        .help(String(localized: "Ask the agent to fix these findings in a follow-up run"))
+                    }
                 }
             }
             .padding(.horizontal, 12)

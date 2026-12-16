@@ -13,19 +13,21 @@ struct OutdatedServerBanner: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            K9LineAlignedIcon(
-                symbolName: "exclamationmark.arrow.circlepath",
-                color: K9Hue.amber.symbolColor,
-                iconSize: 14,
-                boxWidth: 16,
-                lineHeight: 16
-            )
-            Text(message)
-                .font(.system(size: 12, weight: .medium))
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-            Spacer(minLength: 8)
+        K9AdaptiveRow(alignment: .center, horizontalSpacing: 10, verticalSpacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                K9LineAlignedIcon(
+                    symbolName: "exclamationmark.arrow.circlepath",
+                    color: K9Hue.amber.symbolColor,
+                    iconSize: 14,
+                    boxWidth: 16,
+                    lineHeight: 16
+                )
+                Text(message)
+                    .font(.system(size: 12, weight: .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        } trailing: {
             Button {
                 Task { await store.restartOutdatedServer() }
             } label: {

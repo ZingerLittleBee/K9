@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SidebarView: View {
     @Bindable var store: K9Store
+    var onSelectNavigation: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -143,6 +144,7 @@ struct SidebarView: View {
             ) {
                 store.selectTab(.settings)
                 dismiss()
+                onSelectNavigation?()
             }
         }
     }
@@ -242,6 +244,7 @@ struct SidebarView: View {
     private var finishSetupRow: some View {
         Button {
             store.openSetupGuide(at: store.firstIncompleteSetupStep)
+            onSelectNavigation?()
         } label: {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: "checklist")
@@ -289,6 +292,7 @@ struct SidebarView: View {
             withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
                 store.selectTab(tab)
             }
+            onSelectNavigation?()
         } label: {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: tab.symbolName)
@@ -393,6 +397,7 @@ struct SidebarView: View {
                     store.openPreview(taskId: preview.taskId)
                 }
             }
+            onSelectNavigation?()
         } label: {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: "globe")
@@ -450,6 +455,7 @@ struct SidebarView: View {
             withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                 store.toggleSimulator(sim.udid)
             }
+            onSelectNavigation?()
         } label: {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: "iphone")

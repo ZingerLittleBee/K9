@@ -6,6 +6,7 @@ import WebKit
 struct TaskListView: View {
     @Bindable var store: K9Store
     var onRequestForceApproveEvaluation: (ForceApproveEvaluationContext) -> Void = { _ in }
+    var onOpenDetail: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var controlActiveState
@@ -109,23 +110,29 @@ struct TaskListView: View {
                         }
                     )
                 } else if store.selectedTab == .inProgress {
-                    inProgressSummary
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        inProgressSummary
+                            .padding(.trailing, 8)
+                    }
                 } else if store.selectedTab == .inbox {
-                    HStack(spacing: 6) {
-                        K9MetaTag(
-                            text: store.decisionCount == 1
-                                ? String(localized: "1 Decision")
-                                : String(localized: "\(String(store.decisionCount)) Decisions"),
-                            symbolName: "diamond.fill",
-                            hue: store.decisionCount > 0 ? .purple : nil
-                        )
-                        K9MetaTag(
-                            text: store.pendingDraftCount == 1
-                                ? String(localized: "1 Draft")
-                                : String(localized: "\(String(store.pendingDraftCount)) Drafts"),
-                            symbolName: "doc.text",
-                            hue: store.pendingDraftCount > 0 ? .amber : nil
-                        )
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            K9MetaTag(
+                                text: store.decisionCount == 1
+                                    ? String(localized: "1 Decision")
+                                    : String(localized: "\(String(store.decisionCount)) Decisions"),
+                                symbolName: "diamond.fill",
+                                hue: store.decisionCount > 0 ? .purple : nil
+                            )
+                            K9MetaTag(
+                                text: store.pendingDraftCount == 1
+                                    ? String(localized: "1 Draft")
+                                    : String(localized: "\(String(store.pendingDraftCount)) Drafts"),
+                                symbolName: "doc.text",
+                                hue: store.pendingDraftCount > 0 ? .amber : nil
+                            )
+                        }
+                        .padding(.trailing, 8)
                     }
                 }
             }
@@ -199,6 +206,7 @@ struct TaskListView: View {
                                     onSelect: {
                                         isSearchFocused = false
                                         store.selectInboxItem(item)
+                                        onOpenDetail?()
                                     }
                                 )
                                 .equatable()
@@ -263,6 +271,7 @@ struct TaskListView: View {
                                     onSelect: {
                                         isSearchFocused = false
                                         store.selectTask(task.id)
+                                        onOpenDetail?()
                                     }
                                 )
                                 .equatable()
@@ -1249,11 +1258,15 @@ private struct InboxRowView: View, Equatable {
                         Text((task.isLocal || task.isFeatureEval) ? task.displayBadgeTag : "\(task.kind.shortLabel) #\(String(task.number))")
                             .font(K9Type.code)
                             .foregroundStyle(isEmphasized ? Color.white.opacity(0.9) : K9TextColor.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                         if let repoTag {
                             K9MetaTag(text: repoTag)
                         }
-                        Spacer()
+                        Spacer(minLength: 4)
                         K9StatusBadge(text: String(localized: "Decision"), tone: .purple, inverted: isEmphasized)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(1)
                     }
                     Text(task.title)
                         .font(K9Type.bodyMedium)
@@ -1264,6 +1277,8 @@ private struct InboxRowView: View, Equatable {
                         Text("@\(task.author) · \(task.relativeUpdatedAge)")
                             .font(K9Type.caption)
                             .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : K9TextColor.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                         if task.hasUnreadComments {
                             Spacer(minLength: 6)
                             UnreadCommentsPill(task: task, inverted: isEmphasized, colorScheme: colorScheme)
@@ -1279,11 +1294,15 @@ private struct InboxRowView: View, Equatable {
                         Text(String(localized: "Draft #\(String(draft.id)) · \(draft.targetLabel + (relatedTask?.repoLabelSuffix ?? ""))"))
                             .font(K9Type.code)
                             .foregroundStyle(isEmphasized ? Color.white.opacity(0.9) : K9TextColor.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                         if let repoTag {
                             K9MetaTag(text: repoTag)
                         }
-                        Spacer()
+                        Spacer(minLength: 4)
                         K9StatusBadge(text: localizedDraftKind(draft.kind), tone: .amber, inverted: isEmphasized)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(1)
                     }
                     Text(relatedTask?.title ?? draft.body)
                         .font(K9Type.bodyMedium)

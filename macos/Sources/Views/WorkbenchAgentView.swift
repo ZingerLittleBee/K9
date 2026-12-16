@@ -550,6 +550,7 @@ private struct WorkbenchNewConversationCaption: View {
 struct WorkbenchAgentView: View {
     @Bindable var store: K9Store
     var onOpenLightbox: ((ScreenshotLightboxContext) -> Void)? = nil
+    var onBackToList: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -563,10 +564,19 @@ struct WorkbenchAgentView: View {
     @State private var imageLightbox: K9ImageLightboxItem?
     @State private var externalDrop: WorkbenchDropBatch?
     @State private var isCanvasDropTargeted = false
+    @State private var viewWidth: CGFloat = 780
     @FocusState private var isRenameFocused: Bool
 
     private static let bottomAnchor = "workbench-bottom"
     private static let columnWidth: CGFloat = 780
+
+    private var isCompactWidth: Bool {
+        viewWidth < 540
+    }
+
+    private var contentHorizontalPadding: CGFloat {
+        isCompactWidth ? 12 : 24
+    }
 
     private var session: WorkbenchSessionSummary? {
         store.selectedWorkbenchSession
@@ -691,7 +701,8 @@ struct WorkbenchAgentView: View {
                     taskId: subTask.id,
                     sessionId: session?.id,
                     sessionTitle: session?.title ?? String(localized: "New Conversation"),
-                    onOpenLightbox: onOpenLightbox
+                    onOpenLightbox: onOpenLightbox,
+                    hidesSecondaryToggle: onBackToList != nil
                 )
                 .id(subTask.id)
                 .transition(
@@ -703,6 +714,13 @@ struct WorkbenchAgentView: View {
         }
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: subTask?.id)
         .background(K9Surface.canvasBackground(colorScheme))
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            if abs(width - viewWidth) >= 1 {
+                viewWidth = width
+            }
+        }
         .sheet(item: $imageLightbox) { item in
             K9ImageLightboxSheet(urls: item.urls, initialIndex: item.initialIndex, title: item.title, titles: item.titles)
                 .focusEffectDisabled()
@@ -727,7 +745,7 @@ struct WorkbenchAgentView: View {
                 if !watchedTasks.isEmpty {
                     monitorStrip(watchedTasks)
                         .frame(maxWidth: Self.columnWidth)
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, contentHorizontalPadding)
                         .padding(.top, 8)
                         .frame(maxWidth: .infinity)
                 }
@@ -741,8 +759,8 @@ struct WorkbenchAgentView: View {
                     onConsumeExternalDrop: { externalDrop = nil }
                 )
                 .frame(maxWidth: Self.columnWidth)
-                .padding(.horizontal, 24)
-                .padding(.bottom, 16)
+                .padding(.horizontal, contentHorizontalPadding)
+                .padding(.bottom, isCompactWidth ? 12 : 16)
                 .padding(.top, 6)
                 .frame(maxWidth: .infinity)
             }
@@ -763,13 +781,18 @@ struct WorkbenchAgentView: View {
 
     private var header: some View {
         let dispatched = subConversationTasks
-        return HStack(alignment: .center, spacing: 10) {
-            WorkbenchAgentGlyph(size: 28, isActive: isBusy)
+        return HStack(alignment: .center, spacing: isCompactWidth ? 8 : 10) {
+            if let onBackToList {
+                K9CompactBackButton(title: String(localized: "Sessions"), action: onBackToList)
+            }
+            if !isCompactWidth {
+                WorkbenchAgentGlyph(size: 28, isActive: isBusy)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 titleView
                 headerMeta
             }
-            Spacer(minLength: 8)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             if !dispatched.isEmpty {
                 WorkbenchSubConversationsButton(tasks: dispatched) { task in
                     openSubConversation(task)
@@ -779,7 +802,13 @@ struct WorkbenchAgentView: View {
                 Button {
                     Task { await store.stopWorkbench() }
                 } label: {
-                    K9ActionButtonLabel(title: String(localized: "Stop"), symbolName: "stop.fill", iconSize: 10, fontSize: 11.5)
+                    if isCompactWidth {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: 14, height: 14)
+                    } else {
+                        K9ActionButtonLabel(title: String(localized: "Stop"), symbolName: "stop.fill", iconSize: 10, fontSize: 11.5)
+                    }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -812,17 +841,19 @@ struct WorkbenchAgentView: View {
                 .fixedSize()
                 .help(String(localized: "Conversation actions"))
             }
-            K9FocusExpandButton(
-                isCollapsed: store.isSecondarySidebarCollapsed,
-                expandHelp: String(localized: "Expand Conversation (⌘B)"),
-                restoreHelp: String(localized: "Show Sessions (⌘B)"),
-                expandAccessibilityLabel: String(localized: "Expand Conversation"),
-                restoreAccessibilityLabel: String(localized: "Show Sessions")
-            ) {
-                store.toggleSecondarySidebar()
+            if onBackToList == nil {
+                K9FocusExpandButton(
+                    isCollapsed: store.isSecondarySidebarCollapsed,
+                    expandHelp: String(localized: "Expand Conversation (⌘B)"),
+                    restoreHelp: String(localized: "Show Sessions (⌘B)"),
+                    expandAccessibilityLabel: String(localized: "Expand Conversation"),
+                    restoreAccessibilityLabel: String(localized: "Show Sessions")
+                ) {
+                    store.toggleSecondarySidebar()
+                }
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, isCompactWidth ? 12 : 16)
         .frame(height: 54)
     }
 
@@ -888,8 +919,10 @@ struct WorkbenchAgentView: View {
                 }
                 metaSeparator
                 Text(String(localized: "\(session.messageCount) messages"))
-                metaSeparator
-                Text(String(localized: "Started \(WorkbenchFormat.clock(session.createdAt))"))
+                if !isCompactWidth {
+                    metaSeparator
+                    Text(String(localized: "Started \(WorkbenchFormat.clock(session.createdAt))"))
+                }
                 metaSeparator
                 if let usage = session.usage, usage.calls > 0 {
                     Text(verbatim: usage.costLabel)
@@ -983,8 +1016,8 @@ struct WorkbenchAgentView: View {
                         .id(Self.bottomAnchor)
                 }
                 .frame(maxWidth: Self.columnWidth, alignment: .leading)
-                .padding(.horizontal, 24)
-                .padding(.top, 20)
+                .padding(.horizontal, contentHorizontalPadding)
+                .padding(.top, isCompactWidth ? 14 : 20)
                 .padding(.bottom, 12)
                 .frame(maxWidth: .infinity)
             }
@@ -1084,7 +1117,11 @@ struct WorkbenchAgentView: View {
         let running = tasks.filter { $0.status == .running || $0.status == .awaitingInput }.count
         let queued = tasks.filter { $0.status == .queued || $0.status == .triaging }.count
         let failed = tasks.filter { $0.status == .failed || $0.status == .stalled }.count
-        return HStack(spacing: 8) {
+        let columns = Array(
+            repeating: GridItem(.flexible(), spacing: 8),
+            count: viewWidth >= 560 ? 4 : 2
+        )
+        return LazyVGrid(columns: columns, spacing: 8) {
             metricTile(String(localized: "Running"), value: running, symbolName: "play.circle", hue: .green)
             metricTile(String(localized: "Queued"), value: queued, symbolName: "clock", hue: .blue)
             metricTile(String(localized: "Waiting on you"), value: store.inboxCount, symbolName: "tray.full", hue: .amber)
@@ -1123,13 +1160,17 @@ struct WorkbenchAgentView: View {
     }
 
     private func suggestionSection(_ title: String, _ items: [WorkbenchSuggestion]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let columns = Array(
+            repeating: GridItem(.flexible(), spacing: 8),
+            count: isCompactWidth ? 1 : 2
+        )
+        return VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(K9Type.captionSemibold)
                 .foregroundStyle(K9TextColor.tertiary)
                 .padding(.leading, 2)
             LazyVGrid(
-                columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                columns: columns,
                 alignment: .leading,
                 spacing: 8
             ) {
@@ -1236,7 +1277,7 @@ struct WorkbenchAgentView: View {
         )
 
         return HStack(alignment: .top, spacing: 0) {
-            Spacer(minLength: 96)
+            Spacer(minLength: isCompactWidth ? 32 : 96)
             K9MaxWidthContainer(maxWidth: 560, alignment: .trailing) {
                 VStack(alignment: .trailing, spacing: 4) {
                     if !images.isEmpty {
@@ -1333,49 +1374,57 @@ struct WorkbenchAgentView: View {
         let task = event.taskId.flatMap { store.task(for: $0) }
         let hue = WorkbenchFormat.eventHue(event.code)
         let status = event.taskStatus.flatMap { TaskStatus(rawValue: $0) }
-        return HStack(alignment: .center, spacing: 7) {
-            Image(systemName: WorkbenchFormat.eventSymbol(event.code))
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(hue?.symbolColor ?? K9TextColor.tertiary)
-                .frame(width: 16)
-            Text(task?.displayBadgeTag ?? event.taskId ?? "")
-                .font(K9Type.code)
-                .foregroundStyle(K9TextColor.secondary)
-                .lineLimit(1)
-            Text(WorkbenchFormat.eventTitle(event.code))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(hue?.textColor ?? K9TextColor.secondary)
-            if let toolName = event.toolName {
-                Text(WorkbenchFormat.toolTitle(toolName))
-                    .font(.system(size: 12))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .lineLimit(1)
-            }
-            if let status, event.code != "closed" {
-                metaSeparator
-                Text(status.shortLabel)
-                    .font(.system(size: 12))
-                    .foregroundStyle(K9TextColor.secondary)
-            }
-            if let title = task?.title {
-                Text(title)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            Spacer(minLength: 8)
-            Text(WorkbenchFormat.clock(event.createdAt))
-                .font(.system(size: 10.5))
-                .monospacedDigit()
-                .foregroundStyle(K9TextColor.tertiary)
-            if let task {
-                Button(String(localized: "Open")) {
-                    openSubConversation(task)
+        return K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 4) {
+            K9FlowLayout(spacing: 6, lineSpacing: 3) {
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: WorkbenchFormat.eventSymbol(event.code))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(hue?.symbolColor ?? K9TextColor.tertiary)
+                        .frame(width: 16)
+                    Text(task?.displayBadgeTag ?? event.taskId ?? "")
+                        .font(K9Type.code)
+                        .foregroundStyle(K9TextColor.secondary)
+                        .lineLimit(1)
                 }
-                .buttonStyle(.link)
-                .font(.system(size: 11, weight: .medium))
-                .help(String(localized: "Show \(task.id)"))
+                Text(WorkbenchFormat.eventTitle(event.code))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(hue?.textColor ?? K9TextColor.secondary)
+                if let toolName = event.toolName {
+                    Text(WorkbenchFormat.toolTitle(toolName))
+                        .font(.system(size: 12))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .lineLimit(1)
+                }
+                if let status, event.code != "closed" {
+                    HStack(spacing: 5) {
+                        metaSeparator
+                        Text(status.shortLabel)
+                            .font(.system(size: 12))
+                            .foregroundStyle(K9TextColor.secondary)
+                    }
+                }
+                if let title = task?.title {
+                    Text(title)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+        } trailing: {
+            HStack(alignment: .center, spacing: 8) {
+                Text(WorkbenchFormat.clock(event.createdAt))
+                    .font(.system(size: 10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(K9TextColor.tertiary)
+                if let task {
+                    Button(String(localized: "Open")) {
+                        openSubConversation(task)
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 11, weight: .medium))
+                    .help(String(localized: "Show \(task.id)"))
+                }
             }
         }
         .padding(.vertical, 2)
