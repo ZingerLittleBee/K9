@@ -4105,19 +4105,19 @@
         }
       }
     },
-    "Checked simulators are assigned to tasks. When max concurrency is higher than the number of iPhones, extra tasks wait for a simulator. If none are checked or none of the checked ones can be found, K9 uses simulators with iPhone in the name, up to max concurrency (at least 2).": {
+    "Checked simulators are assigned to tasks, up to Max Simulators in Use at once. If none are checked or none of the checked ones can be found, K9 uses simulators with iPhone in the name, up to that limit (at least 2).": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checked simulators are assigned to tasks. When max concurrency is higher than the number of iPhones, extra tasks wait for a simulator. If none are checked or none of the checked ones can be found, K9 uses simulators with iPhone in the name, up to max concurrency (at least 2)."
+            "value": "Checked simulators are assigned to tasks, up to Max Simulators in Use at once. If none are checked or none of the checked ones can be found, K9 uses simulators with iPhone in the name, up to that limit (at least 2)."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "勾选的模拟器会分给任务。最大并发超过 iPhone 数量时，多出的任务会排队等模拟器。一台都没勾选或勾选的都找不到时，自动挑名字含 iPhone 的模拟器，最多 max(2, 最大并发) 台。"
+            "value": "勾选的模拟器会分给任务，同时占用的数量不超过“模拟器上限”。一台都没勾选或勾选的都找不到时，自动挑名字含 iPhone 的模拟器，数量不超过该上限（至少 2 台）。"
           }
         }
       }
@@ -13839,6 +13839,23 @@
         }
       }
     },
+    "Max Simulators in Use": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Max Simulators in Use"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模拟器上限"
+          }
+        }
+      }
+    },
     "Medium Risk": {
       "localizations": {
         "en": {
@@ -20863,6 +20880,23 @@
         }
       }
     },
+    "simulators": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "simulators"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "台"
+          }
+        }
+      }
+    },
     "Tasks set to “Follow Global” in the detail view run at this level, including tasks in progress. Issues linked to a PR are always Manual.": {
       "extractionState": "manual",
       "localizations": {
@@ -21352,6 +21386,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "同时运行的任务上限，等待输入的任务也占名额。"
+          }
+        }
+      }
+    },
+    "The maximum number of simulators tasks hold at once, iPads included. At the limit, tasks that need a simulator wait and other tasks still start. Ad-hoc tasks start right away and can go over it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The maximum number of simulators tasks hold at once, iPads included. At the limit, tasks that need a simulator wait and other tasks still start. Ad-hoc tasks start right away and can go over it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务同时占用的模拟器上限，包含 iPad。达到上限后，需要模拟器的任务会排队，其他任务照常启动。临时任务会立即启动，可以超出上限。"
           }
         }
       }

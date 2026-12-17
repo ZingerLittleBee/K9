@@ -4446,6 +4446,7 @@ public struct SettingsValues: Codable, Hashable, Sendable {
     public var engineEffort: String
     public var simulatorNames: [String]
     public var simulatorUdids: [String]
+    public var simulatorMaxInUse: Int?
     public var buildCacheEnabled: Bool
     public var buildCacheRoot: String
     public var deviceDerivedPath: String
@@ -4477,6 +4478,7 @@ public struct SettingsValues: Codable, Hashable, Sendable {
         case engineEffort = "engine_effort"
         case simulatorNames = "simulator_names"
         case simulatorUdids = "simulator_udids"
+        case simulatorMaxInUse = "simulator_max_in_use"
         case buildCacheEnabled = "build_cache_enabled"
         case buildCacheRoot = "build_cache_root"
         case deviceDerivedPath = "device_derived_path"

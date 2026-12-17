@@ -1165,14 +1165,19 @@ struct SettingsView: View {
             filter: filter,
             poolState: simulatorPoolState,
             concurrency: intValue("max_concurrency", values.maxConcurrency),
+            simulatorLimit: intValue("simulators.max_in_use", values.simulatorMaxInUse ?? values.maxConcurrency),
             stallTimeout: intValue("stall_timeout_minutes", values.stallTimeoutMinutes),
             tabClose: intValue("finished_tab_close_minutes", values.finishedTabCloseMinutes ?? 30),
             concurrencyError: rowErrors["maxConcurrency"],
+            simulatorLimitError: rowErrors["simulatorLimit"],
             stallTimeoutError: rowErrors["stallTimeout"],
             tabCloseError: rowErrors["tabClose"],
             canWrite: canWrite,
             onApplyConcurrency: { newValue in
                 apply(["max_concurrency": .int(newValue)], row: "maxConcurrency")
+            },
+            onApplySimulatorLimit: { newValue in
+                apply(["simulators.max_in_use": .int(newValue)], row: "simulatorLimit")
             },
             onApplyStallTimeout: { newValue in
                 apply(["stall_timeout_minutes": .int(newValue)], row: "stallTimeout")
@@ -2325,6 +2330,11 @@ struct SettingsView: View {
             "maxConcurrency", .scheduling, String(localized: "Max Concurrency"),
             String(localized: "The maximum number of tasks running at once. Tasks waiting for input also take a slot."),
             ["max_concurrency"]
+        )
+        add(
+            "simulatorLimit", .scheduling, String(localized: "Max Simulators in Use"),
+            String(localized: "The maximum number of simulators tasks hold at once, iPads included. At the limit, tasks that need a simulator wait and other tasks still start. Ad-hoc tasks start right away and can go over it."),
+            ["simulators.max_in_use"]
         )
         add(
             "stallTimeout", .scheduling, String(localized: "Stall Timeout"),
@@ -3930,19 +3940,23 @@ private struct SettingsSchedulingCardView: View {
     let filter: SettingsFilter
     let poolState: SettingsSimulatorPoolState
     let concurrency: Int
+    let simulatorLimit: Int
     let stallTimeout: Int
     let tabClose: Int
     let concurrencyError: String?
+    let simulatorLimitError: String?
     let stallTimeoutError: String?
     let tabCloseError: String?
     let canWrite: Bool
     let onApplyConcurrency: (Int) -> Void
+    let onApplySimulatorLimit: (Int) -> Void
     let onApplyStallTimeout: (Int) -> Void
     let onApplyTabClose: (Int) -> Void
 
     var body: some View {
-        let iPhones = settings.simulators.filter { poolState.isOn($0) && $0.family == "iphone" }.count
+        let pooled = settings.simulators.filter { poolState.isOn($0) }
         let showConcurrency = filter.row("maxConcurrency")
+        let showSimulatorLimit = filter.row("simulatorLimit")
         let showStall = filter.row("stallTimeout")
         let showTabClose = filter.row("tabClose")
         SettingsCard(kind: .scheduling) {
@@ -3950,7 +3964,6 @@ private struct SettingsSchedulingCardView: View {
                 SettingsRow(
                     title: filter.title("maxConcurrency"),
                     detail: filter.detail("maxConcurrency"),
-                    chips: [concurrencyChip(concurrency: concurrency, iPhones: iPhones)],
                     error: concurrencyError
                 ) {
                     SettingsStepperField(
@@ -3963,8 +3976,28 @@ private struct SettingsSchedulingCardView: View {
                     )
                 }
             }
-            if showStall {
+            if showSimulatorLimit {
                 if showConcurrency {
+                    SettingsRowDivider()
+                }
+                SettingsRow(
+                    title: filter.title("simulatorLimit"),
+                    detail: filter.detail("simulatorLimit"),
+                    chips: [simulatorLimitChip(pooled)],
+                    error: simulatorLimitError
+                ) {
+                    SettingsStepperField(
+                        label: filter.title("simulatorLimit"),
+                        value: simulatorLimit,
+                        range: 1...32,
+                        unit: String(localized: "simulators"),
+                        isDisabled: !canWrite,
+                        onCommit: onApplySimulatorLimit
+                    )
+                }
+            }
+            if showStall {
+                if showConcurrency || showSimulatorLimit {
                     SettingsRowDivider()
                 }
                 SettingsRow(
@@ -3984,7 +4017,7 @@ private struct SettingsSchedulingCardView: View {
                 }
             }
             if showTabClose {
-                if showConcurrency || showStall {
+                if showConcurrency || showSimulatorLimit || showStall {
                     SettingsRowDivider()
                 }
                 SettingsRow(
@@ -4006,13 +4039,14 @@ private struct SettingsSchedulingCardView: View {
         }
     }
 
-    private func concurrencyChip(concurrency: Int, iPhones: Int) -> SettingsChip {
-        if concurrency > iPhones {
+    private func simulatorLimitChip(_ pooled: [SettingsSimulator]) -> SettingsChip {
+        if simulatorLimit > pooled.count {
             return SettingsChip(
-                text: String(localized: "\(String(concurrency - iPhones)) more than the simulator pool, extra tasks wait in the queue"),
+                text: String(localized: "\(String(simulatorLimit - pooled.count)) more than the simulator pool, extra tasks wait in the queue"),
                 tone: .amber
             )
         }
+        let iPhones = pooled.filter { $0.family == "iphone" }.count
         return SettingsChip(
             text: iPhones == 1
                 ? String(localized: "Simulator pool: 1 iPhone")
@@ -4089,7 +4123,7 @@ private struct SettingsSimulatorPoolCardView: View {
                 }
             }
         } note: {
-            Text("Checked simulators are assigned to tasks. When max concurrency is higher than the number of iPhones, extra tasks wait for a simulator. If none are checked or none of the checked ones can be found, K9 uses simulators with iPhone in the name, up to max concurrency (at least 2).")
+            Text("Checked simulators are assigned to tasks, up to Max Simulators in Use at once. If none are checked or none of the checked ones can be found, K9 uses simulators with iPhone in the name, up to that limit (at least 2).")
         }
     }
 
