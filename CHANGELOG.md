@@ -21,6 +21,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 
 ### Fixed
 
+- A PR that someone links to an issue after K9 picked it up, including one that only mentions the issue (`Refs #12`), now shows up on the issue and the feature evaluation. K9 used to look PRs up only when it queued the issue, started a run or approved the evaluation. It now refreshes them and their state on every tick, and an evaluated feature request that waits for you gets a read-only follow-up that reads the new PR, under the same autonomy setting as new comments (`auto_followup_new_comments`).
 - Before and after pairs from an earlier run no longer disappear when a later run, such as a verification, records none, and each pair shows the images of the run that recorded it even after a later run reuses the file names.
 - A PR opened from an issue, or an open PR that K9 links to an issue it reproduced, now gets the issue's before screenshots and recorded pairs.
 - Images that no result lists, such as setup shots, are no longer shown as after screenshots in the report and as before screenshots in K9.app, and K9.app no longer pairs unrelated shots by position.

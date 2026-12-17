@@ -28839,19 +28839,19 @@
         }
       }
     },
-    "When someone else comments on an issue or pull request that is waiting for you, K9 picks it up: an evaluated feature request is re-assessed with the comment, an issue waiting for more information is triaged again, and a reviewed pull request is re-checked without changing code.": {
+    "When someone else comments on an issue or pull request that is waiting for you, K9 picks it up: an evaluated feature request is re-assessed with the comment, an issue waiting for more information is triaged again, and a reviewed pull request is re-checked without changing code. An evaluated feature request is also re-assessed when someone else links a new pull request to its issue.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "When someone else comments on an issue or pull request that is waiting for you, K9 picks it up: an evaluated feature request is re-assessed with the comment, an issue waiting for more information is triaged again, and a reviewed pull request is re-checked without changing code."
+            "value": "When someone else comments on an issue or pull request that is waiting for you, K9 picks it up: an evaluated feature request is re-assessed with the comment, an issue waiting for more information is triaged again, and a reviewed pull request is re-checked without changing code. An evaluated feature request is also re-assessed when someone else links a new pull request to its issue."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "等待你处理的 Issue 或 PR 收到他人的新评论时，K9 会主动跟进：已评估的需求会结合评论重新评估，等待补充信息的 Issue 会重新分诊，已审查的 PR 会在不改代码的前提下重新复核。"
+            "value": "等待你处理的 Issue 或 PR 收到他人的新评论时，K9 会主动跟进：已评估的需求会结合评论重新评估，等待补充信息的 Issue 会重新分诊，已审查的 PR 会在不改代码的前提下重新复核。他人为已评估需求的 Issue 关联新 PR 时，也会重新评估。"
           }
         }
       }

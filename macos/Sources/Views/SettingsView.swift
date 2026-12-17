@@ -2417,7 +2417,7 @@ struct SettingsView: View {
         )
         add(
             "commentFollowup", .advance, String(localized: "Follow Up on New Comments"),
-            String(localized: "When someone else comments on an issue or pull request that is waiting for you, K9 picks it up: an evaluated feature request is re-assessed with the comment, an issue waiting for more information is triaged again, and a reviewed pull request is re-checked without changing code."),
+            String(localized: "When someone else comments on an issue or pull request that is waiting for you, K9 picks it up: an evaluated feature request is re-assessed with the comment, an issue waiting for more information is triaged again, and a reviewed pull request is re-checked without changing code. An evaluated feature request is also re-assessed when someone else links a new pull request to its issue."),
             ["autonomy.auto_followup_new_comments"]
         )
         add(

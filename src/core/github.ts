@@ -1370,7 +1370,8 @@ async function runGhApiWithJsonInput(
   endpoint: string,
   payload: Record<string, unknown>,
   extraArgs: string[] = [],
-  timeoutMs = 25000
+  timeoutMs = 25000,
+  allowPartialData = false
 ): Promise<string> {
   const tempPath = join(
     tmpdir(),
@@ -1381,7 +1382,8 @@ async function runGhApiWithJsonInput(
     const res = await runCommand(["gh", "api", endpoint, ...extraArgs, "--input", tempPath], {
       timeoutMs,
     });
-    if (res.exitCode !== 0) {
+    const hasPartialData = allowPartialData && res.stdout.trimStart().startsWith('{"data":{');
+    if (res.exitCode !== 0 && !hasPartialData) {
       const detail = res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
       throw new Error(`gh api ${endpoint} failed: ${detail}`);
     }
@@ -2155,93 +2157,103 @@ function normalizeGraphQLRelatedPR(
   };
 }
 
-export async function listIssueLinkedPRs(repo: string, issueNumber: number): Promise<RelatedPRRecord[]> {
-  if (!Number.isInteger(issueNumber) || issueNumber <= 0) {
-    return [];
-  }
+interface RawGraphQLIssueLinkedPRs {
+  closedByPullRequestsReferences?: {
+    nodes?: Array<RawGraphQLRelatedPR | null> | null;
+  } | null;
+  timelineItems?: {
+    nodes?: Array<{
+      __typename?: string;
+      source?: RawGraphQLRelatedPR | null;
+      subject?: RawGraphQLRelatedPR | null;
+    } | null> | null;
+  } | null;
+}
+
+const LINKED_PRS_BATCH_SIZE = 25;
+
+export async function listLinkedPRsByIssue(
+  repo: string,
+  issueNumbers: number[]
+): Promise<Map<number, RelatedPRRecord[]>> {
+  const linked = new Map<number, RelatedPRRecord[]>();
+  const numbers = [...new Set(issueNumbers)].filter((n) => Number.isInteger(n) && n > 0);
   const { owner, name } = splitRepoOwnerName(repo);
-  const query = `
-    fragment RelatedPRFields on PullRequest {
-      __typename
-      number
-      title
-      url
-      state
-      isDraft
-      mergedAt
-      author {
-        login
+  for (let i = 0; i < numbers.length; i += LINKED_PRS_BATCH_SIZE) {
+    const batch = numbers.slice(i, i + LINKED_PRS_BATCH_SIZE);
+    const query = `
+      fragment RelatedPRFields on PullRequest {
+        __typename
+        number
+        title
+        url
+        state
+        isDraft
+        mergedAt
+        author {
+          login
+        }
+        repository {
+          nameWithOwner
+        }
       }
-      repository {
-        nameWithOwner
-      }
-    }
-    query($owner: String!, $name: String!, $number: Int!) {
-      repository(owner: $owner, name: $name) {
-        issue(number: $number) {
-          closedByPullRequestsReferences(first: 20, includeClosedPrs: true) {
-            nodes {
-              ...RelatedPRFields
-            }
+      fragment IssueLinkedPRs on Issue {
+        closedByPullRequestsReferences(first: 20, includeClosedPrs: true) {
+          nodes {
+            ...RelatedPRFields
           }
-          timelineItems(first: 50, itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT]) {
-            nodes {
-              __typename
-              ... on CrossReferencedEvent {
-                source {
-                  ...RelatedPRFields
-                }
+        }
+        timelineItems(last: 50, itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT]) {
+          nodes {
+            __typename
+            ... on CrossReferencedEvent {
+              source {
+                ...RelatedPRFields
               }
-              ... on ConnectedEvent {
-                source {
-                  ...RelatedPRFields
-                }
-                subject {
-                  ...RelatedPRFields
-                }
+            }
+            ... on ConnectedEvent {
+              source {
+                ...RelatedPRFields
+              }
+              subject {
+                ...RelatedPRFields
               }
             }
           }
         }
       }
+      query($owner: String!, $name: String!) {
+        repository(owner: $owner, name: $name) {
+          ${batch.map((n) => `issue_${n}: issue(number: ${n}) { ...IssueLinkedPRs }`).join("\n          ")}
+        }
+      }
+    `;
+    const stdout = await runGhApiWithJsonInput("graphql", { query, variables: { owner, name } }, [], 25000, true);
+    const parsed = JSON.parse(stdout) as {
+      errors?: Array<{ message?: string }>;
+      data?: { repository?: Record<string, RawGraphQLIssueLinkedPRs | null> | null } | null;
+    };
+    const repository = parsed.data?.repository;
+    if (!repository) {
+      const detail = (parsed.errors || []).map((e) => e.message || "unknown GraphQL error").join("; ");
+      throw new Error(`gh api graphql related PRs in ${repo} failed: ${detail || "no repository data"}`);
     }
-  `;
-
-  const stdout = await runGhApiWithJsonInput(
-    "graphql",
-    { query, variables: { owner, name, number: issueNumber } },
-    [],
-    25000
-  );
-  const parsed = JSON.parse(stdout) as {
-    errors?: Array<{ message?: string }>;
-    data?: {
-      repository?: {
-        issue?: {
-          closedByPullRequestsReferences?: {
-            nodes?: Array<RawGraphQLRelatedPR | null> | null;
-          } | null;
-          timelineItems?: {
-            nodes?: Array<{
-              __typename?: string;
-              source?: RawGraphQLRelatedPR | null;
-              subject?: RawGraphQLRelatedPR | null;
-            } | null> | null;
-          } | null;
-        } | null;
-      } | null;
-    } | null;
-  };
-
-  const issue = parsed.data?.repository?.issue;
-  if (!issue && Array.isArray(parsed.errors) && parsed.errors.length > 0) {
-    const detail = parsed.errors.map((e) => e.message || "unknown GraphQL error").join("; ");
-    throw new Error(`gh api graphql issue #${issueNumber} related PRs failed: ${detail}`);
+    for (const issueNumber of batch) {
+      const issue = repository[`issue_${issueNumber}`];
+      if (issue) {
+        linked.set(issueNumber, collectLinkedPRs(issue, repo, owner, name));
+      }
+    }
   }
-  if (!issue) {
-    return [];
-  }
+  return linked;
+}
 
+function collectLinkedPRs(
+  issue: RawGraphQLIssueLinkedPRs,
+  repo: string,
+  owner: string,
+  name: string
+): RelatedPRRecord[] {
   const collected: RelatedPRRecord[] = [];
   const pushCandidate = (candidate: RawGraphQLRelatedPR | null | undefined) => {
     const normalized = normalizeGraphQLRelatedPR(candidate, repo, owner, name);
@@ -2266,6 +2278,17 @@ export async function listIssueLinkedPRs(repo: string, issueNumber: number): Pro
   }
 
   return sortAndDedupeRelatedPRs(collected);
+}
+
+export async function listIssueLinkedPRs(repo: string, issueNumber: number): Promise<RelatedPRRecord[]> {
+  if (!Number.isInteger(issueNumber) || issueNumber <= 0) {
+    return [];
+  }
+  const prs = (await listLinkedPRsByIssue(repo, [issueNumber])).get(issueNumber);
+  if (!prs) {
+    throw new Error(`issue #${issueNumber} could not be read in ${repo}`);
+  }
+  return prs;
 }
 
 export interface CreatedGitHubIssue {
