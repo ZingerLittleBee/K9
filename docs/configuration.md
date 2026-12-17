@@ -8,7 +8,7 @@ Projects and their repositories are tables in the same file, described in [Proje
 
 | Key | Default | Meaning |
 |---|---|---|
-| `max_concurrency` | `2` | Tasks running or awaiting input at the same time |
+| `max_concurrency` | `2` | Tasks running or awaiting input at the same time, whether or not they use a Simulator |
 | `poll_interval_seconds` | `120` | Poll tick interval, at least 15. Takes effect when the server restarts. |
 | `stall_timeout_minutes` | `30` | Idle time before a run is retried or marked stalled |
 | `finished_tab_close_minutes` | `30` | Minutes, 5 to 1440, that a finished task's Rex tab may stay unchanged before K9 closes it. Opening the task in Rex later resumes the recorded agent session, or starts a new one if that record is gone. |
@@ -70,7 +70,7 @@ model = "gpt-6.1-sol"
 
 **`[executor]`**: `active_engine`, `fallback_engines` (tried in order when the active engine's command is missing or Rex cannot open its tab, and by automatic retries), `effort` (default `high`, passed to the agent as `--effort`), and one `[executor.engines.<name>]` table per agent CLI with `command`, `args`, and `prompt_mode` (`positional` appends the prompt, `flag_i` passes it with `-i`). The default config defines `agy` and `claude`, both with `--dangerously-skip-permissions`.
 
-**`[simulators]`**: `udids` and `names` pick the Simulator pool. When neither matches a device, K9 picks up to `max(2, max_concurrency)` available Simulators with "iPhone" in the name. If the pool then has no iPad, K9 adds one. Simulators are only used when a repository has `platform = "ios"`.
+**`[simulators]`**: `udids` and `names` pick the Simulator pool. When neither matches a device, K9 picks up to `max(2, max_in_use)` available Simulators with "iPhone" in the name. If the pool then has no iPad, K9 adds one. `max_in_use` (defaults to `max_concurrency`) is how many Simulators, iPads included, tasks hold at the same time. At the limit, queued tasks that need a Simulator wait, and K9 still starts the ones that don't, such as conflict resolution, interrogation and feature evaluation. Ad-hoc tasks start right away on any free Simulator in the pool, so they can go over it. Simulators are only used when a repository has `platform = "ios"`.
 
 **`[build_cache]`**: `enabled` (`true`), `root` (`~/.k9/cache` in your home folder, also when `K9_HOME` is set), `device_derived_path` (`<root>/derived-device`), and `enable_cas` (`true`, shares an Xcode compilation cache between Simulator builds). `{{DEVICE_DERIVED_PATH}}` in the iOS prompts and in a repository's `device_install_command` ([Projects](projects.md)) expands to `device_derived_path`, or to `build/DerivedData-device` inside the task worktree when `enabled = false`. When a repository's checkout has `.ci/source-packages`, K9 links it into each task worktree, and the iOS prompts pass it to `xcodebuild -clonedSourcePackagesDirPath` to reuse resolved Swift packages. K9 never creates that directory.
 

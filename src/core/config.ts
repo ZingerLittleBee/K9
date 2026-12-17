@@ -572,12 +572,14 @@ function parseConfig(raw: string): K9Config {
     }
   }
 
+  const maxConcurrency = Math.max(1, Number(parsed.max_concurrency || 2));
+
   return guardInstanceConfig({
     ...(rest as unknown as K9Config),
     projects,
     config_layout: layout,
     config_problems: problems,
-    max_concurrency: Math.max(1, Number(parsed.max_concurrency || 2)),
+    max_concurrency: maxConcurrency,
     poll_interval_seconds: Math.max(15, Number(parsed.poll_interval_seconds || 120)),
     stall_timeout_minutes: Math.max(5, Number(parsed.stall_timeout_minutes || 30)),
     finished_tab_close_minutes: Math.min(1440, Math.max(5, Number(parsed.finished_tab_close_minutes || 30))),
@@ -623,6 +625,7 @@ function parseConfig(raw: string): K9Config {
     simulators: {
       names: parsed.simulators?.names || [],
       udids: parsed.simulators?.udids || [],
+      max_in_use: Math.max(1, Number(parsed.simulators?.max_in_use || maxConcurrency)),
     },
     build_cache: {
       enabled: parsed.build_cache?.enabled !== false,

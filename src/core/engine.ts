@@ -3476,9 +3476,15 @@ async function dispatchQueuedTasksOnce(
 
     if (needsSim) {
       const family = requiredSimulatorFamily(task);
-      const lease = db.acquireSimulator(task.id, family);
+      const maxInUse = config.simulators.max_in_use;
+      const lease = db.acquireSimulator(task.id, family, maxInUse);
       if (!lease) {
-        log(`Waiting for a free ${family} simulator for ${task.id}`);
+        const leased = db.countLeasedSimulators();
+        log(
+          leased >= maxInUse
+            ? `Waiting for a simulator slot for ${task.id} (${leased}/${maxInUse} in use)`
+            : `Waiting for a free ${family} simulator for ${task.id}`
+        );
         continue;
       }
       simUdid = lease.udid;

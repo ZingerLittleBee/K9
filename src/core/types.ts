@@ -304,6 +304,7 @@ export interface K9Config {
   simulators: {
     udids: string[];
     names: string[];
+    max_in_use: number;
   };
   build_cache: BuildCacheConfig;
   web: WebConsoleConfig;

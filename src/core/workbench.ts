@@ -948,6 +948,7 @@ async function overview(ctx: ToolContext): Promise<unknown> {
     polling: host.isPaused() ? "paused" : "running",
     poll_interval_seconds: config.poll_interval_seconds,
     max_concurrency: config.max_concurrency,
+    max_simulators_in_use: config.simulators.max_in_use,
     last_tick_at: host.db.getMeta("last_tick_at"),
     api_provider: config.dispatcher.active_provider,
     coding_engine: config.executor.active_engine,
@@ -1208,7 +1209,7 @@ function toolProject(ctx: RepoToolContext, input: Record<string, unknown>, field
 }
 
 const SETTING_KEYS_HELP =
-  "max_concurrency (1-32), poll_interval_seconds (15-86400), stall_timeout_minutes (5-1440), finished_tab_close_minutes (5-1440), draft_only, auto_poll_github, report_language (en or zh-CN), notifications.macos_popup, pr_policy.self_authors (GitHub logins), pr_policy.self_pr_mode (track_only, ignore or auto), autonomy.default_level (manual, babysit or autopilot), autonomy.auto_fix_ci_and_conflicts, autonomy.auto_triage_review_threads, autonomy.auto_advance_reproduced_issue, autonomy.auto_followup_new_comments, autonomy.auto_verify_after_qa, autonomy.auto_interrogate_high_risk, autonomy.comment_gate, autonomy.auto_fix_gate_findings, autonomy.auto_ship_after_gates, autonomy.require_independent_verifier, autonomy.auto_restack_children, autonomy.verifier_harness (engine name), risk.high_paths (globs), risk.medium_changed_lines and risk.high_changed_lines (medium below high), dispatcher.active_provider, dispatcher.fallback_providers (provider names), dispatcher.effort and executor.effort (low, medium, high, xhigh or max), executor.active_engine, executor.fallback_engines (engine names), simulators.names and simulators.udids (the Simulator pool; both empty picks automatically), build_cache.enabled, build_cache.enable_cas, build_cache.root and build_cache.device_derived_path (absolute paths), and in the legacy single-repository layout repo_path and worktree_root. Keys without a listed range are true or false. A repository's folders, base branch, platform and commands change with upsert_repository.";
+  "max_concurrency (1-32), poll_interval_seconds (15-86400), stall_timeout_minutes (5-1440), finished_tab_close_minutes (5-1440), draft_only, auto_poll_github, report_language (en or zh-CN), notifications.macos_popup, pr_policy.self_authors (GitHub logins), pr_policy.self_pr_mode (track_only, ignore or auto), autonomy.default_level (manual, babysit or autopilot), autonomy.auto_fix_ci_and_conflicts, autonomy.auto_triage_review_threads, autonomy.auto_advance_reproduced_issue, autonomy.auto_followup_new_comments, autonomy.auto_verify_after_qa, autonomy.auto_interrogate_high_risk, autonomy.comment_gate, autonomy.auto_fix_gate_findings, autonomy.auto_ship_after_gates, autonomy.require_independent_verifier, autonomy.auto_restack_children, autonomy.verifier_harness (engine name), risk.high_paths (globs), risk.medium_changed_lines and risk.high_changed_lines (medium below high), dispatcher.active_provider, dispatcher.fallback_providers (provider names), dispatcher.effort and executor.effort (low, medium, high, xhigh or max), executor.active_engine, executor.fallback_engines (engine names), simulators.names and simulators.udids (the Simulator pool; both empty picks automatically), simulators.max_in_use (1-32, Simulators tasks hold at once; unset follows max_concurrency), build_cache.enabled, build_cache.enable_cas, build_cache.root and build_cache.device_derived_path (absolute paths), and in the legacy single-repository layout repo_path and worktree_root. Keys without a listed range are true or false. A repository's folders, base branch, platform and commands change with upsert_repository.";
 
 const SETTING_KEY_NAMES: Record<string, string> = {
   macos_popup: "notifications.macos_popup",
@@ -1225,6 +1226,7 @@ const SETTING_KEY_NAMES: Record<string, string> = {
   engine_effort: "executor.effort",
   simulator_names: "simulators.names",
   simulator_udids: "simulators.udids",
+  simulator_max_in_use: "simulators.max_in_use",
   build_cache_enabled: "build_cache.enabled",
   build_cache_root: "build_cache.root",
   device_derived_path: "build_cache.device_derived_path",

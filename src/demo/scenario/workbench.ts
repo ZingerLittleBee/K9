@@ -561,6 +561,7 @@ function overviewAt(ctx: SeedContext, atMs: number, tasks: TaskRecord[]): Json {
     polling: "running",
     poll_interval_seconds: 120,
     max_concurrency: 3,
+    max_simulators_in_use: 3,
     last_tick_at: isoOf(atMs - 71_000),
     api_provider: "claude",
     coding_engine: "claude",

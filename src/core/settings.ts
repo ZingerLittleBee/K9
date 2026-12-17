@@ -108,6 +108,7 @@ export interface SettingsValues {
   engine_effort: EffortLevel;
   simulator_names: string[];
   simulator_udids: string[];
+  simulator_max_in_use: number;
   build_cache_enabled: boolean;
   build_cache_root: string;
   device_derived_path: string;
@@ -675,6 +676,7 @@ function settingsValues(config: K9Config): SettingsValues {
     engine_effort: config.executor.effort,
     simulator_names: config.simulators.names,
     simulator_udids: config.simulators.udids,
+    simulator_max_in_use: config.simulators.max_in_use,
     build_cache_enabled: config.build_cache.enabled,
     build_cache_root: collapseHome(config.build_cache.root),
     device_derived_path: collapseHome(config.build_cache.device_derived_path),
@@ -1009,6 +1011,7 @@ const SETTING_RULES: Record<string, SettingRule> = {
   "executor.effort": rule(oneOf(EFFORT_LEVELS)),
   "simulators.names": rule(stringList(false)),
   "simulators.udids": rule(stringList(false)),
+  "simulators.max_in_use": rule(wholeNumber(1, 32)),
   "build_cache.enabled": rule(flag),
   "build_cache.enable_cas": rule(flag),
   "build_cache.root": rule(directoryPath(false)),

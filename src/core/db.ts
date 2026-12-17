@@ -1179,12 +1179,22 @@ export class K9Database {
     return this.db.query("SELECT * FROM simulator_leases ORDER BY name ASC").all() as SimulatorLease[];
   }
 
-  acquireSimulator(taskId: string, family: SimulatorFamily): SimulatorLease | null {
+  countLeasedSimulators(): number {
+    const row = this.db
+      .query("SELECT COUNT(*) as count FROM simulator_leases WHERE task_id IS NOT NULL")
+      .get() as { count: number };
+    return row.count;
+  }
+
+  acquireSimulator(taskId: string, family: SimulatorFamily, maxInUse = Infinity): SimulatorLease | null {
     const existing = this.db
       .query("SELECT * FROM simulator_leases WHERE task_id = ?")
       .get(taskId) as SimulatorLease | null;
     if (existing) {
       return existing;
+    }
+    if (this.countLeasedSimulators() >= maxInUse) {
+      return null;
     }
     const free = this.db
       .query("SELECT * FROM simulator_leases WHERE task_id IS NULL AND family = ? ORDER BY name ASC LIMIT 1")

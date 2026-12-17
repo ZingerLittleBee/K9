@@ -77,7 +77,7 @@ export function selectPoolSimulators(config: K9Config, allDevices: SimDevice[]):
 
   if (selected.length === 0) {
     const phones = allDevices.filter((d) => /iphone/i.test(d.name));
-    for (const device of phones.slice(0, Math.max(2, config.max_concurrency))) {
+    for (const device of phones.slice(0, Math.max(2, config.simulators.max_in_use))) {
       select(device, "auto");
     }
   }
