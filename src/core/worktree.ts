@@ -286,6 +286,128 @@ export async function checkWorktreeMergeability(
   );
 }
 
+const EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+export async function planBaseMerge(
+  worktreePath: string,
+  base: string
+): Promise<{ plan: "none" | "merge" | "conflict"; conflictFiles: string[] }> {
+  const check = await checkWorktreeMergeability(worktreePath, base);
+  if (!check.clean) {
+    return { plan: "conflict", conflictFiles: check.conflictFiles };
+  }
+  const withoutRepositoryRules = await runCommand(
+    ["git", `--attr-source=${EMPTY_TREE_SHA}`, "-C", worktreePath, "merge-tree", "--write-tree", base, "HEAD"],
+    { timeoutMs: 20000 }
+  );
+  return { plan: withoutRepositoryRules.exitCode === 1 ? "merge" : "none", conflictFiles: [] };
+}
+
+async function cleanMergeTree(
+  worktreePath: string,
+  ours: string,
+  theirs: string
+): Promise<{ ok: true; tree: string } | { ok: false; conflict: boolean; error: string }> {
+  const res = await runCommand(["git", "-C", worktreePath, "merge-tree", "--write-tree", ours, theirs], {
+    timeoutMs: 30000,
+  });
+  const tree = res.exitCode === 0 ? res.stdout.split("\n")[0].trim() : "";
+  if (tree) {
+    return { ok: true, tree };
+  }
+  return {
+    ok: false,
+    conflict: res.exitCode === 1,
+    error: `git merge-tree failed: ${res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`}`,
+  };
+}
+
+export async function isCleanMergeCommit(
+  worktreePath: string,
+  commit: string,
+  parents: string[]
+): Promise<boolean> {
+  if (parents.length !== 2) {
+    return false;
+  }
+  const merged = await cleanMergeTree(worktreePath, parents[0], parents[1]);
+  const treeRes = await runCommand(
+    ["git", "-C", worktreePath, "rev-parse", "--verify", "--quiet", `${commit}^{tree}`],
+    { timeoutMs: 10000 }
+  );
+  return merged.ok && treeRes.exitCode === 0 && treeRes.stdout.trim() === merged.tree;
+}
+
+const MAX_CLEAN_BASE_MERGES = 20;
+
+export async function headsBeforeCleanBaseMerges(
+  worktreePath: string,
+  head: string,
+  baseRef: string
+): Promise<string[]> {
+  const heads: string[] = [];
+  let current = head;
+  while (heads.length < MAX_CLEAN_BASE_MERGES) {
+    const res = await runCommand(["git", "-C", worktreePath, "rev-list", "--parents", "-n", "1", current], {
+      timeoutMs: 10000,
+    });
+    const parents = res.exitCode === 0 ? res.stdout.trim().split(/\s+/).slice(1) : [];
+    if (
+      parents.length !== 2 ||
+      (await isAncestorCommit(worktreePath, parents[1], baseRef)) !== true ||
+      !(await isCleanMergeCommit(worktreePath, current, parents))
+    ) {
+      break;
+    }
+    heads.push(parents[0]);
+    current = parents[0];
+  }
+  return heads;
+}
+
+export async function commitCleanMerge(
+  worktreePath: string,
+  theirs: string,
+  message: string
+): Promise<
+  { ok: true; sha: string; previousSha: string; mergedSha: string } | { ok: false; conflict: boolean; error: string }
+> {
+  const failed = (error: string) => ({ ok: false as const, conflict: false, error });
+  const resolved = await runCommand(
+    ["git", "-C", worktreePath, "rev-parse", "HEAD^{commit}", `${theirs}^{commit}`],
+    { timeoutMs: 10000 }
+  );
+  const [previousSha = "", mergedSha = ""] = resolved.exitCode === 0 ? resolved.stdout.trim().split("\n") : [];
+  if (!isCommitSha(previousSha) || !isCommitSha(mergedSha)) {
+    return failed(`could not read the worktree HEAD or ${theirs}: ${resolved.stderr.trim() || resolved.stdout.trim()}`);
+  }
+  const merged = await cleanMergeTree(worktreePath, previousSha, mergedSha);
+  if (!merged.ok) {
+    return merged;
+  }
+  const commitRes = await runCommand(
+    ["git", "-C", worktreePath, "commit-tree", merged.tree, "-p", previousSha, "-p", mergedSha, "-m", message],
+    { timeoutMs: 15000 }
+  );
+  const sha = commitRes.exitCode === 0 ? commitRes.stdout.trim() : "";
+  if (!isCommitSha(sha)) {
+    return failed(`could not record the merge: ${commitRes.stderr.trim() || commitRes.stdout.trim()}`);
+  }
+  const moveRes = await resetWorktreeKeepingChanges(worktreePath, sha);
+  if (!moveRes.ok) {
+    return failed(`could not move the worktree to the merge ${sha.slice(0, 7)}: ${moveRes.error}`);
+  }
+  return { ok: true, sha, previousSha, mergedSha };
+}
+
+export async function resetWorktreeKeepingChanges(
+  worktreePath: string,
+  sha: string
+): Promise<{ ok: boolean; error: string }> {
+  const res = await runCommand(["git", "-C", worktreePath, "reset", "--keep", sha], { timeoutMs: 20000 });
+  return { ok: res.exitCode === 0, error: res.stderr.trim() || res.stdout.trim() };
+}
+
 export async function hasMergeCommits(
   worktreePath: string,
   baseRef: string

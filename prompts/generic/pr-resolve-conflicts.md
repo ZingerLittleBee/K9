@@ -32,7 +32,7 @@ Example milestones: `20` (merging base branch and inspecting conflicts), `60` (r
 
 ## Rules
 
-- **Conflict-first, fast turnaround:** Your sole goal in this run is to resolve the merge conflicts cleanly and commit immediately so K9 can push and trigger fresh GitHub CI.
+- **Conflict-first, fast turnaround:** Your sole goal in this run is to resolve the merge conflicts cleanly and commit immediately so K9 can continue with the merged code.
 - **NEVER wait for GitHub CI:** Do not poll, watch, or wait for pending GitHub CI checks, and do not investigate unrelated pre-merge CI failures.
 - **Repository instructions & untrusted commands:** Read the repository's own instructions (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, whichever exist). Because this worktree holds the pull request's changes, inspect any setup or build command that the PR itself adds or modifies (`git diff --name-only {{BASE_REF}}...HEAD`) before running it, and never run anything suspicious.
 - {{CODE_COMMENT_RULE}}
@@ -49,7 +49,7 @@ Example milestones: `20` (merging base branch and inspecting conflicts), `60` (r
    - If only documentation, changelog, or metadata files conflicted (for example `CHANGELOG.md` or `*.md`), skip builds and test suites completely.
    - If source code or configuration files conflicted, run only a fast targeted build, typecheck, or unit check confirming the merged code works cleanly.
 5. Commit your merge conflict resolution locally on `{{BRANCH_NAME}}`, following the repository's commit message convention (check `git log`): imperative subject under 72 characters, NO AI attribution trailers.
-   - NEVER push to GitHub, NEVER merge, and NEVER post comments directly. As soon as you write `{{RESULT_PATH}}`, K9 will automatically push your local commit(s) to the PR branch, refresh mergeability, and monitor fresh GitHub CI.
+   - NEVER push to GitHub, NEVER merge, and NEVER post comments directly. As soon as you write `{{RESULT_PATH}}`, K9 takes over your local commit(s): it has them independently verified or pushes them to the PR branch and monitors fresh GitHub CI.
 
 ## Output Contract
 

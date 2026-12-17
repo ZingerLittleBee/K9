@@ -16,6 +16,8 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 
 ### Changed
 
+- K9 resolves a PR's conflicts with its base before the independent verification and the interrogation, so they review the code that will merge. It used to verify first and resolve conflicts after the push, which could need a second verification. A PR that is only behind its base is not merged with it.
+- When the merge rules in a repository's `.gitattributes`, such as `merge=union`, resolve a PR's conflicts, K9 merges the base itself instead of starting an agent, and the PR keeps its verification.
 - Agents shoot a before screenshot of each existing screen a visual change touches when no earlier run has one: a fix run before it edits, and QA, verification and follow-up runs (and CI-fix runs on iOS) from the base in a scratch worktree. For a PR that base is one K9 trusts, the base branch or the accepted commit of someone else's parent PR, and when K9 trusts no commit of the base the agent shoots no before shot from it and says why in `baseline_skip_reason`. Every prompt lists the before shots and pairs that earlier runs recorded, including reproduction shots, so agents pair the same screen and flow across runs, and a brand-new screen gets a `baseline_skip_reason` instead of a before shot. The verifier also sees an earlier run's verdict that the change is not visual, and explains when it disagrees.
 - iOS runs set the Simulator to light appearance and the language of `report_language` before the first screenshot, and web runs keep the viewport, color scheme and locale fixed, so before and after shots match.
 - K9 writes `screenshots.json` to each run directory with the screenshots, before and after pairs and checks to show, and K9.app and the HTML report read it. The inspector shows only the pairs agents recorded, then the unpaired before, after and other shots in labeled groups, and says when a visual change has no before screenshot.
@@ -23,6 +25,8 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 
 ### Fixed
 
+- A PR whose conflicts GitHub reports but git resolves with the repository's `.gitattributes` rules no longer stays in conflict: K9 took it as resolved and never pushed the merge.
+- A PR that conflicts with a base K9 may not merge is no longer verified and pushed with the conflict left in. It waits for your decision.
 - Queued tasks no longer look like running ones in K9.app: they are gray with an outlined clock, and blue is left for tasks K9 is working on. A queued feature evaluation says Queued instead of the stage it waits for, such as Evaluating.
 - A PR that someone links to an issue after K9 picked it up, including one that only mentions the issue (`Refs #12`), now shows up on the issue and the feature evaluation. K9 used to look PRs up only when it queued the issue, started a run or approved the evaluation. It now refreshes them and their state on every tick, and an evaluated feature request that waits for you gets a read-only follow-up that reads the new PR, under the same autonomy setting as new comments (`auto_followup_new_comments`).
 - Before and after pairs from an earlier run no longer disappear when a later run, such as a verification, records none, and each pair shows the images of the run that recorded it even after a later run reuses the file names.

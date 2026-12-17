@@ -233,18 +233,22 @@ import {
 } from "./watch-pr";
 import {
   checkWorktreeMergeability,
+  commitCleanMerge,
   deleteLocalBranch,
   fetchOriginBranch,
   fetchOriginCommit,
   fetchOriginHead,
   hasCommitObject,
+  headsBeforeCleanBaseMerges,
   inspectLocalBranch,
   isAncestorCommit,
+  isCleanMergeCommit,
   isCommitSha,
   isPathInsideWorktreeRoot,
   markWorktreeSynced,
   mergeLocalBranchIntoBase,
   moveWorktreeToHead,
+  planBaseMerge,
   prepareIssueWorktree,
   preparePRWorktree,
   prepareScratchWorktree,
@@ -252,6 +256,7 @@ import {
   readRemoteBranchTip,
   rebaseWorktreeOnto,
   removeWorktree,
+  resetWorktreeKeepingChanges,
   resolveBaseStartRef,
   slugifyBranchName,
   type LocalMergeMethod,
@@ -956,6 +961,11 @@ function effectiveAutonomyLevel(config: K9Config, task: TaskRecord): AutonomyLev
   return task.autonomy_level || config.autonomy.default_level;
 }
 
+function allowsAutoFix(config: K9Config, task: TaskRecord): boolean {
+  const level = effectiveAutonomyLevel(config, task);
+  return level === "autopilot" || (level === "babysit" && config.autonomy.auto_fix_ci_and_conflicts);
+}
+
 function hasCompetingPR(task: TaskRecord): boolean {
   return isIssueTask(task) && task.status !== "archived" && task.linked_pr_number !== null;
 }
@@ -1086,6 +1096,7 @@ function resolveBaseRef(task: Pick<TaskRecord, "id" | "base_branch">): string {
 interface ChangeIdentity {
   headSha: string | null;
   patchId: string | null;
+  headsBeforeBaseMerges: string[];
 }
 
 function isPassingVerdict(verdict: VerifierVerdict | null | undefined): boolean {
@@ -1095,18 +1106,22 @@ function isPassingVerdict(verdict: VerifierVerdict | null | undefined): boolean 
 async function resolveTaskChange(task: TaskRecord, headRef = "HEAD"): Promise<ChangeIdentity> {
   const fallbackSha = headRef === "HEAD" ? task.head_sha || null : headRef;
   if (!task.worktree_path || !existsSync(task.worktree_path)) {
-    return { headSha: fallbackSha, patchId: null };
+    return { headSha: fallbackSha, patchId: null, headsBeforeBaseMerges: [] };
   }
   const shaRes = await runCommand(
     ["git", "-C", task.worktree_path, "rev-parse", "--verify", "--quiet", `${headRef}^{commit}`],
     { timeoutMs: 10000 }
   );
   if (shaRes.exitCode !== 0 || !shaRes.stdout.trim()) {
-    return { headSha: fallbackSha, patchId: null };
+    return { headSha: fallbackSha, patchId: null, headsBeforeBaseMerges: [] };
   }
+  const headSha = shaRes.stdout.trim();
+  const baseRef = resolveBaseRef(task);
   return {
-    headSha: shaRes.stdout.trim(),
-    patchId: await computePatchId(task.worktree_path, resolveBaseRef(task), headRef),
+    headSha,
+    patchId: await computePatchId(task.worktree_path, baseRef, headRef),
+    headsBeforeBaseMerges:
+      task.kind === "pr" ? await headsBeforeCleanBaseMerges(task.worktree_path, headSha, baseRef) : [],
   };
 }
 
@@ -1122,7 +1137,8 @@ function findCoveringRun(
       .find(
         (run) =>
           Boolean(change.headSha && run.head_sha === change.headSha) ||
-          Boolean(change.patchId && run.patch_id === change.patchId)
+          Boolean(change.patchId && run.patch_id === change.patchId) ||
+          Boolean(run.head_sha && change.headsBeforeBaseMerges.includes(run.head_sha))
       ) || null
   );
 }
@@ -3859,6 +3875,9 @@ async function dispatchQueuedTasksOnce(
             }
           }
         }
+        if (isVerifyMode || isInterrogateMode) {
+          await syncBaseBeforeReview(config, db, db.getTask(task.id) || task, run, worktreePath, baseRef, log);
+        }
         const current = db.getTask(task.id) || task;
         if (BASELINE_TEMPLATES.has(templateName)) {
           baselineSource = await resolveBaseSource(config, db, current, baseRef.slice("origin/".length));
@@ -3874,7 +3893,10 @@ async function dispatchQueuedTasksOnce(
             current,
             target,
             attempt,
-            request.ci_fix_max_attempts ?? current.ci_fix_max_attempts
+            request.ci_fix_max_attempts ?? current.ci_fix_max_attempts,
+            target.kind === "none"
+              ? []
+              : (await planBaseMerge(worktreePath, baseSourceRef(target))).conflictFiles
           );
           mergeConflictSummary = roundPrompt.conflictSummary;
           conflictMergeStep = roundPrompt.step;
@@ -4235,7 +4257,12 @@ async function dispatchQueuedTasksOnce(
         continue;
       }
       if (err instanceof ConflictRoundRefused) {
-        await skipRefusedConflictRound(config, db, task, run, request, err.message, log);
+        skipRefusedConflictRound(config, db, task, run, request, err, log);
+        continue;
+      }
+      if (err instanceof ReviewNeedsConflictRound) {
+        queueConflictRoundBeforeReview(config, db, task, run, request, err, log);
+        queued.splice(queued.indexOf(candidate) + 1, 0, candidate);
         continue;
       }
       if (err instanceof StaleRunCancelled) {
@@ -4250,13 +4277,8 @@ async function dispatchQueuedTasksOnce(
         if (err.resetAttempt) {
           ciFixRoundsUsedNoted.delete(task.id);
         }
-        const prior = request.prior_status;
-        const nextStatus: TaskStatus =
-          prior && prior !== "queued" && prior !== "running" && prior !== "awaiting_input"
-            ? prior
-            : "needs_review";
         db.updateTask(task.id, {
-          status: nextStatus,
+          status: statusBeforeRun(request),
           summary: request.prior_summary ?? task.summary,
           progress_step: err.message.slice(0, 300),
           finished_at: nowIso,
@@ -4371,35 +4393,197 @@ async function fetchPRRunBase(
   return `origin/${live}`;
 }
 
-async function skipRefusedConflictRound(
+function statusBeforeRun(request: RunRequestPayload): TaskStatus {
+  const prior = request.prior_status;
+  return prior && prior !== "queued" && prior !== "running" && prior !== "awaiting_input" ? prior : "needs_review";
+}
+
+async function syncBaseBeforeReview(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  run: RunRecord,
+  worktreePath: string,
+  baseRef: string,
+  log: LogFn
+): Promise<void> {
+  if (task.ci_fix_loop_active === 1 || !allowsAutoFix(config, task)) {
+    return;
+  }
+  const source = await resolveBaseSource(config, db, task, baseRef.slice("origin/".length));
+  const { plan, conflictFiles } = await planBaseMerge(
+    worktreePath,
+    source.kind === "none" ? baseRef : baseSourceRef(source)
+  );
+  if (plan === "none") {
+    return;
+  }
+  const requestedByAutonomy = run.requested_by === "autonomy";
+  if (source.kind === "none") {
+    if (source.failed) {
+      throw new Error(source.reason);
+    }
+    if (requestedByAutonomy) {
+      throw new ConflictRoundRefused(noMergeTargetMessage(task, source, false));
+    }
+    return;
+  }
+  if (plan === "merge") {
+    await mergeBaseWithGit(task, worktreePath, source, log);
+    return;
+  }
+  const maxAttempts = task.ci_fix_max_attempts || 5;
+  const attempt = (task.ci_fix_attempt || 0) + 1;
+  if (attempt > maxAttempts) {
+    if (requestedByAutonomy) {
+      throw new ConflictRoundRefused(
+        `PR #${task.number} conflicts with ${conflictMergeLabel(source)}, and its ${maxAttempts} automatic fix round(s) are used up or were stopped, so K9 did not start the ${run.kind} run`,
+        "not-launched:conflict-rounds-used"
+      );
+    }
+    return;
+  }
+  throw new ReviewNeedsConflictRound(
+    `PR #${task.number} conflicts with ${conflictMergeLabel(source)}, so K9 resolves that before the ${run.kind} run`,
+    source,
+    conflictFiles,
+    attempt,
+    maxAttempts
+  );
+}
+
+async function mergeBaseWithGit(
+  task: TaskRecord,
+  worktreePath: string,
+  source: TrustedBaseSource,
+  log: LogFn
+): Promise<{ sha: string; previousSha: string }> {
+  const label = conflictMergeLabel(source);
+  const merged = await commitCleanMerge(
+    worktreePath,
+    baseSourceRef(source),
+    `Merge branch '${source.base}' into ${task.head_ref_name || task.branch_name || `k9/pr-${task.number}`}`
+  );
+  if (!merged.ok) {
+    throw new Error(`K9 could not merge ${label} into PR #${task.number}: ${compactDetail(merged.error)}`);
+  }
+  recordTaskDecision(task.id, {
+    phase: "babysit",
+    decision: "merged-base",
+    why: `The merge rules in the repository's .gitattributes resolve the conflicts with ${label}, so K9 merged it without an agent`,
+    evidence: `head=${shortSha(merged.previousSha)} base=${shortSha(merged.mergedSha)} merge=${shortSha(merged.sha)}`,
+    result: "merged",
+  });
+  log(`Merged ${label} into ${task.id} without an agent (${shortSha(merged.sha)})`);
+  return merged;
+}
+
+function queueConflictRoundBeforeReview(
   config: RepoScopedConfig,
   db: K9Database,
   task: TaskRecord,
   run: RunRecord,
   request: RunRequestPayload,
-  why: string,
+  round: ReviewNeedsConflictRound,
+  log: LogFn
+): void {
+  const { attempt, maxAttempts } = round;
+  db.updateRun(run.id, { status: "cancelled", finished_at: new Date().toISOString() });
+  db.setTaskCIFixLoop(task.id, { active: false, attempt, maxAttempts, watchedSha: null, pushedAt: null });
+  const roundPrompt = resolveConflictsRoundPrompt(task, round.target, attempt, maxAttempts, round.conflictFiles);
+  db.createRun({
+    task_id: task.id,
+    kind: "resolve_conflicts",
+    requested_by: run.requested_by,
+    engine: task.engine || config.executor.active_engine,
+    request: {
+      head_sha: task.head_sha,
+      merge_conflict_summary: roundPrompt.conflictSummary,
+      guidance: roundPrompt.roundNote,
+      ci_fix_attempt: attempt,
+      ci_fix_max_attempts: maxAttempts,
+      prior_status: statusBeforeRun(request),
+      prior_summary: request.prior_summary ?? null,
+      before_review: { kind: run.kind, engine: run.engine, requested_by: run.requested_by },
+    } satisfies RunRequestPayload,
+  });
+  const step = `Queued for merge conflict resolution before ${run.kind} (round ${attempt}/${maxAttempts})`;
+  db.updateTask(task.id, {
+    progress_step: step,
+    summary: step,
+    retry_count: 0,
+    last_retry_at: null,
+    last_error: null,
+  });
+  recordTaskDecision(task.id, {
+    phase: run.kind,
+    decision: "deferred:conflict-first",
+    why: round.message,
+    evidence: `run=${run.id}:${run.kind} round=${attempt}/${maxAttempts} files=${round.conflictFiles.slice(0, 5).join(",") || "unknown"}`,
+    result: "queued",
+  });
+  log(`Deferred ${run.kind} of ${task.id}: ${round.message}`);
+}
+
+async function resumeReviewAfterConflictRound(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  run: RunRecord | null,
   log: LogFn
 ): Promise<void> {
+  const review = parseJsonSafe<RunRequestPayload>(run?.request_json, {}).before_review;
+  const task = db.getTask(taskId);
+  if (
+    !review ||
+    !task ||
+    review.requested_by === "autonomy" ||
+    (review.kind !== "verify" && review.kind !== "interrogate") ||
+    !REVIEWABLE_STATUSES.includes(task.status)
+  ) {
+    return;
+  }
+  const kind = review.kind;
+  await requestFollowOnRun(taskId, log, () =>
+    requestReviewRun(config, db, taskId, kind, {
+      preferredEngine: review.engine,
+      requestedBy: review.requested_by,
+      log,
+    })
+  );
+}
+
+function skipRefusedConflictRound(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  run: RunRecord,
+  request: RunRequestPayload,
+  refused: ConflictRoundRefused,
+  log: LogFn
+): void {
+  const why = refused.message;
   const nowIso = new Date().toISOString();
   db.updateRun(run.id, { status: "cancelled", finished_at: nowIso });
   db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
-  const prior = request.prior_status;
   db.updateTask(task.id, {
-    status: prior && prior !== "queued" && prior !== "running" && prior !== "awaiting_input" ? prior : "needs_review",
+    status: statusBeforeRun(request),
     summary: request.prior_summary ?? task.summary,
     progress_step: why.slice(0, 300),
     finished_at: nowIso,
   });
   recordTaskDecision(task.id, {
     phase: "start",
-    decision: "not-launched:conflict-no-merge-target",
+    decision: refused.decision,
     why,
     evidence: `run=${run.id}:${run.kind} base=${resolveBaseRef(db.getTask(task.id) || task)}`,
     result: "skipped",
   });
   refreshTaskDecisionBrief(config, db, task.id);
   log(`Did not launch ${task.id}: ${why}`);
-  await advanceRunQueue(config, db, task.id, log);
+  queueMicrotask(() => {
+    void advanceRunQueue(config, db, task.id, log).catch(() => {});
+  });
 }
 
 function rescreenFailedReason(
@@ -4750,6 +4934,7 @@ interface RunRequestPayload {
   instructions?: string;
   need_simulator?: boolean;
   auto_pr_draft?: boolean;
+  before_review?: { kind: RunKind; engine: string | null; requested_by: RunRequester };
   agent_session?: AgentSessionRecord;
   launch_failures?: number;
 }
@@ -5720,10 +5905,11 @@ function readGateFixCycle(db: K9Database, taskId: string): GateFixCycle {
     if (!AUTHORING_RUN_KINDS.includes(run.kind)) {
       continue;
     }
-    const stage =
-      run.kind === "followup" && run.requested_by === "autonomy"
-        ? parseJsonSafe<RunRequestPayload>(run.request_json, {}).gate_fix
-        : undefined;
+    const request = parseJsonSafe<RunRequestPayload>(run.request_json, {});
+    if (request.before_review) {
+      continue;
+    }
+    const stage = run.kind === "followup" && run.requested_by === "autonomy" ? request.gate_fix : undefined;
     if (!stage) {
       cycle.startRunId = run.id;
       break;
@@ -6639,7 +6825,8 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           last_error: null,
         };
 
-        const { headSha: runHeadSha, patchId: runPatchId } = await resolveTaskChange(task);
+        const runChange = await resolveTaskChange(task);
+        const { headSha: runHeadSha, patchId: runPatchId } = runChange;
         if (task.kind === "local" && runHeadSha) {
           completionPatch.head_sha = runHeadSha;
         }
@@ -6746,11 +6933,10 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           completionPatch.status &&
           READY_STATUSES.includes(completionPatch.status)
         ) {
-          const change: ChangeIdentity = { headSha: runHeadSha, patchId: runPatchId };
           const reviewKinds: Array<"verify" | "interrogate"> =
             runKind === "verify" ? ["interrogate"] : ["verify", "interrogate"];
           const failedReview = reviewKinds.find(
-            (kind) => findCoveringRun(db, task.id, kind, change)?.verdict === "FAIL"
+            (kind) => findCoveringRun(db, task.id, kind, runChange)?.verdict === "FAIL"
           );
           if (failedReview) {
             completionPatch.status = "needs_review";
@@ -6884,6 +7070,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
         await syncVerdictCache(db, task.id);
         refreshTaskDecisionBrief(config, db, task.id, result);
 
+        await resumeReviewAfterConflictRound(config, db, task.id, run, log);
         await runPostRunAutonomy(config, db, task.id, runKind, result, log);
 
         if (!isReviewRunKind(runKind)) {
@@ -7976,16 +8163,11 @@ async function runAutoBabysitIfEligible(
     return;
   }
 
-  const allowAutoCI =
-    level === "autopilot" ||
-    (level === "babysit" && config.autonomy.auto_fix_ci_and_conflicts);
   const allowAutoThreads =
     level === "autopilot" ||
     (level === "babysit" && config.autonomy.auto_triage_review_threads);
   const remoteConflictAlreadyResolvedLocally =
-    latest.blocker_tier === "merge-conflicts" &&
-    latest.local_merge_clean === 1 &&
-    latest.ci_status !== "failing";
+    latest.blocker_tier === "merge-conflicts" && (await conflictResolvedLocally(latest, latest.ci_status));
   const latestChecks = parseJsonSafe<CICheckItem[]>(latest.ci_checks_json, []);
   const waitingForPendingChecks =
     latest.blocker_tier === "failing-checks" && classifyChecks(latestChecks).pendingCheckNames.length > 0;
@@ -7993,7 +8175,7 @@ async function runAutoBabysitIfEligible(
     latest.blocker_tier === "failing-checks" && hasUnknownMergeability(latest);
 
   if (
-    allowAutoCI &&
+    allowsAutoFix(config, latest) &&
     !remoteConflictAlreadyResolvedLocally &&
     !waitingForPendingChecks &&
     !waitingForMergeability &&
@@ -9093,6 +9275,12 @@ type BaseSource =
   | { kind: "commit"; base: string; sha: string; parentNumber: number }
   | { kind: "none"; base: string; reason: string; failed: boolean };
 
+type TrustedBaseSource = Exclude<BaseSource, { kind: "none" }>;
+
+function baseSourceRef(source: TrustedBaseSource): string {
+  return source.kind === "commit" ? source.sha : `origin/${source.base}`;
+}
+
 type BaseTask = Pick<TaskRecord, "id" | "number" | "parent_task_id" | "base_branch">;
 
 type BaseParent = { number: number; author: string; tracked: TaskRecord | null };
@@ -9294,6 +9482,17 @@ function prHasMergeConflict(task: TaskRecord): boolean {
   );
 }
 
+async function conflictResolvedLocally(task: TaskRecord, ciStatus: CIStatus | null): Promise<boolean> {
+  if (task.local_merge_clean !== 1 || ciStatus === "failing") {
+    return false;
+  }
+  if (!task.worktree_path || !existsSync(task.worktree_path)) {
+    return true;
+  }
+  const planned = await planBaseMerge(task.worktree_path, resolveBaseRef(task)).catch(() => null);
+  return planned?.plan !== "merge";
+}
+
 function noMergeTargetMessage(task: TaskRecord, target: { base: string; reason: string }, still: boolean): string {
   return `PR #${task.number} ${still ? "still conflicts" : "conflicts"} with origin/${target.base}, and K9 has nothing it may merge into it: ${target.reason}. Decide how this PR gets the changes of ${target.base}`;
 }
@@ -9432,7 +9631,26 @@ function conflictRoundRefusal(
   return noMergeTargetMessage(task, target, attempt > 1);
 }
 
-class ConflictRoundRefused extends Error {}
+class ConflictRoundRefused extends Error {
+  constructor(
+    message: string,
+    readonly decision: string = "not-launched:conflict-no-merge-target"
+  ) {
+    super(message);
+  }
+}
+
+class ReviewNeedsConflictRound extends Error {
+  constructor(
+    message: string,
+    readonly target: TrustedBaseSource,
+    readonly conflictFiles: string[],
+    readonly attempt: number,
+    readonly maxAttempts: number
+  ) {
+    super(message);
+  }
+}
 
 class StaleRunCancelled extends Error {
   constructor(
@@ -9459,11 +9677,12 @@ function resolveConflictsRoundPrompt(
   task: TaskRecord,
   target: BaseSource,
   attempt: number,
-  maxAttempts: number
+  maxAttempts: number,
+  worktreeConflictFiles: string[] = []
 ): { step: string; conflictSummary: string; roundNote: string } {
   const step = conflictMergeInstruction(target);
   const baseRef = `origin/${target.base}`;
-  const conflictFiles = prConflictFiles(task);
+  const conflictFiles = worktreeConflictFiles.length > 0 ? worktreeConflictFiles : prConflictFiles(task);
   const conflictSummary = [
     `THIS PR HAS MERGE CONFLICTS WITH \`${baseRef}\`.`,
     conflictFiles.length > 0
@@ -9476,7 +9695,7 @@ function resolveConflictsRoundPrompt(
   const roundNote =
     attempt > 1
       ? `Automated merge conflict resolution round ${attempt} of ${maxAttempts}. Merge ${conflictMergeLabel(target)}, resolve all remaining conflicts cleanly, and commit immediately without waiting for GitHub CI or launching simulators.`
-      : `Automated merge conflict resolution round 1 of ${maxAttempts}. Merge ${conflictMergeLabel(target)}, resolve all conflicts cleanly, run minimal local verification only if code files conflicted, and commit immediately so K9 pushes and triggers fresh GitHub CI.`;
+      : `Automated merge conflict resolution round 1 of ${maxAttempts}. Merge ${conflictMergeLabel(target)}, resolve all conflicts cleanly, run minimal local verification only if code files conflicted, and commit immediately so K9 can continue with the merged code.`;
   return { step, conflictSummary, roundNote };
 }
 
@@ -9575,6 +9794,67 @@ function skipUsedUpCIFixRounds(config: K9Config, db: K9Database, task: TaskRecor
     log(`Auto-babysit ${task.id}: no fix round, ${why}`);
   }
   return true;
+}
+
+async function pushBaseMerge(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  source: TrustedBaseSource,
+  options: { liveHead: string; attempt: number; maxAttempts: number; log: LogFn }
+): Promise<boolean> {
+  const { liveHead, attempt, maxAttempts, log } = options;
+  const worktreePath = task.worktree_path;
+  if (!worktreePath || !existsSync(worktreePath) || !liveHead || worktreeRewriteBlocker(db, task.id)) {
+    return false;
+  }
+  restackingTaskIds.add(task.id);
+  try {
+    const headRes = await runCommand(["git", "-C", worktreePath, "rev-parse", "HEAD"], { timeoutMs: 10000 });
+    if (headRes.exitCode !== 0 || headRes.stdout.trim() !== liveHead) {
+      return false;
+    }
+    if ((await planBaseMerge(worktreePath, baseSourceRef(source))).plan !== "merge") {
+      return false;
+    }
+    db.setTaskCIFixLoop(task.id, { active: false, attempt, maxAttempts, watchedSha: null, pushedAt: null });
+    const merged = await mergeBaseWithGit(task, worktreePath, source, log);
+    let pushedSha: string | null;
+    try {
+      ({ pushedSha } = await pushPRWorktreeFixes(config, db, task, log, {
+        expectedHeadSha: liveHead,
+        refuseDivergedHead: true,
+      }));
+    } catch (err) {
+      const restored = await resetWorktreeKeepingChanges(worktreePath, merged.previousSha);
+      if (!restored.ok) {
+        log(
+          `Could not put the worktree of ${task.id} back on ${shortSha(merged.previousSha)} after its base merge was not pushed: ${compactDetail(restored.error)}`
+        );
+      }
+      throw err;
+    }
+    if (!pushedSha) {
+      return false;
+    }
+    db.setTaskCIFixLoop(task.id, {
+      active: true,
+      attempt,
+      maxAttempts,
+      watchedSha: pushedSha,
+      pushedAt: new Date().toISOString(),
+    });
+    const armedMethod = db.getTask(task.id)?.auto_merge_method;
+    if (armedMethod) {
+      db.setTaskAutoMerge(task.id, armedMethod, pushedSha);
+    }
+    await syncVerdictCache(db, task.id);
+    db.updateTask(task.id, { progress_step: `Merged and pushed ${conflictMergeLabel(source)}; monitoring GitHub CI...` });
+    refreshTaskDecisionBrief(config, db, task.id);
+    return true;
+  } finally {
+    restackingTaskIds.delete(task.id);
+  }
 }
 
 export async function fixPRCIAction(
@@ -9688,6 +9968,17 @@ export async function fixPRCIAction(
       evidence: `ci=${liveCIStatus} head=${shortSha(livePR?.headRefOid || refreshedForConflict.head_sha) || "none"}`,
       result: "skipped",
     });
+    return db.getTask(taskId) || refreshedForConflict;
+  }
+  if (
+    runConflictFirst &&
+    (await pushBaseMerge(config, db, refreshedForConflict, mergeTarget, {
+      liveHead: (livePR?.headRefOid || "").trim(),
+      attempt,
+      maxAttempts,
+      log,
+    }))
+  ) {
     return db.getTask(taskId) || refreshedForConflict;
   }
   const roundPrompt = runConflictFirst
@@ -10294,66 +10585,20 @@ async function mergeRemotePRHeadIntoFixes(
         `${shortSha(sha)} is a new commit, not a merge of ${baseBranch}, and K9 has not screened it; ${unscreened}`
       );
     }
-    const cleanRes = await runCommand(
-      ["git", "-C", worktreePath, "merge-tree", "--write-tree", parents[0], parents[1]],
-      { timeoutMs: 30000 }
-    );
-    const treeRes = await runCommand(
-      ["git", "-C", worktreePath, "rev-parse", "--verify", "--quiet", `${sha}^{tree}`],
-      { timeoutMs: 10000 }
-    );
-    const cleanTree = cleanRes.exitCode === 0 ? cleanRes.stdout.split("\n")[0].trim() : "";
-    if (!cleanTree || treeRes.exitCode !== 0 || treeRes.stdout.trim() !== cleanTree) {
+    if (!(await isCleanMergeCommit(worktreePath, sha, parents))) {
       throw refuseDiverged(
         `the merge ${shortSha(sha)} is not a clean merge of its parents, so it may carry changes K9 has not screened; ${unscreened}`
       );
     }
   }
 
-  const headRes = await runCommand(["git", "-C", worktreePath, "rev-parse", "HEAD"], { timeoutMs: 10000 });
-  const localHead = headRes.exitCode === 0 ? headRes.stdout.trim() : "";
-  if (!isCommitSha(localHead)) {
-    throw refuse(`K9 could not read the worktree HEAD (${compactDetail(headRes.stderr || headRes.stdout)})`);
+  const merged = await commitCleanMerge(worktreePath, remoteHead, `Merge branch '${headRefName}' from GitHub`);
+  if (!merged.ok) {
+    throw merged.conflict
+      ? refuseDiverged(`merging them into the local fix commits conflicts; resolve it in Rex, then push again`)
+      : refuse(`K9 ${compactDetail(merged.error)}`);
   }
-  const mergeRes = await runCommand(
-    ["git", "-C", worktreePath, "merge-tree", "--write-tree", localHead, remoteHead],
-    { timeoutMs: 30000 }
-  );
-  const mergedTree = mergeRes.exitCode === 0 ? mergeRes.stdout.split("\n")[0].trim() : "";
-  if (!mergedTree) {
-    if (mergeRes.exitCode === 1) {
-      throw refuseDiverged(`merging them into the local fix commits conflicts; resolve it in Rex, then push again`);
-    }
-    throw refuse(`git merge-tree failed (${compactDetail(mergeRes.stderr || mergeRes.stdout)})`);
-  }
-  const commitRes = await runCommand(
-    [
-      "git",
-      "-C",
-      worktreePath,
-      "commit-tree",
-      mergedTree,
-      "-p",
-      localHead,
-      "-p",
-      remoteHead,
-      "-m",
-      `Merge branch '${headRefName}' from GitHub`,
-    ],
-    { timeoutMs: 15000 }
-  );
-  const mergeSha = commitRes.exitCode === 0 ? commitRes.stdout.trim() : "";
-  if (!isCommitSha(mergeSha)) {
-    throw refuse(`K9 could not record the merge (${compactDetail(commitRes.stderr || commitRes.stdout)})`);
-  }
-  const moveRes = await runCommand(["git", "-C", worktreePath, "reset", "--keep", mergeSha], {
-    timeoutMs: 20000,
-  });
-  if (moveRes.exitCode !== 0) {
-    throw refuse(
-      `K9 could not move the worktree to the merge ${shortSha(mergeSha)} (${compactDetail(moveRes.stderr || moveRes.stdout)})`
-    );
-  }
+  const { sha: mergeSha, previousSha: localHead } = merged;
   recordTaskDecision(task.id, {
     phase: "push",
     decision: "merged-remote-head",
@@ -12201,11 +12446,7 @@ function isPRAutoFixActiveOrEligible(config: K9Config, task: TaskRecord): boolea
   if (AUTO_FIX_BLOCKED_STATUSES.has(task.status)) {
     return false;
   }
-  const level = effectiveAutonomyLevel(config, task);
-  const allowAutoCI =
-    level === "autopilot" ||
-    (level === "babysit" && config.autonomy.auto_fix_ci_and_conflicts);
-  if (!allowAutoCI) {
+  if (!allowsAutoFix(config, task)) {
     return false;
   }
   const maxAttempts = task.ci_fix_max_attempts || 5;
@@ -12365,9 +12606,7 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
     const remoteConflict = mergeable === "CONFLICTING" || mergeStateStatus === "DIRTY";
     const hasMergeConflict = prHasMergeConflict(latestAfterSync);
     const remoteConflictAlreadyResolvedLocally =
-      remoteConflict &&
-      latestAfterSync.local_merge_clean === 1 &&
-      ci.ciStatus !== "failing";
+      remoteConflict && (await conflictResolvedLocally(latestAfterSync, ci.ciStatus));
 
     if (!hasMergeConflict && inWorkflowGrace) {
       continue;
