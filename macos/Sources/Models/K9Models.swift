@@ -1098,7 +1098,7 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .running: return "play.circle.fill"
         case .awaitingInput: return "exclamationmark.triangle.fill"
-        case .queued: return "clock.fill"
+        case .queued: return "clock"
         case .triaging: return "sparkle.magnifyingglass"
         case .tracking: return "eye.fill"
         case .readyToMerge: return "checkmark.circle.fill"
@@ -1122,7 +1122,7 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .readyToMerge, .tookOverAndFixed, .reproduced, .fixReadyForPr:
             return .green
-        case .running, .queued, .triaging:
+        case .running, .triaging:
             return .blue
         case .needsDecision:
             return .purple
@@ -1130,7 +1130,7 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
             return .amber
         case .closeRecommended, .securityBlocked, .stalled, .failed:
             return .red
-        case .tracking, .onHold, .archived:
+        case .queued, .tracking, .onHold, .archived:
             return .gray
         }
     }
@@ -2177,7 +2177,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             return String(localized: "merged")
         }
         if isFeatureEval, let stage = evalStageEnum {
-            if status == .running || status == .queued {
+            if status == .running {
                 return stage.shortLabel
             }
             if status == .needsReview && stage == .reviewed {
@@ -2216,7 +2216,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             return String(localized: "Merged locally")
         }
         if isFeatureEval, let stage = evalStageEnum {
-            if status == .running || status == .queued {
+            if status == .running {
                 return stage.displayLabel
             }
             if status == .needsReview && stage == .reviewed {
@@ -2252,7 +2252,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             return "xmark.circle.fill"
         }
         if isFeatureEval, let stage = evalStageEnum {
-            if status == .running || status == .queued {
+            if status == .running {
                 return stage.symbolName
             }
             if status == .needsReview && stage == .reviewed {
@@ -2286,7 +2286,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             return .red
         }
         if isFeatureEval, let stage = evalStageEnum {
-            if status == .running || status == .queued {
+            if status == .running {
                 return stage.tone
             }
             if status == .needsReview && stage == .reviewed {
