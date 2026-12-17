@@ -177,7 +177,7 @@ export function isExemptGateCheck(name: string): boolean {
   return EXEMPT_GATE_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
-function classifyChecks(checks?: CICheckItem[]): {
+export function classifyChecks(checks?: CICheckItem[]): {
   failingCheckNames: string[];
   actionRequiredCheckNames: string[];
   pendingCheckNames: string[];
@@ -269,20 +269,6 @@ function evaluateSinglePR(pr: PRWatchSnapshot): PerPRTierSummary {
     };
   }
 
-  if (failingCheckNames.length > 0) {
-    return {
-      number: pr.number,
-      tier: "failing-checks",
-      reason: `PR #${pr.number} has failing CI checks: ${failingCheckNames.slice(0, 3).join(", ")}${
-        failingCheckNames.length > 3 ? ` +${failingCheckNames.length - 3}` : ""
-      }`,
-      pendingCheckNames,
-      failingCheckNames,
-      conflictFiles,
-      unresolvedThreadsCount,
-    };
-  }
-
   if (state === "CLOSED") {
     return {
       number: pr.number,
@@ -302,6 +288,20 @@ function evaluateSinglePR(pr: PRWatchSnapshot): PerPRTierSummary {
       tier: "merge-gate",
       gateReason: "draft-pr",
       reason: `PR #${pr.number} is still a draft`,
+      pendingCheckNames,
+      failingCheckNames,
+      conflictFiles,
+      unresolvedThreadsCount,
+    };
+  }
+
+  if (failingCheckNames.length > 0) {
+    return {
+      number: pr.number,
+      tier: "failing-checks",
+      reason: `PR #${pr.number} has failing CI checks: ${failingCheckNames.slice(0, 3).join(", ")}${
+        failingCheckNames.length > 3 ? ` +${failingCheckNames.length - 3}` : ""
+      }`,
       pendingCheckNames,
       failingCheckNames,
       conflictFiles,
