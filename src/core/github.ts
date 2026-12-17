@@ -303,6 +303,7 @@ const CI_PENDING_STATES = new Set([
   "PENDING",
   "REQUESTED",
   "EXPECTED",
+  "STALE",
 ]);
 
 const CI_PASS_STATES = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
@@ -482,39 +483,226 @@ export interface RunnerlessRetryEvent {
   error: string | null;
 }
 
-const RUNNER_NOT_ACQUIRED = /was not acquired by runner/i;
+interface CheckRunAnnotation {
+  annotation_level?: string | null;
+  title?: string | null;
+  message?: string | null;
+  path?: string | null;
+  start_line?: number | null;
+}
+
+type InfraFailureClassification =
+  | { kind: "infra"; retriable: boolean; messages: string[] }
+  | { kind: "not_infra"; retriable: false; messages: string[] }
+  | { kind: "unknown"; retriable: false; messages: string[] };
+
+interface CachedValue<T> {
+  value: T;
+  expiresAt: number;
+}
+
+interface RerunRequestRecord {
+  at: number;
+  ok: boolean;
+}
+
+const RETRIABLE_INFRA_ANNOTATION_PATTERNS = [
+  /was not acquired by runner/i,
+  /received a shutdown signal/i,
+  /lost communication with the server/i,
+  /exceeded the maximum execution time/i,
+];
+
+const NON_RETRIABLE_INFRA_ANNOTATION_PATTERNS = [
+  /canceling since a higher priority/i,
+  /account payments have failed/i,
+];
+
 const RUNNERLESS_RERUN_RETRY_MS = 5 * 60_000;
-const runnerlessJobs = new Map<string, boolean>();
-const runnerlessRerunRequests = new Map<string, number>();
-const reportedRunnerlessEvents = new Set<string>();
+const CHECK_RUN_CACHE_MAX_ENTRIES = 1000;
+const CHECK_RUN_CACHE_TTL_MS = 60 * 60_000;
+const CHECK_RUN_EMPTY_CACHE_TTL_MS = 60_000;
+const REPORTED_EVENT_CACHE_TTL_MS = 24 * 60 * 60_000;
+
+const checkRunAnnotationsCache = new Map<string, CachedValue<CheckRunAnnotation[]>>();
+const runnerlessRerunRequests = new Map<string, CachedValue<RerunRequestRecord>>();
+const reportedRunnerlessEvents = new Map<string, CachedValue<true>>();
+
+function readCachedValue<T>(cache: Map<string, CachedValue<T>>, key: string, now = Date.now()): T | undefined {
+  const entry = cache.get(key);
+  if (!entry) {
+    return undefined;
+  }
+  if (entry.expiresAt <= now) {
+    cache.delete(key);
+    return undefined;
+  }
+  return entry.value;
+}
+
+function writeCachedValue<T>(
+  cache: Map<string, CachedValue<T>>,
+  key: string,
+  value: T,
+  ttlMs: number,
+  maxEntries = CHECK_RUN_CACHE_MAX_ENTRIES,
+  now = Date.now()
+): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  }
+  if (cache.size >= maxEntries) {
+    for (const [existingKey, existing] of cache) {
+      if (existing.expiresAt <= now) {
+        cache.delete(existingKey);
+      }
+    }
+    while (cache.size >= maxEntries) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, { value, expiresAt: now + ttlMs });
+}
 
 function parseActionsJobUrl(url: string | null | undefined): { runId: number; jobId: number } | null {
   const match = /\/actions\/runs\/(\d+)\/job\/(\d+)/.exec(url || "");
   return match ? { runId: Number(match[1]), jobId: Number(match[2]) } : null;
 }
 
-async function wasRunnerNotAcquired(repo: string, jobId: number): Promise<boolean> {
+function flattenCheckRunAnnotations(parsed: unknown): CheckRunAnnotation[] | null {
+  if (!Array.isArray(parsed)) {
+    return null;
+  }
+  const items: CheckRunAnnotation[] = [];
+  for (const entry of parsed) {
+    if (Array.isArray(entry)) {
+      for (const nested of entry) {
+        if (nested && typeof nested === "object") {
+          items.push(nested as CheckRunAnnotation);
+        }
+      }
+    } else if (entry && typeof entry === "object") {
+      items.push(entry as CheckRunAnnotation);
+    }
+  }
+  return items;
+}
+
+async function fetchCheckRunAnnotations(repo: string, jobId: number): Promise<CheckRunAnnotation[] | null> {
   const key = `${repo}#${jobId}`;
-  const known = runnerlessJobs.get(key);
-  if (known !== undefined) {
-    return known;
+  const cached = readCachedValue(checkRunAnnotationsCache, key);
+  if (cached !== undefined) {
+    return cached;
   }
-  const res = await runCommand(["gh", "api", `repos/${repo}/check-runs/${jobId}/annotations`], {
-    timeoutMs: 20000,
-  });
+  const res = await runCommand(
+    ["gh", "api", "--paginate", "--slurp", `repos/${repo}/check-runs/${jobId}/annotations?per_page=100`],
+    { timeoutMs: 20000 }
+  );
   if (res.exitCode !== 0) {
-    return false;
+    return null;
   }
-  let annotations: Array<{ message?: string | null }>;
+  let annotations: CheckRunAnnotation[] | null;
   try {
-    const parsed = JSON.parse(res.stdout || "[]");
-    annotations = Array.isArray(parsed) ? parsed : [];
+    const parsed: unknown = JSON.parse(res.stdout.trim() || "[]");
+    annotations = flattenCheckRunAnnotations(parsed);
   } catch {
-    return false;
+    return null;
   }
-  const runnerless = annotations.some((annotation) => RUNNER_NOT_ACQUIRED.test(annotation.message || ""));
-  runnerlessJobs.set(key, runnerless);
-  return runnerless;
+  if (annotations === null) {
+    return null;
+  }
+  const ttlMs = annotations.length === 0 ? CHECK_RUN_EMPTY_CACHE_TTL_MS : CHECK_RUN_CACHE_TTL_MS;
+  writeCachedValue(checkRunAnnotationsCache, key, annotations, ttlMs);
+  return annotations;
+}
+
+function classifyInfraAnnotations(
+  annotations: CheckRunAnnotation[]
+): Exclude<InfraFailureClassification, { kind: "unknown" }> {
+  let matchedRetriable = false;
+  let matchedNonRetriable = false;
+  const messages: string[] = [];
+  for (const annotation of annotations) {
+    const text = [annotation.title, annotation.message]
+      .map((part) => (part || "").trim())
+      .filter(Boolean)
+      .join(": ");
+    if (!text) {
+      continue;
+    }
+    const isNonRetriable = NON_RETRIABLE_INFRA_ANNOTATION_PATTERNS.some((pattern) => pattern.test(text));
+    const isRetriable = RETRIABLE_INFRA_ANNOTATION_PATTERNS.some((pattern) => pattern.test(text));
+    if (isNonRetriable || isRetriable) {
+      if (isNonRetriable) {
+        matchedNonRetriable = true;
+      }
+      if (isRetriable) {
+        matchedRetriable = true;
+      }
+      messages.push(text);
+    }
+  }
+  if (matchedNonRetriable) {
+    return { kind: "infra", retriable: false, messages };
+  }
+  if (matchedRetriable) {
+    return { kind: "infra", retriable: true, messages };
+  }
+  return { kind: "not_infra", retriable: false, messages: [] };
+}
+
+async function classifyJobInfraFailure(repo: string, jobId: number): Promise<InfraFailureClassification> {
+  const annotations = await fetchCheckRunAnnotations(repo, jobId);
+  if (annotations === null) {
+    return { kind: "unknown", retriable: false, messages: [] };
+  }
+  return classifyInfraAnnotations(annotations);
+}
+
+function formatCheckRunAnnotations(annotations: CheckRunAnnotation[], maxChars: number): string {
+  if (maxChars <= 0 || annotations.length === 0) {
+    return "";
+  }
+  const lines: string[] = [];
+  const seen = new Set<string>();
+  for (const annotation of annotations) {
+    const title = (annotation.title || "").trim();
+    const message = (annotation.message || "").trim();
+    if (!title && !message) {
+      continue;
+    }
+    const level = (annotation.annotation_level || "notice").trim().toLowerCase();
+    const path = (annotation.path || "").trim();
+    const location =
+      path && path !== ".github"
+        ? annotation.start_line && annotation.start_line > 0
+          ? `${path}:${annotation.start_line}: `
+          : `${path}: `
+        : "";
+    const body = title && message && !message.includes(title) ? `${title}: ${message}` : message || title;
+    const line = `- [${level}] ${location}${body}`;
+    if (seen.has(line)) {
+      continue;
+    }
+    seen.add(line);
+    lines.push(line);
+  }
+  if (lines.length === 0) {
+    return "";
+  }
+  const joined = lines.join("\n");
+  if (joined.length <= maxChars) {
+    return joined;
+  }
+  const suffix = "\n...[truncated annotations]...";
+  if (maxChars <= suffix.length) {
+    return joined.slice(0, maxChars);
+  }
+  return `${joined.slice(0, maxChars - suffix.length)}${suffix}`;
 }
 
 async function readWorkflowRunAttempt(
@@ -536,18 +724,47 @@ async function readWorkflowRunAttempt(
   }
 }
 
-async function rerunFailedWorkflowJobs(repo: string, runId: number): Promise<string | null> {
+async function rerunFailedWorkflowJobs(
+  repo: string,
+  runId: number,
+  jobIds?: Array<number | string>
+): Promise<string | null> {
   const res = await runCommand(
     ["gh", "api", "--method", "POST", `repos/${repo}/actions/runs/${runId}/rerun-failed-jobs`],
     { timeoutMs: 20000 }
   );
-  return res.exitCode === 0 ? null : res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
+  if (res.exitCode === 0) {
+    return null;
+  }
+  const primaryError = res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
+  const uniqueJobIds = [...new Set((jobIds || []).map((id) => String(id).trim()).filter(Boolean))];
+  if (uniqueJobIds.length === 0) {
+    return primaryError;
+  }
+  let succeeded = false;
+  const fallbackErrors: string[] = [];
+  for (const jobId of uniqueJobIds) {
+    const jobRes = await runCommand(
+      ["gh", "api", "--method", "POST", `repos/${repo}/actions/jobs/${jobId}/rerun`],
+      { timeoutMs: 20000 }
+    );
+    if (jobRes.exitCode === 0) {
+      succeeded = true;
+    } else {
+      const detail = jobRes.stderr.trim() || jobRes.stdout.trim() || `exit ${jobRes.exitCode}`;
+      fallbackErrors.push(`job ${jobId}: ${detail}`);
+    }
+  }
+  if (succeeded) {
+    return null;
+  }
+  return `${primaryError}; job rerun fallback failed (${fallbackErrors.join("; ")})`;
 }
 
 function pushRunnerlessEventOnce(events: RunnerlessRetryEvent[], repo: string, event: RunnerlessRetryEvent): void {
   const key = `${repo}#${event.runId}:${event.attempt}:${event.kind}:${event.error || ""}`;
-  if (!reportedRunnerlessEvents.has(key)) {
-    reportedRunnerlessEvents.add(key);
+  if (!readCachedValue(reportedRunnerlessEvents, key)) {
+    writeCachedValue(reportedRunnerlessEvents, key, true, REPORTED_EVENT_CACHE_TTL_MS);
     events.push(event);
   }
 }
@@ -560,8 +777,15 @@ async function retryRunnerlessChecks(
   if (!Array.isArray(rollup) || rollup.length === 0) {
     return { rollup, events };
   }
-  const runnerlessByRun = new Map<number, GitHubStatusCheckEntry[]>();
+  const retriableInfraByRun = new Map<number, Array<{ entry: GitHubStatusCheckEntry; jobId: number }>>();
+  const cancelledNotInfraByRun = new Map<number, GitHubStatusCheckEntry[]>();
   const runsWithOtherFailures = new Set<number>();
+  const runsWithNonRetriableInfra = new Set<number>();
+  const waitingRuns = new Set<number>();
+  const unknownRuns = new Set<number>();
+  const waiting = new Set<GitHubStatusCheckEntry>();
+  const actionRequired = new Set<GitHubStatusCheckEntry>();
+
   for (const entry of latestCheckEntries(rollup)) {
     if (isStatusContextEntry(entry)) {
       continue;
@@ -571,47 +795,130 @@ async function retryRunnerlessChecks(
     if (!ids) {
       continue;
     }
-    if (conclusion === "CANCELLED" && (await wasRunnerNotAcquired(repo, ids.jobId))) {
-      runnerlessByRun.set(ids.runId, [...(runnerlessByRun.get(ids.runId) || []), entry]);
+    const classification = await classifyJobInfraFailure(repo, ids.jobId);
+    if (classification.kind === "unknown") {
+      waiting.add(entry);
+      unknownRuns.add(ids.runId);
+      continue;
+    }
+    if (classification.kind === "infra") {
+      if (classification.retriable) {
+        const list = retriableInfraByRun.get(ids.runId) || [];
+        list.push({ entry, jobId: ids.jobId });
+        retriableInfraByRun.set(ids.runId, list);
+      } else {
+        runsWithNonRetriableInfra.add(ids.runId);
+        actionRequired.add(entry);
+      }
+      continue;
+    }
+    if (conclusion === "CANCELLED") {
+      const list = cancelledNotInfraByRun.get(ids.runId) || [];
+      list.push(entry);
+      cancelledNotInfraByRun.set(ids.runId, list);
     } else {
       runsWithOtherFailures.add(ids.runId);
     }
   }
-  const waiting = new Set<GitHubStatusCheckEntry>();
-  for (const [runId, entries] of runnerlessByRun) {
+
+  for (const [runId, items] of retriableInfraByRun) {
     if (runsWithOtherFailures.has(runId)) {
       continue;
     }
-    for (const entry of entries) {
-      waiting.add(entry);
+    const entries = items.map((item) => item.entry);
+    if (runsWithNonRetriableInfra.has(runId)) {
+      for (const entry of entries) {
+        actionRequired.add(entry);
+      }
+      continue;
+    }
+    if (unknownRuns.has(runId)) {
+      waitingRuns.add(runId);
+      for (const entry of entries) {
+        waiting.add(entry);
+      }
+      continue;
     }
     const run = await readWorkflowRunAttempt(repo, runId);
-    if (!run || !run.completed) {
+    if (!run) {
+      for (const entry of entries) {
+        actionRequired.add(entry);
+      }
+      continue;
+    }
+    if (!run.completed) {
+      waitingRuns.add(runId);
+      for (const entry of entries) {
+        waiting.add(entry);
+      }
       continue;
     }
     const checks = entries.map((entry) => (entry.name || "Check").trim());
     if (run.attempt >= MAX_RUNNERLESS_RUN_ATTEMPTS) {
       pushRunnerlessEventOnce(events, repo, { kind: "exhausted", runId, attempt: run.attempt, checks, error: null });
+      for (const entry of entries) {
+        actionRequired.add(entry);
+      }
       continue;
     }
     const requestKey = `${repo}#${runId}:${run.attempt}`;
-    const requestedAt = runnerlessRerunRequests.get(requestKey);
-    if (requestedAt !== undefined && Date.now() - requestedAt < RUNNERLESS_RERUN_RETRY_MS) {
+    const now = Date.now();
+    const lastRequest = readCachedValue(runnerlessRerunRequests, requestKey, now);
+    if (lastRequest !== undefined && now - lastRequest.at < RUNNERLESS_RERUN_RETRY_MS) {
+      if (lastRequest.ok) {
+        waitingRuns.add(runId);
+        for (const entry of entries) {
+          waiting.add(entry);
+        }
+      } else {
+        for (const entry of entries) {
+          actionRequired.add(entry);
+        }
+      }
       continue;
     }
-    const error = await rerunFailedWorkflowJobs(repo, runId);
+    const jobIds = items.map((item) => item.jobId);
+    const error = await rerunFailedWorkflowJobs(repo, runId, jobIds);
+    const recordedAt = Date.now();
     if (error) {
+      writeCachedValue(runnerlessRerunRequests, requestKey, { at: recordedAt, ok: false }, RUNNERLESS_RERUN_RETRY_MS);
       pushRunnerlessEventOnce(events, repo, { kind: "failed", runId, attempt: run.attempt, checks, error });
+      for (const entry of entries) {
+        actionRequired.add(entry);
+      }
       continue;
     }
-    runnerlessRerunRequests.set(requestKey, Date.now());
+    writeCachedValue(runnerlessRerunRequests, requestKey, { at: recordedAt, ok: true }, RUNNERLESS_RERUN_RETRY_MS);
     pushRunnerlessEventOnce(events, repo, { kind: "rerun", runId, attempt: run.attempt, checks, error: null });
+    waitingRuns.add(runId);
+    for (const entry of entries) {
+      waiting.add(entry);
+    }
   }
-  if (waiting.size === 0) {
+
+  for (const [runId, entries] of cancelledNotInfraByRun) {
+    if (runsWithOtherFailures.has(runId)) {
+      continue;
+    }
+    const target = waitingRuns.has(runId) || unknownRuns.has(runId) ? waiting : actionRequired;
+    for (const entry of entries) {
+      target.add(entry);
+    }
+  }
+
+  if (waiting.size === 0 && actionRequired.size === 0) {
     return { rollup, events };
   }
   return {
-    rollup: rollup.map((entry) => (waiting.has(entry) ? { ...entry, status: "QUEUED", conclusion: null } : entry)),
+    rollup: rollup.map((entry) => {
+      if (waiting.has(entry)) {
+        return { ...entry, status: "QUEUED", conclusion: null };
+      }
+      if (actionRequired.has(entry)) {
+        return { ...entry, status: "COMPLETED", conclusion: "ACTION_REQUIRED" };
+      }
+      return entry;
+    }),
     events,
   };
 }
@@ -977,49 +1284,80 @@ export async function fetchFailedCILogs(
   checks: CICheckItem[],
   maxPerJobChars = 5500
 ): Promise<FailedCILogEntry[]> {
-  const failing = checks.filter((c) => {
-    const conclusion = (c.conclusion || "").trim().toUpperCase();
-    if (!conclusion || CI_ACTION_REQUIRED_STATES.has(conclusion)) {
-      return false;
-    }
-    return (
-      CI_FAIL_STATES.has(conclusion) ||
-      (!CI_PASS_STATES.has(conclusion) && !CI_PENDING_STATES.has(conclusion))
-    );
-  });
+  const failing = checks
+    .filter((c) => {
+      const conclusion = (c.conclusion || "").trim().toUpperCase();
+      if (!conclusion || CI_ACTION_REQUIRED_STATES.has(conclusion)) {
+        return false;
+      }
+      return (
+        CI_FAIL_STATES.has(conclusion) ||
+        (!CI_PASS_STATES.has(conclusion) && !CI_PENDING_STATES.has(conclusion))
+      );
+    })
+    .sort((a, b) => {
+      const aCancelled = (a.conclusion || "").trim().toUpperCase() === "CANCELLED" ? 1 : 0;
+      const bCancelled = (b.conclusion || "").trim().toUpperCase() === "CANCELLED" ? 1 : 0;
+      return aCancelled - bCancelled;
+    });
 
   const results: FailedCILogEntry[] = [];
   for (const check of failing.slice(0, 4)) {
+    const conclusion = (check.conclusion || "").trim().toUpperCase();
     let rawLog = "";
-    const url = check.url || "";
-    const match = url.match(/\/actions\/runs\/(\d+)\/job\/(\d+)/);
-    if (match && match[1] && match[2]) {
-      const [, runId, jobId] = match;
-      const runView = await runCommand(
-        ["gh", "run", "view", runId, "--repo", repo, "--job", jobId, "--log-failed"],
-        { timeoutMs: 25000 }
-      );
-      if (runView.exitCode === 0 && runView.stdout.trim()) {
-        rawLog = runView.stdout.trim();
-      } else {
-        const apiLog = await runCommand(
-          ["gh", "api", `repos/${repo}/actions/jobs/${jobId}/logs`],
+    let annotations: CheckRunAnnotation[] | null = null;
+    let infra: Exclude<InfraFailureClassification, { kind: "unknown" }> | null = null;
+    const ids = parseActionsJobUrl(check.url);
+    if (ids) {
+      annotations = await fetchCheckRunAnnotations(repo, ids.jobId);
+      if (annotations) {
+        infra = classifyInfraAnnotations(annotations);
+      }
+      const skipLogDownload = conclusion === "CANCELLED" && infra?.kind === "infra";
+      if (!skipLogDownload) {
+        const runId = String(ids.runId);
+        const jobId = String(ids.jobId);
+        const runView = await runCommand(
+          ["gh", "run", "view", runId, "--repo", repo, "--job", jobId, "--log-failed"],
           { timeoutMs: 25000 }
         );
-        if (apiLog.exitCode === 0 && apiLog.stdout.trim()) {
-          rawLog = apiLog.stdout.trim();
+        if (runView.exitCode === 0 && runView.stdout.trim()) {
+          rawLog = runView.stdout.trim();
+        } else {
+          const apiLog = await runCommand(
+            ["gh", "api", `repos/${repo}/actions/jobs/${jobId}/logs`],
+            { timeoutMs: 25000 }
+          );
+          if (apiLog.exitCode === 0 && apiLog.stdout.trim()) {
+            rawLog = apiLog.stdout.trim();
+          }
         }
       }
     }
 
-    const excerpt = rawLog ? extractRelevantFailureLog(rawLog, maxPerJobChars) : "";
+    const banner =
+      infra?.kind === "infra"
+        ? conclusion === "CANCELLED"
+          ? "[Infra-cancelled job: GitHub check-run annotations indicate a runner/platform or cancellation failure, not a code failure.]"
+          : "[Infrastructure/platform failure: GitHub check-run annotations indicate a runner/platform failure, likely not a code failure.]"
+        : "";
+    const annotationBudget = rawLog ? Math.min(1800, Math.floor(maxPerJobChars * 0.4)) : maxPerJobChars;
+    const formattedAnnotations = annotations ? formatCheckRunAnnotations(annotations, annotationBudget) : "";
+    const annotationBlock = formattedAnnotations ? `Check-run annotations:\n${formattedAnnotations}` : "";
+    const overhead = (banner ? banner.length + 2 : 0) + (annotationBlock ? annotationBlock.length + 2 : 0);
+    const logBudget = Math.max(200, maxPerJobChars - overhead);
+    const excerpt = rawLog ? extractRelevantFailureLog(rawLog, logBudget) : "";
+    const parts = [banner, annotationBlock, excerpt].filter(Boolean);
 
     results.push({
       name: check.name,
       workflow: check.workflow || null,
       conclusion: check.conclusion || null,
       url: check.url || null,
-      logExcerpt: excerpt || "(Could not download Actions log automatically; inspect the job URL or reproduce locally.)",
+      logExcerpt:
+        parts.length > 0
+          ? parts.join("\n\n")
+          : "(Could not download Actions log automatically; inspect the job URL or reproduce locally.)",
     });
   }
 
