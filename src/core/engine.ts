@@ -4193,7 +4193,6 @@ async function dispatchQueuedTasksOnce(
             : "needs_review";
         db.updateTask(task.id, {
           status: nextStatus,
-          ...(err.headSha ? { head_sha: err.headSha } : {}),
           summary: request.prior_summary ?? task.summary,
           progress_step: err.message.slice(0, 300),
           finished_at: nowIso,
@@ -7832,6 +7831,15 @@ async function adoptSelfPRHead(
     return;
   }
   const activeRun = getActiveOrPendingRun(db, fresh);
+  if (
+    !activeRun &&
+    fresh.ci_fix_loop_active === 1 &&
+    fresh.ci_fix_watched_sha &&
+    fresh.ci_fix_pushed_at &&
+    Math.max(0, Date.now() - Date.parse(fresh.ci_fix_pushed_at)) < 90_000
+  ) {
+    return;
+  }
   if (isCIFixRunKind(activeRun?.kind) || fresh.ci_fix_loop_active === 1) {
     await abortCIFixRunOnTask(config, db, fresh, {
       decision: "aborted:head-changed",
@@ -7842,6 +7850,7 @@ async function adoptSelfPRHead(
       headSha: liveHead,
       resetAttempt: true,
       disarmAutoMerge: true,
+      expectedRunId: activeRun?.id,
       log,
     });
     return;
@@ -9251,15 +9260,18 @@ const CLEAR_REX_TASK_FIELDS: Partial<TaskRecord> = {
   last_activity_at: null,
 };
 
-async function stopActiveTaskExecution(db: K9Database, task: TaskRecord): Promise<void> {
-  if (task.status === "running" || task.status === "awaiting_input" || task.status === "queued") {
-    await stopOwnedRexSession(task);
+async function stopActiveTaskExecution(db: K9Database, task: TaskRecord): Promise<TaskRecord> {
+  const latest = db.getTask(task.id) ?? task;
+  if (latest.status === "running" || latest.status === "awaiting_input" || latest.status === "queued") {
+    const settled = await stopTaskRexUntilSettled(db, latest);
     db.releaseSimulator(task.id);
     notifiedInputForTask.delete(task.id);
     lastTailHash.delete(task.id);
     transientErrorSeenAt.delete(task.id);
     db.closeOpenRuns(task.id);
+    return db.getTask(task.id) ?? settled;
   }
+  return latest;
 }
 
 async function abortCIFixRunOnTask(
@@ -9276,13 +9288,25 @@ async function abortCIFixRunOnTask(
     resetAttempt?: boolean;
     nextStatus?: TaskStatus;
     disarmAutoMerge?: boolean;
+    expectedRunId?: number | null;
     log: LogFn;
   }
-): Promise<TaskRecord> {
-  await stopActiveTaskExecution(db, task);
+): Promise<boolean> {
+  const current = db.getTask(task.id);
+  if (!current) {
+    return false;
+  }
+  const currentRun = getActiveOrPendingRun(db, current);
+  if (options.expectedRunId !== undefined && options.expectedRunId !== null && currentRun?.id !== options.expectedRunId) {
+    return false;
+  }
+  const priorStatus = currentRun
+    ? parseJsonSafe<RunRequestPayload>(currentRun.request_json, {}).prior_status
+    : undefined;
+  const settled = await stopActiveTaskExecution(db, current);
   db.closeOpenRuns(task.id);
   clearWorkflowApprovalState(task.id);
-  if (options.disarmAutoMerge && task.auto_merge_method) {
+  if (options.disarmAutoMerge && settled.auto_merge_method) {
     autoMergeBranchUpdateAttempts.delete(task.id);
     db.setTaskAutoMerge(task.id, null, null);
   }
@@ -9296,10 +9320,23 @@ async function abortCIFixRunOnTask(
     ciFixRoundsUsedNoted.delete(task.id);
   }
   const activeRun =
-    task.status === "running" || task.status === "awaiting_input" || task.status === "queued";
+    current.status === "running" ||
+    current.status === "awaiting_input" ||
+    current.status === "queued" ||
+    settled.status === "running" ||
+    settled.status === "awaiting_input" ||
+    settled.status === "queued";
+  const validPrior =
+    priorStatus && priorStatus !== "queued" && priorStatus !== "running" && priorStatus !== "awaiting_input"
+      ? priorStatus
+      : undefined;
   const resolvedStatus: TaskStatus =
     options.nextStatus ??
-    (task.status === "tracking" ? "tracking" : activeRun ? "needs_review" : task.status);
+    (settled.status === "tracking"
+      ? "tracking"
+      : activeRun
+        ? validPrior ?? "needs_review"
+        : settled.status);
   db.updateTask(task.id, {
     ...(activeRun ? CLEAR_REX_TASK_FIELDS : {}),
     ...(options.headSha ? { head_sha: options.headSha } : {}),
@@ -9315,7 +9352,7 @@ async function abortCIFixRunOnTask(
   });
   refreshTaskDecisionBrief(config, db, task.id);
   options.log(options.why);
-  return db.getTask(task.id) || task;
+  return true;
 }
 
 function conflictRoundRefusal(
@@ -10131,11 +10168,10 @@ async function mergeRemotePRHeadIntoFixes(
   headRefName: string,
   log: LogFn
 ): Promise<void> {
-  const refuse = (why: string): Error =>
-    new RemoteHeadDivergedError(
-      `PR #${task.number}'s branch ${headRefName} has commits on GitHub up to ${shortSha(remoteHead)} that the local fix commits do not include, so K9 did not push: ${why}`,
-      remoteHead
-    );
+  const refuseMessage = (why: string): string =>
+    `PR #${task.number}'s branch ${headRefName} has commits on GitHub up to ${shortSha(remoteHead)} that the local fix commits do not include, so K9 did not push: ${why}`;
+  const refuse = (why: string): Error => new Error(refuseMessage(why));
+  const refuseDiverged = (why: string): Error => new RemoteHeadDivergedError(refuseMessage(why), remoteHead);
   if (!(await hasCommitObject(worktreePath, remoteHead))) {
     const fetched = await fetchOriginCommit(config.repo_path, remoteHead);
     if (!fetched.ok) {
@@ -10188,7 +10224,7 @@ async function mergeRemotePRHeadIntoFixes(
     .filter((parts) => parts[0]);
   for (const [sha, ...parents] of merges) {
     if (parents.length !== 2) {
-      throw refuse(
+      throw refuseDiverged(
         `${shortSha(sha)} is a new commit, not a merge of ${baseBranch}, and K9 has not screened it; ${unscreened}`
       );
     }
@@ -10202,7 +10238,7 @@ async function mergeRemotePRHeadIntoFixes(
     );
     const cleanTree = cleanRes.exitCode === 0 ? cleanRes.stdout.split("\n")[0].trim() : "";
     if (!cleanTree || treeRes.exitCode !== 0 || treeRes.stdout.trim() !== cleanTree) {
-      throw refuse(
+      throw refuseDiverged(
         `the merge ${shortSha(sha)} is not a clean merge of its parents, so it may carry changes K9 has not screened; ${unscreened}`
       );
     }
@@ -10219,11 +10255,10 @@ async function mergeRemotePRHeadIntoFixes(
   );
   const mergedTree = mergeRes.exitCode === 0 ? mergeRes.stdout.split("\n")[0].trim() : "";
   if (!mergedTree) {
-    throw refuse(
-      mergeRes.exitCode === 1
-        ? `merging them into the local fix commits conflicts; resolve it in Rex, then push again`
-        : `git merge-tree failed (${compactDetail(mergeRes.stderr || mergeRes.stdout)})`
-    );
+    if (mergeRes.exitCode === 1) {
+      throw refuseDiverged(`merging them into the local fix commits conflicts; resolve it in Rex, then push again`);
+    }
+    throw refuse(`git merge-tree failed (${compactDetail(mergeRes.stderr || mergeRes.stdout)})`);
   }
   const commitRes = await runCommand(
     [
@@ -10298,6 +10333,13 @@ async function pushPRWorktreeFixes(
     const expectedHead = (pushOptions.expectedHeadSha || "").trim();
     const remoteHead = (target.headRefOid || "").trim();
     if (pushOptions.refuseDivergedHead && expectedHead && remoteHead && remoteHead !== expectedHead) {
+      const localAheadRes = await runCommand(
+        ["git", "-C", task.worktree_path, "rev-list", "--count", "--first-parent", `${expectedHead}..HEAD`],
+        { timeoutMs: 15000 }
+      );
+      if (localAheadRes.exitCode === 0 && Number(localAheadRes.stdout.trim() || "0") <= 0) {
+        return { pushed: false, aheadCount: 0, pushedSha: null };
+      }
       throw new RemoteHeadDivergedError(
         `PR #${task.number}'s branch ${target.headRefName} moved on GitHub from ${shortSha(expectedHead)} to ${shortSha(remoteHead)} during the run, so K9 did not push`,
         remoteHead
@@ -10643,18 +10685,20 @@ export async function checkActiveCIFixLoops(
       const pinnedHead = (runRequest.head_sha || task.head_sha || "").trim();
       const liveHead = (activePR.headRefOid || "").trim();
       if (liveHead && pinnedHead && liveHead !== pinnedHead && liveHead !== task.ci_fix_watched_sha) {
-        await abortCIFixRunOnTask(config, db, task, {
+        const aborted = await abortCIFixRunOnTask(config, db, task, {
           decision: "aborted:head-changed",
           why: `Stopped ${activeRun.kind} for ${task.id}: PR #${task.number} head moved from ${shortSha(pinnedHead)} to ${shortSha(liveHead)}`,
           evidence: `run=${activeRun.id}:${activeRun.kind} pinned=${shortSha(pinnedHead)} live=${shortSha(liveHead)}`,
           result: "aborted",
           phase: "babysit",
-          headSha: liveHead,
           resetAttempt: true,
           disarmAutoMerge: true,
+          expectedRunId: activeRun.id,
           log,
         });
-        changed = true;
+        if (aborted) {
+          changed = true;
+        }
         continue;
       }
       if (activeRun.kind === "fix_ci") {
@@ -10662,20 +10706,27 @@ export async function checkActiveCIFixLoops(
           await syncPRMergeState(config, db, task.id, activePR, { fetchBase: true });
         } catch {}
         const latestActive = db.getTask(task.id) || task;
+        if (getActiveOrPendingRun(db, latestActive)?.id !== activeRun.id) {
+          continue;
+        }
         if (prHasMergeConflict(latestActive)) {
           const attempt = runRequest.ci_fix_attempt ?? latestActive.ci_fix_attempt ?? 1;
           const maxAttempts = runRequest.ci_fix_max_attempts ?? latestActive.ci_fix_max_attempts ?? 5;
           const target = await resolveConflictRoundTarget(config, db, latestActive).catch(() => null);
           const refusal = target ? conflictRoundRefusal(latestActive, target, attempt) : null;
-          await abortCIFixRunOnTask(config, db, latestActive, {
+          const aborted = await abortCIFixRunOnTask(config, db, latestActive, {
             decision: "aborted:conflict-detected",
             why: `Stopped fix_ci for ${task.id}: PR #${task.number} now has merge conflicts`,
             evidence: `run=${activeRun.id}:fix_ci head=${shortSha(liveHead || latestActive.head_sha) || "none"} mergeable=${latestActive.mergeable || "none"}`,
             result: "aborted",
             phase: "babysit",
             resetAttempt: false,
+            expectedRunId: activeRun.id,
             log,
           });
+          if (!aborted) {
+            continue;
+          }
           if (refusal) {
             db.updateTask(task.id, { progress_step: refusal.slice(0, 300) });
             log(`Did not switch ${task.id} to resolve_conflicts: ${refusal}`);
@@ -10735,7 +10786,6 @@ export async function checkActiveCIFixLoops(
         watchedSha: null,
         pushedAt: null,
       });
-      db.updateTask(task.id, { head_sha: pr.headRefOid });
       log(`Stopped CI fix loop for ${task.id}: external head change to ${pr.headRefOid.slice(0, 7)}`);
       changed = true;
       continue;
@@ -12174,20 +12224,21 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
             db.updateTaskCI(task.id, staleCi.ciStatus, staleCiJson);
           }
         } catch {}
-        const activeRun = getActiveOrPendingRun(db, latest);
-        if (isCIFixRunKind(activeRun?.kind) || latest.ci_fix_loop_active === 1) {
+        const latestNow = db.getTask(task.id);
+        const activeRun = latestNow ? getActiveOrPendingRun(db, latestNow) : null;
+        if (latestNow && (isCIFixRunKind(activeRun?.kind) || latestNow.ci_fix_loop_active === 1)) {
           const runRequest = parseJsonSafe<RunRequestPayload>(activeRun?.request_json, {});
-          const pinnedHead = (runRequest.head_sha || latest.head_sha || "").trim();
+          const pinnedHead = (runRequest.head_sha || latestNow.head_sha || "").trim();
           if (!pinnedHead || pr.headRefOid !== pinnedHead) {
-            await abortCIFixRunOnTask(config, db, latest, {
+            await abortCIFixRunOnTask(config, db, latestNow, {
               decision: "aborted:head-changed",
               why: `Stopped ${activeRun?.kind || "fix_ci"} for ${task.id}: PR #${task.number} head moved to ${shortSha(pr.headRefOid)}`,
               evidence: `run=${activeRun ? `${activeRun.id}:${activeRun.kind}` : "none"} head=${shortSha(pinnedHead) || "none"}->${shortSha(pr.headRefOid)}`,
               result: "aborted",
               phase: "babysit",
-              headSha: pr.headRefOid,
               resetAttempt: true,
               disarmAutoMerge: false,
+              expectedRunId: activeRun?.id,
               log,
             });
           }
