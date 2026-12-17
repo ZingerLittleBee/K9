@@ -2086,6 +2086,8 @@ struct InspectorView: View {
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
+                AskK9AgentButton(store: store, task: task)
+                    .padding(.top, 6)
             }
             Spacer(minLength: 4)
         }

@@ -2454,6 +2454,29 @@ struct FollowupMessageBubbleView: View {
     }
 }
 
+struct AskK9AgentButton: View {
+    let store: K9Store
+    let task: TaskRecord
+
+    var body: some View {
+        Button {
+            store.openInWorkbench(task)
+        } label: {
+            K9ActionButtonLabel(
+                title: String(localized: "Ask K9 Agent"),
+                symbolName: "sparkles",
+                iconSize: 11,
+                fontSize: 11.5,
+                weight: .semibold
+            )
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize(horizontal: true, vertical: false)
+        .help(String(localized: "Open a new K9 Agent conversation with this task attached"))
+    }
+}
+
 struct FollowupConversationPane: View {
     @Bindable var store: K9Store
     let task: TaskRecord
@@ -2621,7 +2644,13 @@ struct FollowupConversationPane: View {
                     .frame(maxWidth: .infinity)
             }
 
-            if task.status != .archived {
+            if task.runNeedsApproval {
+                runApprovalNotice
+                    .frame(maxWidth: maxContentWidth ?? .infinity)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity)
+            } else if task.status != .archived {
                 Rectangle()
                     .fill(K9Surface.columnSeam(colorScheme))
                     .frame(height: 0.5)
@@ -2670,18 +2699,45 @@ struct FollowupConversationPane: View {
             Text(isEvalDiscussion ? String(localized: "Discuss this Requirement") : String(localized: "No follow-up yet"))
                 .font(K9Type.sectionTitle)
                 .foregroundStyle(.primary)
-            Text(
-                isEvalDiscussion
-                    ? String(localized: "Discuss scope, trade-offs, or questions with the Agent to refine this evaluation before approving or rejecting.")
-                    : String(localized: "Ask the Agent a question or request a change. It keeps working in this task's worktree.")
-            )
-            .font(.system(size: 12))
-            .foregroundStyle(K9TextColor.secondary)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: 320)
+            if !task.runNeedsApproval {
+                Text(
+                    isEvalDiscussion
+                        ? String(localized: "Discuss scope, trade-offs, or questions with the Agent to refine this evaluation before approving or rejecting.")
+                        : String(localized: "Ask the Agent a question or request a change. It keeps working in this task's worktree.")
+                )
+                .font(.system(size: 12))
+                .foregroundStyle(K9TextColor.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 320)
+            }
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var runApprovalNotice: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(String(localized: "Follow-ups start after you approve this PR"))
+                    .font(K9Type.captionSemibold)
+                    .foregroundStyle(.primary)
+                Text(String(localized: "Coding agents don't run on this commit until you accept it. The K9 Agent can read the PR and answer questions now."))
+                    .font(K9Type.subhead)
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            AskK9AgentButton(store: store, task: task)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .fill(K9Surface.subtleFill(colorScheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+        )
     }
 
     private var permissionCalloutBanner: some View {

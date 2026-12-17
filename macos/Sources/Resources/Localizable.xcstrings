@@ -28040,6 +28040,57 @@
         }
       }
     },
+    "Ask K9 Agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask K9 Agent"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "追问 K9 Agent"
+          }
+        }
+      }
+    },
+    "Follow-ups start after you approve this PR": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow-ups start after you approve this PR"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "批准这个 PR 后才能发起跟进"
+          }
+        }
+      }
+    },
+    "Coding agents don't run on this commit until you accept it. The K9 Agent can read the PR and answer questions now.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Coding agents don't run on this commit until you accept it. The K9 Agent can read the PR and answer questions now."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你接受这个 commit 之前，编码 agent 不会运行它。K9 Agent 现在就能读取这个 PR 并回答问题。"
+          }
+        }
+      }
+    },
     "Open a new K9 Agent conversation with this task attached": {
       "extractionState": "manual",
       "localizations": {

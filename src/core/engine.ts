@@ -745,7 +745,7 @@ const UNACCEPTED_STATUS_PHRASES: Partial<Record<TaskStatus, string>> = {
   on_hold: "is on hold",
 };
 
-function unacceptedPRRunRefusal(config: K9Config, task: TaskRecord): string | null {
+export function unacceptedPRRunRefusal(config: K9Config, task: TaskRecord): string | null {
   if (
     task.kind !== "pr" ||
     !UNACCEPTED_DECISION_STATUSES.has(task.status) ||

@@ -11,6 +11,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - Sign in with ChatGPT (ChatGPT Plus or Pro) for the API channel, with `k9 login` and `k9 logout`, the Setup Guide, and a Subscriptions card in Settings > API Providers. A signed-in channel (`auth = "subscription"`) screens, triages and runs the K9 Agent on your ChatGPT plan, and records its tokens at no cost and without a budget. The credential is stored in `~/.k9/auth.json`.
 - API keys can be saved from K9.app, in the Setup Guide or in the API Key field of a channel's editor in Settings > API Providers, and K9 writes them to `~/.k9/.env`. Test Connection in the Setup Guide sends one request through a channel to check it.
 - The K9 Agent can do what K9.app does: merge, close and restack PRs, create a PR from a fix, publish, rewrite or dismiss drafts, reply to review threads, start previews, install on a device, and clean up disk, and it changes what Settings changes, including creating projects, adding repositories, API providers, engines and Simulators, and editing a project's shared document. Actions that reach GitHub, delete something or loosen settings wait for your confirmation in the conversation.
+- Ask K9 Agent in the decision card of a task that waits for you opens a Workbench conversation about it, and the K9 Agent reads the PR's diff to answer. For a PR whose commit you have not accepted, the Agent Follow-up tab now offers it too, instead of a message field whose follow-ups K9 refused.
 
 ### Changed
 

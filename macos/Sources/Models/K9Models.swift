@@ -1612,6 +1612,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let relatedPRs: [RelatedPRRecord]
     public let updatedAtDate: Date?
     public let latestCommentAtDate: Date?
+    public let runNeedsApproval: Bool
     public var repoLabelSuffix: String = ""
     public var repoPlatform: String = "ios"
     public var repoBaseBranch: String = "main"
@@ -1643,6 +1644,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         case reportPath = "report_path"
         case fixesJson = "fixes_json"
         case needsDeviceRaw = "needs_device"
+        case runNeedsApproval = "run_needs_approval"
         case progressPercent = "progress_percent"
         case progressStep = "progress_step"
         case liveActivity = "live_activity"
@@ -1825,6 +1827,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         followupMessagesJson = try container.decodeIfPresent(String.self, forKey: .followupMessagesJson)
         issueBody = try? container.decodeIfPresent(String.self, forKey: .issueBody)
         issueBriefJson = try? container.decodeIfPresent(String.self, forKey: .issueBriefJson)
+        runNeedsApproval = (try? container.decodeIfPresent(Bool.self, forKey: .runNeedsApproval)) ?? false
         retryCount = (try? container.decodeIfPresent(Int.self, forKey: .retryCount)) ?? 0
         maxRetries = (try? container.decodeIfPresent(Int.self, forKey: .maxRetries)) ?? 3
         lastRetryAt = try container.decodeIfPresent(String.self, forKey: .lastRetryAt)

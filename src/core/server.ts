@@ -79,6 +79,7 @@ import {
   syncSimulatorPool,
   testEvaluationAction,
   triageReviewThreadsAction,
+  unacceptedPRRunRefusal,
   unarchiveTaskAction,
   unholdTaskAction,
 } from "./engine";
@@ -567,6 +568,7 @@ export async function runServerDaemon(): Promise<void> {
         ...task,
         comment_activity_json: null,
         comment_slop_json: cfg.autonomy.comment_gate ? task.comment_slop_json : null,
+        run_needs_approval: unacceptedPRRunRefusal(cfg, task) !== null,
       })),
       open_runs: db.listOpenRuns(),
       archived_count: archivedCount,

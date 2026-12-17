@@ -945,6 +945,10 @@ export interface WorkbenchState {
   sessions: WorkbenchSessionSummary[];
 }
 
+export interface SnapshotTask extends TaskRecord {
+  run_needs_approval: boolean;
+}
+
 export interface ServerSnapshot {
   pid: number;
   started_at: string;
@@ -969,7 +973,7 @@ export interface ServerSnapshot {
   api_channel_ready: boolean;
   config_problems: string[];
   autonomy: AutonomyConfig;
-  tasks: TaskRecord[];
+  tasks: SnapshotTask[];
   open_runs: OpenRunSummary[];
   archived_count: number;
   drafts: DraftRecord[];
