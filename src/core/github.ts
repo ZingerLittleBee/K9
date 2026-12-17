@@ -840,13 +840,7 @@ async function retryRunnerlessChecks(
       continue;
     }
     const run = await readWorkflowRunAttempt(repo, runId);
-    if (!run) {
-      for (const entry of entries) {
-        actionRequired.add(entry);
-      }
-      continue;
-    }
-    if (!run.completed) {
+    if (!run || !run.completed) {
       waitingRuns.add(runId);
       for (const entry of entries) {
         waiting.add(entry);
