@@ -11194,6 +11194,18 @@ async function mergeRemotePRHeadIntoFixes(
     throw refuse(`K9 could not list them (${compactDetail(listRes.stderr || listRes.stdout)})`);
   }
   const unscreened = `review them, then rerun the PR from its current head`;
+  const acceptedRemoteWhy = async (): Promise<string | null> => {
+    if ((db.getTask(task.id)?.accepted_head_sha || "").trim() !== remoteHead) {
+      return null;
+    }
+    const baseRes = await runCommand(["git", "-C", worktreePath, "merge-base", "HEAD", remoteHead], {
+      timeoutMs: 15000,
+    });
+    const earlier = baseRes.exitCode === 0 ? shortSha(baseRes.stdout.trim()) : "";
+    return `K9 accepted ${shortSha(remoteHead)}, but the local fix commits were made${
+      earlier ? ` on the earlier commit ${earlier}` : ""
+    } and were checked there, not on ${shortSha(remoteHead)}; rerun the PR from ${shortSha(remoteHead)}`;
+  };
   const merges = listRes.stdout
     .split("\n")
     .map((line) => line.trim().split(/\s+/))
@@ -11201,12 +11213,14 @@ async function mergeRemotePRHeadIntoFixes(
   for (const [sha, ...parents] of merges) {
     if (parents.length !== 2) {
       throw refuseDiverged(
-        `${shortSha(sha)} is a new commit, not a merge of ${baseBranch}, and K9 has not screened it; ${unscreened}`
+        (await acceptedRemoteWhy()) ??
+          `${shortSha(sha)} is a new commit, not a merge of ${baseBranch}, and K9 has not screened it; ${unscreened}`
       );
     }
     if (!(await isCleanMergeCommit(worktreePath, sha, parents))) {
       throw refuseDiverged(
-        `the merge ${shortSha(sha)} is not a clean merge of its parents, so it may carry changes K9 has not screened; ${unscreened}`
+        (await acceptedRemoteWhy()) ??
+          `the merge ${shortSha(sha)} is not a clean merge of its parents, so it may carry changes K9 has not screened; ${unscreened}`
       );
     }
   }
