@@ -801,7 +801,8 @@ async function checkoutAcceptedPRHead(
   db: K9Database,
   task: TaskRecord,
   livePR: GitHubPR | null,
-  log: LogFn
+  log: LogFn,
+  options: { acceptBranchUpdate?: boolean } = {}
 ): Promise<WorktreeInfo> {
   const pr = livePR || (await getPR(config.repo, task.number));
   const liveSha = (pr.headRefOid || "").trim();
@@ -827,7 +828,23 @@ async function checkoutAcceptedPRHead(
     }
     return preparePRWorktree(config, task.number, liveSha);
   }
-  if (current.accepted_head_sha !== liveSha) {
+  let accepted = current.accepted_head_sha;
+  if (options.acceptBranchUpdate && accepted && accepted !== liveSha) {
+    await acceptBranchUpdateHead(config, db, task.id, liveSha, pr.baseRefName, false, log);
+    accepted = db.getTask(task.id)?.accepted_head_sha ?? accepted;
+    if (accepted === liveSha) {
+      db.updateTask(task.id, {
+        head_sha: liveSha,
+        verifier_verdict: null,
+        verifier_engine: null,
+        verifier_summary: null,
+        verified_head_sha: null,
+        verified_patch_id: null,
+        ci_fix_attempt: 0,
+      });
+    }
+  }
+  if (accepted !== liveSha) {
     throw new UnacceptedPRHeadError(
       unacceptedHeadReason(config, task.number, liveSha, current.accepted_head_sha),
       liveSha,
@@ -1713,11 +1730,17 @@ async function enqueuePRAtHead(
     });
   }
 
+  const previouslyAcceptedHead = seen?.accepted_head_sha || null;
+  const branchUpdate =
+    !options.force && !pr.isDraft && seen && previouslyAcceptedHead && previouslyAcceptedHead !== pr.headRefOid
+      ? await checkBranchUpdateMerge(config, db, seen, pr.headRefOid, pr.baseRefName)
+      : null;
+
   let files: string[] = [];
   let buildFiles: string[] = [];
   let screened: DispatchOutcome<PRScreenDecision> | null = null;
   let screenError = "";
-  if (!options.force && !pr.isDraft) {
+  if (!options.force && !pr.isDraft && !branchUpdate?.ok) {
     const changes = await fetchPRChanges(config, db, pr);
     files = changes.files;
     if (changes.error) {
@@ -1832,7 +1855,9 @@ async function enqueuePRAtHead(
     return db.getTask(taskId) || task;
   }
 
-  let screenSummary = "Queued for PR verification";
+  let screenSummary = branchUpdate?.ok
+    ? `Accepted the merge of ${pr.baseRefName} into the approved head; queued for PR verification`
+    : "Queued for PR verification";
   if (screened) {
     const touchesBuildScripts = screened.result.touches_build_scripts === true;
     const held =
@@ -2015,6 +2040,18 @@ async function enqueuePRAtHead(
     pr.baseRefName
   );
   db.updateTask(taskId, { accepted_head_sha: pr.headRefOid });
+  if (branchUpdate?.ok) {
+    recordTaskDecision(taskId, {
+      phase: "triage",
+      decision: "accepted-head:branch-update",
+      why: `The new head ${shortSha(pr.headRefOid)} is a clean merge of ${pr.baseRefName} into the accepted head ${shortSha(branchUpdate.head)}, so K9 keeps the earlier acceptance and does not screen it again`,
+      evidence: `accepted=${shortSha(previouslyAcceptedHead)} new=${shortSha(pr.headRefOid)} base=${shortSha(branchUpdate.base)}`,
+      result: "accepted",
+    });
+    log(
+      `Accepted the updated head ${shortSha(pr.headRefOid)} of ${taskId}: a clean merge of ${pr.baseRefName} into ${shortSha(branchUpdate.head)}`
+    );
+  }
   db.createRun({
     task_id: taskId,
     kind: "default",
@@ -3755,7 +3792,7 @@ async function dispatchQueuedTasksOnce(
           worktreePath = task.worktree_path;
           branchName = task.branch_name || `k9/pr-${task.number}`;
         } else {
-          const wt = await checkoutAcceptedPRHead(config, db, task, pr, log);
+          const wt = await checkoutAcceptedPRHead(config, db, task, pr, log, { acceptBranchUpdate: true });
           worktreePath = wt.worktreePath;
           branchName = wt.branchName;
         }
