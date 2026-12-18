@@ -543,6 +543,7 @@ export interface TaskRecord {
   latest_comment_author: string | null;
   unread_comment_count: number;
   comment_activity_json: string | null;
+  github_synced_at: string | null;
   base_branch: string | null;
   head_ref_name: string | null;
   parent_task_id: string | null;
@@ -991,6 +992,7 @@ export const IPC_ACTIONS = [
   "status",
   "subscribe",
   "tick",
+  "refresh_task",
   "gc",
   "pause",
   "resume",

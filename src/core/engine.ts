@@ -8064,6 +8064,69 @@ async function archiveMergedByK9(
   return updated;
 }
 
+export interface TaskGitHubRefresh {
+  task: TaskRecord;
+  headMoved: boolean;
+  closed: boolean;
+}
+
+export async function refreshTaskFromGitHub(
+  cfg: K9Config,
+  db: K9Database,
+  taskId: string,
+  log: LogFn = () => {}
+): Promise<TaskGitHubRefresh> {
+  const task = db.getTask(taskId);
+  if (!task) {
+    throw new Error(`Task ${taskId} not found`);
+  }
+  const config = task.status !== "archived" && hasGitHubItem(task) ? scopeTaskOrSkip(cfg, task, log) : null;
+  if (!config || !isGitHubSyncEnabled(config)) {
+    return { task, headMoved: false, closed: false };
+  }
+  let updatedAt: string | null;
+  let headMoved = false;
+  if (task.kind === "pr") {
+    const [pr, live] = await Promise.all([
+      getPR(config.repo, task.number),
+      readPRBaseState(config.repo, task.number),
+    ]);
+    if (live.state !== "OPEN") {
+      return { task, headMoved: false, closed: true };
+    }
+    updatedAt = live.updatedAt;
+    headMoved = Boolean(pr.headRefOid) && task.head_sha !== pr.headRefOid;
+    const ci = await resolvePRCIStatus(config.repo, pr);
+    const ciChecksJson = JSON.stringify(ci.checks);
+    await syncPRMergeState(config, db, taskId, pr, { fetchBase: true });
+    const synced = db.getTask(taskId) || task;
+    if (
+      !isWithinWorkflowApprovalGrace(taskId, pr.headRefOid, ci.ciStatus) &&
+      (synced.ci_status !== ci.ciStatus || synced.ci_checks_json !== ciChecksJson)
+    ) {
+      db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
+    }
+    await syncPRWatchMetadata(config, db, taskId, pr, { log });
+  } else {
+    const issue = await readIssueState(config.repo, task.number);
+    if (issue.state !== "OPEN") {
+      return { task, headMoved: false, closed: true };
+    }
+    updatedAt = issue.updatedAt;
+  }
+  await refreshCommentActivity(
+    db,
+    config.repo,
+    config.pr_policy.self_authors,
+    taskId,
+    updatedAt,
+    task.kind === "pr" ? handedIssuesByPR(db.listTasks(true)).get(handedIssueKey(task)) || [] : [],
+    log
+  );
+  db.setGitHubSyncedAt(taskId, new Date().toISOString());
+  return { task: db.getTask(taskId) || task, headMoved, closed: false };
+}
+
 export async function runGC(
   cfg: K9Config,
   db: K9Database,
@@ -8465,6 +8528,7 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
       }
       if (existing) {
         await syncPRWatchMetadata(config, db, taskId, pr, { log });
+        db.setGitHubSyncedAt(taskId, new Date().toISOString());
       }
       const isSelfPR = isSelfAuthoredPR(config, pr.author?.login);
       const selfMode = config.pr_policy.self_pr_mode;
@@ -8617,6 +8681,9 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
       if (!existing && predatesBaseline(issue.createdAt)) {
         tally.left += 1;
         continue;
+      }
+      if (existing) {
+        db.setGitHubSyncedAt(taskId, new Date().toISOString());
       }
       if (existing?.status === "on_hold") {
         if (

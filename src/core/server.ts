@@ -60,6 +60,7 @@ import {
   refreshDecisionBriefs,
   refreshDecisionSummaryAction,
   refreshIssueBriefs,
+  refreshTaskFromGitHub,
   regenerateDraftAction,
   rejectEvaluationAction,
   replyReviewThreadAction,
@@ -188,6 +189,8 @@ import type {
 import { IPC_ACTIONS } from "./types";
 import { startWebConsoleServer } from "../web/server";
 import type { WebConsoleHandle, WebStreamEvent } from "../web/types";
+
+const TASK_REFRESH_MIN_INTERVAL_MS = 15_000;
 
 const DEMO_ACTIONS = new Set<IpcRequest["action"]>([
   "ping",
@@ -679,6 +682,34 @@ export async function runServerDaemon(): Promise<void> {
     return false;
   };
 
+  const taskRefreshes = new Map<string, { at: number; pending: Promise<boolean> | null }>();
+  const refreshTask = (taskId: string, force: boolean): Promise<boolean> => {
+    const entry = taskRefreshes.get(taskId);
+    if (entry?.pending) {
+      return entry.pending;
+    }
+    if (!force && entry && Date.now() - entry.at < TASK_REFRESH_MIN_INTERVAL_MS) {
+      return Promise.resolve(false);
+    }
+    const cfg = readConfig();
+    if (!cfg) {
+      return Promise.reject(new Error(`config.toml could not be read: ${lastConfigReadError}`));
+    }
+    const pending = refreshTaskFromGitHub(cfg, db, taskId, log)
+      .then((result) => {
+        if (result.headMoved || result.closed) {
+          requestTick();
+        }
+        broadcastSnapshot();
+        return true;
+      })
+      .finally(() => {
+        taskRefreshes.set(taskId, { at: Date.now(), pending: null });
+      });
+    taskRefreshes.set(taskId, { at: entry?.at ?? 0, pending });
+    return pending;
+  };
+
   const executeIssueBriefs = async () => {
     if (briefingIssues || shuttingDown) return;
     const cfg = readConfig();
@@ -1088,6 +1119,15 @@ export async function runServerDaemon(): Promise<void> {
             case "tick": {
               const queued = requestTick(true);
               sendResp(true, { triggered: true, queued });
+              break;
+            }
+            case "refresh_task": {
+              const taskId = String(req.payload?.task_id || "").trim();
+              if (!taskId) {
+                throw new Error("task_id is required");
+              }
+              const refreshed = await refreshTask(taskId, req.payload?.force === true);
+              sendResp(true, { refreshed }, undefined, buildSnapshot());
               break;
             }
             case "gc": {
