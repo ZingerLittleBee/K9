@@ -95,7 +95,12 @@ import {
   type PRMergeReadBack,
   type RunnerlessRetryEvent,
 } from "./github";
-import { handedIssueKey, handedIssuesByPR, refreshCommentActivity } from "./comment-activity";
+import {
+  handedIssueKey,
+  handedIssuesByPR,
+  recountUnreadComments,
+  refreshCommentActivity,
+} from "./comment-activity";
 import {
   commentAuthor,
   discussionSection,
@@ -198,6 +203,7 @@ import type {
   BlockerTier,
   CICheckItem,
   CIStatus,
+  CommentPending,
   DecisionCard,
   DecisionRiskLevel,
   DecisionVerdict,
@@ -4221,6 +4227,7 @@ async function dispatchQueuedTasksOnce(
         request_json: JSON.stringify({ ...launchedRequest, agent_session: agentSession }),
       });
       launched = true;
+      recountUnreadComments(db, task.id);
       const recoveredRetries =
         launchFailures > 0
           ? Math.max(0, (db.getTask(task.id)?.retry_count || 0) - launchFailures)
@@ -4973,6 +4980,7 @@ interface RunRequestPayload {
   prior_findings?: string;
   scratch_worktree?: string;
   gate_fix?: GateFixStage;
+  reads_comments?: boolean;
   assistant_message_id?: string;
   adhoc?: boolean;
   instructions?: string;
@@ -5033,6 +5041,7 @@ function mergeFollowupRequest(
     open_in_rex: Boolean(existing.open_in_rex || incoming.open_in_rex),
     head_sha_before: incoming.head_sha_before ?? existing.head_sha_before,
     gate_fix: incoming.gate_fix ?? existing.gate_fix,
+    reads_comments: incoming.reads_comments || existing.reads_comments || undefined,
     assistant_message_id: incoming.assistant_message_id || existing.assistant_message_id,
     prior_status: existing.prior_status,
     prior_summary: existing.prior_summary,
@@ -6183,6 +6192,30 @@ function commentResponse(db: K9Database, task: TaskRecord): CommentResponse | nu
   return null;
 }
 
+export function commentPending(cfg: K9Config, db: K9Database, task: TaskRecord): CommentPending | null {
+  const config = task.status !== "archived" && hasGitHubItem(task) ? tryScopeConfigForTask(cfg, task) : null;
+  if (!config) {
+    return null;
+  }
+  if (
+    task.status === "running" ||
+    task.status === "awaiting_input" ||
+    task.ci_fix_loop_active === 1 ||
+    db.nextPendingRun(task.id)
+  ) {
+    return { state: "queued", reason: "after_run" };
+  }
+  if (commentResponse(db, task)) {
+    return followsUpAutomatically(config, task)
+      ? { state: "queued", reason: "next_sync" }
+      : { state: "skipped", reason: "manual_autonomy" };
+  }
+  if (task.status === "needs_decision" || task.status === "on_hold" || task.status === "failed") {
+    return { state: "skipped", reason: task.status };
+  }
+  return { state: "skipped", reason: "status" };
+}
+
 function commentFollowupMessage(
   task: TaskRecord,
   fresh: GitHubComment[],
@@ -6266,6 +6299,7 @@ async function handleNewComments(
       await followupTaskAction(config, db, task.id, {
         message: commentFollowupMessage(task, fresh, earlier),
         requestedBy: "autonomy",
+        readsComments: true,
         log,
       });
       log(
@@ -8171,7 +8205,9 @@ export async function runGC(
             updatedAt,
             task.kind === "pr" ? handedIssues.get(handedIssueKey(task)) || [] : [],
             log
-          ).catch(() => false)
+          )
+            .catch(() => false)
+            .then(() => recountUnreadComments(db, task.id))
         )
     );
 
@@ -10270,6 +10306,7 @@ export async function followupTaskAction(
     preferredEngine?: string | null;
     requestedBy?: RunRequester;
     gateFix?: GateFixStage;
+    readsComments?: boolean;
     log?: LogFn;
   }
 ): Promise<TaskRecord> {
@@ -10461,6 +10498,7 @@ export async function followupTaskAction(
       open_in_rex: Boolean(options.openInRex),
       head_sha_before: headShaBefore,
       gate_fix: options.gateFix,
+      reads_comments: options.readsComments || undefined,
       assistant_message_id: assistantPlaceholder.id,
     },
     runEngine: nextEngine,

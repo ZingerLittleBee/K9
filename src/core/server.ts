@@ -34,6 +34,7 @@ import {
   checkArmedAutoMerges,
   cleanDiskAction,
   closeTaskAction,
+  commentPending,
   createFeatureEvalAction,
   createIssueAction,
   createPRFromIssueAction,
@@ -1812,7 +1813,8 @@ export async function runServerDaemon(): Promise<void> {
               if (!task) {
                 throw new Error(taskId ? `Task ${taskId} not found` : "task_id is required");
               }
-              sendResp(true, taskCommentsResponse(task));
+              const cfg = readConfig();
+              sendResp(true, taskCommentsResponse(db, task, cfg ? commentPending(cfg, db, task) : null));
               break;
             }
             case "set_comments_read": {

@@ -135,6 +135,8 @@ function buildCommentLines(comments: ReaderComments | null, width: number): Read
       entry.path,
       entry.source,
       `${formatAge(entry.created_at)} ago`,
+      entry.mine ? "you" : null,
+      entry.k9_state ? `K9 ${entry.k9_state}` : null,
       entry.unread ? "NEW" : null,
     ]
       .filter(Boolean)

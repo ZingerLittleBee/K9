@@ -592,6 +592,23 @@ export interface CommentActivityEntry {
   state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | null;
   path: string | null;
   source: string | null;
+  mine?: boolean;
+}
+
+export type CommentK9State = "read" | "reading" | "queued" | "skipped";
+
+export type CommentK9Reason =
+  | "after_run"
+  | "next_sync"
+  | "needs_decision"
+  | "on_hold"
+  | "failed"
+  | "manual_autonomy"
+  | "status";
+
+export interface CommentPending {
+  state: "queued" | "skipped";
+  reason: CommentK9Reason;
 }
 
 export interface TaskCommentsResponse {
@@ -599,7 +616,9 @@ export interface TaskCommentsResponse {
   read_at: string;
   latest_comment_at: string | null;
   unread_count: number;
-  comments: Array<CommentActivityEntry & { unread: boolean }>;
+  comments: Array<
+    CommentActivityEntry & { unread: boolean; k9_state?: CommentK9State; k9_reason?: CommentK9Reason }
+  >;
 }
 
 export type DraftKind = "comment" | "close" | "merge";

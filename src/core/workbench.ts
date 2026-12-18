@@ -36,6 +36,7 @@ import {
   cancelFixCILoopAction,
   cleanDiskAction,
   closeTaskAction,
+  commentPending,
   createFeatureEvalAction,
   createIssueAction,
   createPRFromIssueAction,
@@ -2816,11 +2817,12 @@ const TOOLS: ToolHandler[] = [
   {
     name: "get_task_comments",
     description:
-      "Comments, reviews and inline review comments on a task's GitHub PR or issue as K9 last synced them (oldest first, newest last), marking the ones the maintainer has not read.",
+      "Comments, reviews and inline review comments on a task's GitHub PR or issue as K9 last synced them (oldest first, newest last), marking the maintainer's own, the ones neither the maintainer nor K9 has read, and whether a K9 run has read each conversation comment.",
     parameters: taskSchema({ limit: { type: "integer", minimum: 1, maximum: 50, description: "Latest comments to return (default 20)" } }),
     effect: "read",
-    run: async (input, { host }) => {
-      const response = taskCommentsResponse(requireTask(host.db, input));
+    run: async (input, { host, config }) => {
+      const task = requireTask(host.db, input);
+      const response = taskCommentsResponse(host.db, task, commentPending(config, host.db, task));
       const limit = Math.min(50, Math.max(1, Number(input.limit) || 20));
       return prune({
         task_id: response.task_id,
@@ -2835,7 +2837,10 @@ const TOOLS: ToolHandler[] = [
               kind: comment.kind,
               author: comment.author,
               created_at: comment.created_at,
+              mine: comment.mine || undefined,
               unread: comment.unread || undefined,
+              k9: comment.k9_state,
+              k9_reason: comment.k9_reason,
               state: comment.state,
               path: comment.path,
               url: comment.url,

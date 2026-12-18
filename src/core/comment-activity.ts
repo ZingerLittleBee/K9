@@ -1,6 +1,14 @@
 import type { K9Database } from "./db";
 import { fetchItemActivity, readIssueState, type GitHubActivityItem } from "./github";
-import type { CommentActivityEntry, TaskCommentsResponse, TaskRecord } from "./types";
+import type {
+  CommentActivityEntry,
+  CommentK9Reason,
+  CommentK9State,
+  CommentPending,
+  RunRecord,
+  TaskCommentsResponse,
+  TaskRecord,
+} from "./types";
 
 const BODY_CHAR_LIMIT = 1500;
 const STORED_ENTRY_LIMIT = 30;
@@ -45,17 +53,10 @@ export function activityEntries(
   for (const item of items) {
     const login = item.author.toLowerCase();
     const createdAt = normalizedTime(item.createdAt);
-    if (
-      !createdAt ||
-      item.viewerDidAuthor ||
-      item.isBot ||
-      item.isMinimized ||
-      !item.body.trim() ||
-      self.has(login) ||
-      login.endsWith("[bot]")
-    ) {
+    if (!createdAt || item.isBot || item.isMinimized || !item.body.trim() || login.endsWith("[bot]")) {
       continue;
     }
+    const mine = item.viewerDidAuthor || self.has(login);
     entries.push({
       id: item.id,
       kind: item.kind,
@@ -66,6 +67,7 @@ export function activityEntries(
       state: item.state,
       path: item.path,
       source,
+      ...(mine ? { mine: true } : {}),
     });
   }
   return entries;
@@ -75,9 +77,68 @@ function newestFirst(entries: CommentActivityEntry[]): CommentActivityEntry[] {
   return [...entries].sort((a, b) => timeOf(b.created_at) - timeOf(a.created_at) || a.id.localeCompare(b.id));
 }
 
-function countUnread(entries: CommentActivityEntry[], cursor: string): number {
+function readsComments(run: RunRecord): boolean {
+  if (run.kind === "default") {
+    return true;
+  }
+  if (run.kind !== "followup") {
+    return false;
+  }
+  try {
+    return JSON.parse(run.request_json || "{}").reads_comments === true;
+  } catch {
+    return false;
+  }
+}
+
+function k9CommentReads(db: K9Database, taskId: string): { read: number; reading: number } {
+  let read = 0;
+  let reading = 0;
+  for (const run of db.listRuns(taskId)) {
+    if (!run.started_at || !readsComments(run)) {
+      continue;
+    }
+    const startedAt = timeOf(run.started_at);
+    if (run.status === "done") {
+      read = Math.max(read, startedAt);
+    } else if (run.status === "running") {
+      reading = Math.max(reading, startedAt);
+    }
+  }
+  return { read, reading };
+}
+
+function isUnread(entry: CommentActivityEntry, cursorTime: number, k9ReadTime: number): boolean {
+  const createdAt = timeOf(entry.created_at);
+  return !entry.mine && createdAt > cursorTime && createdAt > k9ReadTime;
+}
+
+function countUnread(entries: CommentActivityEntry[], cursor: string, k9ReadTime: number): number {
   const cursorTime = timeOf(cursor);
-  return entries.filter((entry) => timeOf(entry.created_at) > cursorTime).length;
+  return entries.filter((entry) => isUnread(entry, cursorTime, k9ReadTime)).length;
+}
+
+function k9ReadTime(db: K9Database, taskId: string): number {
+  const reads = k9CommentReads(db, taskId);
+  return Math.max(reads.read, reads.reading);
+}
+
+function k9CommentState(
+  entry: CommentActivityEntry,
+  reads: { read: number; reading: number },
+  pending: CommentPending | null
+): { k9_state?: CommentK9State; k9_reason?: CommentK9Reason } {
+  if (entry.mine || entry.kind !== "comment" || entry.source) {
+    return {};
+  }
+  const createdAt = timeOf(entry.created_at);
+  if (createdAt <= reads.read) {
+    return { k9_state: "read" };
+  }
+  if (createdAt <= reads.reading) {
+    return { k9_state: "reading" };
+  }
+  return pending ? { k9_state: pending.state, k9_reason: pending.reason } : {};
 }
 
 export function storedCommentActivity(task: Pick<TaskRecord, "comment_activity_json">): CommentActivityEntry[] {
@@ -92,10 +153,16 @@ export function storedCommentActivity(task: Pick<TaskRecord, "comment_activity_j
   }
 }
 
-export function taskCommentsResponse(task: TaskRecord): TaskCommentsResponse {
+export function taskCommentsResponse(
+  db: K9Database,
+  task: TaskRecord,
+  pending: CommentPending | null = null
+): TaskCommentsResponse {
   const cursor = commentReadCursor(task);
   const cursorTime = timeOf(cursor);
   const archived = task.status === "archived";
+  const reads = k9CommentReads(db, task.id);
+  const readTime = Math.max(reads.read, reads.reading);
   return {
     task_id: task.id,
     read_at: cursor,
@@ -103,9 +170,19 @@ export function taskCommentsResponse(task: TaskRecord): TaskCommentsResponse {
     unread_count: archived ? 0 : task.unread_comment_count,
     comments: storedCommentActivity(task).map((entry) => ({
       ...entry,
-      unread: !archived && timeOf(entry.created_at) > cursorTime,
+      unread: !archived && isUnread(entry, cursorTime, readTime),
+      ...(archived ? {} : k9CommentState(entry, reads, pending)),
     })),
   };
+}
+
+export function recountUnreadComments(db: K9Database, taskId: string): boolean {
+  const task = db.getTask(taskId);
+  if (!task || task.status === "archived") {
+    return false;
+  }
+  const unread = countUnread(storedCommentActivity(task), commentReadCursor(task), k9ReadTime(db, task.id));
+  return db.setUnreadCommentCount(task.id, unread);
 }
 
 export function markCommentsRead(db: K9Database, taskId: string, through: string | null | undefined): boolean {
@@ -119,7 +196,10 @@ export function markCommentsRead(db: K9Database, taskId: string, through: string
   }
   const current = commentReadCursor(task);
   const cursor = timeOf(target) > timeOf(current) ? target : current;
-  const unread = Math.min(task.unread_comment_count, countUnread(storedCommentActivity(task), cursor));
+  const unread = Math.min(
+    task.unread_comment_count,
+    countUnread(storedCommentActivity(task), cursor, k9ReadTime(db, task.id))
+  );
   return db.setCommentsRead(task.id, cursor, unread);
 }
 
@@ -159,10 +239,11 @@ function writeActivity(db: K9Database, taskId: string, entries: CommentActivityE
     return false;
   }
   const sorted = newestFirst(entries);
+  const latest = sorted.find((entry) => !entry.mine);
   return db.setCommentActivity(task.id, {
-    latest_comment_at: sorted[0]?.created_at ?? null,
-    latest_comment_author: sorted[0]?.author ?? null,
-    unread_comment_count: countUnread(sorted, commentReadCursor(task)),
+    latest_comment_at: latest?.created_at ?? null,
+    latest_comment_author: latest?.author ?? null,
+    unread_comment_count: countUnread(sorted, commentReadCursor(task), k9ReadTime(db, task.id)),
     comment_activity_json: sorted.length > 0 ? JSON.stringify(sorted.slice(0, STORED_ENTRY_LIMIT)) : null,
   });
 }

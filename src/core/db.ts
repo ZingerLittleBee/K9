@@ -314,6 +314,10 @@ export class K9Database {
         .query("UPDATE tasks SET comments_read_at = ? WHERE comments_read_at IS NULL")
         .run(new Date().toISOString());
     }
+    if (this.getMeta("comment_activity_version") !== "2") {
+      this.db.exec("UPDATE tasks SET comments_scanned_at = NULL");
+      this.setMeta("comment_activity_version", "2");
+    }
     this.assertColumn("workbench_sessions", "project_id");
 
     this.db.exec(`
@@ -886,6 +890,13 @@ export class K9Database {
         "UPDATE tasks SET comments_read_at = ?, unread_comment_count = ? WHERE id = ? AND (comments_read_at IS NOT ? OR unread_comment_count IS NOT ?)"
       )
       .run(readAt, unreadCount, id, readAt, unreadCount);
+    return res.changes > 0;
+  }
+
+  setUnreadCommentCount(id: string, unreadCount: number): boolean {
+    const res = this.db
+      .query("UPDATE tasks SET unread_comment_count = ? WHERE id = ? AND unread_comment_count IS NOT ?")
+      .run(unreadCount, id, unreadCount);
     return res.changes > 0;
   }
 
