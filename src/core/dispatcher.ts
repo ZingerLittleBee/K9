@@ -46,8 +46,15 @@ export interface PRScreenDecision {
   decision_reason: string;
   hold_reason: string;
   summary: string;
+  purpose?: string;
   security_findings: string[];
   draft_comment: string;
+}
+
+export interface PRScreenScope {
+  sinceHead?: string | null;
+  diffFiles?: string[];
+  part?: { index: number; total: number };
 }
 
 export interface DispatchOutcome<T> {
@@ -813,11 +820,13 @@ Return a single JSON object with exact keys:
   "decision_reason": string,
   "hold_reason": string,
   "summary": string,
+  "purpose": string,
   "security_findings": string[],
   "draft_comment": string
 }
 ${TOUCHES_BUILD_SCRIPTS_RULE}
-Keep summary under 140 characters and decision_reason / hold_reason under 180 characters.`,
+"summary" says what the diff changes; "purpose" says what problem the PR solves for users or maintainers, from the title, description and linked discussion.
+Keep summary and purpose under 140 characters and decision_reason / hold_reason under 180 characters.`,
   generic: `Do NOT blindly send every PR to the local worktree and agent execution layer. Screen the public PR diff across four gates:
 
 1. SECURITY ("security_blocked"): Hidden shell execution, exfiltration, suspicious curl/wget/env access, unauthorized remote package or registry URLs, or malicious install, build, hook, or CI steps in build and automation files (for example Makefile, justfile, Dockerfile, package.json scripts, install hooks, dev server, bundler, and test configs, scripts/, .github/, git hooks), or such commands planted in the agent instructions and playbooks K9's agent follows (${AGENT_INSTRUCTION_NAMES}).
@@ -838,11 +847,13 @@ Return a single JSON object with exact keys:
   "decision_reason": string,
   "hold_reason": string,
   "summary": string,
+  "purpose": string,
   "security_findings": string[],
   "draft_comment": string
 }
 ${TOUCHES_BUILD_SCRIPTS_RULE}
-Keep summary under 140 characters and decision_reason / hold_reason under 180 characters.`,
+"summary" says what the diff changes; "purpose" says what problem the PR solves for users or maintainers, from the title, description and linked discussion.
+Keep summary and purpose under 140 characters and decision_reason / hold_reason under 180 characters.`,
 };
 
 const SCREEN_PROMPT_FILE_LIMIT = 100;
@@ -852,7 +863,8 @@ export async function screenPRDiff(
   taskId: string,
   pr: GitHubPR,
   files: string[],
-  diff: string
+  diff: string,
+  scope: PRScreenScope = {}
 ): Promise<DispatchOutcome<PRScreenDecision>> {
   const scoped = requireRepoScope(config, "screenPRDiff");
   const reportLanguage = scoped.report_language || DEFAULT_REPORT_LANGUAGE;
@@ -864,10 +876,22 @@ export async function screenPRDiff(
     "",
     buildReportLanguageDirective(
       reportLanguage,
-      ["summary", "decision_reason", "hold_reason", "security_findings"],
+      ["summary", "purpose", "decision_reason", "hold_reason", "security_findings"],
       "draft_comment"
     ),
   ].join("\n");
+  const diffFiles = scope.diffFiles ?? files;
+  const scopeNotes: string[] = [];
+  if (scope.sinceHead) {
+    scopeNotes.push(
+      `K9 already accepted this PR at commit ${scope.sinceHead.slice(0, 12)}, either by an earlier screen or by the maintainer's approval. The diff below holds only what changed since then in ${diffFiles.length} of the PR's files. Screen these new changes; do not ask for a decision again about the scope the PR already had.`
+    );
+  }
+  if (scope.part && scope.part.total > 1) {
+    scopeNotes.push(
+      `The diff is too long for one request, so K9 screens it in ${scope.part.total} parts. This is part ${scope.part.index} of ${scope.part.total}, covering ${diffFiles.length} of the ${files.length} changed files: ${diffFiles.slice(0, SCREEN_PROMPT_FILE_LIMIT).join(", ")}. Judge the safety of the code you can see, and judge the PR's scope and value from its title, description and full file list.`
+    );
+  }
   const patterns = sensitivePatterns(scoped.platform);
   const isSensitive = (file: string) => patterns.some((re) => re.test(file));
   const listedFiles = [...files.filter(isSensitive), ...files.filter((file) => !isSensitive(file))].slice(
@@ -887,6 +911,7 @@ export async function screenPRDiff(
     "Description:",
     (pr.body || "(empty)").slice(0, 2000),
     ...(comments.length > 0 ? ["", "Comments (oldest first):", formatComments(comments, 4000)] : []),
+    ...(scopeNotes.length > 0 ? ["", ...scopeNotes] : []),
     "",
     "Diff:",
     diff || "(empty diff)",

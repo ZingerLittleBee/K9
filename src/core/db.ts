@@ -283,6 +283,7 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN unread_comment_count INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE tasks ADD COLUMN comment_activity_json TEXT",
       "ALTER TABLE tasks ADD COLUMN github_synced_at TEXT",
+      "ALTER TABLE tasks ADD COLUMN screen_json TEXT",
       "ALTER TABLE workbench_sessions ADD COLUMN project_id TEXT",
       "CREATE INDEX IF NOT EXISTS tasks_repo_key_number ON tasks (repo_key, number)",
     ];
@@ -306,6 +307,7 @@ export class K9Database {
       "unread_comment_count",
       "comment_activity_json",
       "github_synced_at",
+      "screen_json",
     ]) {
       this.assertColumn("tasks", column);
     }

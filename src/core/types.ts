@@ -479,6 +479,26 @@ export type ArchiveReason =
   | "handed_to_pr"
   | "merged_local";
 
+export type PRScreenCoverage = "full" | "since_accepted" | "parts" | "unscreened";
+
+export interface PRScreenRecord {
+  head_sha: string;
+  screened_at: string;
+  provider: string;
+  coverage: PRScreenCoverage;
+  since_head: string | null;
+  parts: number;
+  decision: string;
+  summary: string;
+  purpose: string;
+  reason: string;
+  findings: string[];
+  files: string[];
+  screened_files: string[];
+  oversized_files: string[];
+  build_files: string[];
+}
+
 export interface TaskRecord {
   id: string;
   repo_key: string | null;
@@ -544,6 +564,7 @@ export interface TaskRecord {
   unread_comment_count: number;
   comment_activity_json: string | null;
   github_synced_at: string | null;
+  screen_json: string | null;
   base_branch: string | null;
   head_ref_name: string | null;
   parent_task_id: string | null;

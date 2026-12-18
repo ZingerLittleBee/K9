@@ -215,6 +215,7 @@ import type {
   IssueBrief,
   K9Config,
   MergeableStatus,
+  PRScreenRecord,
   RelatedPRRecord,
   RepoScopedConfig,
   RunKind,
@@ -505,6 +506,7 @@ const PR_DIFF_FETCH_DELAYS_MS = [0, 2000, 6000];
 const PR_SCREEN_MAX_FILES = 300;
 const PR_SCREEN_MAX_DIFF_LINES = 20000;
 const PR_SCREEN_MAX_DIFF_CHARS = 100000;
+const PR_SCREEN_MAX_PARTS = 4;
 const PR_DIFF_GIT_ARGS = [
   "-c",
   "diff.noprefix=false",
@@ -561,14 +563,112 @@ async function screenDiffBase(
   return source.kind === "commit" ? { ref: source.sha, refspec: null } : onBranch(config.base_branch);
 }
 
+interface PRDiffPart {
+  files: string[];
+  diff: string;
+}
+
+interface PRChanges {
+  files: string[];
+  diffFiles: string[];
+  diff: string;
+  parts: PRDiffPart[];
+  oversized: string[];
+  sinceHead: string | null;
+  error: string | null;
+  tooLarge: boolean;
+}
+
+function diffBlockPath(block: string): string {
+  const headerLines: string[] = [];
+  for (const line of block.split("\n")) {
+    if (line.startsWith("@@")) {
+      break;
+    }
+    headerLines.push(line);
+  }
+  const added = headerLines.find((line) => line.startsWith("+++ b/") || line.startsWith("rename to "));
+  if (added) {
+    return added.startsWith("+++ b/") ? added.slice(6) : added.slice(10);
+  }
+  const removed = headerLines.find((line) => line.startsWith("--- a/"));
+  if (removed) {
+    return removed.slice(6);
+  }
+  const header = headerLines[0] || "";
+  const at = header.lastIndexOf(" b/");
+  return at === -1 ? header.replace(/^diff --git /, "") : header.slice(at + 3);
+}
+
+function packDiffParts(diff: string): { parts: PRDiffPart[]; oversized: string[] } {
+  const starts: number[] = [];
+  const pattern = /^diff --git /gm;
+  for (let match = pattern.exec(diff); match; match = pattern.exec(diff)) {
+    starts.push(match.index);
+  }
+  const parts: PRDiffPart[] = [];
+  const oversized: string[] = [];
+  let current: PRDiffPart | null = null;
+  for (const [index, start] of starts.entries()) {
+    const block = diff.slice(start, starts[index + 1] ?? diff.length);
+    const file = diffBlockPath(block);
+    if (block.length > PR_SCREEN_MAX_DIFF_CHARS) {
+      oversized.push(file);
+      continue;
+    }
+    if (!current || current.diff.length + block.length > PR_SCREEN_MAX_DIFF_CHARS) {
+      current = { files: [], diff: "" };
+      parts.push(current);
+    }
+    current.files.push(file);
+    current.diff += block;
+  }
+  return { parts, oversized };
+}
+
+async function filesChangedSince(
+  config: RepoScopedConfig,
+  diffCommand: string[],
+  sinceHead: string,
+  headSha: string
+): Promise<string[] | null> {
+  const present = await runCommand(["git", "-C", config.repo_path, "cat-file", "-e", `${sinceHead}^{commit}`], {
+    timeoutMs: 10000,
+  });
+  if (present.exitCode !== 0) {
+    const fetched = await runCommand(
+      ["git", "-C", config.repo_path, "fetch", "--no-tags", "--no-write-fetch-head", "origin", sinceHead],
+      { timeoutMs: 60000 }
+    );
+    if (fetched.exitCode !== 0) {
+      return null;
+    }
+  }
+  const res = await runCommand([...diffCommand, "--no-renames", "--name-only", "-z", sinceHead, headSha, "--"], {
+    timeoutMs: 30000,
+  });
+  return res.exitCode === 0 ? res.stdout.split("\0").filter(Boolean) : null;
+}
+
 async function fetchPRChanges(
   config: RepoScopedConfig,
   db: K9Database,
-  pr: GitHubPR
-): Promise<{ files: string[]; diff: string; error: string | null; tooLarge: boolean }> {
+  pr: GitHubPR,
+  acceptedHead: string | null = null
+): Promise<PRChanges> {
+  const failed = (error: string, tooLarge: boolean, files: string[] = []): PRChanges => ({
+    files,
+    diffFiles: [],
+    diff: "",
+    parts: [],
+    oversized: [],
+    sinceHead: null,
+    error,
+    tooLarge,
+  });
   const headSha = (pr.headRefOid || "").trim();
   if (!isCommitSha(headSha)) {
-    return { files: [], diff: "", error: `PR #${pr.number} has no head commit to screen`, tooLarge: false };
+    return failed(`PR #${pr.number} has no head commit to screen`, false);
   }
   const base = await screenDiffBase(config, db, pr);
   const range = `${base.ref}...${headSha}`;
@@ -603,49 +703,165 @@ async function fetchPRChanges(
     }
     const files = filesRes.stdout.split("\0").filter(Boolean);
     if (files.length > PR_SCREEN_MAX_FILES) {
-      return {
-        files: [],
-        diff: "",
-        error: `${files.length} changed files, more than the ${PR_SCREEN_MAX_FILES} K9 screens`,
-        tooLarge: true,
-      };
+      return failed(`${files.length} changed files, more than the ${PR_SCREEN_MAX_FILES} K9 screens`, true);
     }
-    const statRes = await runCommand([...diffCommand, "--shortstat", range, "--"], { timeoutMs: 30000 });
+    let sinceHead: string | null = null;
+    let diffFiles = files;
+    let diffArgs = [range, "--"];
+    if (acceptedHead && isCommitSha(acceptedHead) && acceptedHead !== headSha) {
+      const changedSince = await filesChangedSince(config, diffCommand, acceptedHead, headSha);
+      if (changedSince) {
+        const changed = new Set(changedSince);
+        sinceHead = acceptedHead;
+        diffFiles = files.filter((file) => changed.has(file));
+        diffArgs = ["--no-renames", acceptedHead, headSha, "--", ...diffFiles.map((file) => `:(literal)${file}`)];
+      }
+    }
+    if (sinceHead && diffFiles.length === 0) {
+      return { files, diffFiles, diff: "", parts: [], oversized: [], sinceHead, error: null, tooLarge: false };
+    }
+    const statRes = await runCommand([...diffCommand, "--shortstat", ...diffArgs], { timeoutMs: 30000 });
     const statCounts: string[] = statRes.stdout.match(/\d+(?= (?:insertion|deletion))/g) || [];
     const changedLines = statCounts.reduce((sum, count) => sum + Number(count), 0);
     if (changedLines > PR_SCREEN_MAX_DIFF_LINES) {
-      return {
-        files: [],
-        diff: "",
-        error: `${changedLines} changed lines, more than the ${PR_SCREEN_MAX_DIFF_LINES} diff lines K9 screens`,
-        tooLarge: true,
-      };
+      return failed(
+        `${changedLines} changed lines, more than the ${PR_SCREEN_MAX_DIFF_LINES} diff lines K9 screens`,
+        true,
+        files
+      );
     }
-    const diffRes = await runCommand([...diffCommand, range, "--"], { timeoutMs: 60000 });
+    const diffRes = await runCommand([...diffCommand, ...diffArgs], { timeoutMs: 60000 });
     if (diffRes.exitCode !== 0) {
       error = `git diff of ${shortSha(headSha)} failed: ${diffRes.stderr.trim() || `exit ${diffRes.exitCode}`}`;
       continue;
     }
-    const diffLines = diffRes.stdout ? diffRes.stdout.replace(/\n$/, "").split("\n").length : 0;
+    const diff = diffRes.stdout;
+    const diffLines = diff ? diff.replace(/\n$/, "").split("\n").length : 0;
     if (diffLines > PR_SCREEN_MAX_DIFF_LINES) {
-      return {
-        files: [],
-        diff: "",
-        error: `${diffLines} diff lines, more than the ${PR_SCREEN_MAX_DIFF_LINES} K9 screens`,
-        tooLarge: true,
-      };
+      return failed(`${diffLines} diff lines, more than the ${PR_SCREEN_MAX_DIFF_LINES} K9 screens`, true, files);
     }
-    if (diffRes.stdout.length > PR_SCREEN_MAX_DIFF_CHARS) {
-      return {
-        files: [],
-        diff: "",
-        error: `${diffRes.stdout.length} diff characters, more than the ${PR_SCREEN_MAX_DIFF_CHARS} K9 screens`,
-        tooLarge: true,
-      };
+    const { parts, oversized } =
+      diff.length > PR_SCREEN_MAX_DIFF_CHARS
+        ? packDiffParts(diff)
+        : { parts: [{ files: diffFiles, diff }], oversized: [] as string[] };
+    if (parts.length > PR_SCREEN_MAX_PARTS) {
+      return failed(
+        `${diff.length} diff characters, more than the ${PR_SCREEN_MAX_DIFF_CHARS * PR_SCREEN_MAX_PARTS} K9 screens`,
+        true,
+        files
+      );
     }
-    return { files, diff: diffRes.stdout, error: null, tooLarge: false };
+    return { files, diffFiles, diff, parts, oversized, sinceHead, error: null, tooLarge: false };
   }
-  return { files: [], diff: "", error, tooLarge: false };
+  return failed(error, false);
+}
+
+function oversizedFilesReason(config: K9Config, oversized: string[]): string {
+  const list = oversized.slice(0, 5).join(", ") + (oversized.length > 5 ? ` +${oversized.length - 5}` : "");
+  return isChineseReportLanguage(config.report_language)
+    ? `${oversized.length} 个文件的 diff 单个就超过 ${PR_SCREEN_MAX_DIFF_CHARS} 字符，K9 没有筛查它们（${list}），所以不会自动在这台 Mac 上运行这个 PR，先等你决定。其余改动已经筛查。`
+    : `${oversized.length} file(s) have a diff over ${PR_SCREEN_MAX_DIFF_CHARS} characters each, so K9 did not screen them (${list}) and will not run this PR on this Mac until you decide. The rest of the change was screened.`;
+}
+
+function mergeScreenOutcomes(
+  config: K9Config,
+  outcomes: DispatchOutcome<PRScreenDecision>[],
+  oversized: string[]
+): DispatchOutcome<PRScreenDecision> {
+  const results = outcomes.map((outcome) => outcome.result);
+  const decisions = results.map((result) => result.decision);
+  let decision: PRScreenDecision["decision"] = decisions.includes("security_blocked")
+    ? "security_blocked"
+    : decisions.every((value) => value === decisions[0])
+      ? decisions[0]
+      : decisions.every((value) => value === "proceed" || value === "on_hold")
+        ? "proceed"
+        : "needs_decision";
+  const unique = (values: Array<string | undefined>, limit = Infinity): string[] =>
+    [...new Set(values.map((value) => (value || "").trim()).filter(Boolean))].slice(0, limit);
+  const deciding = results.filter((result) =>
+    decision === "needs_decision" ? result.decision !== "proceed" && result.decision !== "on_hold" : result.decision === decision
+  );
+  let decisionReason = unique(deciding.map((result) => result.decision_reason), 3).join(" ");
+  if (oversized.length > 0 && (decision === "proceed" || decision === "on_hold" || decision === "needs_decision")) {
+    decision = "needs_decision";
+    decisionReason = [oversizedFilesReason(config, oversized), decisionReason].filter(Boolean).join(" ");
+  }
+  return {
+    provider: unique(outcomes.map((outcome) => outcome.provider)).join("+"),
+    result: {
+      decision,
+      touches_build_scripts: results.some((result) => result.touches_build_scripts === true),
+      decision_reason: decisionReason,
+      hold_reason: decision === "on_hold" ? unique(results.map((result) => result.hold_reason), 2).join(" ") : "",
+      summary: unique(results.map((result) => result.summary)).join(" "),
+      purpose: unique(results.map((result) => result.purpose), 1)[0] || "",
+      security_findings: unique(
+        results.flatMap((result) => (Array.isArray(result.security_findings) ? result.security_findings : []))
+      ),
+      draft_comment:
+        decision === "close_recommended" || decision === "security_blocked"
+          ? unique(deciding.map((result) => result.draft_comment), 1)[0] || ""
+          : "",
+    },
+  };
+}
+
+async function screenPRChanges(
+  config: RepoScopedConfig,
+  taskId: string,
+  pr: GitHubPR,
+  changes: PRChanges
+): Promise<DispatchOutcome<PRScreenDecision>> {
+  if (changes.parts.length === 0) {
+    return {
+      provider: "k9",
+      result: unscreenedPRDecision(config, {
+        kind: "diff_too_large",
+        error: `${changes.oversized.length} files over ${PR_SCREEN_MAX_DIFF_CHARS} diff characters each`,
+      }),
+    };
+  }
+  const total = changes.parts.length;
+  const outcomes = await Promise.all(
+    changes.parts.map((part, index) =>
+      screenPRDiff(config, taskId, pr, changes.files, part.diff, {
+        sinceHead: changes.sinceHead,
+        diffFiles: part.files,
+        part: { index: index + 1, total },
+      })
+    )
+  );
+  return outcomes.length === 1 && changes.oversized.length === 0
+    ? outcomes[0]
+    : mergeScreenOutcomes(config, outcomes, changes.oversized);
+}
+
+function buildPRScreenRecord(
+  pr: GitHubPR,
+  provider: string,
+  screen: PRScreenDecision,
+  changes: PRChanges | null,
+  buildFiles: string[]
+): PRScreenRecord {
+  const unscreened = provider === "k9" || !changes || Boolean(changes.error);
+  return {
+    head_sha: pr.headRefOid,
+    screened_at: new Date().toISOString(),
+    provider,
+    coverage: unscreened ? "unscreened" : changes.sinceHead ? "since_accepted" : changes.parts.length > 1 ? "parts" : "full",
+    since_head: changes?.sinceHead ?? null,
+    parts: unscreened ? 0 : changes.parts.length,
+    decision: screen.decision,
+    summary: unscreened ? "" : (screen.summary || "").trim(),
+    purpose: unscreened ? "" : (screen.purpose || "").trim(),
+    reason: ((screen.decision === "on_hold" ? screen.hold_reason : screen.decision_reason) || "").trim(),
+    findings: Array.isArray(screen.security_findings) ? screen.security_findings.filter(Boolean) : [],
+    files: changes?.files ?? [],
+    screened_files: unscreened ? [] : changes.parts.flatMap((part) => part.files),
+    oversized_files: changes?.oversized ?? [],
+    build_files: buildFiles,
+  };
 }
 
 function unscreenedPRDecision(
@@ -1744,10 +1960,13 @@ async function enqueuePRAtHead(
 
   let files: string[] = [];
   let buildFiles: string[] = [];
+  let changes: PRChanges | null = null;
+  let unchangedSinceAccepted = false;
   let screened: DispatchOutcome<PRScreenDecision> | null = null;
+  let screenRecord: PRScreenRecord | null = null;
   let screenError = "";
   if (!options.force && !pr.isDraft && !branchUpdate?.ok) {
-    const changes = await fetchPRChanges(config, db, pr);
+    changes = await fetchPRChanges(config, db, pr, previouslyAcceptedHead);
     files = changes.files;
     if (changes.error) {
       const selfBypassed = isSelfBypassedPR(config, pr.author?.login);
@@ -1767,10 +1986,24 @@ async function enqueuePRAtHead(
           }),
         };
       }
+    } else if (changes.sinceHead && changes.diffFiles.length === 0) {
+      unchangedSinceAccepted = true;
     } else {
-      buildFiles = sensitiveBuildFiles(files, changes.diff, config.platform);
+      buildFiles = sensitiveBuildFiles(changes.diffFiles, changes.diff, config.platform);
+      if (changes.sinceHead) {
+        log(
+          `Screening ${changes.diffFiles.length} of ${files.length} files of ${taskId} that changed since the accepted head ${shortSha(changes.sinceHead)}`
+        );
+      }
+      if (changes.parts.length > 1 || changes.oversized.length > 0) {
+        log(
+          `Screening ${taskId} in ${changes.parts.length} part(s)${
+            changes.oversized.length > 0 ? `; ${changes.oversized.length} file(s) too large to screen` : ""
+          }`
+        );
+      }
       try {
-        screened = await screenPRDiff(config, taskId, pr, files, changes.diff);
+        screened = await screenPRChanges(config, taskId, pr, changes);
       } catch (err) {
         screenError = err instanceof Error ? err.message : String(err);
         log(`PR pre-screen error for ${taskId}: ${screenError}`);
@@ -1863,7 +2096,9 @@ async function enqueuePRAtHead(
 
   let screenSummary = branchUpdate?.ok
     ? `Accepted the merge of ${pr.baseRefName} into the approved head; queued for PR verification`
-    : "Queued for PR verification";
+    : unchangedSinceAccepted
+      ? "None of the PR's files changed since the accepted head; queued for PR verification"
+      : "Queued for PR verification";
   if (screened) {
     const touchesBuildScripts = screened.result.touches_build_scripts === true;
     const held =
@@ -1876,6 +2111,7 @@ async function enqueuePRAtHead(
       : screened.result;
     const findings = Array.isArray(screen.security_findings) ? screen.security_findings : [];
     const draftComment = typeof screen.draft_comment === "string" ? screen.draft_comment : "";
+    screenRecord = buildPRScreenRecord(pr, screened.provider, screen, changes, buildFiles);
     screenSummary = `[${screened.provider}] ${screen.summary || "Screened"}`;
     log(
       `Screened ${taskId} -> ${screened.result.decision} via ${screened.provider}${
@@ -1964,6 +2200,7 @@ async function enqueuePRAtHead(
 
       db.updateTask(taskId, {
         report_path: reportPath,
+        screen_json: JSON.stringify(screenRecord),
         finished_at: new Date().toISOString(),
         hold_by: mappedStatus === "on_hold" ? "ai" : null,
         hold_reason: mappedStatus === "on_hold" ? aiHoldReason : null,
@@ -2019,6 +2256,25 @@ async function enqueuePRAtHead(
         },
         pr.baseRefName
       );
+      db.updateTask(taskId, {
+        screen_json: JSON.stringify(
+          buildPRScreenRecord(
+            pr,
+            "k9",
+            {
+              decision: "security_blocked",
+              touches_build_scripts: true,
+              decision_reason: `API pre-screen failed: ${screenError.slice(0, 160)}`,
+              hold_reason: "",
+              summary: "",
+              security_findings: [],
+              draft_comment: "",
+            },
+            changes,
+            buildFiles
+          )
+        ),
+      });
       db.updateTaskCI(taskId, ci.ciStatus, ciChecksJson);
       await syncPRMergeState(config, db, taskId, pr);
       if (config.notifications.macos_popup) {
@@ -2046,7 +2302,20 @@ async function enqueuePRAtHead(
     },
     pr.baseRefName
   );
-  db.updateTask(taskId, { accepted_head_sha: pr.headRefOid });
+  db.updateTask(taskId, {
+    accepted_head_sha: pr.headRefOid,
+    ...(screenRecord ? { screen_json: JSON.stringify(screenRecord) } : {}),
+  });
+  if (unchangedSinceAccepted && previouslyAcceptedHead) {
+    recordTaskDecision(taskId, {
+      phase: "triage",
+      decision: "accepted-head:unchanged-files",
+      why: `None of the PR's files changed between the accepted head ${shortSha(previouslyAcceptedHead)} and ${shortSha(pr.headRefOid)}, so K9 keeps the earlier acceptance and does not screen it again`,
+      evidence: `accepted=${shortSha(previouslyAcceptedHead)} new=${shortSha(pr.headRefOid)} files=${files.length}`,
+      result: "accepted",
+    });
+    log(`Accepted the updated head ${shortSha(pr.headRefOid)} of ${taskId}: none of its files changed since ${shortSha(previouslyAcceptedHead)}`);
+  }
   if (branchUpdate?.ok) {
     recordTaskDecision(taskId, {
       phase: "triage",
