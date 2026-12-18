@@ -2827,18 +2827,21 @@ const TOOLS: ToolHandler[] = [
         unread_count: response.unread_count,
         latest_comment_at: response.latest_comment_at,
         total: response.comments.length,
-        comments: response.comments.slice(-limit).map((comment) =>
-          prune({
-            kind: comment.kind,
-            author: comment.author,
-            created_at: comment.created_at,
-            unread: comment.unread || undefined,
-            state: comment.state,
-            path: comment.path,
-            url: comment.url,
-            body: clip(comment.body, 1200),
-          })
-        ),
+        comments: [...response.comments]
+          .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+          .slice(-limit)
+          .map((comment) =>
+            prune({
+              kind: comment.kind,
+              author: comment.author,
+              created_at: comment.created_at,
+              unread: comment.unread || undefined,
+              state: comment.state,
+              path: comment.path,
+              url: comment.url,
+              body: clip(comment.body, 1200),
+            })
+          ),
       });
     },
   },
