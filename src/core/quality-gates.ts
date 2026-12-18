@@ -784,7 +784,8 @@ export function distillLessons(options: {
     decisionRowsAnalyzed += decisionEntries.length;
     for (const row of decisionEntries) {
       const combined = `${row.phase} ${row.decision} ${row.why} ${row.result}`;
-      if (/fail|error|block|halt|reject|conflict|timeout|stall/i.test(combined)) {
+      const retried = row.phase === "retry" || row.decision === "launch-retry";
+      if (retried || /fail|error|block|halt|reject|conflict|timeout|stall/i.test(combined)) {
         const key = classifyErrorText(combined);
         recordSignal(key, task.id, `${task.id} [${row.phase}]: ${row.decision} -> ${row.result}`);
       }
