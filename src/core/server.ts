@@ -913,9 +913,9 @@ export async function runServerDaemon(): Promise<void> {
         log(
           `Configured ${repoCount} ${repoCount === 1 ? "repository" : "repositories"}; started background polling (every ${pollIntervalEffectiveSeconds}s)`
         );
-        if (options?.triggerTickOnStart) {
-          requestTick();
-        }
+      }
+      if (options?.triggerTickOnStart) {
+        requestTick();
       }
       void executeMonitor();
       return;
@@ -2635,7 +2635,7 @@ export async function runServerDaemon(): Promise<void> {
 
     const currentCfg = readConfig();
     pollIntervalEffectiveSeconds = (currentCfg ?? lastValidConfig).poll_interval_seconds;
-    syncPollingLifecycle(currentCfg, { initial: true });
+    syncPollingLifecycle(currentCfg, { initial: true, triggerTickOnStart: true });
     startConfigWatcher();
   });
 }
