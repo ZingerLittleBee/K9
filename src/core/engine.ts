@@ -24,6 +24,7 @@ import {
   appendDecisionEntry,
   buildKetchupBriefing,
   readDecisionLog,
+  type DecisionBriefing,
   type DecisionEntry,
 } from "./decision-log";
 import { DEMO_MODE } from "./demo";
@@ -1290,10 +1291,11 @@ function refreshTaskDecisionBrief(
     if (task.risk_floor && riskRank(task.risk_floor) > riskRank(brief.riskLevel)) {
       brief.riskLevel = task.risk_floor;
     }
-    const encoded = JSON.stringify(brief);
-    if (encoded !== task.decision_brief_json) {
-      db.updateTask(taskId, { decision_brief_json: encoded });
+    const previous = parseJsonSafe<DecisionBriefing | null>(task.decision_brief_json, null);
+    if (previous && JSON.stringify({ ...previous, generatedAt: "" }) === JSON.stringify({ ...brief, generatedAt: "" })) {
+      return;
     }
+    db.updateTask(taskId, { decision_brief_json: JSON.stringify(brief) });
   } catch {}
 }
 
