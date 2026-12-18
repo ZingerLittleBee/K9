@@ -319,11 +319,9 @@ export function formatRelatedPRs(prs: RelatedPRRecord[]): string {
 }
 
 function substituteVars(text: string, vars: Record<string, string>): string {
-  let content = text;
-  for (const [key, value] of Object.entries(vars)) {
-    content = content.replaceAll(`{{${key}}}`, () => value);
-  }
-  return content;
+  return text.replace(TEMPLATE_TOKEN_PATTERN, (token: string, key: string) =>
+    Object.hasOwn(vars, key) ? vars[key] : token
+  );
 }
 
 interface PromptTemplateParts {
