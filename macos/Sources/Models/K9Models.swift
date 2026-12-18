@@ -552,6 +552,7 @@ public struct DecisionBriefing: Codable, Hashable, Sendable {
     public let recommendedAction: String
     public let generatedAt: String?
     public let riskLevel: String?
+    public let staleHead: String?
 
     enum CodingKeys: String, CodingKey {
         case why
@@ -567,6 +568,7 @@ public struct DecisionBriefing: Codable, Hashable, Sendable {
         case recommendedAction
         case generatedAt
         case riskLevel
+        case staleHead
     }
 
     public init(from decoder: Decoder) throws {
@@ -584,6 +586,7 @@ public struct DecisionBriefing: Codable, Hashable, Sendable {
         recommendedAction = (try? container.decodeIfPresent(String.self, forKey: .recommendedAction)) ?? ""
         generatedAt = try? container.decodeIfPresent(String.self, forKey: .generatedAt)
         riskLevel = try? container.decodeIfPresent(String.self, forKey: .riskLevel)
+        staleHead = try? container.decodeIfPresent(String.self, forKey: .staleHead)
     }
 
     public var hasAnalysis: Bool {
@@ -1563,6 +1566,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let latestCommentAuthor: String?
     public let unreadCommentCount: Int
     public let githubSyncedAt: String?
+    public let acceptedHeadSha: String?
     public let archiveReason: String?
     public let archiveNote: String?
     public let evalStage: String?
@@ -1676,6 +1680,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         case latestCommentAuthor = "latest_comment_author"
         case unreadCommentCount = "unread_comment_count"
         case githubSyncedAt = "github_synced_at"
+        case acceptedHeadSha = "accepted_head_sha"
         case archiveReason = "archive_reason"
         case archiveNote = "archive_note"
         case evalStage = "eval_stage"
@@ -1787,6 +1792,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         latestCommentAuthor = try? container.decodeIfPresent(String.self, forKey: .latestCommentAuthor)
         unreadCommentCount = (try? container.decodeIfPresent(Int.self, forKey: .unreadCommentCount)) ?? 0
         githubSyncedAt = try? container.decodeIfPresent(String.self, forKey: .githubSyncedAt)
+        acceptedHeadSha = try? container.decodeIfPresent(String.self, forKey: .acceptedHeadSha)
         archiveReason = try container.decodeIfPresent(String.self, forKey: .archiveReason)
         archiveNote = try? container.decodeIfPresent(String.self, forKey: .archiveNote)
         evalStage = try? container.decodeIfPresent(String.self, forKey: .evalStage)
@@ -2399,6 +2405,12 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
 
     public var isFinishedForDecisionCard: Bool {
         !(status == .running || status == .queued || status == .triaging || status == .awaitingInput)
+    }
+
+    public var awaitsHeadApproval: Bool {
+        isPR
+            && (status == .needsDecision || status == .closeRecommended || status == .securityBlocked)
+            && (acceptedHeadSha == nil || acceptedHeadSha != headSha)
     }
 
     public var clampedProgress: Int {

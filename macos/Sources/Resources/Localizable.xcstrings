@@ -3571,6 +3571,23 @@
         }
       }
     },
+    "Based on Earlier Commit %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Based on Earlier Commit %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基于旧提交 %@"
+          }
+        }
+      }
+    },
     "Before": {
       "extractionState": "manual",
       "localizations": {
@@ -6393,6 +6410,23 @@
         }
       }
     },
+    "Earlier Commit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Earlier Commit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旧提交"
+          }
+        }
+      }
+    },
     "Errored": {
       "extractionState": "manual",
       "localizations": {
@@ -7379,6 +7413,23 @@
         }
       }
     },
+    "Once you approve this commit, K9 can resolve the conflicts with %@ in Rex.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once you approve this commit, K9 can resolve the conflicts with %@ in Rex."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "批准这个提交后，K9 可以在 Rex 里解决与 %@ 的冲突。"
+          }
+        }
+      }
+    },
     "Only needed for iOS repositories.": {
       "extractionState": "manual",
       "localizations": {
@@ -8310,6 +8361,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "以下步骤还没完成："
+          }
+        }
+      }
+    },
+    "This analysis describes an earlier commit. The PR has changed since then; the Decision Briefing describes the current commit.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This analysis describes an earlier commit. The PR has changed since then; the Decision Briefing describes the current commit."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这份分析针对的是更早的提交。PR 之后有了新改动，决策简报描述的是当前提交。"
           }
         }
       }

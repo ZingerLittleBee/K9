@@ -23,6 +23,7 @@ struct InspectorView: View {
     @State private var checksExpandedByTaskId: [String: Bool] = [:]
     @State private var fixesExpandedByTaskId: [String: Bool] = [:]
     @State private var detailsExpandedByTaskId: [String: Bool] = [:]
+    @State private var staleDecisionCardExpandedByTaskId: [String: Bool] = [:]
     @K9StoredExpansion("k9.inspector.decisionCardExpanded") private var isDecisionCardExpanded = true
     @State private var issueGuidanceByTaskId: [String: String] = [:]
     @State private var hoveredTab: InspectorTab?
@@ -407,7 +408,8 @@ struct InspectorView: View {
                         readyForPRBanner(task: task, artifacts: artifacts)
                     }
 
-                    if let briefing = task.decisionBriefing, !(isUnprocessed && briefing.attention.isEmpty) {
+                    if let briefing = task.decisionBriefing,
+                       !(isUnprocessed && briefing.attention.isEmpty && !briefing.hasAnalysis) {
                         DecisionBriefingCardView(
                             briefing: briefing,
                             defaultExpanded: true,
@@ -1196,7 +1198,9 @@ struct InspectorView: View {
                             }
                         }
                         Text(
-                            hasActiveCI
+                            task.awaitsHeadApproval
+                                ? String(localized: "Once you approve this commit, K9 can resolve the conflicts with \(task.baseRef) in Rex.")
+                                : hasActiveCI
                                 ? String(localized: "Resolve conflicts with \(task.baseRef) first in Rex. K9 will push the clean merge and re-run GitHub CI automatically.")
                                 : String(localized: "Direct merge is blocked until conflicts with the latest \(task.baseRef) are resolved.")
                         )
@@ -1206,7 +1210,7 @@ struct InspectorView: View {
                     }
                 }
             } trailing: {
-                if !isBusy {
+                if !isBusy && !task.awaitsHeadApproval {
                     Button {
                         Task { await store.fixCI(for: task) }
                     } label: {
@@ -1292,24 +1296,35 @@ struct InspectorView: View {
         let showHighlights = highlightsExpandedByTaskId[task.id] ?? false
         let showChangedFiles = changedFilesExpandedByTaskId[task.id] ?? false
         let isRefreshing = store.refreshingSummaryTaskId == task.id
+        let staleHead = task.decisionBriefing?.staleHead
+        let isExpanded = staleHead == nil
+            ? isDecisionCardExpanded
+            : (staleDecisionCardExpandedByTaskId[task.id] ?? false)
 
         return VStack(alignment: .leading, spacing: 0) {
             K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 8) {
                 Button {
                     withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                        isDecisionCardExpanded.toggle()
+                        if staleHead == nil {
+                            isDecisionCardExpanded.toggle()
+                        } else {
+                            staleDecisionCardExpandedByTaskId[task.id] = !isExpanded
+                        }
                     }
                 } label: {
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(K9TextColor.secondary)
-                            .rotationEffect(.degrees(isDecisionCardExpanded ? 90 : 0))
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
                             .frame(width: 12, height: 15, alignment: .center)
                         K9FlowLayout(spacing: 6, lineSpacing: 4) {
+                            if let staleHead {
+                                staleCommitBadge(staleHead)
+                            }
                             K9StatusBadge(
                                 text: effectiveVerdict.text,
-                                tone: effectiveVerdict.tone,
+                                tone: staleHead == nil ? effectiveVerdict.tone : .gray,
                                 symbolName: effectiveVerdict.symbol
                             )
                             K9StatusBadge(
@@ -1323,7 +1338,7 @@ struct InspectorView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityValue(isDecisionCardExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
+                .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
             } trailing: {
                 K9FlowLayout(spacing: 8, lineSpacing: 6) {
                     if let statLabel = diffSummary?.statLabel {
@@ -1352,9 +1367,9 @@ struct InspectorView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(effectiveVerdict.tone.baseColor.opacity(0.08))
+            .background((staleHead == nil ? effectiveVerdict.tone : .gray).baseColor.opacity(0.08))
 
-            if isDecisionCardExpanded {
+            if isExpanded {
                 Divider()
 
                 VStack(alignment: .leading, spacing: 12) {
@@ -3169,6 +3184,17 @@ struct InspectorView: View {
         }
     }
 
+    private func staleCommitBadge(_ staleHead: String) -> some View {
+        K9StatusBadge(
+            text: staleHead.isEmpty
+                ? String(localized: "Earlier Commit")
+                : String(localized: "Based on Earlier Commit \(staleHead)"),
+            tone: .gray,
+            symbolName: "clock.arrow.circlepath"
+        )
+        .help(String(localized: "This analysis describes an earlier commit. The PR has changed since then; the Decision Briefing describes the current commit."))
+    }
+
     private func checksChecklistCard(
         task: TaskRecord,
         checks: [RunCheckItem],
@@ -3181,6 +3207,7 @@ struct InspectorView: View {
         let passedCount = checks.filter(\.passed).count
         let failedCount = checks.count - passedCount
         let isExpanded = checksExpandedByTaskId[task.id] ?? false
+        let staleHead = task.decisionBriefing?.staleHead
 
         return K9CollapsibleSectionCard(
             title: String(localized: "Verification Checks"),
@@ -3191,16 +3218,21 @@ struct InspectorView: View {
                 checksExpandedByTaskId[task.id] = !isExpanded
             }
         ) {
-            if failedCount > 0 {
-                K9StatusBadge(
-                    text: String(localized: "\(String(passedCount)) / \(String(checks.count)) passed · \(String(failedCount)) failed"),
-                    tone: .amber
-                )
-            } else {
-                K9StatusBadge(
-                    text: String(localized: "\(String(passedCount)) / \(String(checks.count)) passed"),
-                    tone: .green
-                )
+            HStack(alignment: .center, spacing: 6) {
+                if let staleHead {
+                    staleCommitBadge(staleHead)
+                }
+                if failedCount > 0 {
+                    K9StatusBadge(
+                        text: String(localized: "\(String(passedCount)) / \(String(checks.count)) passed · \(String(failedCount)) failed"),
+                        tone: staleHead == nil ? .amber : .gray
+                    )
+                } else {
+                    K9StatusBadge(
+                        text: String(localized: "\(String(passedCount)) / \(String(checks.count)) passed"),
+                        tone: staleHead == nil ? .green : .gray
+                    )
+                }
             }
         } content: {
             VStack(spacing: 0) {
