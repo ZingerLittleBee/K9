@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "n
 import { join } from "node:path";
 import { hasGitHubItem } from "./projects";
 import { resolveDisplayScreenshots } from "./screenshots";
-import type { CICheckItem, CIStatus, DecisionRiskLevel, RunResult, TaskKind } from "./types";
+import type { CICheckItem, CIStatus, DecisionRiskLevel, PRScreenRecord, RunResult, TaskKind } from "./types";
 import type { ReviewThreadSummary } from "./watch-pr";
 import { isExemptGateCheck } from "./watch-pr";
 
@@ -40,6 +40,7 @@ export interface DecisionBriefing {
   recommendedAction: string;
   generatedAt: string;
   riskLevel?: DecisionRiskLevel;
+  staleHead?: string;
 }
 
 export interface KetchupBriefingInput {
@@ -48,6 +49,8 @@ export interface KetchupBriefingInput {
     kind: TaskKind;
     number: number;
     status: string;
+    head_sha?: string | null;
+    accepted_head_sha?: string | null;
     url?: string | null;
     author?: string | null;
     ci_status?: CIStatus | string | null;
@@ -76,6 +79,8 @@ export interface KetchupBriefingInput {
   language?: string;
   requireIndependentVerifier?: boolean;
   commentSlopMustKillCount?: number;
+  screen?: PRScreenRecord | null;
+  staleHead?: string | null;
 }
 
 export function sanitizeTsvCell(value: string): string {
@@ -225,10 +230,12 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   const clean = (items: string[] | undefined): string[] =>
     (items ?? []).map((item) => item.trim()).filter(Boolean);
 
-  const why = (card?.problem_solved || card?.problem_and_impact || "").trim();
-  const whatChanged = (card?.solution_summary || result?.summary || "").trim();
+  const screen = !result && input.screen ? input.screen : null;
+  const why = (card?.problem_solved || card?.problem_and_impact || screen?.purpose || "").trim();
+  const whatChanged = (card?.solution_summary || result?.summary || screen?.summary || "").trim();
   const scope = (card?.scope_summary || "").trim();
-  const files = clean(card?.files_changed);
+  const cardFiles = clean(card?.files_changed);
+  const files = cardFiles.length > 0 ? cardFiles : clean(screen?.files);
   const agentFixes = clean(result?.fixes_applied_by_agent);
   const gaps = clean(card?.unverified_gaps);
   const tradeoffs = clean(card?.review_caveats);
@@ -271,6 +278,49 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     signals.push({ label: isZh ? "CI 运行中" : "CI running", tone: "pending" });
   } else if (task.ci_status === "passing") {
     signals.push({ label: isZh ? "CI 通过" : "CI passing", tone: "pass" });
+  }
+
+  if (screen) {
+    const passed = screen.decision === "proceed";
+    const screenedCount = screen.screened_files.length;
+    if (screen.coverage === "unscreened") {
+      signals.push({
+        label: isZh ? "未预筛" : "Not screened",
+        tone: "pending",
+        detail: screen.reason || undefined,
+      });
+    } else if (screen.coverage === "since_accepted") {
+      const since = (screen.since_head || "").slice(0, 7);
+      signals.push({
+        label: isZh
+          ? `增量预筛 · ${screenedCount} 个文件`
+          : `Screened ${screenedCount} file${screenedCount === 1 ? "" : "s"} changed since ${since}`,
+        tone: passed ? "pass" : "info",
+        detail: [
+          isZh ? `自已接受的提交 ${since} 以来改动的文件：` : `Files changed since the accepted commit ${since}:`,
+          ...screen.screened_files,
+        ].join("\n"),
+      });
+    } else if (screen.coverage === "parts") {
+      signals.push({
+        label: isZh ? `分 ${screen.parts} 段预筛` : `Screened in ${screen.parts} parts`,
+        tone: passed ? "pass" : "info",
+        detail: isZh
+          ? `diff 较长，K9 把 ${screenedCount} 个文件分成 ${screen.parts} 段逐段筛查。`
+          : `The diff is long, so K9 screened its ${screenedCount} files in ${screen.parts} parts.`,
+      });
+    } else {
+      signals.push({ label: isZh ? "已预筛" : "Pre-screened", tone: passed ? "pass" : "info" });
+    }
+    if (screen.oversized_files.length > 0) {
+      signals.push({
+        label: isZh
+          ? `${screen.oversized_files.length} 个文件过大未筛查`
+          : `${screen.oversized_files.length} file${screen.oversized_files.length === 1 ? "" : "s"} too large to screen`,
+        tone: "pending",
+        detail: screen.oversized_files.join("\n"),
+      });
+    }
   }
 
   if (result?.checks && result.checks.length > 0) {
@@ -333,6 +383,18 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   }
 
   const attention: string[] = [];
+  if (screen) {
+    if (screen.build_files.length > 0) {
+      attention.push(
+        isZh
+          ? `改动了构建、测试准备或 agent 指令文件：${formatListPreview(screen.build_files, 3, true)}。`
+          : `Changes build, test setup or agent instruction files: ${formatListPreview(screen.build_files, 3, false)}.`
+      );
+    }
+    for (const finding of screen.findings.slice(0, 3)) {
+      attention.push(isZh ? `预筛发现：${finding}` : `Screening finding: ${finding}`);
+    }
+  }
   const mergeable = (task.mergeable || "").trim().toUpperCase();
   const mergeState = (task.merge_state_status || "").trim().toUpperCase();
   const reviewDecision = (task.review_decision || "").trim().toUpperCase();
@@ -442,11 +504,14 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   }
 
   const isIndependentlyVerified = verifierVerdict === "PASS" || verifierVerdict === "PASS+NOTES";
+  const headAccepted = Boolean(task.accepted_head_sha) && task.accepted_head_sha === task.head_sha;
   let recommendedAction: string;
   if (task.status === "on_hold") {
     recommendedAction = isZh ? "等待" : "Wait";
   } else if (task.status === "security_blocked") {
     recommendedAction = isZh ? "安全拦截" : "Blocked";
+  } else if (task.status === "needs_decision" && task.kind === "pr" && !headAccepted) {
+    recommendedAction = isZh ? "待拍板" : "Needs Decision";
   } else if (hasUnresolvedConflict) {
     recommendedAction = isZh ? "先解冲突" : "Resolve Conflicts";
   } else if (unresolvedCount > 0 || task.blocker_tier === "review-threads") {
@@ -514,5 +579,6 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     recommendedAction,
     generatedAt: new Date().toISOString(),
     riskLevel: card?.risk_level,
+    ...(typeof input.staleHead === "string" ? { staleHead: input.staleHead } : {}),
   };
 }

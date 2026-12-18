@@ -1475,23 +1475,38 @@ function readRunResultFile(path: string): RunResult | null {
   }
 }
 
-function latestRecordedResult(taskId: string): RunResult | null {
-  const current = readRunResultFile(getResultPath(taskId));
-  if (current) {
-    return current;
-  }
+function latestRecordedResult(taskId: string): { result: RunResult; recordedAt: string } | null {
   const runDir = getRunDir(taskId);
   const historyDir = join(runDir, "history");
-  if (existsSync(historyDir)) {
-    const entries = readdirSync(historyDir).sort().reverse();
-    for (const entry of entries) {
-      const archived = readRunResultFile(join(historyDir, entry, "result.json"));
-      if (archived) {
-        return archived;
-      }
+  const candidates = [
+    getResultPath(taskId),
+    ...(existsSync(historyDir)
+      ? readdirSync(historyDir)
+          .sort()
+          .reverse()
+          .map((entry) => join(historyDir, entry, "result.json"))
+      : []),
+    join(runDir, "result-prior.json"),
+  ];
+  for (const path of candidates) {
+    const result = readRunResultFile(path);
+    if (result) {
+      return { result, recordedAt: statSync(path).mtime.toISOString() };
     }
   }
-  return readRunResultFile(join(runDir, "result-prior.json"));
+  return null;
+}
+
+function analysedHeadBefore(db: K9Database, taskId: string, result: RunResult, before: string): string {
+  const local = typeof result.local_commit_sha === "string" ? result.local_commit_sha.trim() : "";
+  if (local) {
+    return shortSha(local);
+  }
+  const run = db
+    .listRuns(taskId)
+    .filter((candidate) => candidate.head_sha && candidate.finished_at && candidate.finished_at <= before)
+    .sort((a, b) => (b.finished_at || "").localeCompare(a.finished_at || ""))[0];
+  return shortSha(run?.head_sha);
 }
 
 function refreshTaskDecisionBrief(
@@ -1505,7 +1520,13 @@ function refreshTaskDecisionBrief(
     return;
   }
   const runDir = getRunDir(taskId);
-  const runResult = explicitResult ?? latestRecordedResult(taskId);
+  const recorded = explicitResult
+    ? { result: explicitResult, recordedAt: new Date().toISOString() }
+    : latestRecordedResult(taskId);
+  const screen = parseJsonSafe<PRScreenRecord | null>(task.screen_json, null);
+  const currentScreen = screen && screen.head_sha === task.head_sha ? screen : null;
+  const stale = Boolean(currentScreen && recorded && recorded.recordedAt < currentScreen.screened_at);
+  const runResult = stale ? null : (recorded?.result ?? null);
   const reviewThreads = parseJsonSafe<ReviewThreadSummary[]>(task.review_threads_json, []);
   const ciChecks = parseJsonSafe<CICheckItem[]>(task.ci_checks_json, []);
   const commentGate = config.autonomy.comment_gate;
@@ -1522,10 +1543,15 @@ function refreshTaskDecisionBrief(
       verifierVerdict: task.verifier_verdict,
       verifierSummary: task.verifier_summary,
       decisions,
-      runDir,
+      runDir: stale ? undefined : runDir,
       language: config.report_language,
       requireIndependentVerifier: config.autonomy.require_independent_verifier,
       commentSlopMustKillCount: slopReport?.mustKillCount ?? 0,
+      screen: currentScreen,
+      staleHead:
+        stale && recorded && currentScreen
+          ? analysedHeadBefore(db, taskId, recorded.result, currentScreen.screened_at)
+          : null,
     });
     if (task.risk_floor && riskRank(task.risk_floor) > riskRank(brief.riskLevel)) {
       brief.riskLevel = task.risk_floor;
