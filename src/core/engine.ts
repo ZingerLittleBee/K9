@@ -7086,6 +7086,31 @@ async function runPostRunAutonomy(
 
 let reaping = false;
 
+const RUN_RESULT_STATUSES = new Set<string>([
+  "ready_to_merge",
+  "took_over_and_fixed",
+  "fix_ready_for_pr",
+  "needs_device",
+  "reproduced",
+  "needs_info",
+  "needs_review",
+  "close_recommended",
+  "security_blocked",
+  "failed",
+] satisfies RunResult["status"][]);
+
+function rejectInvalidResultStatus(result: RunResult): string | null {
+  const status: unknown = result.status;
+  if (typeof status === "string" && RUN_RESULT_STATUSES.has(status)) {
+    return null;
+  }
+  const written = typeof status === "string" ? `"${status.slice(0, 40)}"` : String(status);
+  const reason = `The agent wrote result status ${written}, which K9 does not accept, so K9 treats the run as failed`;
+  result.status = "failed";
+  result.summary = [reason, typeof result.summary === "string" ? result.summary : ""].filter(Boolean).join(". ");
+  return reason;
+}
+
 const NOTIFIED_STATUSES = new Set<TaskStatus>([
   "needs_decision",
   "ready_to_merge",
@@ -7187,6 +7212,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
     if (existsSync(resultPath)) {
       try {
         const result = JSON.parse(readFileSync(resultPath, "utf8")) as RunResult;
+        const invalidStatus = rejectInvalidResultStatus(result);
         const run = db.getRunningRun(task.id);
         const runKind: RunKind = run?.kind || "default";
         applyIssueRejection(task, runKind, result);
@@ -7197,9 +7223,20 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
         if (reapSuperseded(db, task.id, runId, log)) {
           continue;
         }
-        if (raiseReportedRisk(config, result, riskFloor)) {
+        const raisedRisk = raiseReportedRisk(config, result, riskFloor);
+        if (invalidStatus || raisedRisk) {
           writeFileSync(`${resultPath}.tmp`, JSON.stringify(result, null, 2), "utf8");
           renameSync(`${resultPath}.tmp`, resultPath);
+        }
+        if (invalidStatus) {
+          log(`Invalid result.json status for ${task.id}: ${invalidStatus}`);
+          recordTaskDecision(task.id, {
+            phase: "complete",
+            decision: "result:invalid-status",
+            why: invalidStatus,
+            evidence: `run=${runId ?? "none"}`,
+            result: "failed",
+          });
         }
         const shotCount = countRunScreenshots(task.id, {
           currentRunKind: runKind,
@@ -7255,7 +7292,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           finished_at: nowIso,
           retry_count: 0,
           last_retry_at: null,
-          last_error: null,
+          last_error: invalidStatus,
         };
 
         const runChange = await resolveTaskChange(task);
