@@ -323,6 +323,10 @@ function checkRecency(entry: GitHubStatusCheckEntry): number {
   return times.length > 0 ? Math.max(...times) : 0;
 }
 
+function isSkippedCheck(entry: GitHubStatusCheckEntry): boolean {
+  return !isStatusContextEntry(entry) && (entry.conclusion || "").trim().toUpperCase() === "SKIPPED";
+}
+
 function latestCheckEntries(rollup: GitHubStatusCheckEntry[]): GitHubStatusCheckEntry[] {
   const latest = new Map<string, GitHubStatusCheckEntry>();
   for (const entry of rollup) {
@@ -330,7 +334,13 @@ function latestCheckEntries(rollup: GitHubStatusCheckEntry[]): GitHubStatusCheck
       ? `status:${(entry.context || "").trim()}`
       : `check:${(entry.workflowName || "").trim()}:${(entry.name || "").trim()}`;
     const current = latest.get(key);
-    if (!current || checkRecency(entry) >= checkRecency(current)) {
+    const skipped = isSkippedCheck(entry);
+    const currentSkipped = current ? isSkippedCheck(current) : false;
+    if (
+      !current ||
+      (currentSkipped && !skipped) ||
+      (skipped === currentSkipped && checkRecency(entry) >= checkRecency(current))
+    ) {
       latest.set(key, entry);
     }
   }
