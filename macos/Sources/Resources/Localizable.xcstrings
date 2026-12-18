@@ -6648,6 +6648,23 @@
         }
       }
     },
+    "GitHub synced %@ ago": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub synced %@ ago"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub 同步于 %@ 前"
+          }
+        }
+      }
+    },
     "Go": {
       "extractionState": "manual",
       "localizations": {
@@ -7090,6 +7107,23 @@
         }
       }
     },
+    "Not synced with GitHub yet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not synced with GitHub yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未从 GitHub 同步"
+          }
+        }
+      }
+    },
     "Nothing advances on its own: K9 screens and reports, and you start each next step.": {
       "extractionState": "manual",
       "localizations": {
@@ -7290,6 +7324,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "添加仓库之前已经存在的 PR 和 issue 不会自动处理，可以用 ⌘N 加入队列。"
+          }
+        }
+      }
+    },
+    "Refresh this task from GitHub": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh this task from GitHub"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 GitHub 刷新此任务"
+          }
+        }
+      }
+    },
+    "Refreshing from GitHub…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refreshing from GitHub…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在从 GitHub 刷新…"
           }
         }
       }

@@ -193,6 +193,7 @@ public final class K9Store {
     public var taskApiUsageByTaskId: [String: TaskApiUsage] = [:]
     public private(set) var taskCommentsByTaskId: [String: TaskCommentsResponse] = [:]
     private var commentsReadRequests: [String: String] = [:]
+    public private(set) var refreshingTaskIds: Set<String> = []
     public var taskConversationByTaskId: [String: [FollowupMessage]] = [:]
     public var rexConversationsByTaskId: [String: TaskRexConversationsResponse] = [:]
     public var followupTranscriptsByMessageId: [String: FollowupTranscript] = [:]
@@ -3045,6 +3046,9 @@ public final class K9Store {
     }
 
     public func syncNow() async {
+        if let taskId = selectedTask?.id {
+            await refreshTaskFromGitHub(taskId, force: true)
+        }
         await performIPCAction(
             label: String(localized: "Syncing with GitHub..."),
             action: .tick,
@@ -3495,6 +3499,30 @@ public final class K9Store {
         if taskCommentsByTaskId[task.id] != nil {
             _ = await fetchTaskComments(for: task.id)
         }
+    }
+
+    public func refreshTaskFromGitHub(_ taskId: String, force: Bool = false) async {
+        guard connectionState.isConnected,
+              !refreshingTaskIds.contains(taskId),
+              let task = task(for: taskId),
+              task.hasGitHubItem,
+              task.status != .archived else { return }
+        refreshingTaskIds.insert(taskId)
+        defer { refreshingTaskIds.remove(taskId) }
+        var payload: [String: JSONValue] = ["task_id": .string(taskId)]
+        if force {
+            payload["force"] = .bool(true)
+        }
+        do {
+            let response = try await client.send(
+                action: .refreshTask,
+                payload: payload,
+                timeoutSeconds: 60.0
+            )
+            if response.ok == true, let updated = response.snapshot {
+                applySnapshot(updated)
+            }
+        } catch {}
     }
 
     public func markCommentsRead(_ task: TaskRecord, through: String?) async {
@@ -4448,6 +4476,9 @@ public final class K9Store {
             noticeMessage = String(localized: "Connected to K9 server")
             triggerSettingsLoad()
             Task { [weak self] in await self?.checkServerCompatibility() }
+            if let taskId = selectedTaskId {
+                Task { [weak self] in await self?.refreshTaskFromGitHub(taskId) }
+            }
         case .snapshot(let incoming):
             if connectionState != .connected {
                 connectionState = .connected
@@ -4811,6 +4842,7 @@ public final class K9Store {
     private func handleSelectedTaskChanged() {
         if let taskId = selectedTaskId {
             reloadArtifacts(for: taskId)
+            Task { [weak self] in await self?.refreshTaskFromGitHub(taskId) }
         }
     }
 

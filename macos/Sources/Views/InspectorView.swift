@@ -540,6 +540,35 @@ struct InspectorView: View {
         }
     }
 
+    private func githubSyncLabel(_ task: TaskRecord) -> some View {
+        let refreshing = store.refreshingTaskIds.contains(task.id)
+        return Button {
+            Task { await store.refreshTaskFromGitHub(task.id, force: true) }
+        } label: {
+            TimelineView(.periodic(from: .now, by: 5)) { context in
+                HStack(spacing: 4) {
+                    if refreshing {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text(String(localized: "Refreshing from GitHub…"))
+                    } else if let synced = task.githubSyncedAtDate {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                        Text(String(localized: "GitHub synced \(K9Formatter.formatAge(synced, relativeTo: context.date)) ago"))
+                    } else {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                        Text(String(localized: "Not synced with GitHub yet"))
+                    }
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(K9TextColor.tertiary)
+                .lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(refreshing)
+        .help(String(localized: "Refresh this task from GitHub"))
+    }
+
     private func heroSection(
         task: TaskRecord,
         simulator: SimulatorLease?,
@@ -611,10 +640,15 @@ struct InspectorView: View {
                     }
                 }
             } trailing: {
-                Text(String(localized: "Updated \(task.relativeUpdatedAge)"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .lineLimit(1)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(String(localized: "Updated \(task.relativeUpdatedAge)"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .lineLimit(1)
+                    if task.hasGitHubItem && task.status != .archived {
+                        githubSyncLabel(task)
+                    }
+                }
             }
 
             Text(task.title)

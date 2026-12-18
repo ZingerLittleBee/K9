@@ -1562,6 +1562,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let latestCommentAt: String?
     public let latestCommentAuthor: String?
     public let unreadCommentCount: Int
+    public let githubSyncedAt: String?
     public let archiveReason: String?
     public let archiveNote: String?
     public let evalStage: String?
@@ -1612,6 +1613,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let relatedPRs: [RelatedPRRecord]
     public let updatedAtDate: Date?
     public let latestCommentAtDate: Date?
+    public let githubSyncedAtDate: Date?
     public let runNeedsApproval: Bool
     public var repoLabelSuffix: String = ""
     public var repoPlatform: String = "ios"
@@ -1673,6 +1675,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         case latestCommentAt = "latest_comment_at"
         case latestCommentAuthor = "latest_comment_author"
         case unreadCommentCount = "unread_comment_count"
+        case githubSyncedAt = "github_synced_at"
         case archiveReason = "archive_reason"
         case archiveNote = "archive_note"
         case evalStage = "eval_stage"
@@ -1783,6 +1786,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         latestCommentAt = try? container.decodeIfPresent(String.self, forKey: .latestCommentAt)
         latestCommentAuthor = try? container.decodeIfPresent(String.self, forKey: .latestCommentAuthor)
         unreadCommentCount = (try? container.decodeIfPresent(Int.self, forKey: .unreadCommentCount)) ?? 0
+        githubSyncedAt = try? container.decodeIfPresent(String.self, forKey: .githubSyncedAt)
         archiveReason = try container.decodeIfPresent(String.self, forKey: .archiveReason)
         archiveNote = try? container.decodeIfPresent(String.self, forKey: .archiveNote)
         evalStage = try? container.decodeIfPresent(String.self, forKey: .evalStage)
@@ -1878,6 +1882,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         }
         updatedAtDate = K9Formatter.parseISO(updatedAt)
         latestCommentAtDate = K9Formatter.parseISO(latestCommentAt)
+        githubSyncedAtDate = K9Formatter.parseISO(githubSyncedAt)
     }
 
     public var needsDevice: Bool {
@@ -4909,6 +4914,7 @@ public enum IpcAction: String, Codable, Sendable, CaseIterable {
     case status = "status"
     case subscribe = "subscribe"
     case tick = "tick"
+    case refreshTask = "refresh_task"
     case gc = "gc"
     case pause = "pause"
     case resume = "resume"
