@@ -1994,11 +1994,11 @@ async function enqueuePRAtHead(
         });
       }
 
-      const screened = db.getTask(taskId);
-      if (screened) {
-        notifyTaskOutcome(config, screened, `K9 · ${taskId} (${mappedStatus})`, detailText, { subtitle: pr.title });
+      const screenedTask = db.getTask(taskId);
+      if (screenedTask) {
+        notifyTaskOutcome(config, screenedTask, `K9 · ${taskId} (${mappedStatus})`, detailText, { subtitle: pr.title });
       }
-      return screened || task;
+      return screenedTask || task;
     }
   } else if (screenError) {
     if (buildFiles.length > 0) {
