@@ -145,27 +145,27 @@ struct InspectorLiveRexPane: View {
                 HStack(alignment: .center, spacing: 5) {
                     if let current = activeConversation {
                         Image(systemName: FollowupRunKindLabel.symbolName(for: current.primaryRunKind))
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.k9Icon(10, weight: .semibold))
                             .foregroundStyle(K9TextColor.secondary)
                         Text(FollowupRunKindLabel.title(for: current.primaryRunKind))
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.k9(.caption, weight: .semibold))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         if current.runCount > 1 {
                             Text("×\(String(current.runCount))")
-                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .font(.k9(.micro, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(K9TextColor.tertiary)
                         }
                         if !current.engine.isEmpty {
                             Text(K9HarnessMark.displayTitle(for: current.engine))
-                                .font(.system(size: 10.5, weight: .medium))
+                                .font(.k9(.meta, weight: .medium))
                                 .foregroundStyle(K9TextColor.tertiary)
                                 .lineLimit(1)
                         }
                     } else {
                         Text(boundDescriptor?.title ?? task.rexDisplayTabLabel)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.k9(.caption, weight: .semibold))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                     }
@@ -175,7 +175,7 @@ struct InspectorLiveRexPane: View {
                             .scaleEffect(0.75)
                     } else {
                         Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 8.5, weight: .semibold))
+                            .font(.k9Icon(8.5, weight: .semibold))
                             .foregroundStyle(K9TextColor.tertiary)
                     }
                 }
@@ -184,11 +184,11 @@ struct InspectorLiveRexPane: View {
                 if hasActiveRun {
                     HStack(alignment: .top, spacing: 6) {
                         Image(systemName: "info.circle.fill")
-                            .font(.system(size: 10.5))
+                            .font(.k9Icon(10.5))
                             .foregroundStyle(K9Hue.amber.symbolColor)
                             .padding(.top, 1)
                         Text(String(localized: "An agent run is active. Switching conversations is paused until it finishes."))
-                            .font(.system(size: 10.5))
+                            .font(.k9(.meta))
                             .foregroundStyle(K9TextColor.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -222,15 +222,15 @@ struct InspectorLiveRexPane: View {
         } else if let single = conversations.first {
             HStack(alignment: .center, spacing: 6) {
                 Image(systemName: FollowupRunKindLabel.symbolName(for: single.primaryRunKind))
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.k9Icon(10, weight: .semibold))
                     .foregroundStyle(K9TextColor.secondary)
                 Text(FollowupRunKindLabel.title(for: single.primaryRunKind))
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 if single.runCount > 1 {
                     Text("×\(String(single.runCount))")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .font(.k9(.micro, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.tertiary)
                 }
@@ -248,7 +248,7 @@ struct InspectorLiveRexPane: View {
         } else {
             HStack(alignment: .center, spacing: 6) {
                 Text(boundDescriptor?.title ?? task.rexDisplayTabLabel)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 K9MetaTag(text: "Rex · k9", symbolName: "terminal", monospaced: true)
@@ -264,7 +264,7 @@ struct InspectorLiveRexPane: View {
                         manager.zoomOut()
                     } label: {
                         Image(systemName: "minus")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.k9Icon(10, weight: .semibold))
                             .frame(width: 20, height: 22)
                     }
                     .buttonStyle(.borderless)
@@ -274,7 +274,7 @@ struct InspectorLiveRexPane: View {
                         manager.resetZoom()
                     } label: {
                         Text("\(String(manager.appearance.fontSize))pt")
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .font(.k9(.meta, weight: .medium, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(K9TextColor.secondary)
                             .frame(width: 34, height: 22, alignment: .center)
@@ -286,7 +286,7 @@ struct InspectorLiveRexPane: View {
                         manager.zoomIn()
                     } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.k9Icon(10, weight: .semibold))
                             .frame(width: 20, height: 22)
                     }
                     .buttonStyle(.borderless)
@@ -310,7 +310,7 @@ struct InspectorLiveRexPane: View {
                 }
             } label: {
                 Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9Icon(11, weight: .medium))
                     .frame(width: 22, height: 22)
             }
             .buttonStyle(.borderless)
@@ -335,14 +335,14 @@ struct InspectorLiveRexPane: View {
             } label: {
                 if compact {
                     Image(systemName: "arrow.up.forward.app")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.k9Icon(11, weight: .medium))
                         .frame(width: 22, height: 22)
                 } else {
                     K9ActionButtonLabel(
                         title: String(localized: "Rex.app"),
                         symbolName: "arrow.up.forward.app",
                         iconSize: 10,
-                        fontSize: 11
+                        textStyle: .meta
                     )
                 }
             }
@@ -358,7 +358,7 @@ struct InspectorLiveRexPane: View {
                 }
             } label: {
                 Image(systemName: "macwindow.on.rectangle")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.k9Icon(11.5, weight: .medium))
                     .frame(width: 22, height: 22)
             }
             .buttonStyle(.borderless)
@@ -384,7 +384,7 @@ struct InspectorLiveRexPane: View {
                             ProgressView()
                                 .controlSize(.small)
                             Text(String(localized: "Switching conversation…"))
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.k9(.caption, weight: .medium))
                                 .foregroundStyle(.primary)
                         }
                         .padding(.horizontal, 14)
@@ -411,27 +411,27 @@ struct InspectorLiveRexPane: View {
                 ProgressView()
                     .controlSize(.regular)
                 Text(isSwitching ? String(localized: "Switching conversation…") : String(localized: "Connecting to Live Rex…"))
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.k9(.body, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
             } else if !store.connectionState.isConnected && !K9DemoMode.isEnabled {
                 Image(systemName: "bolt.slash")
-                    .font(.system(size: 26, weight: .light))
+                    .font(.k9Icon(26, weight: .light))
                     .foregroundStyle(K9TextColor.tertiary)
                 Text(String(localized: "K9 Server Disconnected"))
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.k9(.headline, weight: .semibold))
                 Text(String(localized: "Start the K9 server to connect to this task's Live Rex terminal."))
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 320)
             } else if let attachError {
                 Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 26, weight: .light))
+                    .font(.k9Icon(26, weight: .light))
                     .foregroundStyle(K9Hue.amber.symbolColor)
                 Text(String(localized: "Couldn't Open Live Rex"))
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.k9(.headline, weight: .semibold))
                 Text(attachError)
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 340)
@@ -450,27 +450,27 @@ struct InspectorLiveRexPane: View {
                 }
             } else if !canOpenTerminal {
                 Image(systemName: "terminal")
-                    .font(.system(size: 28, weight: .light))
+                    .font(.k9Icon(28, weight: .light))
                     .foregroundStyle(K9TextColor.tertiary)
                 Text(String(localized: "No Live Rex Terminal Yet"))
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.k9(.headline, weight: .semibold))
                 Text(
                     task.status == .archived
                         ? String(localized: "This task's worktree and Rex tab have been cleaned up.")
                         : String(localized: "A Rex terminal becomes available once this task has a worktree or an active agent run.")
                 )
-                .font(.system(size: 12))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 340)
             } else {
                 Image(systemName: "terminal")
-                    .font(.system(size: 28, weight: .light))
+                    .font(.k9Icon(28, weight: .light))
                     .foregroundStyle(K9TextColor.tertiary)
                 Text(String(localized: "Terminal Not Attached"))
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.k9(.headline, weight: .semibold))
                 Text(String(localized: "Open or resume this task's primary agent conversation in Live Rex."))
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 340)
@@ -633,7 +633,7 @@ private struct InspectorLiveRexSessionBadges: View {
             }
             if let size = viewState.surfaceSize, size.columns > 0, size.rows > 0 {
                 Text("\(String(size.columns))×\(String(size.rows))")
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .font(.k9(.micro, weight: .medium, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
             }
         }
@@ -678,14 +678,14 @@ private struct InspectorConversationMenuRow: View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 8) {
                 Image(systemName: FollowupRunKindLabel.symbolName(for: conversation.primaryRunKind))
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9Icon(11, weight: .medium))
                     .foregroundStyle(isDisabled ? K9TextColor.tertiary : K9TextColor.secondary)
                     .frame(width: 16, height: 16, alignment: .center)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .center, spacing: 5) {
                         Text(FollowupRunKindLabel.title(for: conversation.primaryRunKind))
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.k9(.caption, weight: .medium))
                             .foregroundStyle(isDisabled ? K9TextColor.tertiary : .primary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -699,7 +699,7 @@ private struct InspectorConversationMenuRow: View {
 
                     if !subtitleText.isEmpty {
                         Text(subtitleText)
-                            .font(.system(size: 10.5))
+                            .font(.k9(.meta))
                             .foregroundStyle(K9TextColor.tertiary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -709,7 +709,7 @@ private struct InspectorConversationMenuRow: View {
                 Spacer(minLength: 8)
 
                 Image(systemName: "checkmark")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.k9Icon(10.5, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
                     .frame(width: 14, height: 14, alignment: .center)
                     .opacity(isSelected ? 1 : 0)

@@ -128,9 +128,9 @@ struct SubscriptionLoginPanel: View {
             K9HarnessBadge(name: SubscriptionLoginCopy.markName(for: subscriptionId, providerType: subscription?.providerType), size: 30)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Use Your ChatGPT Plan")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.k9(.body, weight: .semibold))
                 Text("Uses your ChatGPT Plus or Pro plan. No API key and no per-call charges.")
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -147,7 +147,6 @@ struct SubscriptionLoginPanel: View {
                 title: String(localized: "Sign In with ChatGPT"),
                 symbolName: "person.crop.circle",
                 iconSize: 11.5,
-                fontSize: 12,
                 weight: .semibold,
                 isLoading: isStarting
             )
@@ -201,7 +200,6 @@ struct SubscriptionLoginPanel: View {
                             title: String(localized: "Use ChatGPT"),
                             symbolName: "checkmark.circle",
                             iconSize: 11.5,
-                            fontSize: 12,
                             weight: .semibold,
                             isLoading: isSwitching
                         )
@@ -222,7 +220,7 @@ struct SubscriptionLoginPanel: View {
         HStack(alignment: .top, spacing: 7) {
             K9LineAlignedIcon(symbolName: symbolName, color: hue.symbolColor, iconSize: 13, boxWidth: 16, lineHeight: 17)
             Text(text)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.k9(.body, weight: .medium))
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         }
@@ -236,7 +234,7 @@ struct SubscriptionLoginPanel: View {
                     .scaleEffect(0.8)
                     .frame(width: 16, height: 16)
                 Text("Finish signing in in your browser…")
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.k9(.body, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 if let target = flow.authUrl ?? flow.deviceCode?.verificationUri, let url = K9SetupCenter.browserURL(target) {
@@ -250,7 +248,7 @@ struct SubscriptionLoginPanel: View {
             }
             if let progress = flow.progress, !progress.isEmpty {
                 Text(verbatim: progress)
-                    .font(.system(size: 11))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -271,7 +269,7 @@ struct SubscriptionLoginPanel: View {
     private func deviceCodeRow(_ device: SubscriptionLoginDeviceCode) -> some View {
         HStack(alignment: .center, spacing: 6) {
             Text(verbatim: device.userCode)
-                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                .font(.k9(.title, weight: .semibold, design: .monospaced))
                 .textSelection(.enabled)
             K9MessageCopyButton(text: device.userCode, compact: true, isCopied: $copiedCode)
         }
@@ -289,10 +287,10 @@ struct SubscriptionLoginPanel: View {
                 } label: {
                     HStack(alignment: .center, spacing: 4) {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.k9Icon(9, weight: .semibold))
                             .rotationEffect(.degrees(showsManualEntry ? 90 : 0))
                         Text("Browser can't reach this Mac?")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.k9(.caption, weight: .medium))
                     }
                     .foregroundStyle(Color.accentColor)
                     .contentShape(Rectangle())
@@ -312,7 +310,7 @@ struct SubscriptionLoginPanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 if !prompt.message.isEmpty {
                     Text(verbatim: prompt.message)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.k9(.caption, weight: .medium))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 K9FlowLayout(spacing: 6, lineSpacing: 6) {
@@ -349,7 +347,7 @@ struct SubscriptionLoginPanel: View {
         return VStack(alignment: .leading, spacing: 6) {
             if !title.isEmpty {
                 Text(verbatim: title)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -362,7 +360,7 @@ struct SubscriptionLoginPanel: View {
                     }
                 }
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12, design: .monospaced))
+                .font(.k9(.caption, design: .monospaced))
                 .accessibilityLabel(Text(verbatim: title))
                 .onSubmit {
                     if !trimmed.isEmpty {
@@ -468,7 +466,7 @@ struct SubscriptionLoginSheet: View {
                 onClose: { dismiss() }
             ) {
                 Text("Uses your ChatGPT Plus or Pro plan. No API key and no per-call charges.")
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

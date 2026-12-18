@@ -168,7 +168,7 @@ struct InspectorView: View {
                                             .accessibilityLabel(String(localized: "Replying..."))
                                     } else {
                                         Text(String(followupCount))
-                                            .font(K9Type.micro)
+                                            .font(.k9(.micro, weight: .semibold))
                                             .monospacedDigit()
                                             .foregroundStyle(selection == .agent ? K9TextColor.secondary : K9TextColor.tertiary)
                                     }
@@ -221,13 +221,13 @@ struct InspectorView: View {
         } label: {
             HStack(alignment: .center, spacing: 4) {
                 Image(systemName: tab.symbolName)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.k9Icon(10.5, weight: .medium))
                 ZStack {
                     Text(tab.title)
-                        .font(K9Type.captionSemibold)
+                        .font(.k9(.meta, weight: .semibold))
                         .hidden()
                     Text(tab.title)
-                        .font(isActive ? K9Type.captionSemibold : K9Type.caption)
+                        .font(.k9(.meta, weight: isActive ? .semibold : .medium))
                 }
                 accessory()
             }
@@ -512,12 +512,12 @@ struct InspectorView: View {
                     K9FlowLayout(spacing: 6, lineSpacing: 4) {
                         HStack(spacing: 6) {
                             Text(store.task(for: draft.taskId).flatMap { store.repo(for: $0) }?.shortName ?? shortRepoName)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.k9(.caption, weight: .semibold))
                                 .foregroundStyle(K9TextColor.secondary)
                             Text("/")
                                 .foregroundStyle(K9TextColor.tertiary)
                             Text(String(localized: "Draft #\(String(draft.id))"))
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.k9(.caption, weight: .semibold))
                         }
                         K9MetaTag(text: store.targetLabel(for: draft), monospaced: true)
                     }
@@ -561,7 +561,7 @@ struct InspectorView: View {
                         Text(String(localized: "Not synced with GitHub yet"))
                     }
                 }
-                .font(.system(size: 11))
+                .font(.k9(.meta))
                 .foregroundStyle(K9TextColor.tertiary)
                 .lineLimit(1)
             }
@@ -583,7 +583,7 @@ struct InspectorView: View {
             K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 5) {
                 K9FlowLayout(spacing: 6, lineSpacing: 5) {
                     Text(task.displayBadgeTag)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.k9(.caption, weight: .semibold))
                         .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -644,7 +644,7 @@ struct InspectorView: View {
             } trailing: {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(String(localized: "Updated \(task.relativeUpdatedAge)"))
-                        .font(.system(size: 11))
+                        .font(.k9(.meta))
                         .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                     if task.hasGitHubItem && task.status != .archived {
@@ -654,14 +654,14 @@ struct InspectorView: View {
             }
 
             Text(task.title)
-                .font(.system(size: inspectorWidth < 520 ? 16.5 : 18, weight: .bold))
+                .font(.k9(inspectorWidth < 520 ? .title : .largeTitle, weight: .bold))
                 .tracking(-0.3)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let headline {
                 Text(K9MarkdownBlock.inline(headline))
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.k9(.headline, weight: .medium))
                     .lineSpacing(3)
                     .foregroundStyle(.primary)
                     .textSelection(.enabled)
@@ -763,7 +763,7 @@ struct InspectorView: View {
 
             if let summary {
                 Text(summary)
-                    .font(.system(size: 12.5))
+                    .font(.k9(.body))
                     .lineSpacing(3)
                     .foregroundStyle(K9TextColor.secondary)
                     .textSelection(.enabled)
@@ -807,7 +807,7 @@ struct InspectorView: View {
                                 ? String(localized: "Rejected & Archived")
                                 : (isMergedLocally ? String(localized: "Merged locally") : String(localized: "Archived"))
                         )
-                        .font(.system(size: 12.5, weight: .bold))
+                        .font(.k9(.body, weight: .bold))
                         if isRejected {
                             K9StatusBadge(
                                 text: String(localized: "Rejection Reason"),
@@ -817,7 +817,7 @@ struct InspectorView: View {
                         }
                     }
                     Text(reasonText)
-                        .font(.system(size: 12.5))
+                        .font(.k9(.body))
                         .foregroundStyle(isRejected ? Color.primary : K9TextColor.secondary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
@@ -831,7 +831,6 @@ struct InspectorView: View {
                     title: String(localized: "Restore"),
                     symbolName: "arrow.uturn.backward.circle",
                     iconSize: 11.5,
-                    fontSize: 11.5,
                     weight: .semibold
                 )
             }
@@ -875,14 +874,14 @@ struct InspectorView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(titleText)
-                        .font(.system(size: 12.5, weight: .bold))
+                        .font(.k9(.body, weight: .bold))
                     Text(reasonText)
-                        .font(.system(size: 12.5))
+                        .font(.k9(.body))
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("Will automatically wake when a new GitHub comment, commit, or Ready-for-Review update arrives.")
-                        .font(.system(size: 11))
+                        .font(.k9(.meta))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -898,7 +897,6 @@ struct InspectorView: View {
                         title: String(localized: "Run in Rex"),
                         symbolName: "play.fill",
                         iconSize: 10.5,
-                        fontSize: 11.5,
                         weight: .semibold
                     )
                 }
@@ -915,7 +913,6 @@ struct InspectorView: View {
                         title: String(localized: "Resume Processing"),
                         symbolName: "play.circle",
                         iconSize: 11.5,
-                        fontSize: 11.5,
                         weight: .medium
                     )
                 }
@@ -956,13 +953,13 @@ struct InspectorView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(String(localized: "Auto-Merge Armed (\(methodTitle))"))
-                        .font(.system(size: 12.5, weight: .bold))
+                        .font(.k9(.body, weight: .bold))
                     Text(
                         isConflicting
                             ? String(localized: "Paused for merge conflicts with \(task.baseRef). K9 will resolve conflicts first before waiting for CI to auto-merge.")
                             : String(localized: "Monitoring GitHub CI every 20s. K9 will merge and clean up automatically once all checks pass.")
                     )
-                        .font(.system(size: 12))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -975,8 +972,7 @@ struct InspectorView: View {
                     K9ActionButtonLabel(
                         title: String(localized: "Cancel Auto-Merge"),
                         symbolName: "xmark.circle",
-                        iconSize: 11,
-                        fontSize: 11.5
+                        iconSize: 11
                     )
                 }
                 .buttonStyle(.bordered)
@@ -993,7 +989,6 @@ struct InspectorView: View {
                                 title: String(localized: "Resolve Conflicts"),
                                 symbolName: "arrow.triangle.branch",
                                 iconSize: 11.5,
-                                fontSize: 11.5,
                                 weight: .semibold,
                                 isLoading: store.fixingCITaskId == task.id
                             )
@@ -1020,7 +1015,6 @@ struct InspectorView: View {
                             title: String(localized: "Merge Now"),
                             symbolName: "arrow.triangle.merge",
                             iconSize: 11,
-                            fontSize: 11.5,
                             weight: .semibold
                         )
                     }
@@ -1109,14 +1103,14 @@ struct InspectorView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     K9FlowLayout(spacing: 6, lineSpacing: 4) {
                         Text(titleText)
-                            .font(.system(size: 12.5, weight: .bold))
+                            .font(.k9(.body, weight: .bold))
                         K9StatusBadge(
                             text: badgeText,
                             tone: .amber
                         )
                     }
                     Text(subtitle)
-                        .font(.system(size: 12))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1131,7 +1125,6 @@ struct InspectorView: View {
                             title: String(localized: "Next Round Now"),
                             symbolName: "forward.fill",
                             iconSize: 10.5,
-                            fontSize: 11.5,
                             weight: .semibold,
                             isLoading: store.fixingCITaskId == task.id
                         )
@@ -1149,8 +1142,7 @@ struct InspectorView: View {
                     K9ActionButtonLabel(
                         title: String(localized: "Stop Auto-Fix"),
                         symbolName: "xmark.circle",
-                        iconSize: 11,
-                        fontSize: 11.5
+                        iconSize: 11
                     )
                 }
                 .buttonStyle(.bordered)
@@ -1187,7 +1179,7 @@ struct InspectorView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         K9FlowLayout(spacing: 6, lineSpacing: 4) {
                             Text(String(localized: "Merge Conflict with \(task.baseRef)"))
-                                .font(.system(size: 12.5, weight: .bold))
+                                .font(.k9(.body, weight: .bold))
                             if !files.isEmpty {
                                 K9StatusBadge(
                                     text: files.count == 1
@@ -1204,7 +1196,7 @@ struct InspectorView: View {
                                 ? String(localized: "Resolve conflicts with \(task.baseRef) first in Rex. K9 will push the clean merge and re-run GitHub CI automatically.")
                                 : String(localized: "Direct merge is blocked until conflicts with the latest \(task.baseRef) are resolved.")
                         )
-                        .font(.system(size: 12))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1218,7 +1210,6 @@ struct InspectorView: View {
                             title: String(localized: "Resolve Conflicts"),
                             symbolName: "arrow.triangle.branch",
                             iconSize: 11.5,
-                            fontSize: 11.5,
                             weight: .semibold,
                             isLoading: store.fixingCITaskId == task.id
                         )
@@ -1314,7 +1305,7 @@ struct InspectorView: View {
                 } label: {
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.k9Icon(10, weight: .semibold))
                             .foregroundStyle(K9TextColor.secondary)
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
                             .frame(width: 12, height: 15, alignment: .center)
@@ -1353,7 +1344,7 @@ struct InspectorView: View {
                             title: String(localized: "Refresh"),
                             symbolName: "arrow.clockwise",
                             iconSize: 10.5,
-                            fontSize: 11,
+                            textStyle: .meta,
                             weight: .medium,
                             isLoading: isRefreshing
                         )
@@ -1378,15 +1369,15 @@ struct InspectorView: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack(alignment: .center, spacing: 6) {
                                     Image(systemName: task.isPR ? "exclamationmark.bubble.fill" : (task.isFeatureEval ? "lightbulb.fill" : "ladybug.fill"))
-                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .font(.k9Icon(11.5, weight: .semibold))
                                         .foregroundStyle(K9Hue.amber.symbolColor)
                                         .frame(width: 14, height: 14, alignment: .center)
                                     Text(task.isPR ? String(localized: "Problem Fixed") : (task.isFeatureEval ? String(localized: "Requirement") : String(localized: "Reported Problem")))
-                                        .font(.system(size: 11, weight: .bold))
+                                        .font(.k9(.meta, weight: .bold))
                                         .foregroundStyle(K9TextColor.secondary)
                                 }
                                 Text(problemText)
-                                    .font(.system(size: 13))
+                                    .font(.k9(.body))
                                     .lineSpacing(4)
                                     .foregroundStyle(.primary)
                                     .textSelection(.enabled)
@@ -1403,15 +1394,15 @@ struct InspectorView: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack(alignment: .center, spacing: 6) {
                                     Image(systemName: task.isPR ? "checkmark.circle.fill" : "magnifyingglass.circle.fill")
-                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .font(.k9Icon(11.5, weight: .semibold))
                                         .foregroundStyle(task.isPR ? K9Hue.green.symbolColor : K9Hue.blue.symbolColor)
                                         .frame(width: 14, height: 14, alignment: .center)
                                     Text(task.isPR ? String(localized: "Solution & Effect") : String(localized: "Findings & Outcome"))
-                                        .font(.system(size: 11, weight: .bold))
+                                        .font(.k9(.meta, weight: .bold))
                                         .foregroundStyle(K9TextColor.secondary)
                                 }
                                 Text(solutionText)
-                                    .font(.system(size: 13))
+                                    .font(.k9(.body))
                                     .lineSpacing(4)
                                     .foregroundStyle(.primary)
                                     .textSelection(.enabled)
@@ -1421,18 +1412,18 @@ struct InspectorView: View {
                     } else if !card.problemAndImpact.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(String(localized: "What Changed & Impact").uppercased())
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.k9(.micro, weight: .bold))
                                 .tracking(0.5)
                                 .foregroundStyle(K9TextColor.tertiary)
                             Text(card.problemAndImpact)
-                                .font(.system(size: 13))
+                                .font(.k9(.body))
                                 .lineSpacing(4)
                                 .foregroundStyle(.primary)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                             if let scope = nonEmpty(card.scopeSummary), scope != diffSummary?.statLabel {
                                 Text(scope)
-                                    .font(.system(size: 11.5))
+                                    .font(.k9(.caption))
                                     .foregroundStyle(K9TextColor.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .padding(.top, 1)
@@ -1455,16 +1446,16 @@ struct InspectorView: View {
                                 K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 6) {
                                     HStack(alignment: .center, spacing: 6) {
                                         Image(systemName: "chevron.right")
-                                            .font(.system(size: 10, weight: .bold))
+                                            .font(.k9Icon(10, weight: .bold))
                                             .rotationEffect(.degrees(showHighlights ? 90 : 0))
                                             .foregroundStyle(K9TextColor.secondary)
                                             .frame(width: 12, height: 14, alignment: .center)
                                         Image(systemName: "checklist")
-                                            .font(.system(size: 11, weight: .medium))
+                                            .font(.k9Icon(11, weight: .medium))
                                             .foregroundStyle(K9TextColor.secondary)
                                             .frame(width: 14, height: 14, alignment: .center)
                                         Text(String(localized: "Verification Highlights & Blind Spots"))
-                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .font(.k9(.caption, weight: .semibold))
                                             .foregroundStyle(K9TextColor.secondary)
                                             .lineLimit(1)
                                             .truncationMode(.tail)
@@ -1512,17 +1503,17 @@ struct InspectorView: View {
                                         VStack(alignment: .leading, spacing: 6) {
                                             HStack(alignment: .center, spacing: 5) {
                                                 Image(systemName: "checkmark.circle.fill")
-                                                    .font(.system(size: 11.5, weight: .semibold))
+                                                    .font(.k9Icon(11.5, weight: .semibold))
                                                     .foregroundStyle(K9Hue.green.symbolColor)
                                                     .frame(width: 14, height: 14, alignment: .center)
                                                 Text(String(localized: "Verified").uppercased())
-                                                    .font(.system(size: 10.5, weight: .bold))
+                                                    .font(.k9(.meta, weight: .bold))
                                                     .tracking(0.5)
                                                     .foregroundStyle(K9Hue.green.textColor)
                                             }
                                             if card.verifiedHighlights.isEmpty {
                                                 Text("No automated verification highlights recorded.")
-                                                    .font(.system(size: 11.5))
+                                                    .font(.k9(.caption))
                                                     .foregroundStyle(K9TextColor.tertiary)
                                             } else {
                                                 VStack(alignment: .leading, spacing: 5) {
@@ -1533,7 +1524,7 @@ struct InspectorView: View {
                                                                 .frame(width: 5, height: 5)
                                                                 .frame(width: 10, height: 16, alignment: .center)
                                                             Text(item)
-                                                                .font(.system(size: 11.5))
+                                                                .font(.k9(.caption))
                                                                 .foregroundStyle(.primary)
                                                                 .lineSpacing(2)
                                                                 .textSelection(.enabled)
@@ -1560,17 +1551,17 @@ struct InspectorView: View {
                                         VStack(alignment: .leading, spacing: 6) {
                                             HStack(alignment: .center, spacing: 5) {
                                                 Image(systemName: card.unverifiedGaps.isEmpty ? "checkmark.shield" : "eye.slash.fill")
-                                                    .font(.system(size: 11.5, weight: .semibold))
+                                                    .font(.k9Icon(11.5, weight: .semibold))
                                                     .foregroundStyle(card.unverifiedGaps.isEmpty ? K9TextColor.secondary : K9Hue.amber.symbolColor)
                                                     .frame(width: 14, height: 14, alignment: .center)
                                                 Text(String(localized: "Unverified / Blind Spots").uppercased())
-                                                    .font(.system(size: 10.5, weight: .bold))
+                                                    .font(.k9(.meta, weight: .bold))
                                                     .tracking(0.5)
                                                     .foregroundStyle(card.unverifiedGaps.isEmpty ? K9TextColor.secondary : K9Hue.amber.textColor)
                                             }
                                             if card.unverifiedGaps.isEmpty {
                                                 Text("No unverified blind spots reported.")
-                                                    .font(.system(size: 11.5))
+                                                    .font(.k9(.caption))
                                                     .foregroundStyle(K9TextColor.secondary)
                                             } else {
                                                 VStack(alignment: .leading, spacing: 5) {
@@ -1581,7 +1572,7 @@ struct InspectorView: View {
                                                                 .frame(width: 5, height: 5)
                                                                 .frame(width: 10, height: 16, alignment: .center)
                                                             Text(gap)
-                                                                .font(.system(size: 11.5))
+                                                                .font(.k9(.caption))
                                                                 .foregroundStyle(.primary)
                                                                 .lineSpacing(2)
                                                                 .textSelection(.enabled)
@@ -1620,17 +1611,17 @@ struct InspectorView: View {
                                         VStack(alignment: .leading, spacing: 5) {
                                             HStack(alignment: .center, spacing: 5) {
                                                 Image(systemName: "info.circle.fill")
-                                                    .font(.system(size: 11.5, weight: .semibold))
+                                                    .font(.k9Icon(11.5, weight: .semibold))
                                                     .foregroundStyle(K9Hue.purple.symbolColor)
                                                     .frame(width: 14, height: 14, alignment: .center)
                                                 Text(String(localized: "Review Caveats").uppercased())
-                                                    .font(.system(size: 10.5, weight: .bold))
+                                                    .font(.k9(.meta, weight: .bold))
                                                     .tracking(0.5)
                                                     .foregroundStyle(K9TextColor.secondary)
                                             }
                                             ForEach(Array(card.reviewCaveats.enumerated()), id: \.offset) { _, caveat in
                                                 Text(caveat)
-                                                    .font(.system(size: 11.5))
+                                                    .font(.k9(.caption))
                                                     .foregroundStyle(K9TextColor.secondary)
                                                     .textSelection(.enabled)
                                                     .fixedSize(horizontal: false, vertical: true)
@@ -1662,16 +1653,16 @@ struct InspectorView: View {
                             } label: {
                                 HStack(alignment: .center, spacing: 6) {
                                     Image(systemName: "chevron.right")
-                                        .font(.system(size: 10, weight: .bold))
+                                        .font(.k9Icon(10, weight: .bold))
                                         .rotationEffect(.degrees(showChangedFiles ? 90 : 0))
                                         .foregroundStyle(K9TextColor.secondary)
                                         .frame(width: 12, height: 14, alignment: .center)
                                     Image(systemName: "doc.on.doc")
-                                        .font(.system(size: 11, weight: .medium))
+                                        .font(.k9Icon(11, weight: .medium))
                                         .foregroundStyle(K9TextColor.secondary)
                                         .frame(width: 14, height: 14, alignment: .center)
                                     Text(String(localized: "Changed Files (\(String(changedFiles.count)))"))
-                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .font(.k9(.caption, weight: .semibold))
                                         .foregroundStyle(K9TextColor.secondary)
                                     Spacer()
                                 }
@@ -1755,7 +1746,7 @@ struct InspectorView: View {
         } content: {
             if sortedChecks.isEmpty && !showApprovalBanner {
                 Text("No GitHub Actions or status checks reported for this PR.")
-                    .font(.system(size: 11.5))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.tertiary)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 10)
@@ -1776,7 +1767,7 @@ struct InspectorView: View {
                                         ? String(localized: "Resolve merge conflicts with \(task.baseRef) first before approving GitHub Actions workflows.")
                                         : String(localized: "Fork PR workflow requires maintainer approval on GitHub before CI can run.")
                                 )
-                                    .font(.system(size: 11.5))
+                                    .font(.k9(.caption))
                                     .foregroundStyle(K9TextColor.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -1789,7 +1780,6 @@ struct InspectorView: View {
                                         title: String(localized: "Approve & Run CI"),
                                         symbolName: "checkmark.shield.fill",
                                         iconSize: 11,
-                                        fontSize: 11.5,
                                         weight: .semibold,
                                         isLoading: store.approvingCIWorkflowsTaskId == task.id
                                     )
@@ -1827,7 +1817,7 @@ struct InspectorView: View {
                                     lineHeight: 16
                                 )
                                 Text("Auto-loop: fetch failing logs → fix in Rex → auto-push → monitor CI until green.")
-                                    .font(.system(size: 11.5))
+                                    .font(.k9(.caption))
                                     .foregroundStyle(K9TextColor.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -1839,7 +1829,6 @@ struct InspectorView: View {
                                     title: String(localized: "Fix CI in Rex"),
                                     symbolName: "wrench.and.screwdriver.fill",
                                     iconSize: 11,
-                                    fontSize: 11.5,
                                     weight: .semibold,
                                     isLoading: store.fixingCITaskId == task.id
                                 )
@@ -1872,19 +1861,19 @@ struct InspectorView: View {
     private func ciCheckRow(check: CICheckItem) -> some View {
         let content = HStack(spacing: 10) {
             Image(systemName: check.symbolName)
-                .font(.system(size: 13.5, weight: .semibold))
+                .font(.k9Icon(13.5, weight: .semibold))
                 .foregroundStyle(check.tone.symbolColor)
                 .frame(width: 16)
 
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(check.name)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if let workflow = nonEmpty(check.workflow), workflow != check.name {
                     Text(workflow)
-                        .font(.system(size: 10.5))
+                        .font(.k9(.meta))
                         .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -1897,7 +1886,7 @@ struct InspectorView: View {
 
             if check.url != nil {
                 Image(systemName: "arrow.up.right.square")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.k9Icon(11.5, weight: .medium))
                     .foregroundStyle(K9TextColor.tertiary)
             }
         }
@@ -1937,9 +1926,9 @@ struct InspectorView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(titleText)
-                    .font(.system(size: 12.5, weight: .bold))
+                    .font(.k9(.body, weight: .bold))
                 Text(errorText)
-                    .font(.system(size: 11.5, design: .monospaced))
+                    .font(.k9(.caption, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1952,7 +1941,6 @@ struct InspectorView: View {
                             title: String(localized: "Rerun"),
                             symbolName: "arrow.clockwise",
                             iconSize: 11,
-                            fontSize: 11.5,
                             weight: .semibold
                         )
                     }
@@ -1971,7 +1959,6 @@ struct InspectorView: View {
                                 title: String(localized: "Inspect Live Output"),
                                 symbolName: "terminal",
                                 iconSize: 11,
-                                fontSize: 11.5,
                                 weight: .medium
                             )
                         }
@@ -2006,12 +1993,12 @@ struct InspectorView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 Text("Action Needed in Rex")
-                    .font(.system(size: 12.5, weight: .bold))
+                    .font(.k9(.body, weight: .bold))
                 Text(
                     nonEmpty(task.liveActivity)
                         ?? String(localized: "The active Rex session is paused waiting for interactive confirmation or folder trust.")
                 )
-                .font(.system(size: 12))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.secondary)
                 .textSelection(.enabled)
 
@@ -2028,7 +2015,6 @@ struct InspectorView: View {
                             title: String(localized: "Inspect Live Output"),
                             symbolName: "terminal",
                             iconSize: 11,
-                            fontSize: 11.5,
                             weight: .semibold
                         )
                     }
@@ -2042,7 +2028,6 @@ struct InspectorView: View {
                             title: String(localized: "Open in Rex"),
                             symbolName: "arrow.up.right.square",
                             iconSize: 11,
-                            fontSize: 11.5,
                             weight: .semibold
                         )
                     }
@@ -2090,10 +2075,10 @@ struct InspectorView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Maintainer Decision Needed")
-                    .font(K9Type.sectionTitle)
+                    .font(.k9(.body, weight: .semibold))
                 if let reason {
                     Text(K9MarkdownBlock.inline(reason))
-                        .font(K9Type.body)
+                        .font(.k9(.body))
                         .lineSpacing(3)
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
@@ -2105,10 +2090,10 @@ struct InspectorView: View {
                     if reason != nil {
                         HStack(alignment: .center, spacing: 5) {
                             Image(systemName: "questionmark.circle")
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(.k9Icon(10.5, weight: .semibold))
                                 .frame(width: 14, height: 14, alignment: .center)
                             Text("Open Questions")
-                                .font(K9Type.captionSemibold)
+                                .font(.k9(.meta, weight: .semibold))
                         }
                         .foregroundStyle(K9TextColor.secondary)
                         .padding(.top, 6)
@@ -2123,7 +2108,7 @@ struct InspectorView: View {
                             ? String(localized: "Dispatch \(engineLabel) in Rex directly to implement this feature and prepare a PR, evaluate it first, or put on hold.")
                             : String(localized: "Dispatch \(engineLabel) in Rex directly to fix this bug and prepare a PR, reproduce it first, or put on hold.")
                     )
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 } else {
@@ -2132,7 +2117,7 @@ struct InspectorView: View {
                             ? String(localized: "Approve to create an isolated worktree, lease an available simulator, and run \(engineLabel) in Rex, or put on hold until a new reply or update arrives.")
                             : String(localized: "Approve to create an isolated worktree and run \(engineLabel) in Rex, or put on hold until a new reply or update arrives.")
                     )
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
@@ -2165,7 +2150,7 @@ struct InspectorView: View {
             K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 6) {
                 HStack(alignment: .center, spacing: 8) {
                     Image(systemName: hasBlocking ? "exclamationmark.triangle.fill" : "arrow.triangle.pull")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.k9Icon(12.5, weight: .semibold))
                         .foregroundStyle(hasBlocking ? K9Hue.amber.symbolColor : K9TextColor.secondary)
                         .frame(width: 16, height: 16, alignment: .center)
 
@@ -2174,7 +2159,7 @@ struct InspectorView: View {
                             ? String(localized: "Existing PR Found · Check Before Implementing")
                             : String(localized: "Related Closed PRs")
                     )
-                    .font(.system(size: 12.5, weight: .bold))
+                    .font(.k9(.body, weight: .bold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -2193,7 +2178,7 @@ struct InspectorView: View {
                             title: String(localized: "Archive as Duplicate…"),
                             symbolName: "archivebox",
                             iconSize: 10.5,
-                            fontSize: 11,
+                            textStyle: .meta,
                             weight: .semibold
                         )
                     }
@@ -2213,7 +2198,7 @@ struct InspectorView: View {
                     ? String(localized: "An open or merged PR already references this issue. Review it before implementing to avoid duplicate work.")
                     : String(localized: "Previously closed PRs referenced this issue.")
             )
-            .font(.system(size: 11.5))
+            .font(.k9(.caption))
             .foregroundStyle(K9TextColor.secondary)
             .fixedSize(horizontal: false, vertical: true)
 
@@ -2286,7 +2271,7 @@ struct InspectorView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     K9FlowLayout(spacing: 6, lineSpacing: 4) {
                         Text(String(localized: "Feature Evaluation"))
-                            .font(.system(size: 12.5, weight: .bold))
+                            .font(.k9(.body, weight: .bold))
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: true, vertical: false)
                         if let rec = task.evalRecommendationEnum {
@@ -2309,7 +2294,7 @@ struct InspectorView: View {
                     .frame(minHeight: 20, alignment: .leading)
 
                     Text(evaluationStageSubtitle(task: task, isRunning: isRunning))
-                        .font(.system(size: 11.5))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
@@ -2334,7 +2319,7 @@ struct InspectorView: View {
                     text: guidanceBinding
                 )
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(.k9(.caption))
                 .padding(.horizontal, 10)
                 .frame(height: 30)
                 .background(
@@ -2360,7 +2345,6 @@ struct InspectorView: View {
                                 title: approveLabel,
                                 symbolName: "checkmark.circle.fill",
                                 iconSize: 11,
-                                fontSize: 11.5,
                                 weight: .semibold
                             )
                             .hidden()
@@ -2368,7 +2352,6 @@ struct InspectorView: View {
                                 title: String(localized: "Implementing..."),
                                 symbolName: "hammer.fill",
                                 iconSize: 11,
-                                fontSize: 11.5,
                                 weight: .semibold
                             )
                             .hidden()
@@ -2376,7 +2359,6 @@ struct InspectorView: View {
                                 title: isImplementing ? String(localized: "Implementing...") : approveLabel,
                                 symbolName: isImplementing ? "hammer.fill" : "checkmark.circle.fill",
                                 iconSize: 11,
-                                fontSize: 11.5,
                                 weight: .semibold,
                                 isLoading: isApproving || (isImplementing && isRunning)
                             )
@@ -2401,7 +2383,6 @@ struct InspectorView: View {
                             title: String(localized: "Reject…"),
                             symbolName: "xmark.circle",
                             iconSize: 11,
-                            fontSize: 11.5,
                             weight: .semibold
                         )
                     }
@@ -2420,7 +2401,6 @@ struct InspectorView: View {
                             title: String(localized: "Discuss with Agent"),
                             symbolName: "ellipsis.bubble",
                             iconSize: 11,
-                            fontSize: 11.5,
                             weight: .medium
                         )
                     }
@@ -2470,19 +2450,19 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .center, spacing: 6) {
                     Text(titleText)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.k9(.caption, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Text("\(String(task.clampedProgress))%")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(.k9(.meta, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.secondary)
                         .opacity(task.clampedProgress > 0 ? 1 : 0)
                 }
 
                 Text(stepText)
-                    .font(.system(size: 11.5))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -2557,18 +2537,18 @@ struct InspectorView: View {
                                 ? String(localized: "Hands-on Test Completed")
                                 : String(localized: "Lightweight Read-Only Evaluation"))
                     )
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                     .foregroundStyle(.primary)
 
                     if let planText, recommended {
                         Text(planText)
-                            .font(.system(size: 11.5))
+                            .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.secondary)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     } else if let testedAge {
                         Text(String(localized: "Last verified \(testedAge) ago. You can re-run hands-on testing if requirements changed."))
-                            .font(.system(size: 11.5))
+                            .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
@@ -2577,7 +2557,7 @@ struct InspectorView: View {
                                 ? String(localized: "Initial evaluation skips builds and Simulator. Trigger hands-on testing manually if you need deep verification.")
                                 : String(localized: "Initial evaluation skips builds and runtime tests. Trigger hands-on testing manually if you need deep verification.")
                         )
-                        .font(.system(size: 11.5))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     }
@@ -2592,7 +2572,6 @@ struct InspectorView: View {
                         title: String(localized: "Re-run Hands-on Test"),
                         symbolName: "wrench.and.screwdriver",
                         iconSize: 10.5,
-                        fontSize: 11.5,
                         weight: .semibold
                     )
                     .hidden()
@@ -2600,7 +2579,6 @@ struct InspectorView: View {
                         title: String(localized: "Run Hands-on Test"),
                         symbolName: "wrench.and.screwdriver",
                         iconSize: 10.5,
-                        fontSize: 11.5,
                         weight: .semibold
                     )
                     .hidden()
@@ -2608,7 +2586,6 @@ struct InspectorView: View {
                         title: testedAge != nil ? String(localized: "Re-run Hands-on Test") : String(localized: "Run Hands-on Test"),
                         symbolName: "wrench.and.screwdriver",
                         iconSize: 10.5,
-                        fontSize: 11.5,
                         weight: .semibold,
                         isLoading: isTesting
                     )
@@ -2663,14 +2640,14 @@ struct InspectorView: View {
                 )
                 VStack(alignment: .leading, spacing: 3) {
                     Text(actionTitle)
-                        .font(.system(size: 12.5, weight: .bold))
+                        .font(.k9(.body, weight: .bold))
                         .foregroundStyle(.primary)
                     Text(
                         task.isIOSRepo
                             ? String(localized: "Dispatch Rex on a fresh branch from \(task.baseRef) to implement, verify on Simulator, and commit locally. You review and confirm before creating a PR.")
                             : String(localized: "Dispatch Rex on a fresh branch from \(task.baseRef) to implement, verify, and commit locally. You review and confirm before creating a PR.")
                     )
-                    .font(.system(size: 11.5))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
@@ -2683,7 +2660,7 @@ struct InspectorView: View {
                     text: guidanceBinding
                 )
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(.k9(.caption))
                 .padding(.horizontal, 10)
                 .frame(minWidth: 160, maxWidth: .infinity)
                 .frame(height: 30)
@@ -2707,7 +2684,6 @@ struct InspectorView: View {
                         title: actionTitle,
                         symbolName: actionSymbol,
                         iconSize: 11,
-                        fontSize: 11.5,
                         weight: .semibold,
                         isLoading: isImplementing
                     )
@@ -2747,13 +2723,13 @@ struct InspectorView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Display-Only Tracking (Self-Authored PR)")
-                        .font(.system(size: 12.5, weight: .bold))
+                        .font(.k9(.body, weight: .bold))
                     Text(
                         task.isIOSRepo
                             ? String(localized: "K9 syncs live CI and merge conflicts without automatically screening or running Rex. Click to hand off to K9 when you want simulator QA or fixes.")
                             : String(localized: "K9 syncs live CI and merge conflicts without automatically screening or running Rex. Click to hand off to K9 when you want QA or fixes.")
                     )
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
@@ -2766,7 +2742,6 @@ struct InspectorView: View {
                     title: String(localized: "Run K9 QA"),
                     symbolName: "play.fill",
                     iconSize: 10.5,
-                    fontSize: 11.5,
                     weight: .semibold
                 )
             }
@@ -2808,10 +2783,10 @@ struct InspectorView: View {
                             ? String(localized: "Fix Verified & Ready for PR")
                             : String(localized: "Changes Ready to Merge")
                     )
-                    .font(.system(size: 12.5, weight: .bold))
+                    .font(.k9(.body, weight: .bold))
                     if let autoPrError {
                         Text(String(localized: "Auto-PR did not complete: \(autoPrError)"))
-                            .font(.system(size: 11.5))
+                            .font(.k9(.caption))
                             .foregroundStyle(K9Hue.red.textColor)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -2843,7 +2818,6 @@ struct InspectorView: View {
                             title: String(localized: "Merge Locally"),
                             symbolName: "arrow.triangle.merge",
                             iconSize: 11,
-                            fontSize: 11.5,
                             weight: .medium,
                             isLoading: store.mergingLocalTaskId == task.id
                         )
@@ -2862,7 +2836,6 @@ struct InspectorView: View {
                             title: String(localized: "Create PR"),
                             symbolName: "arrow.up.doc.fill",
                             iconSize: 11,
-                            fontSize: 11.5,
                             weight: .semibold,
                             isLoading: store.creatingPRTaskId == task.id
                         )
@@ -2880,7 +2853,6 @@ struct InspectorView: View {
                             title: String(localized: "Merge into \(task.effectiveBaseBranch)"),
                             symbolName: "arrow.triangle.merge",
                             iconSize: 11,
-                            fontSize: 11.5,
                             weight: .semibold,
                             isLoading: store.mergingLocalTaskId == task.id
                         )
@@ -2983,9 +2955,9 @@ struct InspectorView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                        .font(.system(size: 12.5, weight: .bold))
+                        .font(.k9(.body, weight: .bold))
                     Text(detail)
-                        .font(.system(size: 12))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -2996,7 +2968,6 @@ struct InspectorView: View {
                     title: buttonTitle,
                     symbolName: buttonSymbol,
                     iconSize: 11,
-                    fontSize: 11.5,
                     weight: .semibold
                 )
             }
@@ -3034,9 +3005,9 @@ struct InspectorView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(String(localized: "No repository"))
-                        .font(.system(size: 12.5, weight: .bold))
+                        .font(.k9(.body, weight: .bold))
                     Text(message)
-                        .font(.system(size: 12))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -3050,7 +3021,6 @@ struct InspectorView: View {
                         title: String(localized: "Archive"),
                         symbolName: "archivebox",
                         iconSize: 11.5,
-                        fontSize: 11.5,
                         weight: .semibold
                     )
                 }
@@ -3085,14 +3055,14 @@ struct InspectorView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Physical Device Verification Recommended")
-                        .font(.system(size: 12.5, weight: .bold))
+                        .font(.k9(.body, weight: .bold))
                     Text("Simulator verification completed, but hardware-dependent behavior should be verified on a real iPhone.")
-                        .font(.system(size: 12))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if installCommand.isEmpty {
                         Text("To install from K9, set a device install command for this repository in Settings › Projects.")
-                            .font(.system(size: 11))
+                            .font(.k9(.meta))
                             .foregroundStyle(K9TextColor.tertiary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -3107,7 +3077,6 @@ struct InspectorView: View {
                         title: String(localized: "Install on iPhone"),
                         symbolName: "iphone.and.arrow.forward",
                         iconSize: 11.5,
-                        fontSize: 11.5,
                         weight: .semibold,
                         isLoading: isInstalling
                     )
@@ -3167,13 +3136,13 @@ struct InspectorView: View {
                 ForEach(Array(fixes.enumerated()), id: \.offset) { idx, fix in
                     HStack(alignment: .top, spacing: 9) {
                         Text(String(idx + 1))
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .font(.k9(.micro, weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(K9Hue.purple.textColor)
                             .frame(width: 18, height: 18)
                             .background(Circle().fill(K9Hue.purple.baseColor.opacity(0.15)))
                         Text(fix)
-                            .font(.system(size: 12))
+                            .font(.k9(.caption))
                             .foregroundStyle(.primary)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -3248,11 +3217,11 @@ struct InspectorView: View {
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text(check.name)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.k9(.caption, weight: .semibold))
                                 .foregroundStyle(.primary)
                             if let notes = nonEmpty(check.notes) {
                                 Text(notes)
-                                    .font(.system(size: 11.5))
+                                    .font(.k9(.caption))
                                     .foregroundStyle(K9TextColor.secondary)
                                     .textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -3279,7 +3248,7 @@ struct InspectorView: View {
                                     title: String(localized: "Shot"),
                                     symbolName: "photo",
                                     iconSize: 10.5,
-                                    fontSize: 11
+                                    textStyle: .meta
                                 )
                             }
                             .buttonStyle(.bordered)
@@ -3330,7 +3299,7 @@ struct InspectorView: View {
             EmptyView()
         } content: {
             Text(markdown)
-                .font(.system(size: 12))
+                .font(.k9(.caption))
                 .foregroundStyle(.primary)
                 .lineSpacing(3)
                 .textSelection(.enabled)
@@ -4315,13 +4284,13 @@ struct InspectorView: View {
     private var emptyInspector: some View {
         VStack(spacing: 10) {
             Image(systemName: "sidebar.right")
-                .font(.system(size: 32, weight: .ultraLight))
+                .font(.k9Icon(32, weight: .ultraLight))
                 .foregroundStyle(K9TextColor.tertiary)
             Text("Select a Task or Draft")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.k9(.headline, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
             Text("Choose an item from the list to inspect verification checks, simulator screenshots, and live Rex activity.")
-                .font(.system(size: 12))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.tertiary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 320)
@@ -4485,7 +4454,7 @@ private struct RelatedPRRowView: View {
         Button(action: onOpen) {
             HStack(alignment: .center, spacing: 8) {
                 Text("#\(String(pr.number))")
-                    .font(K9Type.code)
+                    .font(.k9(.meta, weight: .medium, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: true, vertical: false)
@@ -4498,7 +4467,7 @@ private struct RelatedPRRowView: View {
                 .fixedSize(horizontal: true, vertical: false)
 
                 Text(pr.title.isEmpty ? String(localized: "Pull Request #\(String(pr.number))") : pr.title)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -4507,14 +4476,14 @@ private struct RelatedPRRowView: View {
 
                 if let author = pr.author, !author.isEmpty {
                     Text("@\(author)")
-                        .font(K9Type.caption)
+                        .font(.k9(.meta, weight: .medium))
                         .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
 
                 Image(systemName: isLocalPR ? "arrow.right.circle" : "arrow.up.right.square")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9Icon(11, weight: .medium))
                     .foregroundStyle(isHovered ? Color.primary : K9TextColor.tertiary)
             }
             .padding(.horizontal, 10)
@@ -4585,7 +4554,7 @@ private struct DraftReviewCard: View {
         } content: {
             VStack(alignment: .leading, spacing: 10) {
                 Text(draft.body)
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .lineSpacing(3)
                     .textSelection(.enabled)
                     .padding(11)
@@ -4609,7 +4578,7 @@ private struct DraftReviewCard: View {
                             text: $guidanceText
                         )
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12))
+                        .font(.k9(.caption))
                         .padding(.horizontal, 10)
                         .frame(minWidth: 160, maxWidth: .infinity)
                 .frame(height: 30)
@@ -4633,7 +4602,6 @@ private struct DraftReviewCard: View {
                                 title: String(localized: "Regenerate"),
                                 symbolName: "sparkles",
                                 iconSize: 11,
-                                fontSize: 11.5,
                                 weight: .medium,
                                 isLoading: isRegenerating
                             )
@@ -4656,7 +4624,7 @@ private struct DraftReviewCard: View {
 
                     K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 8) {
                         Text(String(localized: "Created \(draft.relativeCreatedAge)"))
-                            .font(.system(size: 11))
+                            .font(.k9(.meta))
                             .foregroundStyle(K9TextColor.tertiary)
                     } trailing: {
                         K9FlowLayout(spacing: 8, lineSpacing: 6) {
@@ -4674,7 +4642,6 @@ private struct DraftReviewCard: View {
                                     title: String(localized: "Approve & Publish..."),
                                     symbolName: "paperplane.fill",
                                     iconSize: 10.5,
-                                    fontSize: 11.5,
                                     weight: .semibold
                                 )
                             }

@@ -122,7 +122,7 @@ struct EnqueueTaskSheet: View {
                                     ? String(localized: "New Feature Evaluation")
                                     : String(localized: "Enqueue PR or Issue")))
                     )
-                    .font(K9Type.heroTitle)
+                    .font(.k9(.title, weight: .semibold))
                     .lineLimit(1)
                     Text(
                         targetKind == .task
@@ -133,7 +133,7 @@ struct EnqueueTaskSheet: View {
                                     ? String(localized: "Run a lightweight read-only evaluation on a new idea or GitHub issue before deciding to implement.")
                                     : String(localized: "Fetch from GitHub and run through K9's verification pipeline.")))
                     )
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -158,7 +158,7 @@ struct EnqueueTaskSheet: View {
                 if showsRepoPicker {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Repository")
-                            .font(K9Type.subhead)
+                            .font(.k9(.caption, weight: .medium))
                         Picker("Repository", selection: $repoKey) {
                             if !isRepoKeyValid {
                                 Text(String(localized: "Choose a repository."))
@@ -194,10 +194,10 @@ struct EnqueueTaskSheet: View {
                 if targetKind == .task {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Task Title")
-                            .font(K9Type.subhead)
+                            .font(.k9(.caption, weight: .medium))
                         TextField("e.g. Fix login validation edge cases", text: $taskTitleText)
                             .textFieldStyle(.roundedBorder)
-                            .font(K9Type.body)
+                            .font(.k9(.body))
                             .onChange(of: taskTitleText) {
                                 if validationError != nil {
                                     validationError = nil
@@ -208,9 +208,9 @@ struct EnqueueTaskSheet: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Instructions")
-                            .font(K9Type.subhead)
+                            .font(.k9(.caption, weight: .medium))
                         TextEditor(text: $taskInstructionsText)
-                            .font(K9Type.body)
+                            .font(.k9(.body))
                             .frame(height: 86)
                             .padding(5)
                             .scrollContentBackground(.hidden)
@@ -226,10 +226,10 @@ struct EnqueueTaskSheet: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Base Branch (Optional)")
-                            .font(K9Type.subhead)
+                            .font(.k9(.caption, weight: .medium))
                         TextField(selectedRepo?.baseBranch ?? "main", text: $taskBaseBranchText)
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 13, design: .monospaced))
+                            .font(.k9(.body, design: .monospaced))
                             .onSubmit { submit() }
                     }
 
@@ -241,7 +241,7 @@ struct EnqueueTaskSheet: View {
                                 accessibilityTitle: String(localized: "Lease an iOS Simulator for this task")
                             )
                             Text("Lease an iOS Simulator for this task")
-                                .font(.system(size: 12))
+                                .font(.k9(.caption))
                                 .foregroundStyle(.primary)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
@@ -254,10 +254,10 @@ struct EnqueueTaskSheet: View {
                 } else if targetKind == .local {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Local Git Branch")
-                            .font(K9Type.subhead)
+                            .font(.k9(.caption, weight: .medium))
                         TextField("e.g. feat/stacked-pr-qa", text: $branchText)
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 13, design: .monospaced))
+                            .font(.k9(.body, design: .monospaced))
                             .onChange(of: branchText) {
                                 if validationError != nil {
                                     validationError = nil
@@ -268,19 +268,19 @@ struct EnqueueTaskSheet: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("QA Focus / Guidance (Optional)")
-                            .font(K9Type.subhead)
+                            .font(.k9(.caption, weight: .medium))
                         TextField("e.g. Verify onboarding and dark mode layout", text: $guidanceText)
                             .textFieldStyle(.roundedBorder)
-                            .font(K9Type.body)
+                            .font(.k9(.body))
                             .onSubmit { submit() }
                     }
                 } else if targetKind == .featureEval {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Feature Title")
-                            .font(K9Type.subhead)
+                            .font(.k9(.caption, weight: .medium))
                         TextField("e.g. Support keyboard shortcut for quick filter", text: $evalTitleText)
                             .textFieldStyle(.roundedBorder)
-                            .font(K9Type.body)
+                            .font(.k9(.body))
                             .onChange(of: evalTitleText) {
                                 if validationError != nil {
                                     validationError = nil
@@ -291,9 +291,9 @@ struct EnqueueTaskSheet: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Requirement Details (Optional)")
-                            .font(K9Type.subhead)
+                            .font(.k9(.caption, weight: .medium))
                         TextEditor(text: $evalDescriptionText)
-                            .font(K9Type.body)
+                            .font(.k9(.body))
                             .frame(height: 86)
                             .padding(5)
                             .scrollContentBackground(.hidden)
@@ -310,10 +310,10 @@ struct EnqueueTaskSheet: View {
                     if selectedRepoGitHubSync {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("GitHub Issue Number (Optional)")
-                                .font(K9Type.subhead)
+                                .font(.k9(.caption, weight: .medium))
                             TextField("Leave empty for a standalone idea, or e.g. 1162", text: $numberText)
                                 .textFieldStyle(.roundedBorder)
-                                .font(.system(size: 13, design: .monospaced))
+                                .font(.k9(.body, design: .monospaced))
                                 .onChange(of: numberText) {
                                     if validationError != nil {
                                         validationError = nil
@@ -325,10 +325,10 @@ struct EnqueueTaskSheet: View {
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(targetKind == .pr ? String(localized: "Pull Request Number") : String(localized: "Issue Number"))
-                            .font(K9Type.subhead)
+                            .font(.k9(.caption, weight: .medium))
                         TextField("e.g. 1162", text: $numberText)
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 13, design: .monospaced))
+                            .font(.k9(.body, design: .monospaced))
                             .onChange(of: numberText) {
                                 if validationError != nil {
                                     validationError = nil
@@ -340,7 +340,7 @@ struct EnqueueTaskSheet: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Rex Engine")
-                        .font(K9Type.subhead)
+                        .font(.k9(.caption, weight: .medium))
                     Picker("Rex Engine", selection: $selectedEngine) {
                         Text(String(localized: "Default (\(K9HarnessMark.displayTitle(for: store.snapshot?.activeEngine)))")).tag("")
                         ForEach(store.snapshot?.availableEngines ?? [], id: \.self) { engine in
@@ -364,7 +364,7 @@ struct EnqueueTaskSheet: View {
                         lineHeight: 16
                     )
                     Text(validationError)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.k9(.caption, weight: .medium))
                         .foregroundStyle(K9Hue.red.textColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -386,7 +386,6 @@ struct EnqueueTaskSheet: View {
                         title: targetKind == .task ? String(localized: "Dispatch Task") : String(localized: "Enqueue"),
                         symbolName: targetKind == .task ? "paperplane.fill" : "plus.circle.fill",
                         iconSize: 11.5,
-                        fontSize: 12,
                         weight: .semibold,
                         isLoading: isSubmitting
                     )
@@ -604,7 +603,7 @@ private struct K9SheetRepositoryLine: View {
     var body: some View {
         if let slug {
             Text(String(localized: "Repository: \(slug)"))
-                .font(K9Type.code)
+                .font(.k9(.meta, weight: .medium, design: .monospaced))
                 .foregroundStyle(K9TextColor.secondary)
         }
     }
@@ -645,14 +644,14 @@ struct DraftPublishConfirmationSheet: View {
                 onClose: { dismiss() }
             ) {
                 Text("\(draft.targetLabel + (relatedTask?.repoLabelSuffix ?? "")) · \(draft.kind.rawValue.capitalized)")
-                    .font(K9Type.code)
+                    .font(.k9(.meta, weight: .medium, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                 K9SheetRepositoryLine(slug: repoSlug)
             }
 
             if let relatedTask {
                 Text(relatedTask.title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.k9(.body, weight: .semibold))
                     .lineLimit(2)
             }
 
@@ -665,7 +664,7 @@ struct DraftPublishConfirmationSheet: View {
                     lineHeight: 17
                 )
                 Text("This action posts publicly to GitHub and cannot be undone from K9.")
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
@@ -683,9 +682,9 @@ struct DraftPublishConfirmationSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Comment Text (Editable)")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                 TextEditor(text: $editedBody)
-                    .font(K9Type.body)
+                    .font(.k9(.body))
                     .frame(minHeight: 130, maxHeight: 240)
                     .padding(6)
                     .scrollContentBackground(.hidden)
@@ -717,7 +716,6 @@ struct DraftPublishConfirmationSheet: View {
                         title: String(localized: "Publish to GitHub"),
                         symbolName: "paperplane.fill",
                         iconSize: 11,
-                        fontSize: 12,
                         weight: .semibold
                     )
                 }
@@ -797,7 +795,7 @@ struct MergePRSheet: View {
                 onClose: { dismiss() }
             ) {
                 Text(context.task.title)
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(2)
                 K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
@@ -838,7 +836,7 @@ struct MergePRSheet: View {
                         color: K9Hue.amber.symbolColor
                     )
                     Text("This PR recommends physical iPhone verification. Confirm device behavior before merging.")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.k9(.caption, weight: .medium))
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
@@ -858,7 +856,7 @@ struct MergePRSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Merge Strategy")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                 Picker("Merge Strategy", selection: $method) {
                     ForEach(PRMergeMethod.allCases) { option in
                         Text(option.title).tag(option)
@@ -881,7 +879,7 @@ struct MergePRSheet: View {
                         )
 
                         Text("Push local Agent fix commits to PR head branch first")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.k9(.caption, weight: .semibold))
                             .foregroundStyle(.primary)
                             .frame(minHeight: bannerLineHeight, alignment: .leading)
                             .contentShape(Rectangle())
@@ -909,13 +907,13 @@ struct MergePRSheet: View {
                                 ForEach(Array(commitsToShow.enumerated()), id: \.offset) { idx, item in
                                     HStack(alignment: .top, spacing: 8) {
                                         Text(String(idx + 1))
-                                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                                            .font(.k9(.micro, weight: .bold, design: .rounded))
                                             .foregroundStyle(K9Hue.purple.textColor)
                                             .frame(width: 16, height: 16, alignment: .center)
                                             .background(Circle().fill(Color(nsColor: .systemPurple).opacity(0.15)))
                                             .frame(width: 18, height: bannerLineHeight, alignment: .center)
                                         Text(item)
-                                            .font(.system(size: 11.5, design: .monospaced))
+                                            .font(.k9(.caption, design: .monospaced))
                                             .foregroundStyle(.primary)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
@@ -950,7 +948,7 @@ struct MergePRSheet: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Auto-merge after CI passes")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.k9(.caption, weight: .semibold))
                         .foregroundStyle(.primary)
                         .frame(minHeight: bannerLineHeight, alignment: .leading)
                         .contentShape(Rectangle())
@@ -967,7 +965,7 @@ struct MergePRSheet: View {
                                     ? String(localized: "K9 will push your local commits, check GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
                                     : String(localized: "K9 will monitor GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
                             )
-                            .font(.system(size: 11.5))
+                            .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         } else if pushFixes || context.task.ciStatus != .passing {
@@ -979,13 +977,13 @@ struct MergePRSheet: View {
                                     boxWidth: 14
                                 )
                                 Text("Will merge immediately without waiting for CI to finish.")
-                                    .font(.system(size: 11.5, weight: .medium))
+                                    .font(.k9(.caption, weight: .medium))
                                     .foregroundStyle(K9Hue.amber.textColor)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         } else {
                             Text("All CI checks are already passing; PR will merge immediately.")
-                                .font(.system(size: 11.5))
+                                .font(.k9(.caption))
                                 .foregroundStyle(K9TextColor.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -1016,7 +1014,7 @@ struct MergePRSheet: View {
                         ? String(localized: "After merging on GitHub, K9 will automatically stop the Rex session, release the simulator, remove the local worktree and k9/* branch, and archive this task.")
                         : String(localized: "After merging on GitHub, K9 will automatically stop the Rex session, remove the local worktree and k9/* branch, and archive this task.")
                 )
-                .font(.system(size: 11.5))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -1040,7 +1038,7 @@ struct MergePRSheet: View {
                         color: K9Hue.red.symbolColor
                     )
                     Text(submitError)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.k9(.caption, weight: .medium))
                         .foregroundStyle(K9Hue.red.textColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1065,7 +1063,6 @@ struct MergePRSheet: View {
                             title: String(localized: "Push & Auto-Merge"),
                             symbolName: "arrow.up.circle.fill",
                             iconSize: 11.5,
-                            fontSize: 12,
                             weight: .semibold
                         )
                         .hidden()
@@ -1073,7 +1070,6 @@ struct MergePRSheet: View {
                             title: String(localized: "Arm Auto-Merge"),
                             symbolName: "clock.badge.checkmark",
                             iconSize: 11.5,
-                            fontSize: 12,
                             weight: .semibold
                         )
                         .hidden()
@@ -1081,7 +1077,6 @@ struct MergePRSheet: View {
                             title: String(localized: "Push & Merge Now"),
                             symbolName: "arrow.up.circle.fill",
                             iconSize: 11.5,
-                            fontSize: 12,
                             weight: .semibold
                         )
                         .hidden()
@@ -1089,7 +1084,6 @@ struct MergePRSheet: View {
                             title: String(localized: "Merge Now"),
                             symbolName: "arrow.triangle.merge",
                             iconSize: 11.5,
-                            fontSize: 12,
                             weight: .semibold
                         )
                         .hidden()
@@ -1097,7 +1091,6 @@ struct MergePRSheet: View {
                             title: primaryButtonTitle,
                             symbolName: primaryButtonSymbol,
                             iconSize: 11.5,
-                            fontSize: 12,
                             weight: .semibold,
                             isLoading: isSubmitting
                         )
@@ -1128,7 +1121,7 @@ struct MergePRSheet: View {
                 color: tone.symbolColor
             )
             Text(message)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.k9(.caption, weight: .medium))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -1199,7 +1192,7 @@ struct MergePRSheet: View {
                 color: tone.symbolColor
             )
             Text(message)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.k9(.caption, weight: .medium))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -1224,7 +1217,7 @@ struct MergePRSheet: View {
         boxWidth: CGFloat? = nil
     ) -> some View {
         Image(systemName: symbolName)
-            .font(.system(size: iconSize, weight: .semibold))
+            .font(.k9Icon(iconSize, weight: .semibold))
             .foregroundStyle(color)
             .frame(width: boxWidth ?? bannerLeadingWidth, alignment: .center)
             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
@@ -1296,7 +1289,7 @@ struct CreatePRSheet: View {
                 onClose: { dismiss() }
             ) {
                 Text(verbatim: "\(context.branchName) → \(context.task.effectiveBaseBranch)")
-                    .font(K9Type.code)
+                    .font(.k9(.meta, weight: .medium, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -1333,10 +1326,10 @@ struct CreatePRSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("PR Title")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                 TextField("Pull request title", text: $titleText)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
+                    .font(.k9(.body))
                     .padding(.horizontal, 10)
                     .frame(height: 30)
                     .background(
@@ -1352,9 +1345,9 @@ struct CreatePRSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("PR Description")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                 TextEditor(text: $bodyText)
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .frame(minHeight: 110, maxHeight: 160)
                     .padding(6)
                     .background(
@@ -1371,19 +1364,19 @@ struct CreatePRSheet: View {
             if !commitsToShow.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Local Commits to Push")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.k9(.caption, weight: .semibold))
                     ScrollView {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(Array(commitsToShow.enumerated()), id: \.offset) { idx, item in
                                 HStack(alignment: .top, spacing: 8) {
                                     Text(String(idx + 1))
-                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .font(.k9(.micro, weight: .bold, design: .rounded))
                                         .foregroundStyle(K9Hue.purple.textColor)
                                         .frame(width: 16, height: 16, alignment: .center)
                                         .background(Circle().fill(Color(nsColor: .systemPurple).opacity(0.15)))
                                         .frame(width: 18, height: bannerLineHeight, alignment: .center)
                                     Text(item)
-                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .font(.k9(.caption, design: .monospaced))
                                         .foregroundStyle(.primary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
@@ -1416,7 +1409,7 @@ struct CreatePRSheet: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Create as Draft PR")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.k9(.caption, weight: .semibold))
                         .foregroundStyle(.primary)
                         .frame(minHeight: bannerLineHeight, alignment: .leading)
                         .contentShape(Rectangle())
@@ -1426,7 +1419,7 @@ struct CreatePRSheet: View {
                             }
                         }
                     Text("Open as a GitHub Draft PR if you want extra review before marking it ready for merge.")
-                        .font(.system(size: 11.5))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1457,7 +1450,7 @@ struct CreatePRSheet: View {
                         ? String(localized: "K9 will push this branch, open the PR on GitHub, and seamlessly hand off the verified worktree and Simulator screenshots to the Pull Requests tab without re-running Simulator.")
                         : String(localized: "K9 will push this branch, open the PR on GitHub, and hand off the verified worktree to the Pull Requests tab without re-running verification.")
                 )
-                .font(.system(size: 11.5))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -1484,7 +1477,7 @@ struct CreatePRSheet: View {
                         lineHeight: bannerLineHeight
                     )
                     Text(submitError)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.k9(.caption, weight: .medium))
                         .foregroundStyle(K9Hue.red.textColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1508,7 +1501,6 @@ struct CreatePRSheet: View {
                         title: String(localized: "Push & Create PR"),
                         symbolName: "arrow.up.doc.fill",
                         iconSize: 11.5,
-                        fontSize: 12,
                         weight: .semibold,
                         isLoading: isSubmitting
                     )
@@ -1591,7 +1583,7 @@ struct MergeLocalTaskSheet: View {
                 onClose: { dismiss() }
             ) {
                 Text(verbatim: "\(context.branchName) → \(context.task.effectiveBaseBranch)")
-                    .font(K9Type.code)
+                    .font(.k9(.meta, weight: .medium, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -1628,7 +1620,7 @@ struct MergeLocalTaskSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Merge Method")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                 Picker("Merge Method", selection: $method) {
                     ForEach(LocalMergeMethod.allCases) { option in
                         Text(option.title).tag(option)
@@ -1643,10 +1635,10 @@ struct MergeLocalTaskSheet: View {
             if method != .rebase {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Commit Message")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.k9(.caption, weight: .semibold))
                     TextField("Commit message", text: $commitMessage)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
+                        .font(.k9(.body))
                         .padding(.horizontal, 10)
                         .frame(height: 30)
                         .background(
@@ -1664,19 +1656,19 @@ struct MergeLocalTaskSheet: View {
             if !commitsToShow.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Local Commits to Merge")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.k9(.caption, weight: .semibold))
                     ScrollView {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(Array(commitsToShow.enumerated()), id: \.offset) { idx, item in
                                 HStack(alignment: .top, spacing: 8) {
                                     Text(String(idx + 1))
-                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .font(.k9(.micro, weight: .bold, design: .rounded))
                                         .foregroundStyle(K9Hue.purple.textColor)
                                         .frame(width: 16, height: 16, alignment: .center)
                                         .background(Circle().fill(Color(nsColor: .systemPurple).opacity(0.15)))
                                         .frame(width: 18, height: bannerLineHeight, alignment: .center)
                                     Text(item)
-                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .font(.k9(.caption, design: .monospaced))
                                         .foregroundStyle(.primary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
@@ -1709,7 +1701,7 @@ struct MergeLocalTaskSheet: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Delete branch after merge")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.k9(.caption, weight: .semibold))
                         .foregroundStyle(.primary)
                         .frame(minHeight: bannerLineHeight, alignment: .leading)
                         .contentShape(Rectangle())
@@ -1719,7 +1711,7 @@ struct MergeLocalTaskSheet: View {
                             }
                         }
                     Text("K9 merges into \(context.task.effectiveBaseBranch) locally, cleans up the worktree and Rex tab, and archives this task.")
-                        .font(.system(size: 11.5))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1748,7 +1740,7 @@ struct MergeLocalTaskSheet: View {
                             lineHeight: bannerLineHeight
                         )
                         Text(submitError)
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.k9(.caption, weight: .medium))
                             .foregroundStyle(K9Hue.red.textColor)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1763,8 +1755,7 @@ struct MergeLocalTaskSheet: View {
                                 K9ActionButtonLabel(
                                     title: String(localized: "Open in Rex"),
                                     symbolName: "terminal",
-                                    iconSize: 11,
-                                    fontSize: 11.5
+                                    iconSize: 11
                                 )
                             }
                             .buttonStyle(.bordered)
@@ -1802,7 +1793,6 @@ struct MergeLocalTaskSheet: View {
                         title: String(localized: "Merge Locally"),
                         symbolName: "arrow.triangle.merge",
                         iconSize: 11.5,
-                        fontSize: 12,
                         weight: .semibold,
                         isLoading: isSubmitting
                     )
@@ -1864,7 +1854,7 @@ struct CloseTaskSheet: View {
                 onClose: { dismiss() }
             ) {
                 Text(context.task.title)
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(2)
                 K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
@@ -1872,9 +1862,9 @@ struct CloseTaskSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Closing Comment (Optional)")
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                 TextEditor(text: $commentText)
-                    .font(K9Type.body)
+                    .font(.k9(.body))
                     .frame(minHeight: 110, maxHeight: 190)
                     .padding(6)
                     .scrollContentBackground(.hidden)
@@ -1897,7 +1887,7 @@ struct CloseTaskSheet: View {
                     lineHeight: 16
                 )
                 Text("Closing will update GitHub and automatically clean up the local K9 worktree and Rex session.")
-                    .font(.system(size: 11.5))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
@@ -1920,7 +1910,7 @@ struct CloseTaskSheet: View {
                         lineHeight: 16
                     )
                     Text(submitError)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.k9(.caption, weight: .medium))
                         .foregroundStyle(K9Hue.red.textColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1943,7 +1933,6 @@ struct CloseTaskSheet: View {
                         title: String(localized: "Close on GitHub"),
                         symbolName: "xmark.octagon.fill",
                         iconSize: 11.5,
-                        fontSize: 12,
                         weight: .semibold,
                         isLoading: isSubmitting
                     )
@@ -2004,7 +1993,7 @@ struct RejectEvaluationSheet: View {
                 onClose: { dismiss() }
             ) {
                 Text(context.task.title)
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(2)
                 K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
@@ -2012,9 +2001,9 @@ struct RejectEvaluationSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Rejection Reason (Required)")
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                 TextEditor(text: $reasonText)
-                    .font(K9Type.body)
+                    .font(.k9(.body))
                     .frame(minHeight: 110, maxHeight: 190)
                     .padding(6)
                     .scrollContentBackground(.hidden)
@@ -2028,7 +2017,7 @@ struct RejectEvaluationSheet: View {
                     )
                     .disabled(isSubmitting)
                 Text("This reason will be saved and displayed on the archived evaluation.")
-                    .font(.system(size: 11))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
             }
 
@@ -2045,7 +2034,7 @@ struct RejectEvaluationSheet: View {
                         ? String(localized: "Archiving will stop any active runs, clean up local worktrees, and record the rejection reason. The GitHub issue remains open unless you close it separately.")
                         : String(localized: "Archiving will stop any active runs, clean up local worktrees, and record the rejection reason.")
                 )
-                .font(.system(size: 11.5))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
@@ -2068,7 +2057,7 @@ struct RejectEvaluationSheet: View {
                         lineHeight: 16
                     )
                     Text(submitError)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.k9(.caption, weight: .medium))
                         .foregroundStyle(K9Hue.red.textColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -2091,7 +2080,6 @@ struct RejectEvaluationSheet: View {
                         title: String(localized: "Reject & Archive"),
                         symbolName: "xmark.circle.fill",
                         iconSize: 11.5,
-                        fontSize: 12,
                         weight: .semibold,
                         isLoading: isSubmitting
                     )
@@ -2149,7 +2137,7 @@ struct ForceApproveEvaluationSheet: View {
                 onClose: { dismiss() }
             ) {
                 Text(context.task.title)
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(2)
                 K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
@@ -2164,7 +2152,7 @@ struct ForceApproveEvaluationSheet: View {
                     lineHeight: 17
                 )
                 Text("An open or merged pull request already exists for this evaluation. Approving now will start implementation and may duplicate existing work.")
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
@@ -2182,7 +2170,7 @@ struct ForceApproveEvaluationSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Existing Pull Requests")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                     .foregroundStyle(K9TextColor.secondary)
 
                 ScrollView {
@@ -2195,7 +2183,7 @@ struct ForceApproveEvaluationSheet: View {
                             } label: {
                                 HStack(alignment: .center, spacing: 8) {
                                     Text("#\(String(pr.number))")
-                                        .font(K9Type.code)
+                                        .font(.k9(.meta, weight: .medium, design: .monospaced))
                                         .monospacedDigit()
                                         .foregroundStyle(K9TextColor.secondary)
                                         .fixedSize(horizontal: true, vertical: false)
@@ -2208,7 +2196,7 @@ struct ForceApproveEvaluationSheet: View {
                                     .fixedSize(horizontal: true, vertical: false)
 
                                     Text(pr.title.isEmpty ? String(localized: "Pull Request #\(String(pr.number))") : pr.title)
-                                        .font(.system(size: 12, weight: .medium))
+                                        .font(.k9(.caption, weight: .medium))
                                         .foregroundStyle(.primary)
                                         .lineLimit(1)
                                         .truncationMode(.tail)
@@ -2216,7 +2204,7 @@ struct ForceApproveEvaluationSheet: View {
                                     Spacer(minLength: 4)
 
                                     Image(systemName: isLocalPR ? "arrow.right.circle" : "arrow.up.right.square")
-                                        .font(.system(size: 11, weight: .medium))
+                                        .font(.k9Icon(11, weight: .medium))
                                         .foregroundStyle(K9TextColor.tertiary)
                                 }
                                 .padding(.horizontal, 10)
@@ -2243,7 +2231,7 @@ struct ForceApproveEvaluationSheet: View {
                             } label: {
                                 HStack(alignment: .center, spacing: 8) {
                                     Text("#\(String(prNumber))")
-                                        .font(K9Type.code)
+                                        .font(.k9(.meta, weight: .medium, design: .monospaced))
                                         .monospacedDigit()
                                         .foregroundStyle(K9TextColor.secondary)
                                         .fixedSize(horizontal: true, vertical: false)
@@ -2256,14 +2244,14 @@ struct ForceApproveEvaluationSheet: View {
                                     .fixedSize(horizontal: true, vertical: false)
 
                                     Text(String(localized: "Linked PR #\(String(prNumber))"))
-                                        .font(.system(size: 12, weight: .medium))
+                                        .font(.k9(.caption, weight: .medium))
                                         .foregroundStyle(.primary)
                                         .lineLimit(1)
 
                                     Spacer(minLength: 4)
 
                                     Image(systemName: isLocalPR ? "arrow.right.circle" : "arrow.up.right.square")
-                                        .font(.system(size: 11, weight: .medium))
+                                        .font(.k9Icon(11, weight: .medium))
                                         .foregroundStyle(K9TextColor.tertiary)
                                 }
                                 .padding(.horizontal, 10)
@@ -2296,7 +2284,7 @@ struct ForceApproveEvaluationSheet: View {
                         lineHeight: 16
                     )
                     Text(submitError)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.k9(.caption, weight: .medium))
                         .foregroundStyle(K9Hue.red.textColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -2319,7 +2307,6 @@ struct ForceApproveEvaluationSheet: View {
                         title: String(localized: "Implement Anyway"),
                         symbolName: "exclamationmark.triangle.fill",
                         iconSize: 11,
-                        fontSize: 12,
                         weight: .semibold,
                         isLoading: isSubmitting
                     )

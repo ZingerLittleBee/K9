@@ -49,7 +49,7 @@ struct WorkbenchSubConversationView: View {
                 breadcrumb(task)
                 HStack(alignment: .center, spacing: 8) {
                     Text(task.title)
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.k9(.headline, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .help(task.title)
@@ -85,7 +85,7 @@ struct WorkbenchSubConversationView: View {
             store.closeWorkbenchSubConversation()
         } label: {
             Image(systemName: "chevron.left")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.k9Icon(12, weight: .semibold))
                 .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
                 .frame(width: 28, height: 28)
                 .background(
@@ -110,7 +110,7 @@ struct WorkbenchSubConversationView: View {
                 store.closeWorkbenchSubConversation()
             } label: {
                 Text(sessionTitle)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(isParentHovered ? Color.primary : K9TextColor.secondary)
                     .underline(isParentHovered, color: K9TextColor.tertiary)
                     .lineLimit(1)
@@ -125,11 +125,11 @@ struct WorkbenchSubConversationView: View {
             }
             .help(backHelp)
             Image(systemName: "chevron.right")
-                .font(.system(size: 8, weight: .bold))
+                .font(.k9Icon(8, weight: .bold))
                 .foregroundStyle(K9TextColor.tertiary.opacity(0.8))
                 .accessibilityHidden(true)
             Text(task.displayBadgeTag)
-                .font(K9Type.code)
+                .font(.k9(.meta, weight: .medium, design: .monospaced))
                 .foregroundStyle(K9TextColor.tertiary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -187,11 +187,11 @@ struct WorkbenchSubConversationView: View {
     private func actionLabel(_ title: String, symbolName: String, iconOnly: Bool) -> some View {
         if iconOnly {
             Image(systemName: symbolName)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.k9Icon(10.5, weight: .semibold))
                 .frame(width: 14, height: 14)
                 .accessibilityLabel(title)
         } else {
-            K9ActionButtonLabel(title: title, symbolName: symbolName, iconSize: 10, fontSize: 11.5)
+            K9ActionButtonLabel(title: title, symbolName: symbolName, iconSize: 10)
         }
     }
 
@@ -261,13 +261,13 @@ struct WorkbenchTaskStatusChip: View {
                         .scaleEffect(0.75)
                 } else {
                     Image(systemName: task.status.symbolName)
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.k9Icon(9.5, weight: .semibold))
                         .foregroundStyle(task.status.tone.symbolColor)
                 }
             }
             .frame(width: 12, height: 12)
             Text(label)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.k9(.meta, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(task.status.tone.textColor)
                 .lineLimit(1)
@@ -298,9 +298,9 @@ struct WorkbenchSubConversationsButton: View {
         } label: {
             HStack(alignment: .center, spacing: 4) {
                 Image(systemName: "bubble.left.and.bubble.right")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.k9Icon(11.5, weight: .medium))
                 Text(String(tasks.count))
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.k9(.meta, weight: .semibold))
                     .monospacedDigit()
             }
             .foregroundStyle(isHovered || isPresented ? Color.primary : K9TextColor.secondary)
@@ -331,7 +331,7 @@ struct WorkbenchSubConversationsButton: View {
     private var list: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(String(localized: "Sub-conversations"))
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.k9(.caption, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
                 .padding(.horizontal, 6)
                 .padding(.top, 2)
@@ -371,26 +371,26 @@ struct WorkbenchSubConversationsButton: View {
                             .scaleEffect(0.7)
                     } else {
                         Image(systemName: task.status.symbolName)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.k9Icon(11, weight: .semibold))
                             .foregroundStyle(task.status.tone.symbolColor)
                     }
                 }
                 .frame(width: 16, height: 16)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(task.title)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.k9(.body, weight: .medium))
                         .foregroundStyle(Color.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Text(task.displayBadgeTag)
-                        .font(.system(size: 10.5, design: .monospaced))
+                        .font(.k9(.meta, design: .monospaced))
                         .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 Spacer(minLength: 8)
                 Text(task.status.shortLabel)
-                    .font(K9Type.captionSemibold)
+                    .font(.k9(.meta, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(task.status.tone.textColor)
                     .lineLimit(1)

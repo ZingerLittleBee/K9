@@ -772,9 +772,9 @@ public struct K9ComposerImageStrip: View {
             if let latestFailureMessage {
                 HStack(spacing: 5) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.k9Icon(10, weight: .semibold))
                     Text(latestFailureMessage)
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.k9(.meta, weight: .medium))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -818,12 +818,12 @@ private struct K9ComposerImagePill: View {
                     thumbnailView
                     VStack(alignment: .leading, spacing: 1.5) {
                         Text(attachment.displayTitle ?? attachment.filename)
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.k9(.caption, weight: .medium))
                             .foregroundStyle(isFailed ? K9Hue.red.textColor : Color.primary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Text(subtitle)
-                            .font(.system(size: 10))
+                            .font(.k9(.micro))
                             .monospacedDigit()
                             .foregroundStyle(isFailed ? K9Hue.red.textColor : K9TextColor.tertiary)
                             .lineLimit(1)
@@ -839,7 +839,7 @@ private struct K9ComposerImagePill: View {
 
             Button(action: onRemove) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(.k9Icon(8.5, weight: .bold))
                     .foregroundStyle(isHovered ? Color.primary : K9TextColor.tertiary)
                     .frame(width: 18, height: 18)
                     .background(Circle().fill(K9Surface.hoverFill(colorScheme)))
@@ -884,11 +884,11 @@ private struct K9ComposerImagePill: View {
                     .controlSize(.mini)
             } else if isFailed {
                 Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.k9Icon(12, weight: .semibold))
                     .foregroundStyle(K9Hue.red.symbolColor)
             } else {
                 Image(systemName: "photo")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.k9Icon(12, weight: .medium))
                     .foregroundStyle(K9TextColor.tertiary)
             }
         }
@@ -990,7 +990,7 @@ public struct K9LocalImageThumbnail: View {
                         .overlay(alignment: .bottomTrailing) {
                             if isHovered {
                                 Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(.k9Icon(10, weight: .semibold))
                                     .foregroundStyle(Color.white)
                                     .padding(5)
                                     .background(Circle().fill(Color.black.opacity(0.55)))
@@ -1028,15 +1028,15 @@ public struct K9LocalImageThumbnail: View {
                         .overlay {
                             VStack(spacing: 6) {
                                 Image(systemName: "photo.badge.exclamationmark")
-                                    .font(.system(size: 18, weight: .medium))
+                                    .font(.k9Icon(18, weight: .medium))
                                     .foregroundStyle(K9TextColor.tertiary)
                                 Text(displayTitle)
-                                    .font(.system(size: 11, weight: .medium))
+                                    .font(.k9(.meta, weight: .medium))
                                     .foregroundStyle(K9TextColor.secondary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                 Text(String(localized: "Image unavailable · Click to retry"))
-                                    .font(.system(size: 10))
+                                    .font(.k9(.micro))
                                     .foregroundStyle(K9TextColor.tertiary)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.center)
@@ -1185,12 +1185,12 @@ public struct K9ImageLightboxSheet: View {
             K9SheetHeaderIcon(symbolName: "photo", color: .accentColor)
             VStack(alignment: .leading, spacing: 2) {
                 Text(headerTitle)
-                    .font(K9Type.sectionTitle)
+                    .font(.k9(.body, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if let metadataLabel {
                     Text(metadataLabel)
-                        .font(.system(size: 11))
+                        .font(.k9(.meta))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
@@ -1203,7 +1203,7 @@ public struct K9ImageLightboxSheet: View {
                         stepIndex(-1)
                     } label: {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.k9Icon(11, weight: .semibold))
                             .frame(width: 24, height: 24)
                     }
                     .buttonStyle(.bordered)
@@ -1216,7 +1216,7 @@ public struct K9ImageLightboxSheet: View {
                         stepIndex(1)
                     } label: {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.k9Icon(11, weight: .semibold))
                             .frame(width: 24, height: 24)
                     }
                     .buttonStyle(.bordered)
@@ -1295,14 +1295,14 @@ public struct K9ImageLightboxSheet: View {
                 } else if loadFailed {
                     VStack(spacing: 8) {
                         Image(systemName: "photo.badge.exclamationmark")
-                            .font(.system(size: 28, weight: .regular))
+                            .font(.k9Icon(28, weight: .regular))
                             .foregroundStyle(K9TextColor.tertiary)
                         Text(String(localized: "Unable to load image"))
-                            .font(K9Type.sectionTitle)
+                            .font(.k9(.body, weight: .semibold))
                             .foregroundStyle(K9TextColor.secondary)
                         if let currentURL {
                             Text(currentURL.path)
-                                .font(K9Type.microMono)
+                                .font(.k9(.micro, weight: .medium, design: .monospaced))
                                 .foregroundStyle(K9TextColor.tertiary)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.center)
@@ -1335,7 +1335,7 @@ public struct K9ImageLightboxSheet: View {
                 .help(String(localized: "Zoom out"))
 
                 Text("\(Int((effectiveZoom * 100).rounded()))%")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(K9TextColor.secondary)
                     .frame(width: 46)
@@ -1369,8 +1369,7 @@ public struct K9ImageLightboxSheet: View {
                     K9ActionButtonLabel(
                         title: String(localized: "Reveal in Finder"),
                         symbolName: "folder",
-                        iconSize: 11,
-                        fontSize: 11.5
+                        iconSize: 11
                     )
                 }
                 .buttonStyle(.bordered)
@@ -1382,8 +1381,7 @@ public struct K9ImageLightboxSheet: View {
                     K9ActionButtonLabel(
                         title: String(localized: "Open in Preview"),
                         symbolName: "arrow.up.forward.app",
-                        iconSize: 11,
-                        fontSize: 11.5
+                        iconSize: 11
                     )
                 }
                 .buttonStyle(.bordered)

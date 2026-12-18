@@ -148,7 +148,7 @@ struct TaskCommentsCardView: View {
                     ProgressView()
                         .controlSize(.small)
                     Text(String(localized: "Loading comments…"))
-                        .font(.system(size: 12))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -180,7 +180,7 @@ struct TaskCommentsCardView: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9Hue.blue.textColor)
                 }
             }
@@ -189,7 +189,7 @@ struct TaskCommentsCardView: View {
 
     private func statusLine(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 12))
+            .font(.k9(.caption))
             .foregroundStyle(K9TextColor.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -198,7 +198,7 @@ struct TaskCommentsCardView: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .center, spacing: 6) {
                 Text(verbatim: "@\(entry.author)")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                     .foregroundStyle(entry.mine ? K9TextColor.secondary : .primary)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -207,19 +207,19 @@ struct TaskCommentsCardView: View {
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 kindLabel(entry)
-                    .font(.system(size: 11.5))
+                    .font(.k9(.caption))
                     .foregroundStyle(kindColor(entry))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if let source = sourceLabel(entry) {
                     Text(source)
-                        .font(.system(size: 11.5))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 Text(verbatim: "· \(K9Formatter.formatAge(entry.createdAtDate))")
-                    .font(.system(size: 11.5))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -236,7 +236,7 @@ struct TaskCommentsCardView: View {
                 if let urlString = entry.url, let url = URL(string: urlString) {
                     Link(destination: url) {
                         Image(systemName: "arrow.up.right.square")
-                            .font(.system(size: 11))
+                            .font(.k9Icon(11))
                             .foregroundStyle(K9TextColor.secondary)
                     }
                     .help(String(localized: "Open on GitHub"))
@@ -288,7 +288,7 @@ struct TaskCommentsCardView: View {
             guard let path = entry.path, !path.isEmpty else {
                 return Text(String(localized: "Commented"))
             }
-            return Text("Commented on \(Text(verbatim: path).font(K9Type.code))")
+            return Text("Commented on \(Text(verbatim: path).font(.k9(.meta, weight: .medium, design: .monospaced)))")
         }
     }
 

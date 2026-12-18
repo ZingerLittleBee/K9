@@ -669,7 +669,7 @@ struct SettingsView: View {
                     }
                 } label: {
                     Image(systemName: "doc.text")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.k9Icon(11.5, weight: .medium))
                         .foregroundStyle(K9TextColor.secondary)
                         .frame(width: 28, height: 28, alignment: .center)
                         .background(
@@ -698,9 +698,9 @@ struct SettingsView: View {
                         } label: {
                             HStack(alignment: .center, spacing: 4) {
                                 Image(systemName: section.symbolName)
-                                    .font(.system(size: 10.5, weight: .medium))
+                                    .font(.k9Icon(10.5, weight: .medium))
                                 Text(section.title)
-                                    .font(isActive ? K9Type.captionSemibold : K9Type.caption)
+                                    .font(.k9(.meta, weight: isActive ? .semibold : .medium))
                                     .lineLimit(1)
                                 if section == .general && hasConfigProblems {
                                     Circle()
@@ -772,12 +772,12 @@ struct SettingsView: View {
     private var searchField: some View {
         HStack(alignment: .center, spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: K9IconSize.compact, weight: .medium))
+                .font(.k9Icon(K9IconSize.compact, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary)
                 .frame(width: 14, height: 14, alignment: .center)
             TextField("Search Settings", text: $query)
                 .textFieldStyle(.plain)
-                .font(K9Type.body)
+                .font(.k9(.body))
                 .focused($isSearchFocused)
                 .onExitCommand {
                     if query.isEmpty {
@@ -788,7 +788,7 @@ struct SettingsView: View {
                 }
             if query.isEmpty {
                 Text(verbatim: "⌘F")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9TextColor.tertiary)
                     .padding(.trailing, 6)
             } else {
@@ -796,7 +796,7 @@ struct SettingsView: View {
                     query = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
+                        .font(.k9Icon(12))
                         .foregroundStyle(K9TextColor.tertiary)
                         .frame(width: 22, height: 22, alignment: .center)
                         .contentShape(Rectangle())
@@ -821,11 +821,11 @@ struct SettingsView: View {
     private var configFooter: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Config File")
-                .font(.system(size: 11, weight: .medium))
+                .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary)
             if let settings = store.settings {
                 Text(SettingsPath.collapsed(settings.configPath))
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.k9(.meta, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -980,10 +980,10 @@ struct SettingsView: View {
     private func sectionHeader(_ section: SettingsSection) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(section.title)
-                .font(K9Type.heroTitle)
+                .font(.k9(.title, weight: .semibold))
                 .tracking(-0.1)
             Text(section.summary)
-                .font(.system(size: 12))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1106,7 +1106,7 @@ struct SettingsView: View {
     private var emptySearchState: some View {
         VStack(alignment: .center, spacing: 12) {
             Text(String(localized: "No settings match “\(trimmedQuery)”"))
-                .font(.system(size: 12.5))
+                .font(.k9(.body))
                 .foregroundStyle(K9TextColor.tertiary)
             SettingsActionButton(title: String(localized: "Clear Search")) {
                 query = ""
@@ -1191,6 +1191,7 @@ struct SettingsView: View {
     private func languageCard(_ filter: SettingsFilter) -> some View {
         let showReport = store.settings != nil && filter.row("reportLanguage")
         let showInterface = filter.row("interfaceLanguage")
+        let showTextSize = filter.row("textSize")
         let showNotifications = store.settings != nil && filter.row("notifications")
         return SettingsCard(kind: .language) {
             if let settings = store.settings, showReport {
@@ -1235,10 +1236,10 @@ struct SettingsView: View {
                     if needsRestart {
                         HStack(alignment: .center, spacing: 10) {
                             Image(systemName: "arrow.clockwise.circle.fill")
-                                .font(.system(size: 13))
+                                .font(.k9Icon(13))
                                 .foregroundStyle(K9Hue.amber.symbolColor)
                             Text(String(localized: "Restart K9 to switch the interface language to \(K9InterfaceLanguage.displayName(for: targetLocalization))."))
-                                .font(.system(size: 11.5))
+                                .font(.k9(.caption))
                                 .foregroundStyle(K9TextColor.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 8)
@@ -1262,8 +1263,24 @@ struct SettingsView: View {
                     }
                 }
             }
-            if let settings = store.settings, showNotifications {
+            if showTextSize {
                 if showReport || showInterface {
+                    SettingsRowDivider()
+                }
+                SettingsRow(title: filter.title("textSize"), detail: filter.detail("textSize")) {
+                    SettingsStepperField(
+                        label: filter.title("textSize"),
+                        value: K9TextScale.shared.percent,
+                        range: K9TextScale.percentRange,
+                        step: K9TextScale.step,
+                        unit: "%"
+                    ) { newValue in
+                        K9TextScale.shared.set(newValue)
+                    }
+                }
+            }
+            if let settings = store.settings, showNotifications {
+                if showReport || showInterface || showTextSize {
                     SettingsRowDivider()
                 }
                 row("notifications", filter) {
@@ -1924,7 +1941,7 @@ struct SettingsView: View {
     private func agentModelValue(_ settings: SettingsPayload) -> some View {
         if let model = settings.agentModel, !model.isEmpty {
             Text(prettyAgentModel(model))
-                .font(.system(size: 11.5, design: .monospaced))
+                .font(.k9(.caption, design: .monospaced))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
         } else if settings.agentModelBudgetBlocked == true {
@@ -2070,7 +2087,7 @@ struct SettingsView: View {
 
     private func settingsEmptyRow(_ message: String) -> some View {
         Text(message)
-            .font(.system(size: 12))
+            .font(.k9(.caption))
             .foregroundStyle(K9TextColor.tertiary)
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2123,7 +2140,7 @@ struct SettingsView: View {
                 row("deviceDerived", filter, isDimmed: !isCacheOn) {
                     if derived.isEmpty {
                         Text("Default")
-                            .font(.system(size: 11.5))
+                            .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.secondary)
                     } else {
                         SettingsPathText(text: derived)
@@ -2225,6 +2242,11 @@ struct SettingsView: View {
             "interfaceLanguage", .language, String(localized: "Interface Language"),
             String(localized: "Language for K9's menus, labels and settings. Takes effect after K9 restarts."),
             ["language", "locale", "AppleLanguages", "English", "简体中文", String(localized: "Follow System"), String(localized: "Restart Now")]
+        )
+        add(
+            "textSize", .language, String(localized: "Text Size"),
+            String(localized: "Size of text across K9. ⌘+ and ⌘− in the View menu change it too."),
+            ["font", "font-size", "zoom", "scale", "text", "字体", "字号", String(localized: "Make Text Bigger"), String(localized: "Make Text Smaller")]
         )
         add(
             "terminalFontFamily", .terminalFont, String(localized: "Font"),
@@ -3664,9 +3686,9 @@ private struct SettingsNoticeBanner<Action: View>: View {
             K9SheetHeaderIcon(symbolName: symbolName, color: hue.symbolColor, size: 30)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.k9(.body, weight: .semibold))
                 Text(message)
-                    .font(.system(size: 11.5))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -3727,7 +3749,7 @@ private struct SettingsStatusBlockView: View {
                 ProgressView()
                     .controlSize(.small)
                 Text("Loading settings…")
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
             }
             .padding(.bottom, 22)
@@ -3755,7 +3777,7 @@ private struct SettingsRemovalToastOverlay: View {
                         lineHeight: 16
                     )
                     Text(String(localized: "Removed \(removal.item)."))
-                        .font(K9Type.subhead)
+                        .font(.k9(.caption, weight: .medium))
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .frame(maxWidth: 260, alignment: .leading)
@@ -3763,7 +3785,7 @@ private struct SettingsRemovalToastOverlay: View {
                         onUndo(removal)
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
                     .disabled(!canWrite)
                 }
@@ -4085,14 +4107,14 @@ private struct SettingsSimulatorPoolCardView: View {
         SettingsCard(kind: .simulatorPool) {
             HStack(alignment: .center, spacing: 8) {
                 Text(String(localized: "\(String(leased))/\(String(pooled.count)) in use"))
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .font(.k9(.meta, weight: .medium, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                 SettingsActionButton(title: String(localized: "New Simulator…"), symbolName: "plus", isEnabled: canWrite, action: onNewSimulator)
             }
         } rows: {
             if showEmpty {
                 Text(String(localized: "No available iOS simulators were found on this Mac."))
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.tertiary)
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -4139,7 +4161,7 @@ private struct SettingsSimulatorPoolCardView: View {
         } label: {
             HStack(alignment: .center, spacing: 6) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.k9Icon(9.5, weight: .semibold))
                     .rotationEffect(.degrees(poolState.showsAllSimulators ? 90 : 0))
                     .frame(width: 12, alignment: .center)
                 Text(
@@ -4149,7 +4171,7 @@ private struct SettingsSimulatorPoolCardView: View {
                             ? String(localized: "Show 1 more available simulator")
                             : String(localized: "Show \(String(count)) more available simulators"))
                 )
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.k9(.caption, weight: .medium))
                 Spacer(minLength: 0)
             }
             .foregroundStyle(K9TextColor.secondary)
@@ -4604,11 +4626,11 @@ struct SettingsCategoryList: View {
         } label: {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: section.symbolName)
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.k9Icon(13.5, weight: .medium))
                     .foregroundStyle(isSelected ? Color.primary : K9TextColor.secondary)
                     .frame(width: 18, alignment: .center)
                 Text(section.title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.k9(.body, weight: .medium))
                     .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.84))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -4680,7 +4702,7 @@ struct SettingsCard<Trailing: View, Rows: View, Note: View>: View {
                     VStack(alignment: .leading, spacing: 4) {
                         note
                     }
-                    .font(.system(size: 11))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 14)
@@ -4804,7 +4826,7 @@ struct SettingsRow<Control: View, Footer: View>: View {
             }
             if let error, !error.isEmpty {
                 Text(error)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9Hue.red.textColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -4813,7 +4835,7 @@ struct SettingsRow<Control: View, Footer: View>: View {
 
     private var titleText: some View {
         SettingsHighlightedText(text: title)
-            .font(.system(size: 12.5, weight: .semibold))
+            .font(.k9(.body, weight: .semibold))
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -4895,7 +4917,7 @@ struct SettingsDetailText: View {
                 Text(verbatim: text)
             }
         }
-        .font(.system(size: 11))
+        .font(.k9(.meta))
         .foregroundStyle(K9TextColor.secondary)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -4912,7 +4934,7 @@ struct SettingsChipView: View {
             K9StatusBadge(text: chip.text, tone: chip.tone)
         case .chip:
             Text(chip.text)
-                .font(.system(size: 10, weight: .medium))
+                .font(.k9(.micro, weight: .medium))
                 .lineLimit(wraps ? nil : 1)
                 .foregroundStyle(chip.tone == .gray ? K9TextColor.secondary : chip.tone.textColor)
                 .padding(.horizontal, 6)
@@ -4982,10 +5004,10 @@ struct SettingsActionButton: View {
         Button(action: action) {
             Group {
                 if let symbolName {
-                    K9ActionButtonLabel(title: title, symbolName: symbolName, iconSize: 10.5, fontSize: 11.5, weight: .medium)
+                    K9ActionButtonLabel(title: title, symbolName: symbolName, iconSize: 10.5, weight: .medium)
                 } else {
                     Text(title)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.k9(.caption, weight: .medium))
                         .lineLimit(1)
                 }
             }
@@ -5021,9 +5043,9 @@ struct SettingsLinkButton: View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 4) {
                 Image(systemName: symbolName)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.k9Icon(10.5, weight: .medium))
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
             }
             .foregroundStyle(Color.accentColor)
             .contentShape(Rectangle())
@@ -5038,7 +5060,7 @@ struct SettingsPathText: View {
     var body: some View {
         SettingsShrinkableWidth(minWidth: 64, maxWidth: 300) {
             Text(text)
-                .font(.system(size: 11.5, design: .monospaced))
+                .font(.k9(.caption, design: .monospaced))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -5103,13 +5125,13 @@ struct SettingsStepperField: View {
                 TextField("", text: $text)
                     .accessibilityLabel(Text(label))
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .font(.k9(.caption, weight: .medium, design: .monospaced))
                     .multilineTextAlignment(.trailing)
                     .focused($isFocused)
                     .onSubmit(commitText)
                     .frame(width: 52)
                 Text(unit)
-                    .font(.system(size: 11))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
             }
@@ -5244,23 +5266,23 @@ struct SettingsOptionRow<Status: View>: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             SettingsHighlightedText(text: title)
-                                .font(.system(size: 12.5, weight: .semibold))
+                                .font(.k9(.body, weight: .semibold))
                                 .lineLimit(1)
                             if let rawName {
                                 Text(rawName)
-                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .font(.k9(.meta, design: .monospaced))
                                     .foregroundStyle(K9TextColor.tertiary)
                                     .lineLimit(1)
                             }
                         }
                         Text(subtitle)
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .font(.k9(.meta, design: .monospaced))
                             .foregroundStyle(K9TextColor.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         if let error, !error.isEmpty {
                             Text(error)
-                                .font(.system(size: 11, weight: .medium))
+                                .font(.k9(.meta, weight: .medium))
                                 .foregroundStyle(K9Hue.red.textColor)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -5304,23 +5326,23 @@ struct SettingsSimulatorRow: View {
             .help(lockHelp ?? "")
 
             Image(systemName: simulator.family == "ipad" ? "ipad" : "iphone")
-                .font(.system(size: 14, weight: .medium))
+                .font(.k9Icon(14, weight: .medium))
                 .foregroundStyle(leasedTaskId != nil ? K9Hue.blue.symbolColor : K9TextColor.secondary)
                 .frame(width: 18, alignment: .center)
 
             VStack(alignment: .leading, spacing: 2) {
                 SettingsHighlightedText(text: simulator.name)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.k9(.body, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Text(subtitle)
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.k9(.meta, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if let error, !error.isEmpty {
                     Text(error)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.k9(.meta, weight: .medium))
                         .foregroundStyle(K9Hue.red.textColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -5394,13 +5416,13 @@ struct SettingsTagList: View {
         let lockReason = lockedHelp(index)
         return HStack(alignment: .center, spacing: 5) {
             SettingsHighlightedText(text: item)
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .font(.k9(.meta, weight: .medium, design: .monospaced))
                 .lineLimit(1)
             Button {
                 onRemove(index)
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(.k9Icon(8.5, weight: .bold))
                     .foregroundStyle(K9TextColor.tertiary)
                     .frame(width: 14, height: 14, alignment: .center)
                     .contentShape(Rectangle())
@@ -5426,9 +5448,9 @@ struct SettingsTagList: View {
         } label: {
             HStack(alignment: .center, spacing: 4) {
                 Image(systemName: "plus")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.k9Icon(9, weight: .bold))
                 Text(addTitle)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
             }
             .foregroundStyle(K9TextColor.secondary)
             .padding(.horizontal, 8)
@@ -5446,7 +5468,7 @@ struct SettingsTagList: View {
     private var addField: some View {
         TextField(addTitle, text: $draft)
             .textFieldStyle(.plain)
-            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .font(.k9(.meta, weight: .medium, design: .monospaced))
             .focused($isFieldFocused)
             .onSubmit(submit)
             .onExitCommand(perform: cancelAdding)
@@ -5509,7 +5531,7 @@ struct SettingsOrderedList: View {
         VStack(alignment: .leading, spacing: 4) {
             if items.isEmpty {
                 Text("No fallbacks. Only the active one is used.")
-                    .font(.system(size: 11))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
                     .padding(.vertical, 2)
             }
@@ -5540,27 +5562,27 @@ struct SettingsOrderedList: View {
         let isTarget = dropTarget == item
         return HStack(alignment: .center, spacing: 8) {
             Image(systemName: "line.3.horizontal")
-                .font(.system(size: 10, weight: .medium))
+                .font(.k9Icon(10, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary)
                 .frame(width: 16, alignment: .center)
             Text(String(index + 1))
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .font(.k9(.meta, weight: .semibold, design: .monospaced))
                 .foregroundStyle(K9TextColor.tertiary)
                 .frame(width: 12, alignment: .center)
             K9HarnessBadge(name: markName(item), size: 18)
             SettingsHighlightedText(text: display)
-                .font(.system(size: 12, weight: .medium))
+                .font(.k9(.caption, weight: .medium))
                 .lineLimit(1)
             if display.lowercased() != item.lowercased() {
                 Text(item)
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.k9(.meta, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
             if let note = warning(item) {
                 Text(note)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9Hue.amber.textColor)
                     .lineLimit(1)
             }
@@ -5568,7 +5590,7 @@ struct SettingsOrderedList: View {
                 remove(item)
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.k9Icon(9.5, weight: .semibold))
                     .foregroundStyle(K9TextColor.tertiary)
                     .frame(width: 18, height: 18, alignment: .center)
                     .contentShape(Rectangle())
@@ -5594,7 +5616,7 @@ struct SettingsOrderedList: View {
         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .draggable(item) {
             Text(display)
-                .font(.system(size: 12, weight: .medium))
+                .font(.k9(.caption, weight: .medium))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
         }
@@ -5743,7 +5765,7 @@ struct SettingsTerminalThemeSwatch: View {
     var body: some View {
         HStack(alignment: .center, spacing: 4) {
             Text(verbatim: "Aa")
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .font(.k9(.micro, weight: .semibold, design: .monospaced))
                 .foregroundStyle(Color(colors.foregroundColor))
             HStack(alignment: .center, spacing: 2) {
                 ForEach(Array(colors.swatchColors.enumerated()), id: \.offset) { _, color in
@@ -5788,12 +5810,12 @@ struct SettingsTerminalThemePicker: View {
                     height: 16
                 )
                 Text(selection)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: 180, alignment: .leading)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
+                    .font(.k9Icon(8.5, weight: .semibold))
                     .foregroundStyle(K9TextColor.tertiary)
             }
             .foregroundStyle(Color.primary)
@@ -5860,7 +5882,7 @@ struct SettingsTerminalThemeList: View {
         let visible = choices
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.k9(.caption, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
                 .padding(.horizontal, 4)
             searchField(visible)
@@ -5880,7 +5902,7 @@ struct SettingsTerminalThemeList: View {
                 .overlay {
                     if visible.isEmpty {
                         Text("No Matching Themes")
-                            .font(.system(size: 12))
+                            .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.tertiary)
                     }
                 }
@@ -5912,12 +5934,12 @@ struct SettingsTerminalThemeList: View {
     private func searchField(_ visible: [K9TerminalThemeChoice]) -> some View {
         HStack(alignment: .center, spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: K9IconSize.compact, weight: .medium))
+                .font(.k9Icon(K9IconSize.compact, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary)
                 .frame(width: 14, height: 14, alignment: .center)
             TextField("Search Themes", text: $query)
                 .textFieldStyle(.plain)
-                .font(K9Type.body)
+                .font(.k9(.body))
                 .focused($isSearchFocused)
                 .onSubmit {
                     if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let first = visible.first {
@@ -5929,7 +5951,7 @@ struct SettingsTerminalThemeList: View {
                     query = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
+                        .font(.k9Icon(12))
                         .foregroundStyle(K9TextColor.tertiary)
                         .frame(width: 22, height: 22, alignment: .center)
                         .contentShape(Rectangle())
@@ -5966,13 +5988,13 @@ private struct SettingsTerminalThemeRow: View {
             HStack(alignment: .center, spacing: 9) {
                 SettingsTerminalThemeSwatch(colors: choice.colors)
                 Text(choice.name)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 8)
                 Image(systemName: "checkmark")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.k9Icon(10.5, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
                     .frame(width: 14, height: 14, alignment: .center)
                     .opacity(isSelected ? 1 : 0)

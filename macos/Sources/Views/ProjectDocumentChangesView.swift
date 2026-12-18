@@ -22,7 +22,7 @@ struct ProjectDocumentChangesView: View {
     var body: some View {
         if old == new {
             Text("No changes.")
-                .font(.system(size: 12))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.tertiary)
                 .padding(12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -44,7 +44,7 @@ struct ProjectDocumentChangesView: View {
         switch line.kind {
         case .gap:
             Text(line.text)
-                .font(.system(size: 11, weight: .medium))
+                .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
@@ -57,7 +57,7 @@ struct ProjectDocumentChangesView: View {
                     .strikethrough(line.kind == .removed)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .font(.system(size: 12, design: .monospaced))
+            .font(.k9(.caption, design: .monospaced))
             .foregroundStyle(color(line.kind))
             .padding(.horizontal, 10)
             .padding(.vertical, 1)

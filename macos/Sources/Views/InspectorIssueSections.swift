@@ -49,12 +49,12 @@ struct IssueOverviewCardView: View {
                     }
                 } else if let originalPost {
                     Text(String(localized: "No summary yet. Showing the original post."))
-                        .font(K9Type.caption)
+                        .font(.k9(.meta, weight: .medium))
                         .foregroundStyle(K9TextColor.tertiary)
                     K9MarkdownBody(markdown: originalPost)
                 } else {
                     Text(String(localized: "The reporter left no description."))
-                        .font(K9Type.body)
+                        .font(.k9(.body))
                         .foregroundStyle(K9TextColor.secondary)
                 }
             }
@@ -99,10 +99,10 @@ struct IssueOverviewCardView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .center, spacing: 5) {
                 Image(systemName: symbolName)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.k9Icon(10.5, weight: .semibold))
                     .frame(width: 14, height: 14, alignment: .center)
                 Text(title)
-                    .font(K9Type.captionSemibold)
+                    .font(.k9(.meta, weight: .semibold))
             }
             .foregroundStyle(K9TextColor.secondary)
             content()
@@ -111,7 +111,7 @@ struct IssueOverviewCardView: View {
 
     private func prose(_ text: String) -> some View {
         Text(K9MarkdownBlock.inline(text))
-            .font(K9Type.body)
+            .font(.k9(.body))
             .lineSpacing(3.5)
             .foregroundStyle(.primary)
             .textSelection(.enabled)
@@ -127,13 +127,13 @@ struct IssueOverviewCardView: View {
             } label: {
                 HStack(alignment: .center, spacing: 6) {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.k9Icon(9.5, weight: .semibold))
                         .rotationEffect(.degrees(showsOriginal ? 90 : 0))
                         .frame(width: 12, height: 14, alignment: .center)
                     Text(String(localized: "Original Post"))
-                        .font(K9Type.captionSemibold)
+                        .font(.k9(.meta, weight: .semibold))
                     Text("@\(task.author)")
-                        .font(K9Type.caption)
+                        .font(.k9(.meta, weight: .medium))
                         .foregroundStyle(K9TextColor.tertiary)
                 }
                 .foregroundStyle(K9TextColor.secondary)
@@ -168,10 +168,10 @@ struct IssueBulletList: View {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Text("•")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.k9(.body, weight: .bold))
                         .foregroundStyle(bulletColor)
                     Text(K9MarkdownBlock.inline(item))
-                        .font(K9Type.body)
+                        .font(.k9(.body))
                         .lineSpacing(3)
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
@@ -468,7 +468,7 @@ struct K9MarkdownBody: View {
         switch block {
         case .heading(let level, let text):
             Text(K9MarkdownBlock.inline(text))
-                .font(.system(size: level <= 1 ? 15 : (level == 2 ? 14 : 13), weight: .semibold))
+                .font(.k9(level <= 1 ? .title : (level == 2 ? .headline : .body), weight: .semibold))
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -478,7 +478,7 @@ struct K9MarkdownBody: View {
         case .listItem(let marker, let indent, let text):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(marker)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.k9(.body, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(K9TextColor.secondary)
                     .frame(minWidth: 14, alignment: .trailing)
@@ -491,7 +491,7 @@ struct K9MarkdownBody: View {
                     .fill(K9Surface.strongBorder(colorScheme))
                     .frame(width: 2.5)
                 Text(K9MarkdownBlock.inline(text))
-                    .font(.system(size: 12.5))
+                    .font(.k9(.body))
                     .lineSpacing(3)
                     .foregroundStyle(K9TextColor.secondary)
                     .textSelection(.enabled)
@@ -509,7 +509,7 @@ struct K9MarkdownBody: View {
 
     private func bodyText(_ text: String) -> some View {
         Text(K9MarkdownBlock.inline(text))
-            .font(.system(size: 12.5))
+            .font(.k9(.body))
             .lineSpacing(3)
             .foregroundStyle(.primary)
             .textSelection(.enabled)
@@ -535,7 +535,7 @@ private struct K9MarkdownCodeBlockView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
                 Text(displayLanguage)
-                    .font(K9Type.microMono)
+                    .font(.k9(.micro, weight: .medium, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
@@ -544,9 +544,9 @@ private struct K9MarkdownCodeBlockView: View {
                 } label: {
                     HStack(alignment: .center, spacing: 4) {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.k9Icon(9.5, weight: .semibold))
                         Text(copied ? String(localized: "Copied") : String(localized: "Copy"))
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.k9(.meta, weight: .medium))
                     }
                     .foregroundStyle(copied ? K9Hue.green.symbolColor : K9TextColor.secondary)
                     .padding(.horizontal, 6)
@@ -566,7 +566,7 @@ private struct K9MarkdownCodeBlockView: View {
 
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(code)
-                    .font(K9Type.code)
+                    .font(.k9(.meta, weight: .medium, design: .monospaced))
                     .lineSpacing(2.5)
                     .foregroundStyle(.primary)
                     .textSelection(.enabled)
@@ -615,7 +615,7 @@ private struct K9MarkdownTableView: View {
                     ForEach(Array(headers.enumerated()), id: \.offset) { colIndex, header in
                         let colAlign = alignments.indices.contains(colIndex) ? alignments[colIndex] : .leading
                         Text(K9MarkdownBlock.inline(header))
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.k9(.caption, weight: .semibold))
                             .foregroundStyle(.primary)
                             .multilineTextAlignment(colAlign.textAlignment)
                             .textSelection(.enabled)
@@ -638,7 +638,7 @@ private struct K9MarkdownTableView: View {
                         ForEach(Array(row.enumerated()), id: \.offset) { colIndex, cell in
                             let colAlign = alignments.indices.contains(colIndex) ? alignments[colIndex] : .leading
                             Text(K9MarkdownBlock.inline(cell))
-                                .font(.system(size: 12))
+                                .font(.k9(.caption))
                                 .lineSpacing(2)
                                 .foregroundStyle(.primary)
                                 .multilineTextAlignment(colAlign.textAlignment)

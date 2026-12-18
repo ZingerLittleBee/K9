@@ -2,18 +2,93 @@ import AppKit
 import ImageIO
 import SwiftUI
 
-enum K9Type {
-    static let pageTitle: Font = .system(size: 18, weight: .bold)
-    static let heroTitle: Font = .system(size: 16, weight: .semibold)
-    static let sectionTitle: Font = .system(size: 13, weight: .semibold)
-    static let body: Font = .system(size: 13, weight: .regular)
-    static let bodyMedium: Font = .system(size: 13, weight: .medium)
-    static let subhead: Font = .system(size: 12, weight: .medium)
-    static let caption: Font = .system(size: 11, weight: .medium)
-    static let captionSemibold: Font = .system(size: 11, weight: .semibold)
-    static let micro: Font = .system(size: 10, weight: .semibold)
-    static let microMono: Font = .system(size: 10, weight: .medium, design: .monospaced)
-    static let code: Font = .system(size: 11, weight: .medium, design: .monospaced)
+enum K9TextStyle: CaseIterable {
+    case micro
+    case meta
+    case caption
+    case body
+    case headline
+    case title
+    case largeTitle
+    case display
+
+    var baseSize: CGFloat {
+        switch self {
+        case .micro: return 11
+        case .meta: return 12
+        case .caption: return 13
+        case .body: return 14
+        case .headline: return 15
+        case .title: return 17
+        case .largeTitle: return 20
+        case .display: return 24
+        }
+    }
+
+    var pointSize: CGFloat {
+        K9TextScale.shared.scaled(baseSize)
+    }
+}
+
+@Observable
+final class K9TextScale {
+    static let shared = K9TextScale()
+    static let percentRange = 80 ... 150
+    static let defaultPercent = 100
+    static let step = 10
+    private static let defaultsKey = "K9TextScalePercent"
+
+    private(set) var percent: Int
+
+    private init() {
+        let stored = UserDefaults.standard.integer(forKey: Self.defaultsKey)
+        percent = stored == 0 ? Self.defaultPercent : Self.clamp(stored)
+    }
+
+    var canEnlarge: Bool { percent < Self.percentRange.upperBound }
+    var canShrink: Bool { percent > Self.percentRange.lowerBound }
+    var isDefault: Bool { percent == Self.defaultPercent }
+
+    func enlarge() {
+        set((percent / Self.step + 1) * Self.step)
+    }
+
+    func shrink() {
+        set(((percent + Self.step - 1) / Self.step - 1) * Self.step)
+    }
+
+    func reset() {
+        set(Self.defaultPercent)
+    }
+
+    func set(_ newPercent: Int) {
+        let clamped = Self.clamp(newPercent)
+        guard clamped != percent else { return }
+        percent = clamped
+        if clamped == Self.defaultPercent {
+            UserDefaults.standard.removeObject(forKey: Self.defaultsKey)
+        } else {
+            UserDefaults.standard.set(clamped, forKey: Self.defaultsKey)
+        }
+    }
+
+    func scaled(_ size: CGFloat) -> CGFloat {
+        (size * CGFloat(percent) / 50).rounded() / 2
+    }
+
+    private static func clamp(_ value: Int) -> Int {
+        min(percentRange.upperBound, max(percentRange.lowerBound, value))
+    }
+}
+
+extension Font {
+    static func k9(_ style: K9TextStyle, weight: Font.Weight? = nil, design: Font.Design? = nil) -> Font {
+        .system(size: style.pointSize, weight: weight, design: design)
+    }
+
+    static func k9Icon(_ size: CGFloat, weight: Font.Weight? = nil, design: Font.Design? = nil) -> Font {
+        .system(size: K9TextScale.shared.scaled(size), weight: weight, design: design)
+    }
 }
 
 enum K9Radius {
@@ -173,7 +248,7 @@ struct K9MessageCopyButton: View {
             }
         } label: {
             Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                .font(.system(size: iconSize, weight: .medium))
+                .font(.k9Icon(iconSize, weight: .medium))
                 .foregroundStyle(
                     isCopied
                         ? K9Hue.green.symbolColor
@@ -513,7 +588,7 @@ struct K9SheetCloseButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "xmark")
-                .font(.system(size: 10.5, weight: .bold))
+                .font(.k9Icon(10.5, weight: .bold))
                 .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
                 .frame(width: 24, height: 24, alignment: .center)
                 .background(
@@ -552,7 +627,7 @@ struct K9RowHoverButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbolName)
-                .font(.system(size: iconSize, weight: iconWeight))
+                .font(.k9Icon(iconSize, weight: iconWeight))
                 .foregroundStyle(iconColor)
                 .frame(width: 20, height: 20)
                 .background(Circle().fill(fillColor))
@@ -669,7 +744,7 @@ struct K9FocusExpandButton: View {
             }
         } label: {
             Image(systemName: symbolName)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.k9Icon(11.5, weight: .medium))
                 .foregroundStyle(isHovered || isCollapsed ? Color.primary : K9TextColor.secondary)
                 .frame(width: 26, height: 24, alignment: .center)
                 .background(
@@ -703,7 +778,7 @@ struct K9LineAlignedIcon: View {
 
     var body: some View {
         Image(systemName: symbolName)
-            .font(.system(size: iconSize, weight: weight))
+            .font(.k9Icon(iconSize, weight: weight))
             .foregroundStyle(color)
             .frame(width: boxWidth, height: lineHeight, alignment: .center)
     }
@@ -731,7 +806,7 @@ struct K9SheetHeader<Subtitle: View>: View {
             K9SheetHeaderIcon(symbolName: symbolName, color: color)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(K9Type.heroTitle)
+                    .font(.k9(.title, weight: .semibold))
                     .fixedSize(horizontal: false, vertical: true)
                     .alignmentGuide(.k9SheetTitleCenter) { dimensions in
                         dimensions[VerticalAlignment.center]
@@ -784,7 +859,7 @@ struct K9ActionButtonLabel: View {
     let title: String
     let symbolName: String
     var iconSize: CGFloat = 11.5
-    var fontSize: CGFloat = 12
+    var textStyle: K9TextStyle = .caption
     var weight: Font.Weight = .medium
     var isLoading: Bool = false
 
@@ -797,13 +872,13 @@ struct K9ActionButtonLabel: View {
                         .scaleEffect(0.68)
                 } else {
                     Image(systemName: symbolName)
-                        .font(.system(size: iconSize, weight: .semibold))
+                        .font(.k9Icon(iconSize, weight: .semibold))
                 }
             }
             .frame(width: 14, height: 14, alignment: .center)
 
             Text(title)
-                .font(.system(size: fontSize, weight: weight))
+                .font(.k9(textStyle, weight: weight))
                 .monospacedDigit()
                 .lineLimit(1)
         }
@@ -833,7 +908,7 @@ extension NSColor {
 
 enum K9TextColor {
     static let secondary = Color(nsColor: .k9Dynamic(dark: .k9Ink(1, alpha: 0.66), light: .k9Ink(0, alpha: 0.66)))
-    static let tertiary = Color(nsColor: .k9Dynamic(dark: .k9Ink(1, alpha: 0.55), light: .k9Ink(0, alpha: 0.58)))
+    static let tertiary = Color(nsColor: .k9Dynamic(dark: .k9Ink(1, alpha: 0.6), light: .k9Ink(0, alpha: 0.62)))
 }
 
 enum K9Hue {
@@ -946,7 +1021,7 @@ struct K9StatusBadge: View {
                     .frame(width: 6, height: 14, alignment: .center)
             } else if let symbolName {
                 Image(systemName: symbolName)
-                    .font(.system(size: K9IconSize.compact, weight: .semibold))
+                    .font(.k9Icon(K9IconSize.compact, weight: .semibold))
                     .frame(width: 12, height: 14, alignment: .center)
             } else {
                 Circle()
@@ -955,7 +1030,7 @@ struct K9StatusBadge: View {
                     .frame(width: 6, height: 14, alignment: .center)
             }
             Text(text)
-                .font(style == .subtleDot ? K9Type.caption : K9Type.captionSemibold)
+                .font(.k9(.meta, weight: style == .subtleDot ? .medium : .semibold))
                 .monospacedDigit()
                 .lineLimit(1)
         }
@@ -992,11 +1067,11 @@ struct K9MetaTag: View {
         HStack(alignment: .center, spacing: 4.5) {
             if let symbolName {
                 Image(systemName: symbolName)
-                    .font(.system(size: K9IconSize.compact, weight: .medium))
+                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
                     .frame(height: 14, alignment: .center)
             }
             Text(text)
-                .font(monospaced ? K9Type.code : K9Type.caption)
+                .font(.k9(.meta, weight: .medium, design: monospaced ? .monospaced : .default))
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
@@ -1080,9 +1155,9 @@ struct K9CompactBackButton: View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 4) {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.k9Icon(10.5, weight: .semibold))
                 Text(title)
-                    .font(K9Type.captionSemibold)
+                    .font(.k9(.meta, weight: .semibold))
                     .lineLimit(1)
             }
             .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
@@ -1181,11 +1256,11 @@ struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
     private func titleGroup(fixed: Bool) -> some View {
         HStack(alignment: .center, spacing: 6) {
             Image(systemName: symbolName)
-                .font(.system(size: K9IconSize.standard, weight: .medium))
+                .font(.k9Icon(K9IconSize.standard, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
                 .frame(width: 15, height: 15, alignment: .center)
             Text(title)
-                .font(K9Type.sectionTitle)
+                .font(.k9(.body, weight: .semibold))
                 .foregroundStyle(Color.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -1263,16 +1338,16 @@ struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
         } label: {
             HStack(alignment: .center, spacing: 6) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.k9Icon(10, weight: .semibold))
                     .foregroundStyle(isHeaderHovered ? Color.primary : K9TextColor.secondary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     .frame(width: 12, height: 15, alignment: .center)
                 Image(systemName: symbolName)
-                    .font(.system(size: K9IconSize.standard, weight: .medium))
+                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .frame(width: 15, height: 15, alignment: .center)
                 Text(title)
-                    .font(K9Type.sectionTitle)
+                    .font(.k9(.body, weight: .semibold))
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -1606,7 +1681,7 @@ struct K9Checkbox: View {
                     .frame(width: 15, height: 15)
                 if isOn {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(.k9Icon(9.5, weight: .bold))
                         .foregroundStyle(.white)
                 }
             }

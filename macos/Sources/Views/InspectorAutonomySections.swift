@@ -49,9 +49,9 @@ struct InspectorAutonomyMenu: View {
         } label: {
             HStack(alignment: .center, spacing: 4) {
                 Image(systemName: effectiveLevel.symbolName)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.k9Icon(10, weight: .semibold))
                 Text(buttonTitle)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
             }
             .foregroundStyle(effectiveLevel.tone.textColor)
         }
@@ -77,7 +77,7 @@ struct NonVisualVerificationCardView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .center, spacing: 6) {
                     Text(String(localized: "Non-Visual Change"))
-                        .font(.system(size: 12.5, weight: .bold))
+                        .font(.k9(.body, weight: .bold))
                     K9MetaTag(
                         text: String(localized: "Screenshots Skipped"),
                         symbolName: "eye.slash"
@@ -87,7 +87,7 @@ struct NonVisualVerificationCardView: View {
                     reason
                         ?? String(localized: "This change has no observable UI diff. Verified through non-visual build and runtime checks instead of Simulator screenshots.")
                 )
-                .font(.system(size: 11.5))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.secondary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -121,11 +121,11 @@ struct ExistingFixBannerView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .center, spacing: 6) {
                     Text(String(localized: "Existing Fix Detected on \(baseBranch)"))
-                        .font(.system(size: 12.5, weight: .bold))
+                        .font(.k9(.body, weight: .bold))
                     K9MetaTag(text: fixRef, symbolName: "number", monospaced: true, hue: .green)
                 }
                 Text(String(localized: "K9 found an existing fix reference that may already resolve this issue. Verify against this commit or PR before writing a duplicate fix."))
-                    .font(.system(size: 11.5))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -252,10 +252,10 @@ struct DecisionBriefingCardView: View {
     private var notAnalyzedNote: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: "hourglass")
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.k9Icon(10.5, weight: .semibold))
                 .foregroundStyle(K9TextColor.tertiary)
             Text(String(localized: "Not analyzed yet. Once the first run finishes, this explains why the change exists, what it changes and what it touches."))
-                .font(.system(size: 12))
+                .font(.k9(.caption))
                 .lineSpacing(2)
                 .foregroundStyle(K9TextColor.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -295,7 +295,7 @@ struct DecisionBriefingCardView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.k9(.caption, weight: .medium))
                 .foregroundStyle(K9Hue.blue.textColor)
             }
         }
@@ -305,7 +305,7 @@ struct DecisionBriefingCardView: View {
         VStack(alignment: .leading, spacing: 8) {
             if !briefing.scope.isEmpty {
                 Text(briefing.scope)
-                    .font(.system(size: 12.5))
+                    .font(.k9(.body))
                     .lineSpacing(3)
                     .foregroundStyle(K9TextColor.secondary)
                     .textSelection(.enabled)
@@ -359,10 +359,10 @@ struct DecisionBriefingCardView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .center, spacing: 5) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.k9Icon(10.5, weight: .semibold))
                     .foregroundStyle(K9Hue.amber.symbolColor)
                 Text(String(localized: "Needs Attention"))
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                     .foregroundStyle(.primary)
             }
             bulletList(briefing.attention, hue: .amber)
@@ -382,7 +382,7 @@ struct DecisionBriefingCardView: View {
     private func briefRow<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         GridRow {
             Text(title)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.k9(.caption, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary)
                 .lineLimit(1)
                 .fixedSize()
@@ -395,7 +395,7 @@ struct DecisionBriefingCardView: View {
 
     private func paragraph(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 13))
+            .font(.k9(.body))
             .lineSpacing(3.5)
             .foregroundStyle(.primary)
             .textSelection(.enabled)
@@ -411,7 +411,7 @@ struct DecisionBriefingCardView: View {
                         .frame(width: 5, height: 5)
                         .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
                     Text(item)
-                        .font(.system(size: 12.5))
+                        .font(.k9(.body))
                         .lineSpacing(3)
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
@@ -429,11 +429,11 @@ struct DecisionBriefingCardView: View {
         } label: {
             HStack(alignment: .center, spacing: 5) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.k9Icon(9, weight: .bold))
                     .rotationEffect(.degrees(isOpen.wrappedValue ? 90 : 0))
                     .frame(width: 10, height: 12, alignment: .center)
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
             }
             .foregroundStyle(K9TextColor.secondary)
             .contentShape(Rectangle())
@@ -446,15 +446,15 @@ struct DecisionBriefingCardView: View {
         let directory = url.deletingLastPathComponent().relativePath
         return HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: "doc.text")
-                .font(.system(size: 10, weight: .medium))
+                .font(.k9Icon(10, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary)
             Text(url.lastPathComponent)
-                .font(K9Type.code)
+                .font(.k9(.meta, weight: .medium, design: .monospaced))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
             if !directory.isEmpty, directory != "." {
                 Text(directory)
-                    .font(.system(size: 11))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -544,24 +544,24 @@ struct StackedPRCardView: View {
                 K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(String(localized: "Base branch: \(task.effectiveBaseBranch)"))
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.k9(.caption, weight: .semibold))
                         if let parentTask {
                             HStack(spacing: 5) {
                                 Text(String(localized: "Depends on"))
-                                    .font(.system(size: 11.5))
+                                    .font(.k9(.caption))
                                     .foregroundStyle(K9TextColor.secondary)
                                 Button {
                                     store.jumpToTaskDetail(parentTask)
                                 } label: {
                                     Text(parentTask.displayBadgeTag)
-                                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                        .font(.k9(.caption, weight: .semibold, design: .monospaced))
                                         .foregroundStyle(K9Hue.blue.textColor)
                                 }
                                 .buttonStyle(.plain)
                             }
                         } else {
                             Text(String(localized: "Cascade restack keeps child PRs rebased and preserves patch-id verdicts when diffs stay equivalent."))
-                                .font(.system(size: 11.5))
+                                .font(.k9(.caption))
                                 .foregroundStyle(K9TextColor.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -575,7 +575,6 @@ struct StackedPRCardView: View {
                                 title: String(localized: "Cascade Restack"),
                                 symbolName: "arrow.triangle.2.circlepath",
                                 iconSize: 11,
-                                fontSize: 11.5,
                                 weight: .semibold,
                                 isLoading: isRestacking
                             )
@@ -598,7 +597,6 @@ struct StackedPRCardView: View {
                                 title: String(localized: "Ship Stack"),
                                 symbolName: "shippingbox.fill",
                                 iconSize: 11,
-                                fontSize: 11.5,
                                 weight: .semibold,
                                 isLoading: isShipping
                             )
@@ -663,7 +661,7 @@ struct ReviewThreadsCardView: View {
                         title: String(localized: "AI Triage"),
                         symbolName: "sparkles",
                         iconSize: 10.5,
-                        fontSize: 11,
+                        textStyle: .meta,
                         weight: .semibold,
                         isLoading: isTriaging
                     )
@@ -679,10 +677,10 @@ struct ReviewThreadsCardView: View {
                     K9FlowLayout(spacing: 6, lineSpacing: 5) {
                         HStack(alignment: .center, spacing: 6) {
                             Image(systemName: tier.symbolName)
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.k9Icon(11, weight: .semibold))
                                 .foregroundStyle(tier.tone.symbolColor)
                             Text(tier.displayLabel)
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.k9(.caption, weight: .semibold))
                                 .foregroundStyle(.primary)
                         }
                         if let reviewDecision = task.reviewDecision, !reviewDecision.isEmpty {
@@ -699,7 +697,7 @@ struct ReviewThreadsCardView: View {
 
                 if unresolvedThreads.isEmpty {
                     Text(String(localized: "No unresolved review threads on this PR."))
-                        .font(.system(size: 12))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
@@ -726,7 +724,7 @@ struct ReviewThreadsCardView: View {
             K9AdaptiveRow(alignment: .center, horizontalSpacing: 6, verticalSpacing: 4) {
                 K9FlowLayout(spacing: 6, lineSpacing: 4) {
                     Text("@\(thread.author)")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.k9(.caption, weight: .semibold))
                         .foregroundStyle(.primary)
                     if thread.isBugbot {
                         K9StatusBadge(text: "Bugbot", tone: .amber, symbolName: "ant.fill")
@@ -744,7 +742,7 @@ struct ReviewThreadsCardView: View {
                 if let urlStr = thread.url, let url = URL(string: urlStr) {
                     Link(destination: url) {
                         Image(systemName: "arrow.up.right.square")
-                            .font(.system(size: 11))
+                            .font(.k9Icon(11))
                             .foregroundStyle(K9TextColor.secondary)
                     }
                     .help(String(localized: "Open thread on GitHub"))
@@ -752,7 +750,7 @@ struct ReviewThreadsCardView: View {
             }
 
             Text(thread.body)
-                .font(.system(size: 12))
+                .font(.k9(.caption))
                 .lineSpacing(2)
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
@@ -761,7 +759,7 @@ struct ReviewThreadsCardView: View {
             K9AdaptiveRow(alignment: .center, horizontalSpacing: 6, verticalSpacing: 6) {
                 TextField(String(localized: "Reply to thread..."), text: replyBinding)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 11.5))
+                    .font(.k9(.caption))
                     .padding(.horizontal, 8)
                     .frame(minWidth: 140, maxWidth: .infinity)
                     .frame(height: 26)
@@ -783,7 +781,7 @@ struct ReviewThreadsCardView: View {
                             title: String(localized: "Reply"),
                             symbolName: "arrowshape.turn.up.left",
                             iconSize: 10,
-                            fontSize: 11,
+                            textStyle: .meta,
                             weight: .medium,
                             isLoading: isReplying
                         )
@@ -800,7 +798,7 @@ struct ReviewThreadsCardView: View {
                             title: String(localized: "Reply & Resolve"),
                             symbolName: "checkmark.circle",
                             iconSize: 10,
-                            fontSize: 11,
+                            textStyle: .meta,
                             weight: .semibold,
                             isLoading: isReplying
                         )
@@ -1012,13 +1010,13 @@ struct QualityGatesCardView: View {
                 } label: {
                     HStack(alignment: .center, spacing: 8) {
                         Image(systemName: "text.magnifyingglass")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.k9Icon(12.5, weight: .semibold))
                             .foregroundStyle(iconColor)
                             .frame(width: 18, height: 18, alignment: .center)
 
                         K9FlowLayout(spacing: 6, lineSpacing: 4) {
                             Text(String(localized: "Comment Hygiene"))
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.k9(.caption, weight: .semibold))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
 
@@ -1040,7 +1038,7 @@ struct QualityGatesCardView: View {
 
                             if hasExpandableFindings {
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .font(.k9Icon(9.5, weight: .semibold))
                                     .foregroundStyle(K9TextColor.tertiary)
                                     .rotationEffect(.degrees(isSlopExpanded ? 90 : 0))
                             }
@@ -1091,11 +1089,11 @@ struct QualityGatesCardView: View {
                                 )
                                 K9MetaTag(text: item.rule, monospaced: true)
                                 Text("\(URL(fileURLWithPath: item.file).lastPathComponent):\(String(item.line))")
-                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .font(.k9(.meta, design: .monospaced))
                                     .foregroundStyle(K9TextColor.secondary)
                             }
                             Text(item.snippet)
-                                .font(.system(size: 10.5, design: .monospaced))
+                                .font(.k9(.meta, design: .monospaced))
                                 .foregroundStyle(.primary)
                                 .lineLimit(2)
                                 .textSelection(.enabled)
@@ -1142,13 +1140,13 @@ struct QualityGatesCardView: View {
                 } label: {
                     HStack(alignment: .center, spacing: 8) {
                         Image(systemName: "checkmark.shield")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.k9Icon(12.5, weight: .semibold))
                             .foregroundStyle(iconColor)
                             .frame(width: 18, height: 18, alignment: .center)
 
                         K9FlowLayout(spacing: 6, lineSpacing: 4) {
                             Text(String(localized: "Independent Verify"))
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.k9(.caption, weight: .semibold))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
 
@@ -1184,7 +1182,7 @@ struct QualityGatesCardView: View {
 
                             if hasSummary {
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .font(.k9Icon(9.5, weight: .semibold))
                                     .foregroundStyle(K9TextColor.tertiary)
                                     .rotationEffect(.degrees(isVerifierExpanded ? 90 : 0))
                             }
@@ -1230,7 +1228,7 @@ struct QualityGatesCardView: View {
                         K9MetaTag(text: "patch \(String(patchId.prefix(8)))", monospaced: true)
                     }
                     Text(summaryText)
-                        .font(.system(size: 11.5))
+                        .font(.k9(.caption))
                         .lineSpacing(2)
                         .foregroundStyle(K9TextColor.secondary)
                         .textSelection(.enabled)
@@ -1278,13 +1276,13 @@ struct QualityGatesCardView: View {
                 } label: {
                     HStack(alignment: .center, spacing: 8) {
                         Image(systemName: "magnifyingglass.circle")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.k9Icon(12.5, weight: .semibold))
                             .foregroundStyle(iconColor)
                             .frame(width: 18, height: 18, alignment: .center)
 
                         K9FlowLayout(spacing: 6, lineSpacing: 4) {
                             Text(String(localized: "Interrogate"))
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.k9(.caption, weight: .semibold))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
 
@@ -1315,7 +1313,7 @@ struct QualityGatesCardView: View {
 
                             if hasExpandable {
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .font(.k9Icon(9.5, weight: .semibold))
                                     .foregroundStyle(K9TextColor.tertiary)
                                     .rotationEffect(.degrees(isInterrogateExpanded ? 90 : 0))
                             }
@@ -1359,7 +1357,7 @@ struct QualityGatesCardView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     if !report.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text(report.summary)
-                            .font(.system(size: 11.5))
+                            .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.secondary)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1371,7 +1369,7 @@ struct QualityGatesCardView: View {
                                     K9StatusBadge(text: sev.uppercased(), tone: finding.severityTone)
                                 }
                                 Text(finding.title)
-                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .font(.k9(.caption, weight: .semibold))
                                 Spacer(minLength: 4)
                                 if let file = finding.file, !file.isEmpty {
                                     let loc = finding.line.map { "\(URL(fileURLWithPath: file).lastPathComponent):\(String($0))" } ?? URL(fileURLWithPath: file).lastPathComponent
@@ -1380,13 +1378,13 @@ struct QualityGatesCardView: View {
                             }
                             if !finding.command.isEmpty {
                                 Text(finding.command)
-                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .font(.k9(.meta, design: .monospaced))
                                     .foregroundStyle(K9TextColor.secondary)
                                     .textSelection(.enabled)
                             }
                             if let rec = finding.recommendation, !rec.isEmpty {
                                 Text(rec)
-                                    .font(.system(size: 11))
+                                    .font(.k9(.meta))
                                     .foregroundStyle(K9TextColor.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -1420,7 +1418,7 @@ struct QualityGatesCardView: View {
                 title: title,
                 symbolName: symbolName,
                 iconSize: 10,
-                fontSize: 11,
+                textStyle: .meta,
                 weight: .medium,
                 isLoading: isLoading
             )
@@ -1483,7 +1481,7 @@ struct DecisionTrailCardView: View {
             HStack(alignment: .center, spacing: 6) {
                 if !entries.isEmpty {
                     Text(String(entries.count))
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .font(.k9(.meta, weight: .medium, design: .monospaced))
                         .foregroundStyle(K9TextColor.secondary)
                 }
                 if isExpanded {
@@ -1494,7 +1492,7 @@ struct DecisionTrailCardView: View {
                             title: String(localized: "Refresh"),
                             symbolName: "arrow.clockwise",
                             iconSize: 10,
-                            fontSize: 10.5,
+                            textStyle: .meta,
                             weight: .medium,
                             isLoading: isLoading
                         )
@@ -1512,13 +1510,13 @@ struct DecisionTrailCardView: View {
                         ProgressView()
                             .controlSize(.small)
                         Text(String(localized: "Loading decisions.tsv..."))
-                            .font(.system(size: 11.5))
+                            .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.secondary)
                     }
                     .padding(12)
                 } else if entries.isEmpty {
                     Text(String(localized: "No decision trail entries recorded for this task yet."))
-                        .font(.system(size: 11.5))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .padding(12)
                 } else {
@@ -1527,11 +1525,11 @@ struct DecisionTrailCardView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(alignment: .center, spacing: 6) {
                                     Text(K9Formatter.formatShortTime(entry.ts))
-                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .font(.k9(.meta, design: .monospaced))
                                         .foregroundStyle(K9TextColor.tertiary)
                                     K9MetaTag(text: entry.phase, monospaced: true)
                                     Text(entry.decision)
-                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .font(.k9(.caption, weight: .semibold))
                                         .lineLimit(1)
                                     Spacer(minLength: 4)
                                     if !entry.result.isEmpty {
@@ -1540,13 +1538,13 @@ struct DecisionTrailCardView: View {
                                 }
                                 if !entry.why.isEmpty {
                                     Text(entry.why)
-                                        .font(.system(size: 11))
+                                        .font(.k9(.meta))
                                         .foregroundStyle(K9TextColor.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 if !entry.evidence.isEmpty {
                                     Text(entry.evidence)
-                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .font(.k9(.meta, design: .monospaced))
                                         .foregroundStyle(K9TextColor.tertiary)
                                         .lineLimit(2)
                                         .textSelection(.enabled)
@@ -1784,9 +1782,9 @@ struct FollowupThreadListView: View {
                     } label: {
                         HStack(alignment: .center, spacing: 5) {
                             Image(systemName: "arrow.down")
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.k9Icon(10, weight: .bold))
                             Text(String(localized: "Jump to bottom"))
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.k9(.caption, weight: .semibold))
                         }
                         .foregroundStyle(.primary)
                         .padding(.horizontal, 12)
@@ -1889,7 +1887,7 @@ private struct FollowupAuthorLabel: View {
                 Text(String(localized: "K9 Agent"))
             case .automation:
                 Image(systemName: "gearshape.2.fill")
-                    .font(.system(size: 8.5, weight: .semibold))
+                    .font(.k9Icon(8.5, weight: .semibold))
                     .foregroundStyle(K9Hue.blue.symbolColor)
                     .frame(width: 16, height: 16)
                     .background(
@@ -1904,7 +1902,7 @@ private struct FollowupAuthorLabel: View {
                 Text(String(localized: "K9 Automation"))
             }
         }
-        .font(.system(size: 11, weight: .semibold))
+        .font(.k9(.meta, weight: .semibold))
         .foregroundStyle(K9TextColor.secondary)
         .lineLimit(1)
     }
@@ -1950,11 +1948,11 @@ struct FollowupRunKindLabel: View {
     var body: some View {
         HStack(alignment: .center, spacing: 4) {
             Image(systemName: Self.symbolName(for: kind))
-                .font(.system(size: 8.5, weight: .semibold))
+                .font(.k9Icon(8.5, weight: .semibold))
                 .foregroundStyle(K9TextColor.tertiary)
                 .accessibilityHidden(true)
             Text(Self.title(for: kind))
-                .font(.system(size: 10, weight: .semibold))
+                .font(.k9(.micro, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
         }
@@ -2006,7 +2004,7 @@ struct FollowupMessageBubbleView: View {
 
     private func userBodyText(lineLimit: Int?) -> some View {
         Text(message.content)
-            .font(.system(size: compact ? 12 : 13))
+            .font(.k9(compact ? .caption : .body))
             .lineSpacing(compact ? 2.5 : 3)
             .lineLimit(lineLimit)
             .fixedSize(horizontal: false, vertical: true)
@@ -2085,22 +2083,22 @@ struct FollowupMessageBubbleView: View {
         switch message.status {
         case .queued:
             Label(String(localized: "Queued"), systemImage: "clock.fill")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9Hue.blue.textColor)
                 .labelStyle(.titleAndIcon)
         case .running:
             Label(String(localized: "Sending"), systemImage: "arrow.up.circle")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
                 .labelStyle(.titleAndIcon)
         case .failed:
             Label(String(localized: "Failed"), systemImage: "exclamationmark.triangle.fill")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9Hue.red.textColor)
                 .labelStyle(.titleAndIcon)
         case .cancelled:
             Label(String(localized: "Cancelled"), systemImage: "xmark.circle")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary)
                 .labelStyle(.titleAndIcon)
         case .done, .none:
@@ -2114,7 +2112,7 @@ struct FollowupMessageBubbleView: View {
             userStatusBadge
             HStack(alignment: .center, spacing: 8) {
                 Text(K9Formatter.formatShortTime(message.createdAt))
-                    .font(.system(size: compact ? 10.5 : 11))
+                    .font(.k9(.meta))
                     .monospacedDigit()
                     .foregroundStyle(K9TextColor.tertiary)
                 if hasCopyableContent {
@@ -2168,10 +2166,10 @@ struct FollowupMessageBubbleView: View {
                     HStack(alignment: .center, spacing: 4) {
                         Text(isExpanded ? String(localized: "Show less") : String(localized: "Show more"))
                         Image(systemName: "chevron.down")
-                            .font(.system(size: compact ? 8.5 : 9, weight: .semibold))
+                            .font(.k9Icon(compact ? 8.5 : 9, weight: .semibold))
                             .rotationEffect(.degrees(isExpanded ? 180 : 0))
                     }
-                    .font(.system(size: compact ? 11 : 11.5, weight: .medium))
+                    .font(.k9(compact ? .meta : .caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .contentShape(Rectangle())
                 }
@@ -2202,9 +2200,9 @@ struct FollowupMessageBubbleView: View {
             VStack(alignment: .leading, spacing: compact ? 6 : 8) {
                 HStack(alignment: .center, spacing: 6) {
                     Text(engineTitle)
-                        .font(.system(size: compact ? 11.5 : 12, weight: .semibold))
+                        .font(.k9(.caption, weight: .semibold))
                     Text(K9Formatter.formatShortTime(message.createdAt))
-                        .font(.system(size: 10.5))
+                        .font(.k9(.meta))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.tertiary)
                     if let runKind {
@@ -2212,25 +2210,25 @@ struct FollowupMessageBubbleView: View {
                     }
                     if isQueued {
                         Label(String(localized: "Queued"), systemImage: "clock.fill")
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.k9(.meta, weight: .medium))
                             .foregroundStyle(K9Hue.blue.textColor)
                             .labelStyle(.titleAndIcon)
                     }
                     if isFailed {
                         Label(String(localized: "Failed"), systemImage: "exclamationmark.triangle.fill")
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.k9(.meta, weight: .medium))
                             .foregroundStyle(K9Hue.red.textColor)
                             .labelStyle(.titleAndIcon)
                     }
                     if message.status == .cancelled {
                         Label(String(localized: "Cancelled"), systemImage: "xmark.circle")
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.k9(.meta, weight: .medium))
                             .foregroundStyle(K9TextColor.tertiary)
                             .labelStyle(.titleAndIcon)
                     }
                     if let sha = message.shortCommitSha {
                         Label(sha, systemImage: "point.topleft.down.curvedto.point.bottomright.up")
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .font(.k9(.meta, design: .monospaced))
                             .foregroundStyle(K9TextColor.tertiary)
                             .labelStyle(.titleAndIcon)
                             .textSelection(.enabled)
@@ -2242,7 +2240,7 @@ struct FollowupMessageBubbleView: View {
 
                 if isQueued {
                     Text(String(localized: "Queued. Will start automatically when the current run finishes."))
-                        .font(.system(size: compact ? 11.5 : 12))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
@@ -2259,12 +2257,12 @@ struct FollowupMessageBubbleView: View {
                     if message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         if message.status == .done {
                             Text(String(localized: "Finished. See the transcript."))
-                                .font(.system(size: compact ? 11.5 : 12))
+                                .font(.k9(.caption))
                                 .foregroundStyle(K9TextColor.secondary)
                         }
                     } else if isFailed {
                         Text(message.content)
-                            .font(.system(size: compact ? 11.5 : 12))
+                            .font(.k9(.caption))
                             .lineSpacing(2.5)
                             .foregroundStyle(K9Hue.red.textColor)
                             .textSelection(.enabled)
@@ -2284,7 +2282,7 @@ struct FollowupMessageBubbleView: View {
                                     title: String(localized: "Retry"),
                                     symbolName: "arrow.clockwise",
                                     iconSize: 10,
-                                    fontSize: 11,
+                                    textStyle: .meta,
                                     weight: .semibold
                                 )
                             }
@@ -2301,7 +2299,7 @@ struct FollowupMessageBubbleView: View {
                                     title: String(localized: "Edit Draft"),
                                     symbolName: "pencil.line",
                                     iconSize: 10,
-                                    fontSize: 11,
+                                    textStyle: .meta,
                                     weight: .medium
                                 )
                             }
@@ -2315,7 +2313,7 @@ struct FollowupMessageBubbleView: View {
                 if !message.newScreenshots.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(String(localized: "New Screenshots"))
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.k9(.micro, weight: .semibold))
                             .foregroundStyle(K9TextColor.secondary)
                         attachmentImageGrid(
                             filenames: message.newScreenshots,
@@ -2428,10 +2426,10 @@ struct FollowupMessageBubbleView: View {
                     } label: {
                         HStack(alignment: .center, spacing: 4) {
                             Image(systemName: symbolName)
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.k9Icon(9.5, weight: .semibold))
                                 .foregroundStyle(tint)
                             Text(displayName)
-                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .font(.k9(.micro, weight: .medium, design: .monospaced))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                         }
@@ -2466,7 +2464,6 @@ struct AskK9AgentButton: View {
                 title: String(localized: "Ask K9 Agent"),
                 symbolName: "sparkles",
                 iconSize: 11,
-                fontSize: 11.5,
                 weight: .semibold
             )
         }
@@ -2694,10 +2691,10 @@ struct FollowupConversationPane: View {
         let isEvalDiscussion = task.isFeatureEval && task.evalStageEnum != .implementing
         return VStack(spacing: 8) {
             Image(systemName: isEvalDiscussion ? "lightbulb.max" : "ellipsis.bubble")
-                .font(.system(size: 26, weight: .regular))
+                .font(.k9Icon(26, weight: .regular))
                 .foregroundStyle(K9TextColor.tertiary)
             Text(isEvalDiscussion ? String(localized: "Discuss this Requirement") : String(localized: "No follow-up yet"))
-                .font(K9Type.sectionTitle)
+                .font(.k9(.body, weight: .semibold))
                 .foregroundStyle(.primary)
             if !task.runNeedsApproval {
                 Text(
@@ -2705,7 +2702,7 @@ struct FollowupConversationPane: View {
                         ? String(localized: "Discuss scope, trade-offs, or questions with the Agent to refine this evaluation before approving or rejecting.")
                         : String(localized: "Ask the Agent a question or request a change. It keeps working in this task's worktree.")
                 )
-                .font(.system(size: 12))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 320)
@@ -2719,10 +2716,10 @@ struct FollowupConversationPane: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(String(localized: "Follow-ups start after you approve this PR"))
-                    .font(K9Type.captionSemibold)
+                    .font(.k9(.meta, weight: .semibold))
                     .foregroundStyle(.primary)
                 Text(String(localized: "Coding agents don't run on this commit until you accept it. The K9 Agent can read the PR and answer questions now."))
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -2743,19 +2740,19 @@ struct FollowupConversationPane: View {
     private var permissionCalloutBanner: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.k9Icon(14, weight: .semibold))
                 .foregroundStyle(K9Hue.amber.symbolColor)
                 .padding(.top, 1)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(String(localized: "Permission or Input Required"))
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.k9(.caption, weight: .bold))
                     .foregroundStyle(.primary)
                 Text(
                     trimmedLiveActivity
                         ?? String(localized: "The active Rex session is paused waiting for interactive permission or confirmation.")
                 )
-                .font(.system(size: 11.5))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.secondary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -2769,7 +2766,7 @@ struct FollowupConversationPane: View {
                                 title: String(localized: "Open in Rex"),
                                 symbolName: "arrow.up.right.square",
                                 iconSize: 10.5,
-                                fontSize: 11,
+                                textStyle: .meta,
                                 weight: .semibold
                             )
                         }
@@ -2788,7 +2785,7 @@ struct FollowupConversationPane: View {
                                 title: String(localized: "Live Rex"),
                                 symbolName: "terminal",
                                 iconSize: 10.5,
-                                fontSize: 11,
+                                textStyle: .meta,
                                 weight: .medium
                             )
                         }
@@ -2803,7 +2800,7 @@ struct FollowupConversationPane: View {
                             title: String(localized: "Stop"),
                             symbolName: "stop.fill",
                             iconSize: 10,
-                            fontSize: 11,
+                            textStyle: .meta,
                             weight: .semibold
                         )
                     }
@@ -2838,27 +2835,27 @@ struct FollowupConversationPane: View {
                         ?? trimmedProgressStep
                         ?? (task.status == .queued ? String(localized: "Queued...") : String(localized: "Running in Rex..."))
                 )
-                .font(.system(size: 11, weight: .medium))
+                .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
             } else if task.canOpenInRex {
                 Image(systemName: "terminal")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.k9Icon(10, weight: .semibold))
                     .foregroundStyle(K9TextColor.tertiary)
                     .frame(width: 12, height: 12)
                 Text(task.rexDisplayTabLabel)
-                    .font(K9Type.microMono)
+                    .font(.k9(.micro, weight: .medium, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             } else if task.isFeatureEval {
                 Image(systemName: "lightbulb.max")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.k9Icon(10, weight: .semibold))
                     .foregroundStyle(K9TextColor.tertiary)
                     .frame(width: 12, height: 12)
                 Text(String(localized: "Lightweight read-only evaluation mode"))
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -2874,7 +2871,7 @@ struct FollowupConversationPane: View {
                         title: String(localized: "Open in Rex"),
                         symbolName: "arrow.up.right.square",
                         iconSize: 10,
-                        fontSize: 11,
+                        textStyle: .meta,
                         weight: .medium
                     )
                 }
@@ -2890,7 +2887,7 @@ struct FollowupConversationPane: View {
                         title: String(localized: "Stop"),
                         symbolName: "stop.fill",
                         iconSize: 9.5,
-                        fontSize: 11,
+                        textStyle: .meta,
                         weight: .semibold
                     )
                 }

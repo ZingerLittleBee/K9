@@ -72,7 +72,7 @@ struct SidebarView: View {
     private var workspaceHeader: some View {
         HStack(alignment: .center, spacing: 6) {
             Text("K9")
-                .font(.system(size: 14.5, weight: .bold))
+                .font(.k9(.headline, weight: .bold))
                 .tracking(-0.2)
                 .foregroundStyle(.primary)
             if store.showsProjectSwitcher {
@@ -83,7 +83,7 @@ struct SidebarView: View {
             Spacer(minLength: 4)
             if store.scopeHasGitHubRepo && store.serverPaused == true {
                 Text("Paused")
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.k9(.micro, weight: .medium))
                     .foregroundStyle(K9Hue.amber.textColor)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
@@ -95,7 +95,7 @@ struct SidebarView: View {
 
     private var scopeTitleText: some View {
         Text(store.scopeTitle ?? shortRepoName)
-            .font(.system(size: 11.5, weight: .regular))
+            .font(.k9(.caption, weight: .regular))
             .foregroundStyle(K9TextColor.tertiary)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -110,7 +110,7 @@ struct SidebarView: View {
             HStack(alignment: .center, spacing: 3) {
                 scopeTitleText
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
+                    .font(.k9Icon(8, weight: .semibold))
                     .foregroundStyle(K9TextColor.tertiary)
             }
         } content: { dismiss in
@@ -159,13 +159,13 @@ struct SidebarView: View {
         K9PopoverMenu(width: 260) {
             HStack(alignment: .center, spacing: 4) {
                 Image(systemName: "shippingbox")
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.k9Icon(9.5, weight: .medium))
                 Text(store.repoFilterKey ?? String(localized: "All Repositories"))
-                    .font(.system(size: 11.5, weight: .regular))
+                    .font(.k9(.caption, weight: .regular))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
+                    .font(.k9Icon(8, weight: .semibold))
             }
             .foregroundStyle(K9TextColor.tertiary)
         } content: { dismiss in
@@ -215,12 +215,12 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
                 Text(String(localized: "Simulators"))
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.tertiary)
                 Spacer(minLength: 4)
                 if !store.simulators.isEmpty {
                     Text("\(String(store.busySimulatorCount))/\(String(store.simulators.count))")
-                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                        .font(.k9(.meta, weight: .regular, design: .monospaced))
                         .foregroundStyle(K9TextColor.tertiary)
                 }
             }
@@ -229,7 +229,7 @@ struct SidebarView: View {
 
             if store.simulators.isEmpty {
                 Text("No simulators configured")
-                    .font(.system(size: 11.5))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.tertiary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -248,12 +248,12 @@ struct SidebarView: View {
         } label: {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: "checklist")
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.k9Icon(13.5, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .frame(width: 18, alignment: .center)
 
                 Text("Finish Setup")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.k9(.body, weight: .medium))
                     .foregroundStyle(Color.primary.opacity(0.84))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -296,12 +296,12 @@ struct SidebarView: View {
         } label: {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: tab.symbolName)
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.k9Icon(13.5, weight: .medium))
                     .foregroundStyle(isSelected ? Color.primary : K9TextColor.secondary)
                     .frame(width: 18, alignment: .center)
 
                 Text(tab.title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.k9(.body, weight: .medium))
                     .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.84))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -313,7 +313,7 @@ struct SidebarView: View {
                     .opacity(dotColor == nil ? 0 : 1)
 
                 Text(badgeCount > 0 ? String(badgeCount) : "0")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(isSelected ? K9TextColor.secondary : K9TextColor.tertiary)
                     .frame(minWidth: 16, alignment: .trailing)
@@ -356,11 +356,11 @@ struct SidebarView: View {
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
                 Text(String(localized: "Previews"))
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.tertiary)
                 Spacer(minLength: 4)
                 Text("\(String(activeCount))/\(String(previews.count))")
-                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                    .font(.k9(.meta, weight: .regular, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
             }
             .padding(.horizontal, 8)
@@ -401,18 +401,18 @@ struct SidebarView: View {
         } label: {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: "globe")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.k9Icon(13, weight: .medium))
                     .foregroundStyle((isActive || preview.isRunning) ? Color.accentColor : K9TextColor.secondary)
                     .frame(width: 18, alignment: .center)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.k9(.body, weight: .medium))
                         .foregroundStyle(isActive ? Color.primary : Color.primary.opacity(0.88))
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Text(verbatim: ":\(String(preview.port)) · \(statusText) · \(preview.taskId)")
-                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                        .font(.k9(.meta, weight: .regular, design: .monospaced))
                         .foregroundStyle(preview.isRunning ? K9Hue.blue.textColor : K9TextColor.tertiary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -459,13 +459,13 @@ struct SidebarView: View {
         } label: {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: "iphone")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.k9Icon(13, weight: .medium))
                     .foregroundStyle((isActive || sim.isBusy) ? Color.accentColor : K9TextColor.secondary)
                     .frame(width: 18, alignment: .center)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(sim.name)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.k9(.body, weight: .medium))
                         .foregroundStyle(isActive ? Color.primary : Color.primary.opacity(0.88))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -474,7 +474,7 @@ struct SidebarView: View {
                             ? String(localized: "\(sim.taskId ?? String(localized: "Busy")) · Active")
                             : String(localized: "\(shortId) · Ready")
                     )
-                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                    .font(.k9(.meta, weight: .regular, design: .monospaced))
                     .foregroundStyle(sim.isBusy ? K9Hue.blue.textColor : K9TextColor.tertiary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -520,11 +520,11 @@ struct SidebarView: View {
 
             VStack(alignment: .leading, spacing: 0.5) {
                 Text("k9 server")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(Color.primary.opacity(0.9))
                     .lineLimit(1)
                 Text(serverSubtitle)
-                    .font(.system(size: 10, weight: .regular, design: .monospaced))
+                    .font(.k9(.micro, weight: .regular, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -542,13 +542,13 @@ struct SidebarView: View {
             } label: {
                 ZStack {
                     Text(String(localized: "Stop"))
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.k9(.meta, weight: .medium))
                         .hidden()
                     Text(String(localized: "Start"))
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.k9(.meta, weight: .medium))
                         .hidden()
                     Text(store.connectionState.isConnected ? String(localized: "Stop") : String(localized: "Start"))
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.k9(.meta, weight: .medium))
                 }
                 .foregroundStyle(isServerActionHovered ? Color.primary : K9TextColor.secondary)
                 .padding(.horizontal, 8)

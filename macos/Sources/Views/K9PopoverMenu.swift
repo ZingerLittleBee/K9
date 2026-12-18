@@ -52,26 +52,26 @@ struct K9PopoverMenuRow: View {
             HStack(alignment: .center, spacing: 8) {
                 if let symbolName {
                     Image(systemName: symbolName)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.k9Icon(11, weight: .medium))
                         .foregroundStyle(K9TextColor.secondary)
                         .frame(width: 16, height: 16, alignment: .center)
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.k9(.caption, weight: .medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if let subtitle {
                         Text(subtitle)
-                            .font(.system(size: 10.5))
+                            .font(.k9(.meta))
                             .foregroundStyle(K9TextColor.tertiary)
                             .lineLimit(1)
                     }
                 }
                 Spacer(minLength: 10)
                 Image(systemName: "checkmark")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.k9Icon(10.5, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
                     .frame(width: 14, height: 14, alignment: .center)
                     .opacity(isSelected ? 1 : 0)
@@ -96,7 +96,7 @@ struct K9PopoverMenuSectionHeader: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: 10.5, weight: .semibold))
+            .font(.k9(.meta, weight: .semibold))
             .foregroundStyle(K9TextColor.tertiary)
             .lineLimit(1)
             .padding(.horizontal, 8)

@@ -257,7 +257,7 @@ struct K9HarnessMetaTag: View {
         HStack(alignment: .center, spacing: 5) {
             K9HarnessIcon(name: name, size: 11.5)
             Text(K9HarnessMark.displayTitle(for: name))
-                .font(.system(size: 11, weight: .medium))
+                .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
         }
@@ -325,12 +325,12 @@ struct K9HarnessPickerPopover: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 6) {
                 Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                     .foregroundStyle(K9TextColor.secondary)
                 Spacer()
                 if let effort, !effort.isEmpty {
                     Text(effort)
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .font(.k9(.micro, weight: .semibold, design: .monospaced))
                         .foregroundStyle(K9Hue.blue.textColor)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
@@ -354,11 +354,11 @@ struct K9HarnessPickerPopover: View {
 
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(display)
-                                    .font(.system(size: 12.5, weight: .medium))
+                                    .font(.k9(.body, weight: .medium))
                                     .foregroundStyle(.primary)
                                 if display.lowercased() != option.lowercased() {
                                     Text(option)
-                                        .font(.system(size: 10, design: .monospaced))
+                                        .font(.k9(.micro, design: .monospaced))
                                         .foregroundStyle(K9TextColor.tertiary)
                                 }
                             }
@@ -366,7 +366,7 @@ struct K9HarnessPickerPopover: View {
                             Spacer(minLength: 8)
 
                             Image(systemName: "checkmark")
-                                .font(.system(size: 11, weight: .bold))
+                                .font(.k9Icon(11, weight: .bold))
                                 .foregroundStyle(Color.accentColor)
                                 .frame(width: 14, height: 14, alignment: .center)
                                 .opacity(isSelected ? 1 : 0)
@@ -395,10 +395,10 @@ struct K9HarnessPickerPopover: View {
                     .padding(.vertical, 2)
                 HStack(spacing: 5) {
                     Image(systemName: "arrow.triangle.branch")
-                        .font(.system(size: 9.5, weight: .medium))
+                        .font(.k9Icon(9.5, weight: .medium))
                         .foregroundStyle(K9TextColor.tertiary)
                     Text(String(localized: "Fallback: \(chainLabel)"))
-                        .font(.system(size: 10.5, design: .monospaced))
+                        .font(.k9(.meta, design: .monospaced))
                         .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                 }

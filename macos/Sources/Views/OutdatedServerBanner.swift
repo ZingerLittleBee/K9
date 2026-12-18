@@ -23,7 +23,7 @@ struct OutdatedServerBanner: View {
                     lineHeight: 16
                 )
                 Text(message)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
@@ -35,7 +35,6 @@ struct OutdatedServerBanner: View {
                     title: String(localized: "Restart K9 Server"),
                     symbolName: "arrow.clockwise",
                     iconSize: 10,
-                    fontSize: 11.5,
                     weight: .semibold
                 )
             }

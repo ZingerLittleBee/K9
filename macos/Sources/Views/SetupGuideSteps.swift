@@ -22,12 +22,12 @@ struct SetupStepHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.k9(.largeTitle, weight: .semibold))
                 .tracking(-0.2)
                 .fixedSize(horizontal: false, vertical: true)
             if let message {
                 Text(message)
-                    .font(.system(size: 13))
+                    .font(.k9(.body))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 480, alignment: .leading)
@@ -67,10 +67,10 @@ struct SetupCallout<Trailing: View>: View {
     var body: some View {
         HStack(alignment: .center, spacing: 9) {
             Image(systemName: symbolName)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.k9Icon(13, weight: .semibold))
                 .foregroundStyle(hue.symbolColor)
             Text(text)
-                .font(.system(size: 12, weight: .medium))
+                .font(.k9(.caption, weight: .medium))
                 .foregroundStyle(hue.textColor)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
@@ -101,10 +101,10 @@ struct SetupWelcomeStep: View {
             VStack(alignment: .center, spacing: 12) {
                 K9BrandGlyph(size: 56)
                 Text("Welcome to K9")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.k9(.largeTitle, weight: .semibold))
                     .tracking(-0.2)
                 Text("K9 watches the GitHub repositories you add and runs coding agents on their pull requests and issues, each in its own git worktree inside a Rex tab. Nothing reaches GitHub until you approve it.")
-                    .font(.system(size: 13))
+                    .font(.k9(.body))
                     .foregroundStyle(K9TextColor.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -144,9 +144,9 @@ struct SetupWelcomeStep: View {
             K9SheetHeaderIcon(symbolName: symbolName, color: hue.symbolColor, size: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.k9(.body, weight: .semibold))
                 Text(detail)
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -193,7 +193,7 @@ struct SetupCheckStep: View {
                             .controlSize(.small)
                             .scaleEffect(0.8)
                         Text("Checking…")
-                            .font(.system(size: 12))
+                            .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.secondary)
                     }
                 }
@@ -249,9 +249,9 @@ private struct SetupCheckRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .center, spacing: 6) {
                     Text(title)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.k9(.body, weight: .semibold))
                     Text(check.required ? String(localized: "Required") : String(localized: "Optional"))
-                        .font(K9Type.micro)
+                        .font(.k9(.micro, weight: .semibold))
                         .foregroundStyle(K9TextColor.tertiary)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
@@ -259,7 +259,7 @@ private struct SetupCheckRow: View {
                 }
                 if let detail {
                     Text(verbatim: detail)
-                        .font(.system(size: 11))
+                        .font(.k9(.meta))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
@@ -267,11 +267,11 @@ private struct SetupCheckRow: View {
                 if let fix = check.fix, !fix.isEmpty, !check.isOk {
                     HStack(alignment: .center, spacing: 6) {
                         Text("Run in Terminal:")
-                            .font(.system(size: 11))
+                            .font(.k9(.meta))
                             .foregroundStyle(K9TextColor.tertiary)
                         HStack(alignment: .center, spacing: 0) {
                             Text(verbatim: fix)
-                                .font(K9Type.code)
+                                .font(.k9(.meta, weight: .medium, design: .monospaced))
                                 .textSelection(.enabled)
                                 .lineLimit(1)
                                 .padding(.leading, 7)
@@ -311,15 +311,15 @@ private struct SetupCheckRow: View {
             switch check.status {
             case "ok":
                 Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.k9Icon(14, weight: .medium))
                     .foregroundStyle(K9Hue.green.symbolColor)
             case "missing":
                 Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.k9Icon(14, weight: .medium))
                     .foregroundStyle(K9Hue.red.symbolColor)
             default:
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.k9Icon(13, weight: .medium))
                     .foregroundStyle(K9Hue.amber.symbolColor)
             }
         }
@@ -392,7 +392,7 @@ struct SetupConnectStep: View {
             }
             if !store.setupHasReadyChannel {
                 Text("Without a model, new PRs wait for your decision instead of running, issues aren't triaged, and the K9 Agent is unavailable.")
-                    .font(.system(size: 11.5))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -406,17 +406,17 @@ struct SetupConnectStep: View {
             K9HarnessBadge(name: markName, size: 26)
             VStack(alignment: .leading, spacing: 2) {
                 Text(String(localized: "Connected · \(K9HarnessMark.displayTitle(for: channel.name)) · \(channel.model)"))
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.k9(.body, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if let outcome {
                     if outcome.ok {
                         Text(String(localized: "Works · \(Self.latencyText(outcome.latencyMs))"))
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.k9(.meta, weight: .medium))
                             .foregroundStyle(K9Hue.green.textColor)
                     } else {
                         Text(verbatim: outcome.error ?? String(localized: "Couldn't test the connection."))
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.k9(.meta, weight: .medium))
                             .foregroundStyle(K9Hue.red.textColor)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
@@ -455,18 +455,18 @@ struct SetupConnectStep: View {
             if let problem = store.settings?.agentModelProblem {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("The K9 Agent can't run on its channel's current model. Change the model in Settings › API Providers.")
-                        .font(.system(size: 11.5))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(verbatim: problem)
-                        .font(.system(size: 11))
+                        .font(.k9(.meta))
                         .foregroundStyle(K9TextColor.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }
             } else {
                 Text("The K9 Agent runs only on an Anthropic or Gemini API key or a ChatGPT sign-in. Add one below to use it.")
-                    .font(.system(size: 11.5))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -477,7 +477,7 @@ struct SetupConnectStep: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 10) {
                 Text("Or use an API key")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.k9(.body, weight: .semibold))
                 Spacer(minLength: 8)
                 Picker("", selection: $model.keyProvider) {
                     Text("Anthropic")
@@ -494,7 +494,7 @@ struct SetupConnectStep: View {
                 HStack(alignment: .center, spacing: 8) {
                     SecureField("", text: $model.keyValue, prompt: Text(verbatim: keyEnvName))
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12.5, design: .monospaced))
+                        .font(.k9(.body, design: .monospaced))
                         .accessibilityLabel(Text("API Key"))
                         .onSubmit(saveKey)
                     Button(action: saveKey) {
@@ -506,7 +506,7 @@ struct SetupConnectStep: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(String(localized: "Saved to \(SettingsPath.collapsed(store.settings?.envPath ?? "~/.k9/.env")), readable only by you."))
-                    .font(.system(size: 11))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let keyURL {
@@ -612,7 +612,7 @@ struct SetupRepositoryStep: View {
             if !repos.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Already Watching")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.k9(.meta, weight: .medium))
                         .foregroundStyle(K9TextColor.secondary)
                     SetupCard(padding: 0) {
                         ForEach(Array(repos.enumerated()), id: \.element.id) { index, repo in
@@ -648,15 +648,15 @@ struct SetupRepositoryStep: View {
     private func repositoryRow(_ repo: RepoSummary) -> some View {
         HStack(alignment: .center, spacing: 10) {
             Image(systemName: repo.isIOS ? "iphone" : (repo.isWeb ? "globe" : "shippingbox"))
-                .font(.system(size: 13, weight: .medium))
+                .font(.k9Icon(13, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: repo.repo.isEmpty ? repo.key : repo.repo)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.k9(.body, weight: .semibold))
                     .lineLimit(1)
                 Text(verbatim: SettingsPath.collapsed(repo.repoPath))
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.k9(.meta, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -798,15 +798,15 @@ struct SetupReadyStep: View {
             if !missing.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("These steps are still open:")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.k9(.caption, weight: .medium))
                         .foregroundStyle(K9Hue.amber.textColor)
                     ForEach(missing) { step in
                         HStack(alignment: .center, spacing: 8) {
                             Image(systemName: "exclamationmark.circle.fill")
-                                .font(.system(size: 12.5, weight: .medium))
+                                .font(.k9Icon(12.5, weight: .medium))
                                 .foregroundStyle(K9Hue.amber.symbolColor)
                             Text(step.title)
-                                .font(.system(size: 12.5, weight: .medium))
+                                .font(.k9(.body, weight: .medium))
                             Spacer(minLength: 8)
                             SettingsActionButton(title: String(localized: "Go"), symbolName: "arrow.right") {
                                 onGo(step)
@@ -827,7 +827,7 @@ struct SetupReadyStep: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("What Happens Next")
-                    .font(K9Type.sectionTitle)
+                    .font(.k9(.body, weight: .semibold))
                 bullet("magnifyingglass", String(localized: "New pull requests are screened first. Those that pass get a QA run in their own worktree, and an independent verifier re-checks the result."))
                 bullet("ladybug", String(localized: "New issues are triaged. Bugs get reproduced with evidence before any fix starts."))
                 bullet("text.bubble", String(localized: "Comments and closes wait as drafts until you approve them."))
@@ -836,7 +836,7 @@ struct SetupReadyStep: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("How much should K9 do on its own?")
-                    .font(K9Type.sectionTitle)
+                    .font(.k9(.body, weight: .semibold))
                 Picker("", selection: Binding(get: { currentLevel }, set: applyLevel)) {
                     ForEach(AutonomyLevel.allCases) { level in
                         Label(level.displayLabel, systemImage: level.symbolName)
@@ -848,7 +848,7 @@ struct SetupReadyStep: View {
                 .fixedSize()
                 .disabled(store.settings == nil || !store.connectionState.isConnected)
                 Text(levelDescription(currentLevel))
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 480, alignment: .leading)
@@ -856,7 +856,7 @@ struct SetupReadyStep: View {
                     SettingsSheetError(message: error)
                 }
                 Text("You can change this any time in Settings › Autonomy.")
-                    .font(.system(size: 11))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
             }
         }
@@ -866,7 +866,7 @@ struct SetupReadyStep: View {
         HStack(alignment: .top, spacing: 10) {
             K9SheetHeaderIcon(symbolName: symbolName, color: K9Hue.blue.symbolColor, size: 22)
             Text(text)
-                .font(.system(size: 12.5))
+                .font(.k9(.body))
                 .foregroundStyle(Color.primary.opacity(0.88))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 2)

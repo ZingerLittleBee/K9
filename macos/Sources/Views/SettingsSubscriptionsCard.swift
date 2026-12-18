@@ -51,23 +51,23 @@ struct SettingsSubscriptionsCard: View {
             )
             VStack(alignment: .leading, spacing: 2) {
                 SettingsHighlightedText(text: subscription.localizedLabel)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.k9(.body, weight: .semibold))
                     .lineLimit(1)
                 Text(verbatim: detail(subscription))
-                    .font(.system(size: 11))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if let problem = subscription.problem {
                     Text(problem)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.k9(.meta, weight: .medium))
                         .foregroundStyle(K9Hue.red.textColor)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }
                 if let error = rowErrors[rowID], !error.isEmpty {
                     Text(error)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.k9(.meta, weight: .medium))
                         .foregroundStyle(K9Hue.red.textColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }

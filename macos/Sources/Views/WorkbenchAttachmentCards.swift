@@ -30,15 +30,15 @@ private struct WorkbenchAttachmentCard: View {
         } label: {
             HStack(alignment: .center, spacing: 6) {
                 Image(systemName: attachment.filename == nil ? "doc.plaintext" : "doc.text")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.k9Icon(11, weight: .semibold))
                     .foregroundStyle(K9TextColor.secondary)
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(String(localized: "\(attachment.lineCount) lines"))
-                    .font(.system(size: 10.5))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .fixedSize()
@@ -68,7 +68,7 @@ private struct WorkbenchAttachmentCard: View {
         .popover(isPresented: $isPreviewing, arrowEdge: .top) {
             ScrollView {
                 Text(attachment.content)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.k9(.meta, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)

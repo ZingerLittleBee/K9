@@ -337,7 +337,7 @@ struct K9LivePreviewPanel: View {
                     .fill(statusDotColor)
                     .frame(width: 6.5, height: 6.5)
                 Text(task?.title ?? taskId)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -353,7 +353,7 @@ struct K9LivePreviewPanel: View {
                     }
                 } label: {
                     Text(taskId)
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .font(.k9(.meta, weight: .medium, design: .monospaced))
                         .foregroundStyle(K9Hue.blue.textColor)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -435,10 +435,10 @@ struct K9LivePreviewPanel: View {
         } label: {
             HStack(alignment: .center, spacing: 4) {
                 Image(systemName: preset.symbolName)
-                    .font(.system(size: 10.5, weight: isActive ? .semibold : .medium))
+                    .font(.k9Icon(10.5, weight: isActive ? .semibold : .medium))
                 if showsLabel {
                     Text(preset.shortLabel)
-                        .font(isActive ? K9Type.captionSemibold : K9Type.caption)
+                        .font(.k9(.meta, weight: isActive ? .semibold : .medium))
                         .lineLimit(1)
                 }
             }
@@ -492,7 +492,7 @@ struct K9LivePreviewPanel: View {
             }
         } label: {
             Image(systemName: "rotate.right")
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.k9Icon(10.5, weight: .semibold))
                 .foregroundStyle(
                     isLandscape
                         ? Color.accentColor
@@ -521,29 +521,29 @@ struct K9LivePreviewPanel: View {
         HStack(spacing: 4) {
             if layout.isDeviceFrame {
                 Text(layout.dimensionsLabel)
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .font(.k9(.meta, weight: .medium, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                 Text("·")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9TextColor.tertiary)
                 Text(layout.zoomLabel)
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .font(.k9(.meta, weight: .medium, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
             } else {
                 Text(String(localized: "Fill"))
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .font(.k9(.meta, weight: .medium, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                 if showsDesktopDimensions {
                     Text("·")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.k9(.meta, weight: .medium))
                         .foregroundStyle(K9TextColor.tertiary)
                     Text(layout.dimensionsLabel)
-                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                        .font(.k9(.meta, weight: .regular, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
@@ -561,7 +561,7 @@ struct K9LivePreviewPanel: View {
     private func headerButton(id: String, symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.k9Icon(10.5, weight: .semibold))
                 .foregroundStyle(hoveredButton == id ? Color.primary : K9TextColor.secondary)
                 .frame(width: 24, height: 24, alignment: .center)
                 .background(
@@ -699,18 +699,18 @@ struct K9LivePreviewPanel: View {
         VStack(spacing: 10) {
             if let symbol {
                 Image(systemName: symbol)
-                    .font(.system(size: 22, weight: .regular))
+                    .font(.k9Icon(22, weight: .regular))
                     .foregroundStyle(K9TextColor.tertiary)
             } else {
                 ProgressView()
                     .controlSize(.small)
             }
             Text(title)
-                .font(K9Type.sectionTitle)
+                .font(.k9(.body, weight: .semibold))
                 .foregroundStyle(.primary)
             if let detail, !detail.isEmpty {
                 Text(detail)
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .multilineTextAlignment(.center)
                     .textSelection(.enabled)
@@ -728,14 +728,14 @@ struct K9LivePreviewPanel: View {
     private func failurePlaceholder(_ preview: WebPreview) -> some View {
         VStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 22, weight: .regular))
+                .font(.k9Icon(22, weight: .regular))
                 .foregroundStyle(K9Hue.red.symbolColor)
             Text(String(localized: "The preview stopped with an error"))
-                .font(K9Type.sectionTitle)
+                .font(.k9(.body, weight: .semibold))
                 .foregroundStyle(.primary)
             if let error = preview.error, !error.isEmpty {
                 Text(error)
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .multilineTextAlignment(.center)
                     .textSelection(.enabled)
@@ -743,7 +743,7 @@ struct K9LivePreviewPanel: View {
             }
             if let tail = preview.logTail, !tail.isEmpty {
                 Text(tail)
-                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                    .font(.k9(.meta, weight: .regular, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(12)
                     .textSelection(.enabled)
@@ -769,7 +769,6 @@ struct K9LivePreviewPanel: View {
                             title: String(localized: "Open Log"),
                             symbolName: "doc.text",
                             iconSize: 10.5,
-                            fontSize: 11.5,
                             weight: .medium
                         )
                     }
@@ -793,7 +792,6 @@ struct K9LivePreviewPanel: View {
                     title: String(localized: "Start Preview"),
                     symbolName: "play.fill",
                     iconSize: 11,
-                    fontSize: 11.5,
                     weight: .semibold
                 )
             }
@@ -805,7 +803,7 @@ struct K9LivePreviewPanel: View {
     private var footer: some View {
         HStack(spacing: 8) {
             Text(preview?.url ?? String(localized: "No port leased yet"))
-                .font(.system(size: 11, weight: .regular, design: .monospaced))
+                .font(.k9(.meta, weight: .regular, design: .monospaced))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -819,7 +817,7 @@ struct K9LivePreviewPanel: View {
                         title: String(localized: "Stop Preview"),
                         symbolName: "stop.fill",
                         iconSize: 10,
-                        fontSize: 11,
+                        textStyle: .meta,
                         weight: .medium
                     )
                 }

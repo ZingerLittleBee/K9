@@ -23,6 +23,7 @@ struct K9App: App {
     @NSApplicationDelegateAdaptor(K9AppDelegate.self) private var appDelegate
     @State private var store = K9Store()
     @State private var isEnqueueSheetPresented = false
+    @State private var textScale = K9TextScale.shared
     private let appUpdater: K9AppUpdater
     private let commandLineTool: K9CommandLineTool
 
@@ -205,6 +206,26 @@ struct K9App: App {
                     }
                 }
                 .keyboardShortcut("l", modifiers: [.command])
+
+                Divider()
+
+                Button("Make Text Bigger") {
+                    textScale.enlarge()
+                }
+                .keyboardShortcut("+", modifiers: [.command])
+                .disabled(!textScale.canEnlarge)
+
+                Button("Make Text Normal Size") {
+                    textScale.reset()
+                }
+                .keyboardShortcut("0", modifiers: [.command])
+                .disabled(textScale.isDefault)
+
+                Button("Make Text Smaller") {
+                    textScale.shrink()
+                }
+                .keyboardShortcut("-", modifiers: [.command])
+                .disabled(!textScale.canShrink)
             }
 
             CommandMenu("Server") {

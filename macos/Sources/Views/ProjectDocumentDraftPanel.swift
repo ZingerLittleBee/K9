@@ -58,23 +58,23 @@ struct ProjectDocumentDraftPanel: View {
         HStack(alignment: .center, spacing: 6) {
             WorkbenchAgentGlyph(size: 14, isActive: isDrafting)
             Text(String(localized: "K9 Agent"))
-                .font(.system(size: 12, weight: .semibold))
+                .font(.k9(.caption, weight: .semibold))
             if let label = isDrafting ? (runningDraft?.provider ?? provider) : provider {
                 Image(systemName: "cpu")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.k9Icon(9.5, weight: .semibold))
                     .foregroundStyle(K9TextColor.tertiary)
                 Text(verbatim: label)
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.k9(.meta, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(String(localized: "Runs on the first ready Anthropic, Gemini or ChatGPT channel"))
             } else {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.k9Icon(9.5, weight: .semibold))
                     .foregroundStyle(K9Hue.amber.symbolColor)
                 Text(missingProviderText)
-                    .font(.system(size: 11))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9Hue.amber.textColor)
                     .lineLimit(1)
                     .help(missingProviderHelp)
@@ -87,7 +87,7 @@ struct ProjectDocumentDraftPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Notes for the agent (optional)")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                 notesEditor
                 if notesTooLong {
@@ -96,7 +96,7 @@ struct ProjectDocumentDraftPanel: View {
             }
             repositories
             Text(modeLine)
-                .font(.system(size: 11))
+                .font(.k9(.meta))
                 .foregroundStyle(K9TextColor.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             footer
@@ -104,7 +104,7 @@ struct ProjectDocumentDraftPanel: View {
                 SettingsSheetError(message: errorMessage)
             } else if isStopped {
                 Text("Draft stopped.")
-                    .font(.system(size: 11))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
             }
         }
@@ -115,7 +115,7 @@ struct ProjectDocumentDraftPanel: View {
 
     private var notesEditor: some View {
         TextEditor(text: $notes)
-            .font(.system(size: 12.5))
+            .font(.k9(.body))
             .scrollContentBackground(.hidden)
             .focused($isNotesFocused)
             .padding(8)
@@ -123,7 +123,7 @@ struct ProjectDocumentDraftPanel: View {
             .frame(height: notesHeight)
             .background(alignment: .topLeading) {
                 Text(verbatim: notes + " ")
-                    .font(.system(size: 12.5))
+                    .font(.k9(.body))
                     .padding(.horizontal, 13)
                     .padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -138,7 +138,7 @@ struct ProjectDocumentDraftPanel: View {
             .overlay(alignment: .topLeading) {
                 if notes.isEmpty {
                     Text("What should the agent know? What the product does, who uses it, how the repositories work together, anything the code does not show…")
-                        .font(.system(size: 12.5))
+                        .font(.k9(.body))
                         .foregroundStyle(K9TextColor.tertiary)
                         .padding(.horizontal, 13)
                         .padding(.vertical, 10)
@@ -168,7 +168,7 @@ struct ProjectDocumentDraftPanel: View {
                         lineHeight: 15
                     )
                     Text("None of this project's repositories has a local clone. Fix the local paths in Settings › Projects.")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.k9(.meta, weight: .medium))
                         .foregroundStyle(K9Hue.amber.textColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -194,7 +194,7 @@ struct ProjectDocumentDraftPanel: View {
     private func repoRow(title: String, titleColor: Color, repos: [RepoSummary], isMissing: Bool) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(title)
-                .font(.system(size: 11))
+                .font(.k9(.meta))
                 .foregroundStyle(titleColor)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 3)
@@ -220,7 +220,7 @@ struct ProjectDocumentDraftPanel: View {
                 Text(String(localized: "Your notes, the current text, and the source and config files the agent reads from these repositories are sent to \(providerTarget). Secret files such as .env and private keys are not read. Nothing is written until you save."))
                 Text("A draft usually takes 2 to 5 minutes (at most 10) and reads a few dozen files, which uses a few hundred thousand tokens.")
             }
-            .font(.system(size: 10.5))
+            .font(.k9(.meta))
             .foregroundStyle(K9TextColor.tertiary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -229,7 +229,6 @@ struct ProjectDocumentDraftPanel: View {
                     title: String(localized: "Start Draft"),
                     symbolName: "sparkles",
                     iconSize: 11,
-                    fontSize: 12,
                     weight: .semibold,
                     isLoading: isStarting
                 )
@@ -251,8 +250,7 @@ struct ProjectDocumentDraftPanel: View {
                     K9ActionButtonLabel(
                         title: String(localized: "Stop"),
                         symbolName: "stop.fill",
-                        iconSize: 10,
-                        fontSize: 11.5
+                        iconSize: 10
                     )
                 }
                 .buttonStyle(.bordered)
@@ -264,11 +262,11 @@ struct ProjectDocumentDraftPanel: View {
             }
             if let draft = runningDraft {
                 Text(String(localized: "Step \(String(draft.steps)) of \(String(draft.maxSteps)) · \(String(draft.toolCalls)) reads"))
-                    .font(.system(size: 10.5))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
             }
             Text("You can close this window. The draft keeps running, and K9 tells you when it is ready.")
-                .font(.system(size: 10.5))
+                .font(.k9(.meta))
                 .foregroundStyle(K9TextColor.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -308,15 +306,14 @@ struct ProjectDocumentDraftBanner: View {
             HStack(alignment: .center, spacing: 8) {
                 WorkbenchAgentGlyph(size: 14)
                 Text(isSaved ? String(localized: "Draft from K9 Agent. Saved.") : String(localized: "Draft from K9 Agent. Review it, then save."))
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Button(action: onToggleOriginal) {
                     K9ActionButtonLabel(
                         title: showingOriginal ? String(localized: "Back to Draft") : String(localized: "Show Original"),
                         symbolName: showingOriginal ? "sparkles" : "doc.plaintext",
-                        iconSize: 10.5,
-                        fontSize: 11.5
+                        iconSize: 10.5
                     )
                 }
                 .buttonStyle(.bordered)
@@ -326,8 +323,7 @@ struct ProjectDocumentDraftBanner: View {
                     K9ActionButtonLabel(
                         title: String(localized: "Discard Draft"),
                         symbolName: "arrow.uturn.backward",
-                        iconSize: 10.5,
-                        fontSize: 11.5
+                        iconSize: 10.5
                     )
                 }
                 .buttonStyle(.bordered)
@@ -337,7 +333,7 @@ struct ProjectDocumentDraftBanner: View {
             if !reviewNotes.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Check these")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.k9(.meta, weight: .semibold))
                         .foregroundStyle(K9TextColor.secondary)
                     ScrollView {
                         notesList
@@ -360,14 +356,14 @@ struct ProjectDocumentDraftBanner: View {
                         lineHeight: 15
                     )
                     Text(warning)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.k9(.meta, weight: .medium))
                         .foregroundStyle(K9Hue.amber.textColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if let usage = draft.usage {
                 Text(String(localized: "\(String(draft.steps)) steps · \(String(draft.toolCalls)) reads · \(usage.inputTokens.formatted()) input tokens (\(usage.cachedInputTokens.formatted()) cached) · \(usage.outputTokens.formatted()) output tokens"))
-                    .font(.system(size: 10.5))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -398,7 +394,7 @@ struct ProjectDocumentDraftBanner: View {
                         .frame(width: 5, height: 5)
                         .frame(width: 10, height: 15, alignment: .center)
                     Text(Self.inlineMarkdown(note))
-                        .font(.system(size: 11.5))
+                        .font(.k9(.caption))
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }

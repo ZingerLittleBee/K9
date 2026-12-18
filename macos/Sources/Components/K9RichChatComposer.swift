@@ -292,21 +292,21 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
     let controller: K9RichComposerController
     let accessibilityLabel: String
     let isEditable: Bool
+    let fontSize: CGFloat
     let onSubmit: () -> Void
     let onReceivePasteboard: (NSPasteboard, Bool) -> Bool
     let onDropTargetChange: (Bool) -> Void
 
-    static let font = NSFont.systemFont(ofSize: 13)
     static let verticalInset: CGFloat = 5
     static let minHeight: CGFloat = 28
     static let maxHeight: CGFloat = 180
 
-    static let cjkBaselineSingleLineHeight: CGFloat = {
-        let attributes: [NSAttributedString.Key: Any] = [.font: font]
+    static func singleLineHeight(fontSize: CGFloat) -> CGFloat {
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: fontSize)]
         let latin = NSAttributedString(string: "Ag", attributes: attributes).size().height
         let cjk = NSAttributedString(string: "中", attributes: attributes).size().height
         return max(minHeight, ceil(max(latin, cjk) + verticalInset * 2))
-    }()
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -325,7 +325,7 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
         textView.importsGraphics = false
         textView.allowsUndo = true
         textView.drawsBackground = false
-        textView.font = Self.font
+        textView.font = .systemFont(ofSize: fontSize)
         textView.textColor = .labelColor
         textView.insertionPointColor = .controlAccentColor
         textView.textContainerInset = NSSize(width: 0, height: Self.verticalInset)
@@ -352,6 +352,7 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
         controller.textView = textView
         context.coordinator.scrollView = scrollView
         context.coordinator.textView = textView
+        context.coordinator.singleLineHeight = Self.singleLineHeight(fontSize: fontSize)
         return scrollView
     }
 
@@ -364,6 +365,10 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
         textView.onWidthChange = { coordinator.recalculateHeight() }
         textView.isEditable = isEditable
         textView.setAccessibilityLabel(accessibilityLabel)
+        if textView.font?.pointSize != fontSize {
+            textView.font = .systemFont(ofSize: fontSize)
+            coordinator.singleLineHeight = Self.singleLineHeight(fontSize: fontSize)
+        }
         if textView.string != text && !textView.hasMarkedText() {
             textView.string = text
             textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
@@ -375,6 +380,7 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
         var parent: K9ComposerTextEditor
         weak var scrollView: NSScrollView?
         weak var textView: NSTextView?
+        var singleLineHeight: CGFloat = 0
 
         init(parent: K9ComposerTextEditor) {
             self.parent = parent
@@ -420,7 +426,7 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
             layoutManager.ensureLayout(for: container)
             let usedRect = layoutManager.usedRect(for: container)
             let rawHeight = ceil(usedRect.height + textView.textContainerInset.height * 2)
-            let measured = max(rawHeight, K9ComposerTextEditor.cjkBaselineSingleLineHeight)
+            let measured = max(rawHeight, singleLineHeight)
             let clamped = min(max(measured, K9ComposerTextEditor.minHeight), K9ComposerTextEditor.maxHeight)
             let shouldScroll = measured > K9ComposerTextEditor.maxHeight + 1
             if let scrollView, scrollView.hasVerticalScroller != shouldScroll {
@@ -651,7 +657,7 @@ public struct K9RichChatComposer: View {
         ZStack(alignment: .topLeading) {
             if text.isEmpty {
                 Text(resolvedPlaceholder)
-                    .font(.system(size: 13))
+                    .font(.k9(.body))
                     .foregroundStyle(K9TextColor.tertiary)
                     .padding(.top, K9ComposerTextEditor.verticalInset)
                     .allowsHitTesting(false)
@@ -663,6 +669,7 @@ public struct K9RichChatComposer: View {
                 controller: activeController,
                 accessibilityLabel: resolvedPlaceholder,
                 isEditable: !isDisabled,
+                fontSize: K9TextStyle.body.pointSize,
                 onSubmit: {
                     if canSubmit {
                         onSubmit()
@@ -692,7 +699,7 @@ public struct K9RichChatComposer: View {
             Spacer(minLength: 6)
 
             Text(String(localized: "Enter to send · Shift+Enter for new line · ⌘V to paste image"))
-                .font(.system(size: 10.5))
+                .font(.k9(.meta))
                 .foregroundStyle(K9TextColor.tertiary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -707,7 +714,7 @@ public struct K9RichChatComposer: View {
             presentImagePicker()
         } label: {
             Image(systemName: "photo.badge.plus")
-                .font(.system(size: 12, weight: .medium))
+                .font(.k9Icon(12, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
                 .frame(width: 26, height: 24)
                 .background(
@@ -742,11 +749,11 @@ public struct K9RichChatComposer: View {
             HStack(spacing: 4.5) {
                 K9HarnessIcon(name: effectiveEngine, size: 12)
                 Text(titleText)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
+                    .font(.k9Icon(8.5, weight: .semibold))
                     .foregroundStyle(K9TextColor.tertiary)
             }
             .padding(.horizontal, 7)
@@ -800,13 +807,13 @@ public struct K9RichChatComposer: View {
             HStack(spacing: 7) {
                 K9HarnessIcon(name: iconName, size: 13)
                 Text(title)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                    .font(.k9(.caption, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
                 Spacer(minLength: 10)
                 if isSelected {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.k9Icon(10.5, weight: .semibold))
                         .foregroundStyle(Color.accentColor)
                 }
             }
@@ -828,9 +835,9 @@ public struct K9RichChatComposer: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "terminal")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.k9Icon(10, weight: .semibold))
                 Text(String(localized: "Open in Rex"))
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .lineLimit(1)
             }
             .foregroundStyle(isOn ? Color.accentColor : K9TextColor.secondary)
@@ -858,7 +865,7 @@ public struct K9RichChatComposer: View {
                 onStop?()
             } label: {
                 Image(systemName: "stop.fill")
-                    .font(.system(size: 9.5, weight: .bold))
+                    .font(.k9Icon(9.5, weight: .bold))
                     .foregroundStyle(Color.white)
                     .frame(width: 28, height: 28)
                     .background(Circle().fill(K9Hue.red.solidFillColor))
@@ -880,7 +887,7 @@ public struct K9RichChatComposer: View {
                             .scaleEffect(0.68)
                     } else {
                         Image(systemName: queues ? "text.append" : "arrow.up")
-                            .font(.system(size: queues ? 11 : 12, weight: .bold))
+                            .font(.k9Icon(queues ? 11 : 12, weight: .bold))
                             .foregroundStyle(canSubmit ? Color.white : K9TextColor.tertiary)
                     }
                 }

@@ -361,9 +361,9 @@ struct ScreenshotDraftChip: View {
         Button(action: action) {
             HStack(spacing: 3) {
                 Image(systemName: isInDraft ? "checkmark" : "plus.bubble")
-                    .font(.system(size: isLarge ? 10.5 : 9.5, weight: .bold))
+                    .font(.k9Icon(isLarge ? 10.5 : 9.5, weight: .bold))
                 Text(isInDraft ? String(localized: "Added") : String(localized: "Chat"))
-                    .font(.system(size: isLarge ? 11 : 10.5, weight: .semibold))
+                    .font(.k9(.meta, weight: .semibold))
                     .lineLimit(1)
             }
             .foregroundStyle(isInDraft ? K9Hue.blue.textColor : Color.primary.opacity(0.86))
@@ -397,12 +397,12 @@ private struct ScreenshotShotLabelRow: View {
                 .fill(style.dotColor)
                 .frame(width: 6, height: 6)
             Text(style.label)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.k9(.meta, weight: .semibold))
                 .foregroundStyle(style.textColor)
                 .lineLimit(1)
                 .fixedSize()
             Text(entry.numberText)
-                .font(.system(size: 10.5, design: .monospaced))
+                .font(.k9(.meta, design: .monospaced))
                 .foregroundStyle(K9TextColor.tertiary)
                 .lineLimit(1)
             Spacer(minLength: 4)
@@ -502,7 +502,7 @@ private struct ScreenshotGalleryPairCard: View {
                 ScreenshotNumberBadge(number: pair.number)
                     .padding(.top, -1)
                 Text(pair.title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.k9(.body, weight: .semibold))
                     .foregroundStyle(Color.primary)
                     .lineSpacing(2)
                     .lineLimit(2)
@@ -571,14 +571,14 @@ private struct ScreenshotGallerySingleCard: View {
             Group {
                 if let caption = entry.caption {
                     Text(caption)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.k9(.caption, weight: .medium))
                         .foregroundStyle(Color.primary.opacity(0.8))
                         .lineSpacing(2)
                         .lineLimit(2)
                         .help(caption)
                 } else {
                     Text(entry.shot.filename)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.k9(.meta, design: .monospaced))
                         .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -606,10 +606,10 @@ private struct ScreenshotGalleryGroupHeader: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(title)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.k9(.meta, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
             Text(String(count))
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .font(.k9(.meta, weight: .medium, design: .monospaced))
                 .foregroundStyle(K9TextColor.tertiary)
         }
         .frame(height: 20)
@@ -667,7 +667,7 @@ struct ScreenshotGallerySection: View {
     private func headerAccessory(model: ScreenshotGalleryModel) -> some View {
         HStack(spacing: 8) {
             Text(model.countText)
-                .font(.system(size: 11, weight: .medium))
+                .font(.k9(.meta, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
@@ -693,7 +693,7 @@ struct ScreenshotGallerySection: View {
                 }
             } label: {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.k9Icon(10.5, weight: .semibold))
                     .foregroundStyle(Color.primary.opacity(0.8))
                     .frame(width: 28, height: 24)
                     .background(
@@ -775,27 +775,27 @@ struct ScreenshotGallerySection: View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         return HStack(spacing: 10) {
             Image(systemName: "bubble.left")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.k9Icon(12, weight: .semibold))
                 .foregroundStyle(K9Hue.blue.symbolColor)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
                     draftSummaryText(count: entries.count)
                     Text(entries.map(\.numberText).joined(separator: " · "))
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .font(.k9(.meta, weight: .medium, design: .monospaced))
                         .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                         .fixedSize()
                 }
                 draftSummaryText(count: entries.count)
                 Text(String(entries.count))
-                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .font(.k9(.caption, weight: .semibold, design: .monospaced))
             }
             Spacer(minLength: 6)
             Button(String(localized: "Clear")) {
                 store.clearFollowupDraftScreenshots(taskId: task.id)
             }
             .buttonStyle(.plain)
-            .font(.system(size: 11.5, weight: .medium))
+            .font(.k9(.caption, weight: .medium))
             .foregroundStyle(K9TextColor.secondary)
             .padding(.horizontal, 6)
             .fixedSize()
@@ -806,9 +806,9 @@ struct ScreenshotGallerySection: View {
                     Text(String(localized: "Go to Agent Chat"))
                         .lineLimit(1)
                     Image(systemName: "arrow.right")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.k9Icon(10, weight: .bold))
                 }
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.k9(.caption, weight: .semibold))
                 .foregroundStyle(K9Hue.blue.textColor)
                 .padding(.horizontal, 10)
                 .frame(height: 26)
@@ -830,7 +830,7 @@ struct ScreenshotGallerySection: View {
 
     private func draftSummaryText(count: Int) -> some View {
         Text(String(localized: "\(String(count)) screenshots added to the Agent chat draft"))
-            .font(.system(size: 12, weight: .semibold))
+            .font(.k9(.caption, weight: .semibold))
             .lineLimit(1)
             .fixedSize()
     }
@@ -899,7 +899,7 @@ struct ScreenshotBaselineNotice: View {
                 lineHeight: 16
             )
             Text(text)
-                .font(.system(size: 11.5))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.secondary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -939,7 +939,7 @@ struct ScreenshotSegmentedControl: View {
                                 .font(.system(size: height * 0.44, weight: .semibold))
                         }
                         Text(option.title)
-                            .font(.system(size: height >= 24 ? 12 : 11, weight: .semibold))
+                            .font(.k9(height >= 24 ? .caption : .meta, weight: .semibold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(isSelected ? Color.primary : K9TextColor.secondary)

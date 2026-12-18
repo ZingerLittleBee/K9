@@ -148,6 +148,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
     let controller: WorkbenchEditorController
     let accessibilityLabel: String
     let isEditable: Bool
+    let fontSize: CGFloat
     let onTrigger: (WorkbenchComposerTrigger?) -> Void
     let onKey: (WorkbenchEditorKey) -> Bool
     let onSubmit: () -> Void
@@ -156,17 +157,16 @@ struct WorkbenchTextEditor: NSViewRepresentable {
     let onDropFiles: (NSPasteboard) -> Bool
     let onDropTargetChange: (Bool) -> Void
 
-    static let font = NSFont.systemFont(ofSize: 13)
     static let verticalInset: CGFloat = 3
     static let minHeight: CGFloat = 22
     static let maxHeight: CGFloat = 220
 
-    static let cjkBaselineSingleLineHeight: CGFloat = {
-        let attributes: [NSAttributedString.Key: Any] = [.font: font]
+    static func singleLineHeight(fontSize: CGFloat) -> CGFloat {
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: fontSize)]
         let latin = NSAttributedString(string: "Ag", attributes: attributes).size().height
         let cjk = NSAttributedString(string: "中", attributes: attributes).size().height
         return max(minHeight, ceil(max(latin, cjk) + verticalInset * 2))
-    }()
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -185,7 +185,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         textView.importsGraphics = false
         textView.allowsUndo = true
         textView.drawsBackground = false
-        textView.font = Self.font
+        textView.font = .systemFont(ofSize: fontSize)
         textView.textColor = .labelColor
         textView.insertionPointColor = .controlAccentColor
         textView.textContainerInset = NSSize(width: 0, height: Self.verticalInset)
@@ -211,6 +211,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         controller.textView = textView
         context.coordinator.scrollView = scrollView
         context.coordinator.textView = textView
+        context.coordinator.singleLineHeight = Self.singleLineHeight(fontSize: fontSize)
         return scrollView
     }
 
@@ -230,6 +231,10 @@ struct WorkbenchTextEditor: NSViewRepresentable {
             textView.window?.makeFirstResponder(nil)
         }
         textView.setAccessibilityLabel(accessibilityLabel)
+        if textView.font?.pointSize != fontSize {
+            textView.font = .systemFont(ofSize: fontSize)
+            coordinator.singleLineHeight = Self.singleLineHeight(fontSize: fontSize)
+        }
         if textView.string != text && !textView.hasMarkedText() {
             textView.string = text
             textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
@@ -244,6 +249,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         var parent: WorkbenchTextEditor
         weak var scrollView: NSScrollView?
         weak var textView: NSTextView?
+        var singleLineHeight: CGFloat = 0
 
         init(parent: WorkbenchTextEditor) {
             self.parent = parent
@@ -299,7 +305,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
             guard let textView, let container = textView.textContainer, let layoutManager = textView.layoutManager else { return }
             layoutManager.ensureLayout(for: container)
             let used = ceil(layoutManager.usedRect(for: container).height + textView.textContainerInset.height * 2)
-            let measured = max(used, WorkbenchTextEditor.cjkBaselineSingleLineHeight)
+            let measured = max(used, singleLineHeight)
             let next = min(max(measured, WorkbenchTextEditor.minHeight), WorkbenchTextEditor.maxHeight)
             let shouldScroll = measured > WorkbenchTextEditor.maxHeight + 1
             if let scrollView, scrollView.hasVerticalScroller != shouldScroll {
@@ -418,7 +424,7 @@ struct WorkbenchComposer: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var editorHeight: CGFloat = WorkbenchTextEditor.cjkBaselineSingleLineHeight
+    @State private var editorHeight: CGFloat = WorkbenchTextEditor.singleLineHeight(fontSize: K9TextStyle.body.pointSize)
     @State private var trigger: WorkbenchComposerTrigger?
     @State private var dismissedTrigger: WorkbenchComposerTrigger?
     @State private var highlighted = 0
@@ -584,7 +590,7 @@ struct WorkbenchComposer: View {
         ZStack(alignment: .topLeading) {
             if draft.text.isEmpty {
                 Text(placeholder)
-                    .font(.system(size: 13))
+                    .font(.k9(.body))
                     .foregroundStyle(K9TextColor.tertiary)
                     .padding(.top, 3)
                     .allowsHitTesting(false)
@@ -596,6 +602,7 @@ struct WorkbenchComposer: View {
                 controller: controller,
                 accessibilityLabel: String(localized: "Message to K9 Agent"),
                 isEditable: store.connectionState.isConnected,
+                fontSize: K9TextStyle.body.pointSize,
                 onTrigger: { next in
                     if trigger != next {
                         trigger = next
@@ -669,7 +676,7 @@ struct WorkbenchComposer: View {
                 ) {
                     ScrollView {
                         Text(attachment.text)
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.k9(.meta, design: .monospaced))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
@@ -693,14 +700,14 @@ struct WorkbenchComposer: View {
     ) -> some View {
         HStack(alignment: .center, spacing: 5) {
             Image(systemName: symbolName)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.k9Icon(10, weight: .semibold))
                 .foregroundStyle(hue?.symbolColor ?? K9TextColor.secondary)
             Text(title)
-                .font(monospacedTitle ? .system(size: 11, weight: .medium, design: .monospaced) : .system(size: 11, weight: .medium))
+                .font(.k9(.meta, weight: .medium, design: monospacedTitle ? .monospaced : .default))
                 .foregroundStyle(Color.primary)
                 .lineLimit(1)
             Text(detail)
-                .font(.system(size: 10.5))
+                .font(.k9(.meta))
                 .foregroundStyle(hue?.textColor ?? K9TextColor.tertiary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -708,7 +715,7 @@ struct WorkbenchComposer: View {
                 .fixedSize(horizontal: true, vertical: false)
             Button(action: onRemove) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.k9Icon(8, weight: .bold))
                     .foregroundStyle(K9TextColor.tertiary)
                     .frame(width: 14, height: 14)
                     .background(Circle().fill(K9Surface.hoverFill(colorScheme)))
@@ -748,7 +755,7 @@ struct WorkbenchComposer: View {
             Spacer(minLength: 8)
             if composerWidth >= 460 {
                 Text(hint)
-                    .font(.system(size: 10.5))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .truncationMode(.head)
@@ -758,7 +765,7 @@ struct WorkbenchComposer: View {
                     Task { await store.stopWorkbench() }
                 } label: {
                     Image(systemName: "stop.fill")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(.k9Icon(9.5, weight: .bold))
                         .foregroundStyle(Color.white)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(K9Hue.red.solidFillColor))
@@ -776,7 +783,7 @@ struct WorkbenchComposer: View {
     private func toolbarButton(symbolName: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbolName)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.k9Icon(11.5, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
                 .frame(width: 26, height: 24)
                 .background(
@@ -801,7 +808,7 @@ struct WorkbenchComposer: View {
                         .scaleEffect(0.7)
                 } else {
                     Image(systemName: queues ? "text.append" : "arrow.up")
-                        .font(.system(size: queues ? 11 : 12, weight: .bold))
+                        .font(.k9Icon(queues ? 11 : 12, weight: .bold))
                         .foregroundStyle(canSubmit ? Color.white : K9TextColor.tertiary)
                 }
             }
@@ -832,13 +839,13 @@ struct WorkbenchComposer: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: isMention ? "at" : "slash.circle")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.k9Icon(10, weight: .semibold))
                 Text(isMention ? String(localized: "Mention a task") : String(localized: "Commands"))
-                    .font(K9Type.captionSemibold)
+                    .font(.k9(.meta, weight: .semibold))
                 Spacer(minLength: 8)
                 if isMention, let query = trigger?.query, !query.isEmpty {
                     Text(verbatim: "“\(query)”")
-                        .font(.system(size: 10.5))
+                        .font(.k9(.meta))
                         .lineLimit(1)
                 }
             }
@@ -879,26 +886,26 @@ struct WorkbenchComposer: View {
             switch item {
             case .task(let task):
                 Image(systemName: task.status.symbolName)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.k9Icon(11, weight: .semibold))
                     .foregroundStyle(task.status.tone.symbolColor)
                     .frame(width: 22, height: 22)
                 Text(task.displayBadgeTag)
-                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .font(.k9(.caption, weight: .medium, design: .monospaced))
                     .foregroundStyle(Color.primary)
                     .fixedSize()
                 Text(task.title)
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 6)
                 Text(task.status.shortLabel)
-                    .font(K9Type.captionSemibold)
+                    .font(.k9(.meta, weight: .semibold))
                     .foregroundStyle(task.status.tone.textColor)
                     .fixedSize()
             case .command(let command):
                 Image(systemName: command.symbolName)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.k9Icon(11, weight: .semibold))
                     .foregroundStyle(command.hue.symbolColor)
                     .frame(width: 22, height: 22)
                     .background(
@@ -906,16 +913,16 @@ struct WorkbenchComposer: View {
                             .fill(command.hue.softFillColor)
                     )
                 Text(verbatim: "/\(command.id)")
-                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .font(.k9(.caption, weight: .medium, design: .monospaced))
                     .foregroundStyle(Color.primary)
                     .frame(width: 88, alignment: .leading)
                 Text(command.title)
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 Text(commandKindLabel(command))
-                    .font(.system(size: 10.5))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
                     .fixedSize()
             }

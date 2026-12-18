@@ -540,7 +540,7 @@ private struct WorkbenchNewConversationCaption: View {
 
     var body: some View {
         Text(caption)
-            .font(K9Type.caption)
+            .font(.k9(.meta, weight: .medium))
             .foregroundStyle(K9TextColor.secondary)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -804,10 +804,10 @@ struct WorkbenchAgentView: View {
                 } label: {
                     if isCompactWidth {
                         Image(systemName: "stop.fill")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.k9Icon(10, weight: .semibold))
                             .frame(width: 14, height: 14)
                     } else {
-                        K9ActionButtonLabel(title: String(localized: "Stop"), symbolName: "stop.fill", iconSize: 10, fontSize: 11.5)
+                        K9ActionButtonLabel(title: String(localized: "Stop"), symbolName: "stop.fill", iconSize: 10)
                     }
                 }
                 .buttonStyle(.bordered)
@@ -831,7 +831,7 @@ struct WorkbenchAgentView: View {
                     .disabled(isBusy || !store.connectionState.isConnected)
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.k9Icon(13, weight: .semibold))
                         .foregroundStyle(K9TextColor.secondary)
                         .frame(width: 26, height: 24)
                         .contentShape(Rectangle())
@@ -862,7 +862,7 @@ struct WorkbenchAgentView: View {
         if isRenaming, let session {
             TextField(String(localized: "Conversation title"), text: $renameDraft)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13.5, weight: .semibold))
+                .font(.k9(.headline, weight: .semibold))
                 .focused($isRenameFocused)
                 .onSubmit {
                     let title = renameDraft
@@ -886,7 +886,7 @@ struct WorkbenchAgentView: View {
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(session?.title ?? String(localized: "New Conversation"))
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.k9(.headline, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .onTapGesture(count: 2) {
@@ -911,7 +911,7 @@ struct WorkbenchAgentView: View {
                         .foregroundStyle(K9Hue.purple.textColor)
                 } else if session.isArchived {
                     Image(systemName: "archivebox")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.k9Icon(9.5, weight: .semibold))
                     Text(String(localized: "Archived"))
                 } else {
                     statusDot(K9Hue.green.symbolColor)
@@ -926,20 +926,20 @@ struct WorkbenchAgentView: View {
                 metaSeparator
                 if let usage = session.usage, usage.calls > 0 {
                     Text(verbatim: usage.costLabel)
-                        .font(.system(size: 10.5, design: usage.isFullySubscription ? .default : .monospaced))
+                        .font(.k9(.meta, design: usage.isFullySubscription ? .default : .monospaced))
                         .help(usage.breakdownText)
                     metaSeparator
                 }
             }
             if let provider = store.workbench.provider {
                 Image(systemName: "cpu")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.k9Icon(9.5, weight: .semibold))
                 Text(provider)
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.k9(.meta, design: .monospaced))
                     .help(String(localized: "Runs on the first ready Anthropic, Gemini or ChatGPT channel"))
             } else {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.k9Icon(9.5, weight: .semibold))
                     .foregroundStyle(K9Hue.amber.symbolColor)
                 Text(store.agentModelMissingText)
                     .foregroundStyle(K9Hue.amber.textColor)
@@ -949,7 +949,7 @@ struct WorkbenchAgentView: View {
                         store.openSetupGuide(at: .connectModel)
                     } label: {
                         Text(String(localized: "Connect…"))
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.k9(.meta, weight: .medium))
                             .foregroundStyle(Color.accentColor)
                             .contentShape(Rectangle())
                     }
@@ -957,7 +957,7 @@ struct WorkbenchAgentView: View {
                 }
             }
         }
-        .font(.system(size: 11))
+        .font(.k9(.meta))
         .foregroundStyle(K9TextColor.tertiary)
         .lineLimit(1)
     }
@@ -1033,9 +1033,9 @@ struct WorkbenchAgentView: View {
                             .padding(12)
                         HStack(spacing: 6) {
                             Image(systemName: "arrow.down.doc")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.k9Icon(11, weight: .semibold))
                             Text(String(localized: "Drop to add to message"))
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.k9(.caption, weight: .medium))
                         }
                         .foregroundStyle(Color.accentColor)
                         .padding(.horizontal, 12)
@@ -1093,9 +1093,9 @@ struct WorkbenchAgentView: View {
             VStack(spacing: 10) {
                 WorkbenchAgentGlyph(size: 46)
                 Text(String(localized: "K9 Agent"))
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.k9(.largeTitle, weight: .semibold))
                 Text(String(localized: "Ask about any task, run or log, or tell it what to start. Before it merges, closes, publishes or removes anything, it asks you to confirm."))
-                    .font(.system(size: 12.5))
+                    .font(.k9(.body))
                     .foregroundStyle(K9TextColor.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1133,15 +1133,15 @@ struct WorkbenchAgentView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
                 Image(systemName: symbolName)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.k9Icon(10.5, weight: .semibold))
                     .foregroundStyle(value > 0 ? hue.symbolColor : K9TextColor.tertiary)
                 Text(title)
-                    .font(K9Type.caption)
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
             }
             Text(String(value))
-                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .font(.k9(.display, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(value > 0 ? Color.primary : K9TextColor.tertiary)
                 .contentTransition(.numericText())
@@ -1166,7 +1166,7 @@ struct WorkbenchAgentView: View {
         )
         return VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(K9Type.captionSemibold)
+                .font(.k9(.meta, weight: .semibold))
                 .foregroundStyle(K9TextColor.tertiary)
                 .padding(.leading, 2)
             LazyVGrid(
@@ -1188,7 +1188,7 @@ struct WorkbenchAgentView: View {
         } label: {
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: item.symbolName)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.k9Icon(12, weight: .semibold))
                     .foregroundStyle(item.hue.symbolColor)
                     .frame(width: 28, height: 28)
                     .background(
@@ -1197,17 +1197,17 @@ struct WorkbenchAgentView: View {
                     )
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.k9(.body, weight: .medium))
                         .foregroundStyle(Color.primary)
                         .lineLimit(1)
                     Text(item.subtitle)
-                        .font(.system(size: 11))
+                        .font(.k9(.meta))
                         .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: item.sendsImmediately ? "arrow.up.circle.fill" : "square.and.pencil")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.k9Icon(13, weight: .medium))
                     .foregroundStyle(isHovered ? Color.accentColor : K9TextColor.tertiary.opacity(0.7))
             }
             .padding(.horizontal, 10)
@@ -1297,7 +1297,7 @@ struct WorkbenchAgentView: View {
                     if !parts.text.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(parts.text)
-                                .font(.system(size: 13))
+                                .font(.k9(.body))
                                 .lineSpacing(3)
                                 .foregroundStyle(.primary)
                                 .lineLimit(isLong && !isExpanded ? 12 : nil)
@@ -1312,10 +1312,10 @@ struct WorkbenchAgentView: View {
                                     HStack(alignment: .center, spacing: 4) {
                                         Text(isExpanded ? String(localized: "Show less") : String(localized: "Show more"))
                                         Image(systemName: "chevron.down")
-                                            .font(.system(size: 9, weight: .semibold))
+                                            .font(.k9Icon(9, weight: .semibold))
                                             .rotationEffect(.degrees(isExpanded ? 180 : 0))
                                     }
-                                    .font(.system(size: 11.5, weight: .medium))
+                                    .font(.k9(.caption, weight: .medium))
                                     .foregroundStyle(K9TextColor.secondary)
                                     .contentShape(Rectangle())
                                 }
@@ -1342,7 +1342,7 @@ struct WorkbenchAgentView: View {
                     HStack(alignment: .center, spacing: 8) {
                         if let createdAt {
                             Text(WorkbenchFormat.clock(createdAt))
-                                .font(.system(size: 11))
+                                .font(.k9(.meta))
                                 .monospacedDigit()
                                 .foregroundStyle(K9TextColor.tertiary)
                         }
@@ -1378,20 +1378,20 @@ struct WorkbenchAgentView: View {
             K9FlowLayout(spacing: 6, lineSpacing: 3) {
                 HStack(alignment: .center, spacing: 6) {
                     Image(systemName: WorkbenchFormat.eventSymbol(event.code))
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.k9Icon(11.5, weight: .semibold))
                         .foregroundStyle(hue?.symbolColor ?? K9TextColor.tertiary)
                         .frame(width: 16)
                     Text(task?.displayBadgeTag ?? event.taskId ?? "")
-                        .font(K9Type.code)
+                        .font(.k9(.meta, weight: .medium, design: .monospaced))
                         .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                 }
                 Text(WorkbenchFormat.eventTitle(event.code))
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(hue?.textColor ?? K9TextColor.secondary)
                 if let toolName = event.toolName {
                     Text(WorkbenchFormat.toolTitle(toolName))
-                        .font(.system(size: 12))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                 }
@@ -1399,13 +1399,13 @@ struct WorkbenchAgentView: View {
                     HStack(spacing: 5) {
                         metaSeparator
                         Text(status.shortLabel)
-                            .font(.system(size: 12))
+                            .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.secondary)
                     }
                 }
                 if let title = task?.title {
                     Text(title)
-                        .font(.system(size: 11.5))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -1414,7 +1414,7 @@ struct WorkbenchAgentView: View {
         } trailing: {
             HStack(alignment: .center, spacing: 8) {
                 Text(WorkbenchFormat.clock(event.createdAt))
-                    .font(.system(size: 10.5))
+                    .font(.k9(.meta))
                     .monospacedDigit()
                     .foregroundStyle(K9TextColor.tertiary)
                 if let task {
@@ -1422,7 +1422,7 @@ struct WorkbenchAgentView: View {
                         openSubConversation(task)
                     }
                     .buttonStyle(.link)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .help(String(localized: "Show \(task.id)"))
                 }
             }
@@ -1434,13 +1434,13 @@ struct WorkbenchAgentView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 6) {
                 Image(systemName: "eye")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.k9Icon(10, weight: .semibold))
                     .foregroundStyle(K9Hue.purple.symbolColor)
                 Text(String(localized: "Monitoring"))
-                    .font(K9Type.captionSemibold)
+                    .font(.k9(.meta, weight: .semibold))
                     .foregroundStyle(K9TextColor.secondary)
                 Text(String(localized: "The agent reports back when these finish"))
-                    .font(K9Type.caption)
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -1480,17 +1480,17 @@ struct WorkbenchAgentView: View {
                             .scaleEffect(0.7)
                     } else {
                         Image(systemName: task.status.symbolName)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.k9Icon(11, weight: .semibold))
                             .foregroundStyle(task.status.tone.symbolColor)
                     }
                 }
                 .frame(width: 16, height: 16)
                 Text(task.displayBadgeTag)
-                    .font(K9Type.code)
+                    .font(.k9(.meta, weight: .medium, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                 Text(task.title)
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -1498,7 +1498,7 @@ struct WorkbenchAgentView: View {
                 Spacer(minLength: 8)
                 if let step, !step.isEmpty {
                     Text(step)
-                        .font(.system(size: 11))
+                        .font(.k9(.meta))
                         .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -1506,7 +1506,7 @@ struct WorkbenchAgentView: View {
                         .help(step)
                 }
                 Text(task.status.shortLabel)
-                    .font(K9Type.captionSemibold)
+                    .font(.k9(.meta, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(task.status.tone.textColor)
                     .lineLimit(1)
@@ -1533,14 +1533,14 @@ struct WorkbenchAgentView: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: task.status.symbolName)
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.k9Icon(9.5, weight: .semibold))
                     .foregroundStyle(task.status.tone.symbolColor)
                 Text(task.displayBadgeTag)
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .font(.k9(.meta, weight: .medium, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                 Text(task.status.shortLabel)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.k9(.micro, weight: .semibold))
                     .foregroundStyle(task.status.tone.textColor)
                     .lineLimit(1)
             }
@@ -1560,7 +1560,7 @@ struct WorkbenchAgentView: View {
             WorkbenchAgentGlyph(size: 26, isActive: isLive)
             VStack(alignment: .leading, spacing: 10) {
                 Text(String(localized: "K9 Agent"))
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                     .frame(height: 26, alignment: .center)
                     .padding(.bottom, -6)
                 content()
@@ -1588,16 +1588,16 @@ struct WorkbenchAgentView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 6) {
                     Text(String(localized: "K9 Agent"))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.k9(.caption, weight: .semibold))
                     if let first = turn.replies.first {
                         Text(WorkbenchFormat.clock(first.createdAt))
-                            .font(.system(size: 10.5))
+                            .font(.k9(.meta))
                             .monospacedDigit()
                             .foregroundStyle(K9TextColor.tertiary)
                     }
                     if let duration {
                         Text(String(localized: "Took \(WorkbenchFormat.duration(duration))"))
-                            .font(.system(size: 10.5))
+                            .font(.k9(.meta))
                             .monospacedDigit()
                             .foregroundStyle(K9TextColor.tertiary)
                     }
@@ -1712,30 +1712,30 @@ struct WorkbenchAgentView: View {
             } label: {
                 HStack(alignment: .center, spacing: 8) {
                     Image(systemName: failures > 0 ? "exclamationmark.triangle.fill" : (actions > 0 ? "bolt.fill" : "checkmark.circle.fill"))
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.k9Icon(11, weight: .semibold))
                         .foregroundStyle(failures > 0 ? K9Hue.red.symbolColor : (actions > 0 ? K9Hue.purple.symbolColor : K9Hue.green.symbolColor))
                         .frame(width: 16)
                     Text(String(localized: "\(tools.count) steps"))
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.k9(.caption, weight: .medium))
                         .foregroundStyle(Color.primary)
                     Text(summary)
-                        .font(.system(size: 11.5))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 6)
                     if failures > 0 {
                         Text(String(localized: "\(failures) failed"))
-                            .font(K9Type.captionSemibold)
+                            .font(.k9(.meta, weight: .semibold))
                             .foregroundStyle(K9Hue.red.textColor)
                     }
                     if totalMs >= 100 {
                         Text(WorkbenchFormat.duration(totalMs))
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .font(.k9(.meta, design: .monospaced))
                             .foregroundStyle(K9TextColor.tertiary)
                     }
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.k9Icon(9.5, weight: .semibold))
                         .foregroundStyle(K9TextColor.tertiary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                 }
@@ -1780,16 +1780,16 @@ struct WorkbenchAgentView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
                 Image(systemName: WorkbenchFormat.toolSymbol(name))
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.k9Icon(10.5, weight: .semibold))
                     .foregroundStyle(ok ? (isAction ? K9Hue.purple.symbolColor : K9TextColor.secondary) : K9Hue.red.symbolColor)
                     .frame(width: 16)
                 Text(WorkbenchFormat.toolTitle(name))
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(ok ? Color.primary : K9Hue.red.textColor)
                     .fixedSize()
                 if !tool.text.isEmpty {
                     Text(tool.text)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.k9(.meta, design: .monospaced))
                         .foregroundStyle(ok ? K9TextColor.tertiary : K9Hue.red.textColor)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -1805,7 +1805,7 @@ struct WorkbenchAgentView: View {
                 }
                 if let durationMs = tool.durationMs, durationMs >= 100 {
                     Text(WorkbenchFormat.duration(durationMs))
-                        .font(.system(size: 10.5, design: .monospaced))
+                        .font(.k9(.meta, design: .monospaced))
                         .foregroundStyle(K9TextColor.tertiary)
                 }
                 if let linkedTask {
@@ -1813,7 +1813,7 @@ struct WorkbenchAgentView: View {
                         openSubConversation(linkedTask)
                     }
                     .buttonStyle(.link)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .help(String(localized: "Show \(linkedTask.id)"))
                 }
                 if tool.detail != nil {
@@ -1823,7 +1823,7 @@ struct WorkbenchAgentView: View {
                         }
                     } label: {
                         Image(systemName: showsDetail ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.k9Icon(9.5, weight: .semibold))
                             .foregroundStyle(K9TextColor.secondary)
                             .frame(width: 20, height: 18)
                             .contentShape(Rectangle())
@@ -1845,7 +1845,7 @@ struct WorkbenchAgentView: View {
         ZStack(alignment: .topTrailing) {
             ScrollView {
                 Text(text)
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.k9(.meta, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1886,11 +1886,11 @@ struct WorkbenchAgentView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
                 Image(systemName: WorkbenchFormat.toolSymbol(action.tool))
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.k9Icon(11.5, weight: .semibold))
                     .foregroundStyle(tone.symbolColor)
                     .frame(width: 16)
                 Text(WorkbenchFormat.toolTitle(action.tool))
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.k9(.body, weight: .semibold))
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
                 if let task {
@@ -1898,7 +1898,7 @@ struct WorkbenchAgentView: View {
                         openSubConversation(task)
                     }
                     .buttonStyle(.link)
-                    .font(K9Type.code)
+                    .font(.k9(.meta, weight: .medium, design: .monospaced))
                     .help(String(localized: "Show \(task.id)"))
                 }
                 Spacer(minLength: 6)
@@ -1912,7 +1912,7 @@ struct WorkbenchAgentView: View {
             }
             if let label = action.label, !label.isEmpty {
                 Text(label)
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1920,7 +1920,7 @@ struct WorkbenchAgentView: View {
             }
             if !action.summary.isEmpty {
                 Text(action.summary)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.k9(.meta, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1929,7 +1929,7 @@ struct WorkbenchAgentView: View {
             if let preview = action.preview, !preview.isEmpty {
                 ScrollView {
                     Text(preview)
-                        .font(.system(size: 11.5))
+                        .font(.k9(.caption))
                         .foregroundStyle(Color.primary)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1944,7 +1944,7 @@ struct WorkbenchAgentView: View {
             }
             if !result.isEmpty, state == "failed" || state == "expired" || state == "cancelled" {
                 Text(result)
-                    .font(.system(size: 11, design: state == "failed" ? Font.Design.monospaced : Font.Design.default))
+                    .font(.k9(.meta, design: state == "failed" ? Font.Design.monospaced : Font.Design.default))
                     .foregroundStyle(state == "failed" ? K9Hue.red.textColor : K9TextColor.secondary)
                     .textSelection(.enabled)
                     .lineLimit(4)
@@ -1974,7 +1974,7 @@ struct WorkbenchAgentView: View {
                     .disabled(!canResolve)
                     .help(String(localized: "Run this action now"))
                     Text(String(localized: "Expires \(WorkbenchFormat.clock(action.expiresAt))"))
-                        .font(.system(size: 10.5))
+                        .font(.k9(.meta))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.tertiary)
                 }
@@ -1985,7 +1985,7 @@ struct WorkbenchAgentView: View {
                     }
                 }
                 .buttonStyle(.link)
-                .font(.system(size: 11, weight: .medium))
+                .font(.k9(.meta, weight: .medium))
                 if state == "failed", !result.isEmpty {
                     noticeButton(String(localized: "Copy Error"), symbolName: "doc.on.doc") {
                         copy(result, id: "error-\(messageId)")
@@ -2073,24 +2073,24 @@ struct WorkbenchAgentView: View {
         } label: {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: task.status.symbolName)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.k9Icon(12, weight: .semibold))
                     .foregroundStyle(task.status.tone.symbolColor)
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .center, spacing: 6) {
                         Text(task.displayBadgeTag)
-                            .font(K9Type.code)
+                            .font(.k9(.meta, weight: .medium, design: .monospaced))
                             .foregroundStyle(K9TextColor.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer(minLength: 4)
                         Text(task.status.shortLabel)
-                            .font(K9Type.captionSemibold)
+                            .font(.k9(.meta, weight: .semibold))
                             .foregroundStyle(task.status.tone.textColor)
                             .lineLimit(1)
                     }
                     Text(task.title)
-                        .font(.system(size: 11.5))
+                        .font(.k9(.caption))
                         .foregroundStyle(Color.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -2102,7 +2102,7 @@ struct WorkbenchAgentView: View {
                     }
                 }
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.k9Icon(9, weight: .semibold))
                     .foregroundStyle(K9TextColor.tertiary)
             }
             .padding(.horizontal, 10)
@@ -2154,18 +2154,18 @@ struct WorkbenchAgentView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: symbol)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.k9Icon(11.5, weight: .semibold))
                     .foregroundStyle(hue?.symbolColor ?? K9TextColor.secondary)
                     .frame(width: 16)
                 Text(title)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(hue?.textColor ?? K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
             if code == "failed" && !message.text.isEmpty {
                 Text(message.text)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.k9(.meta, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .textSelection(.enabled)
                     .lineLimit(4)
@@ -2206,7 +2206,7 @@ struct WorkbenchAgentView: View {
 
     private func noticeButton(_ title: String, symbolName: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            K9ActionButtonLabel(title: title, symbolName: symbolName, iconSize: 10, fontSize: 11.5)
+            K9ActionButtonLabel(title: title, symbolName: symbolName, iconSize: 10)
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
@@ -2219,7 +2219,7 @@ struct WorkbenchAgentView: View {
             copy(text, id: id)
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.k9Icon(10.5, weight: .medium))
                 .foregroundStyle(copied ? K9Hue.green.symbolColor : K9TextColor.secondary)
                 .frame(width: 22, height: 20)
                 .background(
@@ -2235,17 +2235,17 @@ struct WorkbenchAgentView: View {
     private var archivedBar: some View {
         HStack(alignment: .center, spacing: 10) {
             Image(systemName: "archivebox")
-                .font(.system(size: 12, weight: .medium))
+                .font(.k9Icon(12, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary)
             Text(String(localized: "This conversation is archived. Restore it to continue."))
-                .font(.system(size: 12))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.secondary)
             Spacer(minLength: 8)
             if let session {
                 Button {
                     Task { await store.setWorkbenchSessionArchived(session.id, archived: false) }
                 } label: {
-                    K9ActionButtonLabel(title: String(localized: "Restore"), symbolName: "tray.and.arrow.up", iconSize: 10.5, fontSize: 11.5)
+                    K9ActionButtonLabel(title: String(localized: "Restore"), symbolName: "tray.and.arrow.up", iconSize: 10.5)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)

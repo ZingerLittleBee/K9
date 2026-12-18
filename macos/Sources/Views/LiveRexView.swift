@@ -166,15 +166,15 @@ struct LiveRexView: View {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "terminal.fill")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.k9Icon(12, weight: .semibold))
                         .foregroundStyle(Color.accentColor)
                     Text("Live Rex")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.k9(.body, weight: .semibold))
                 }
 
                 if !allDescriptors.isEmpty {
                     Text(String(allDescriptors.count))
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .font(.k9(.meta, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.secondary)
                         .padding(.horizontal, 6)
@@ -188,7 +188,7 @@ struct LiveRexView: View {
                     Task { await store.refreshSnapshot() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: K9IconSize.compact, weight: .medium))
+                        .font(.k9Icon(K9IconSize.compact, weight: .medium))
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.borderless)
@@ -205,13 +205,13 @@ struct LiveRexView: View {
             if allDescriptors.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "terminal")
-                        .font(.system(size: 24, weight: .light))
+                        .font(.k9Icon(24, weight: .light))
                         .foregroundStyle(K9TextColor.tertiary)
                     Text("No Open Terminals")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.k9(.body, weight: .semibold))
                         .foregroundStyle(K9TextColor.secondary)
                     Text("Create a Rex tab or launch a local Ghostty shell to start working.")
-                        .font(.system(size: 11))
+                        .font(.k9(.meta))
                         .foregroundStyle(K9TextColor.tertiary)
                         .multilineTextAlignment(.center)
                 }
@@ -245,17 +245,17 @@ struct LiveRexView: View {
                                 } label: {
                                     HStack(spacing: 5) {
                                         Image(systemName: "chevron.right")
-                                            .font(.system(size: 9, weight: .bold))
+                                            .font(.k9Icon(9, weight: .bold))
                                             .rotationEffect(.degrees(otherSessionsExpanded ? 90 : 0))
                                             .foregroundStyle(K9TextColor.tertiary)
                                             .frame(width: 10)
                                         Text(String(localized: "Other Rex Sessions").uppercased())
-                                            .font(.system(size: 10, weight: .semibold))
+                                            .font(.k9(.micro, weight: .semibold))
                                             .tracking(0.5)
                                             .foregroundStyle(K9TextColor.tertiary)
                                         Spacer()
                                         Text(String(otherRexDescriptors.count))
-                                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                            .font(.k9(.micro, weight: .semibold, design: .monospaced))
                                             .foregroundStyle(K9TextColor.tertiary)
                                     }
                                     .padding(.horizontal, 8)
@@ -332,7 +332,7 @@ struct LiveRexView: View {
             }
         } label: {
             Image(systemName: "plus")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.k9Icon(12, weight: .semibold))
                 .frame(width: 22, height: 22)
         }
         .menuStyle(.borderlessButton)
@@ -349,12 +349,12 @@ struct LiveRexView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
                 Text(title.uppercased())
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.k9(.micro, weight: .semibold))
                     .tracking(0.5)
                     .foregroundStyle(K9TextColor.tertiary)
                 Spacer()
                 Text(String(count))
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .font(.k9(.micro, weight: .semibold, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
             }
             .padding(.horizontal, 8)
@@ -404,7 +404,7 @@ struct LiveRexView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
                         Text(descriptor.title)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.k9(.caption, weight: .semibold))
                             .foregroundStyle(isSelected ? Color.white : Color.primary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -419,14 +419,14 @@ struct LiveRexView: View {
                             )
                         } else if !descriptor.isK9Session {
                             Text(descriptor.sessionLabel)
-                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .font(.k9(.micro, weight: .medium, design: .monospaced))
                                 .foregroundStyle(isSelected ? Color.white : K9TextColor.secondary)
                                 .lineLimit(1)
                         }
                     }
 
                     Text(descriptor.subtitle)
-                        .font(.system(size: 10.5))
+                        .font(.k9(.meta))
                         .foregroundStyle(isSelected ? Color.white : K9TextColor.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -528,7 +528,7 @@ struct LiveRexView: View {
                     }
                 } label: {
                     Image(systemName: "list.bullet")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.k9Icon(11.5, weight: .medium))
                         .foregroundStyle(isCompactRailPresented ? Color.primary : K9TextColor.secondary)
                         .frame(width: 26, height: 24, alignment: .center)
                         .background(
@@ -553,7 +553,7 @@ struct LiveRexView: View {
                     )
                 } else {
                     Text(descriptor.title)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.k9(.body, weight: .semibold))
                         .lineLimit(1)
                 }
 
@@ -563,14 +563,14 @@ struct LiveRexView: View {
                     } label: {
                         if isCompactHeader {
                             Image(systemName: "arrow.uturn.left")
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(.k9Icon(10.5, weight: .semibold))
                                 .frame(width: 14, height: 14)
                         } else {
                             K9ActionButtonLabel(
                                 title: String(localized: "View Task"),
                                 symbolName: "arrow.uturn.left",
                                 iconSize: 10,
-                                fontSize: 11
+                                textStyle: .meta
                             )
                         }
                     }
@@ -581,7 +581,7 @@ struct LiveRexView: View {
                 }
             } else {
                 Text("Live Rex Terminal")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.k9(.body, weight: .semibold))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
             }
@@ -606,7 +606,7 @@ struct LiveRexView: View {
                         Task { await manager.closeTab(descriptor, store: store) }
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.k9Icon(11, weight: .semibold))
                             .frame(width: 22, height: 22)
                     }
                     .buttonStyle(.borderless)
@@ -637,7 +637,7 @@ struct LiveRexView: View {
                 manager.zoomOut()
             } label: {
                 Image(systemName: "minus")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.k9Icon(10, weight: .semibold))
                     .frame(width: 20, height: 22)
             }
             .buttonStyle(.borderless)
@@ -647,7 +647,7 @@ struct LiveRexView: View {
                 manager.resetZoom()
             } label: {
                 Text("\(String(manager.appearance.fontSize))pt")
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .font(.k9(.meta, weight: .medium, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .frame(minWidth: 30, minHeight: 22)
             }
@@ -658,7 +658,7 @@ struct LiveRexView: View {
                 manager.zoomIn()
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.k9Icon(10, weight: .semibold))
                     .frame(width: 20, height: 22)
             }
             .buttonStyle(.borderless)
@@ -705,14 +705,14 @@ struct LiveRexView: View {
     private var emptyCanvasState: some View {
         VStack(spacing: 14) {
             Image(systemName: "terminal.fill")
-                .font(.system(size: 36, weight: .ultraLight))
+                .font(.k9Icon(36, weight: .ultraLight))
                 .foregroundStyle(K9TextColor.secondary)
 
             VStack(spacing: 5) {
                 Text("Real libghostty Terminal")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.k9(.title, weight: .semibold))
                 Text("Select any active Rex agent window on the left, or open a fresh Rex tab / local Ghostty shell.")
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 380)
@@ -790,7 +790,7 @@ private struct LiveRexHeaderMetaView: View {
                 .help(session.isSizeControlledElsewhere ? String(localized: "Size controlled by another Rex client") : "")
 
             Text(descriptor.title)
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(.k9(.body, weight: .semibold))
                 .lineLimit(1)
 
             if !compact {
@@ -809,7 +809,7 @@ private struct LiveRexHeaderMetaView: View {
 
             if !compact, let size = viewState.surfaceSize, size.columns > 0, size.rows > 0 {
                 Text("\(String(size.columns))×\(String(size.rows))")
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .font(.k9(.meta, weight: .medium, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
             }
         }
@@ -831,7 +831,7 @@ private struct LiveRexSessionControls: View {
                         manager.zoomOut()
                     } label: {
                         Image(systemName: "minus")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.k9Icon(10, weight: .semibold))
                             .frame(width: 20, height: 22)
                     }
                     .buttonStyle(.borderless)
@@ -841,7 +841,7 @@ private struct LiveRexSessionControls: View {
                         manager.resetZoom()
                     } label: {
                         Text("\(String(manager.appearance.fontSize))pt")
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .font(.k9(.meta, weight: .medium, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(K9TextColor.secondary)
                             .frame(width: 34, height: 22, alignment: .center)
@@ -853,7 +853,7 @@ private struct LiveRexSessionControls: View {
                         manager.zoomIn()
                     } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.k9Icon(10, weight: .semibold))
                             .frame(width: 20, height: 22)
                     }
                     .buttonStyle(.borderless)
@@ -871,7 +871,7 @@ private struct LiveRexSessionControls: View {
                     session.resync()
                 } label: {
                     Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.k9Icon(11, weight: .medium))
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
@@ -890,14 +890,14 @@ private struct LiveRexSessionControls: View {
                 } label: {
                     if compact {
                         Image(systemName: "arrow.up.forward.app")
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.k9Icon(10.5, weight: .medium))
                             .frame(width: 14, height: 14)
                     } else {
                         K9ActionButtonLabel(
                             title: String(localized: "Rex.app"),
                             symbolName: "arrow.up.forward.app",
                             iconSize: 10,
-                            fontSize: 11
+                            textStyle: .meta
                         )
                     }
                 }
@@ -912,7 +912,7 @@ private struct LiveRexSessionControls: View {
                     Task { await manager.closeTab(descriptor, store: store) }
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.k9Icon(11, weight: .semibold))
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
@@ -942,10 +942,10 @@ struct LiveRexSurfaceContainer: View {
             if isActive, let err = session.lastError, !err.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
+                        .font(.k9Icon(11))
                         .foregroundStyle(K9Hue.amber.symbolColor)
                     Text(err)
-                        .font(.system(size: 11))
+                        .font(.k9(.meta))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
                 }

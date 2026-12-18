@@ -43,18 +43,18 @@ struct TaskListView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 6) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: K9IconSize.compact, weight: .medium))
+                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
                     .foregroundStyle(K9TextColor.tertiary)
                     .frame(width: 14, height: 14, alignment: .center)
                 TextField("Filter by #number, title, author...", text: $store.searchQuery)
                     .textFieldStyle(.plain)
-                    .font(K9Type.body)
+                    .font(.k9(.body))
                     .focused($isSearchFocused)
                 Button {
                     store.searchQuery = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
+                        .font(.k9Icon(12))
                         .foregroundStyle(K9TextColor.tertiary)
                         .frame(width: 22, height: 22, alignment: .center)
                         .contentShape(Rectangle())
@@ -293,13 +293,13 @@ struct TaskListView: View {
     private func inboxGroupHeader(_ group: K9InboxGroup) -> some View {
         HStack(spacing: 5) {
             Image(systemName: group.symbolName)
-                .font(.system(size: K9IconSize.compact, weight: .semibold))
+                .font(.k9Icon(K9IconSize.compact, weight: .semibold))
                 .foregroundStyle(inboxGroupHue(group).symbolColor)
             Text(group.title)
-                .font(K9Type.captionSemibold)
+                .font(.k9(.meta, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
             Text(String(store.inboxGroupCounts[group] ?? 0))
-                .font(K9Type.caption)
+                .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary)
         }
         .padding(.horizontal, 8)
@@ -316,13 +316,13 @@ struct TaskListView: View {
         VStack(spacing: 8) {
             Spacer()
             Image(systemName: symbolName)
-                .font(.system(size: 26, weight: .light))
+                .font(.k9Icon(26, weight: .light))
                 .foregroundStyle(K9TextColor.tertiary)
             Text(title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.k9(.body, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
             Text(subtitle)
-                .font(.system(size: 11.5))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.tertiary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 20)
@@ -476,14 +476,14 @@ private struct FilterPillView: View {
             HStack(alignment: .center, spacing: 3) {
                 ZStack {
                     Text(mode.title)
-                        .font(K9Type.captionSemibold)
+                        .font(.k9(.meta, weight: .semibold))
                         .hidden()
                     Text(mode.title)
-                        .font(isActive ? K9Type.captionSemibold : K9Type.caption)
+                        .font(.k9(.meta, weight: isActive ? .semibold : .medium))
                 }
                 if count > 0 {
                     Text(String(count))
-                        .font(K9Type.micro)
+                        .font(.k9(.micro, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(isActive ? K9TextColor.secondary : K9TextColor.tertiary)
                 }
@@ -666,11 +666,11 @@ private struct TaskRowView: View, Equatable {
                 HStack(alignment: .center, spacing: 6) {
                     HStack(alignment: .center, spacing: 5) {
                         Image(systemName: effectiveSymbol)
-                            .font(.system(size: K9IconSize.compact, weight: .semibold))
+                            .font(.k9Icon(K9IconSize.compact, weight: .semibold))
                             .foregroundStyle(isEmphasized ? Color.white : effectiveTone.symbolColor)
                             .frame(width: 14, height: 14, alignment: .center)
                         Text((task.isLocal || task.isFeatureEval) ? task.displayBadgeTag : "\(task.kind.shortLabel) #\(String(task.number))")
-                            .font(K9Type.code)
+                            .font(.k9(.meta, weight: .medium, design: .monospaced))
                             .foregroundStyle(isEmphasized ? Color.white.opacity(0.92) : K9TextColor.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -689,21 +689,21 @@ private struct TaskRowView: View, Equatable {
                 }
 
                 Text(task.title)
-                    .font(K9Type.bodyMedium)
+                    .font(.k9(.body, weight: .medium))
                     .foregroundStyle(isEmphasized ? Color.white : Color.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
                 if let subtitle = rowSubtitleText {
                     Text(subtitle)
-                        .font(K9Type.caption)
+                        .font(.k9(.meta, weight: .medium))
                         .foregroundStyle(isEmphasized ? Color.white.opacity(0.84) : K9TextColor.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(height: 15, alignment: .leading)
                 } else if task.isFeatureEval {
                     Text(" ")
-                        .font(K9Type.caption)
+                        .font(.k9(.meta, weight: .medium))
                         .frame(height: 15, alignment: .leading)
                         .opacity(0)
                         .accessibilityHidden(true)
@@ -718,7 +718,7 @@ private struct TaskRowView: View, Equatable {
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                     }
-                    .font(K9Type.caption)
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : K9TextColor.secondary)
                     .layoutPriority(1)
 
@@ -1029,9 +1029,9 @@ private struct TaskRowView: View, Equatable {
     private func rowQuietCounter(text: String, symbol: String, hue: K9Hue? = nil, inverted: Bool) -> some View {
         HStack(alignment: .center, spacing: 2.5) {
             Image(systemName: symbol)
-                .font(.system(size: 9.5, weight: .medium))
+                .font(.k9Icon(9.5, weight: .medium))
             Text(text)
-                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                .font(.k9(.meta, weight: .medium, design: .rounded))
                 .monospacedDigit()
                 .lineLimit(1)
         }
@@ -1285,11 +1285,11 @@ private struct InboxRowView: View, Equatable {
                 case .task(let task, let group, let draftCount):
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: group.symbolName)
-                            .font(.system(size: K9IconSize.compact, weight: .semibold))
+                            .font(.k9Icon(K9IconSize.compact, weight: .semibold))
                             .foregroundStyle(isEmphasized ? Color.white : group.hue.symbolColor)
                             .frame(width: 14, height: 14, alignment: .center)
                         Text((task.isLocal || task.isFeatureEval) ? task.displayBadgeTag : "\(task.kind.shortLabel) #\(String(task.number))")
-                            .font(K9Type.code)
+                            .font(.k9(.meta, weight: .medium, design: .monospaced))
                             .foregroundStyle(isEmphasized ? Color.white.opacity(0.9) : K9TextColor.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -1306,20 +1306,20 @@ private struct InboxRowView: View, Equatable {
                         .layoutPriority(1)
                     }
                     Text(task.title)
-                        .font(K9Type.bodyMedium)
+                        .font(.k9(.body, weight: .medium))
                         .foregroundStyle(isEmphasized ? Color.white : Color.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     if group == .decision, let reason = task.decisionReason, !reason.isEmpty {
                         Text(reason)
-                            .font(K9Type.caption)
+                            .font(.k9(.meta, weight: .medium))
                             .foregroundStyle(isEmphasized ? Color.white.opacity(0.85) : K9TextColor.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
                     HStack(alignment: .center, spacing: 6) {
                         Text("@\(task.author) · \(task.relativeUpdatedAge)")
-                            .font(K9Type.caption)
+                            .font(.k9(.meta, weight: .medium))
                             .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : K9TextColor.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -1344,11 +1344,11 @@ private struct InboxRowView: View, Equatable {
                 case .draft(let draft, let relatedTask):
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "doc.text.fill")
-                            .font(.system(size: K9IconSize.compact, weight: .semibold))
+                            .font(.k9Icon(K9IconSize.compact, weight: .semibold))
                             .foregroundStyle(isEmphasized ? Color.white : K9Hue.amber.symbolColor)
                             .frame(width: 14, height: 14, alignment: .center)
                         Text(String(localized: "Draft #\(String(draft.id)) · \(draft.targetLabel + (relatedTask?.repoLabelSuffix ?? ""))"))
-                            .font(K9Type.code)
+                            .font(.k9(.meta, weight: .medium, design: .monospaced))
                             .foregroundStyle(isEmphasized ? Color.white.opacity(0.9) : K9TextColor.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -1361,13 +1361,13 @@ private struct InboxRowView: View, Equatable {
                             .layoutPriority(1)
                     }
                     Text(relatedTask?.title ?? draft.body)
-                        .font(K9Type.bodyMedium)
+                        .font(.k9(.body, weight: .medium))
                         .foregroundStyle(isEmphasized ? Color.white : Color.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     HStack(alignment: .center, spacing: 6) {
                         Text(draft.body.replacingOccurrences(of: "\n", with: " "))
-                            .font(K9Type.caption)
+                            .font(.k9(.meta, weight: .medium))
                             .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : K9TextColor.secondary)
                             .lineLimit(1)
                         if let relatedTask, relatedTask.hasUnreadComments {
@@ -1425,10 +1425,10 @@ private struct TaskRowMiniPill: View {
     var body: some View {
         HStack(alignment: .center, spacing: 3) {
             Image(systemName: symbol)
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.k9Icon(9.5, weight: .semibold))
                 .frame(height: 12, alignment: .center)
             Text(text)
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .font(.k9(.micro, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .lineLimit(1)
         }

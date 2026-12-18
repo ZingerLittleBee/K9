@@ -166,7 +166,7 @@ struct ProjectSettingsView: View {
     private func messageCard(_ message: String) -> some View {
         SettingsCard(kind: .projects) {
             Text(message)
-                .font(.system(size: 12))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(14)
@@ -182,7 +182,7 @@ struct ProjectSettingsView: View {
         } content: {
             VStack(alignment: .leading, spacing: 8) {
                 Text("K9 found these problems while loading config.toml. Fix them in the file.")
-                    .font(.system(size: 11.5))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 ForEach(Array(problems.enumerated()), id: \.offset) { _, problem in
@@ -195,7 +195,7 @@ struct ProjectSettingsView: View {
                             lineHeight: 16
                         )
                         Text(verbatim: problem)
-                            .font(.system(size: 11.5))
+                            .font(.k9(.caption))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -237,7 +237,7 @@ struct ProjectSettingsView: View {
                 ? String(localized: "No description yet. Agents and triage read this line.")
                 : project.description
         )
-        .font(.system(size: 12))
+        .font(.k9(.caption))
         .foregroundStyle(project.description.isEmpty ? K9TextColor.tertiary : Color.primary)
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14)
@@ -292,7 +292,7 @@ struct ProjectSettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             if let error = modalState.rowErrors[modalState.projectRowID(project.id)] {
                 Text(verbatim: error)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9Hue.red.textColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -354,7 +354,7 @@ private struct ProjectDocumentRow: View {
         } footer: {
             if !warning.isEmpty {
                 Text(verbatim: warning)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9Hue.amber.textColor)
                     .fixedSize(horizontal: false, vertical: true)
             }

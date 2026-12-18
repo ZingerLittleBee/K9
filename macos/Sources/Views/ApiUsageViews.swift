@@ -37,18 +37,18 @@ struct ApiUsageSummaryTiles: View {
     private func tile(_ title: String, _ totals: ApiUsageTotals) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.system(size: 11, weight: .medium))
+                .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
             Text(verbatim: totals.isFullySubscription ? String(localized: "Subscription") : K9Formatter.usd(totals.costUsd))
-                .font(.system(size: 18, weight: .semibold, design: .rounded))
+                .font(.k9(.largeTitle, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(totals.calls > 0 ? Color.primary : K9TextColor.tertiary)
                 .contentTransition(.numericText())
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(String(localized: "\(totals.calls) calls"))
-                .font(.system(size: 10.5, design: .monospaced))
+                .font(.k9(.meta, design: .monospaced))
                 .foregroundStyle(K9TextColor.tertiary)
                 .lineLimit(1)
         }
@@ -173,7 +173,7 @@ struct ApiUsageDailyChart: View, Equatable {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Last 30 Days")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                 Spacer(minLength: 8)
                 if let selected {
@@ -248,11 +248,11 @@ struct ApiUsageDailyChart: View, Equatable {
     private func selectionSummary(day: Date, summary: DaySummary) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(day, format: .dateTime.month(.abbreviated).day())
-                .font(.system(size: 11, weight: .semibold))
+                .font(.k9(.meta, weight: .semibold))
             Text(verbatim: K9Formatter.usd(summary.cost))
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .font(.k9(.meta, weight: .medium, design: .monospaced))
             Text(String(localized: "\(summary.calls) calls"))
-                .font(.system(size: 10.5, design: .monospaced))
+                .font(.k9(.meta, design: .monospaced))
                 .foregroundStyle(K9TextColor.tertiary)
         }
         .lineLimit(1)
@@ -426,21 +426,21 @@ struct ApiUsagePurposeList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("This Month by Purpose")
-                .font(.system(size: 11, weight: .medium))
+                .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
                 ForEach(purposes) { item in
                     GridRow {
                         Text(ApiUsagePurpose.label(for: item.purpose))
-                            .font(.system(size: 12))
+                            .font(.k9(.caption))
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Text(String(localized: "\(item.calls) calls"))
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .font(.k9(.meta, design: .monospaced))
                             .foregroundStyle(K9TextColor.tertiary)
                             .gridColumnAlignment(.trailing)
                         Text(verbatim: item.isFullySubscription ? String(localized: "Subscription") : K9Formatter.usd(item.costUsd))
-                            .font(.system(size: 11.5, weight: .medium, design: item.isFullySubscription ? .default : .monospaced))
+                            .font(.k9(.caption, weight: .medium, design: item.isFullySubscription ? .default : .monospaced))
                             .monospacedDigit()
                             .gridColumnAlignment(.trailing)
                     }
@@ -469,17 +469,17 @@ struct TaskApiUsageCardView: View {
             HStack(alignment: .center, spacing: 6) {
                 if usage.totals.isFullySubscription {
                     Text("Subscription")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.k9(.meta, weight: .semibold))
                         .foregroundStyle(K9TextColor.secondary)
                 } else {
                     Text(verbatim: usage.totals.isFullyUnpriced ? String(localized: "No Price") : K9Formatter.usd(usage.totals.costUsd))
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(.k9(.meta, weight: .semibold, design: .monospaced))
                         .foregroundStyle(usage.totals.isFullyUnpriced ? K9Hue.amber.textColor : Color.primary)
                 }
                 Text(verbatim: "·")
                     .foregroundStyle(K9TextColor.tertiary)
                 Text(String(localized: "\(usage.totals.calls) calls"))
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.k9(.meta, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
             }
             .help(usage.totals.breakdownText)
@@ -497,10 +497,10 @@ struct TaskApiUsageCardView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 6) {
                 Text(verbatim: stamp(entry.createdAt))
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.k9(.meta, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
                 Text(ApiUsagePurpose.label(for: entry.purpose))
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.k9(.caption, weight: .semibold))
                     .lineLimit(1)
                 if !entry.ok {
                     K9MetaTag(text: String(localized: "Call Failed"), symbolName: "exclamationmark.triangle", hue: .red)
@@ -511,20 +511,20 @@ struct TaskApiUsageCardView: View {
                     K9MetaTag(text: String(localized: "Subscription"))
                 } else if let cost = entry.costUsd {
                     Text(verbatim: K9Formatter.usd(cost))
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .font(.k9(.meta, weight: .medium, design: .monospaced))
                 } else {
                     K9MetaTag(text: String(localized: "No Price"), hue: .amber)
                 }
             }
             HStack(alignment: .center, spacing: 6) {
                 Text(verbatim: "\(entry.provider) · \(entry.model)")
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.k9(.meta, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 4)
                 Text(String(localized: "In \(K9Formatter.compactCount(entry.inputTokens)) · Out \(K9Formatter.compactCount(entry.outputTokens)) · Cache \(K9Formatter.compactCount(entry.cacheReadTokens + entry.cacheWriteTokens))"))
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.k9(.meta, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .fixedSize()

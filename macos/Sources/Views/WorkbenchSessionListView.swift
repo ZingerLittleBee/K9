@@ -89,14 +89,14 @@ struct WorkbenchSessionListView: View {
         } label: {
             HStack(alignment: .center, spacing: 7) {
                 Image(systemName: "square.and.pencil")
-                    .font(.system(size: K9IconSize.compact, weight: .semibold))
+                    .font(.k9Icon(K9IconSize.compact, weight: .semibold))
                     .foregroundStyle(K9Hue.purple.symbolColor)
                     .frame(width: 14, height: 14, alignment: .center)
                 Text(String(localized: "New Conversation"))
-                    .font(K9Type.bodyMedium)
+                    .font(.k9(.body, weight: .medium))
                 Spacer(minLength: 0)
                 Text(verbatim: "⇧⌘N")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9TextColor.tertiary)
             }
             .foregroundStyle(Color.primary)
@@ -126,11 +126,11 @@ struct WorkbenchSessionListView: View {
     private var searchField: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 11, weight: .medium))
+                .font(.k9Icon(11, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary)
             TextField(String(localized: "Search conversations"), text: $searchText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(.k9(.caption))
                 .focused($isSearchFocused)
                 .onExitCommand {
                     searchText = ""
@@ -141,7 +141,7 @@ struct WorkbenchSessionListView: View {
                     searchText = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
+                        .font(.k9Icon(11))
                         .foregroundStyle(K9TextColor.tertiary)
                 }
                 .buttonStyle(.plain)
@@ -168,10 +168,10 @@ struct WorkbenchSessionListView: View {
         } label: {
             HStack(alignment: .center, spacing: 3.5) {
                 Text(title)
-                    .font(isActive ? K9Type.captionSemibold : K9Type.caption)
+                    .font(.k9(.meta, weight: isActive ? .semibold : .medium))
                 if count > 0 {
                     Text(String(count))
-                        .font(K9Type.micro)
+                        .font(.k9(.micro, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(isActive ? K9TextColor.secondary : K9TextColor.tertiary)
                 }
@@ -216,7 +216,7 @@ struct WorkbenchSessionListView: View {
                                 }
                             } header: {
                                 Text(group.title)
-                                    .font(K9Type.captionSemibold)
+                                    .font(.k9(.meta, weight: .semibold))
                                     .foregroundStyle(K9TextColor.tertiary)
                                     .padding(.horizontal, 10)
                                     .padding(.top, 8)
@@ -248,10 +248,10 @@ struct WorkbenchSessionListView: View {
         return VStack(spacing: 8) {
             Spacer()
             Image(systemName: symbol)
-                .font(.system(size: 26, weight: .light))
+                .font(.k9Icon(26, weight: .light))
                 .foregroundStyle(K9TextColor.tertiary)
             Text(message)
-                .font(.system(size: 11.5))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.tertiary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
@@ -278,13 +278,13 @@ struct WorkbenchSessionListView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(session.title)
-                            .font(.system(size: 12.5, weight: isUnread ? .semibold : .medium))
+                            .font(.k9(.body, weight: isUnread ? .semibold : .medium))
                             .foregroundStyle(Color.primary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Spacer(minLength: 4)
                         Text(WorkbenchFormat.listStamp(session.updatedAt))
-                            .font(.system(size: 10.5))
+                            .font(.k9(.meta))
                             .monospacedDigit()
                             .foregroundStyle(isUnread ? Color.accentColor : K9TextColor.tertiary)
                             .opacity(isHovered ? 0 : 1)
@@ -296,16 +296,16 @@ struct WorkbenchSessionListView: View {
                         HStack(spacing: 4) {
                             if let toolName = session.activity?.toolName, session.activity?.phase == "tool" {
                                 Image(systemName: WorkbenchFormat.toolSymbol(toolName))
-                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .font(.k9Icon(9.5, weight: .semibold))
                             }
                             Text(WorkbenchFormat.activityLabel(session.activity))
-                                .font(.system(size: 11.5, weight: .medium))
+                                .font(.k9(.caption, weight: .medium))
                                 .lineLimit(1)
                         }
                         .foregroundStyle(K9Hue.purple.textColor)
                     } else if let preview {
                         Text(preview)
-                            .font(.system(size: 11.5))
+                            .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.secondary)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
@@ -383,11 +383,11 @@ struct WorkbenchSessionListView: View {
                 .frame(width: 7, height: 7)
         } else if session.isArchived {
             Image(systemName: "archivebox")
-                .font(.system(size: 9.5, weight: .medium))
+                .font(.k9Icon(9.5, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary)
         } else {
             Image(systemName: "bubble.left")
-                .font(.system(size: 9.5, weight: .medium))
+                .font(.k9Icon(9.5, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary.opacity(0.8))
         }
     }

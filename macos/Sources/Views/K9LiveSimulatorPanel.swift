@@ -492,13 +492,13 @@ struct K9LiveSimulatorPanel: View {
                         .fill(statusDotColor)
                         .frame(width: 6.5, height: 6.5)
                     Text(displayName)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.k9(.caption, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if store.simulators.count > 1 {
                         Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 8.5, weight: .semibold))
+                            .font(.k9Icon(8.5, weight: .semibold))
                             .foregroundStyle(K9TextColor.tertiary)
                     }
                 }
@@ -529,7 +529,7 @@ struct K9LiveSimulatorPanel: View {
                     }
                 } label: {
                     Text(taskId)
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .font(.k9(.meta, weight: .medium, design: .monospaced))
                         .foregroundStyle(K9Hue.blue.textColor)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
@@ -545,7 +545,7 @@ struct K9LiveSimulatorPanel: View {
                 }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.k9Icon(10.5, weight: .semibold))
                     .foregroundStyle(hoveredButton == "close" ? Color.primary : K9TextColor.secondary)
                     .frame(width: 24, height: 24, alignment: .center)
                     .background(
@@ -580,22 +580,22 @@ struct K9LiveSimulatorPanel: View {
                             .frame(width: 6.5, height: 6.5)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(sim.name)
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.k9(.caption, weight: .medium))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                             if let taskId = sim.taskId {
                                 Text(taskId)
-                                    .font(.system(size: 10, design: .monospaced))
+                                    .font(.k9(.micro, design: .monospaced))
                                     .foregroundStyle(K9TextColor.secondary)
                             } else {
                                 Text(String(sim.udid.prefix(8)))
-                                    .font(.system(size: 10, design: .monospaced))
+                                    .font(.k9(.micro, design: .monospaced))
                                     .foregroundStyle(K9TextColor.tertiary)
                             }
                         }
                         Spacer(minLength: 10)
                         Image(systemName: "checkmark")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(.k9Icon(10.5, weight: .semibold))
                             .foregroundStyle(Color.accentColor)
                             .frame(width: 14, height: 14, alignment: .center)
                             .opacity(isSelected ? 1 : 0)
@@ -724,25 +724,25 @@ struct K9LiveSimulatorPanel: View {
                 ProgressView()
                     .controlSize(.regular)
                 Text("Connecting to Simulator...")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
 
             case .booting:
                 ProgressView()
                     .controlSize(.regular)
                 Text("Booting Simulator...")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
 
             case .shutdown:
                 Image(systemName: "iphone.slash")
-                    .font(.system(size: 28, weight: .light))
+                    .font(.k9Icon(28, weight: .light))
                     .foregroundStyle(K9TextColor.secondary)
                 Text("Simulator is Shutdown")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.k9(.body, weight: .semibold))
                     .foregroundStyle(.primary)
                 Text(displayName)
-                    .font(.system(size: 11.5))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .multilineTextAlignment(.center)
                 Button {
@@ -752,7 +752,6 @@ struct K9LiveSimulatorPanel: View {
                         title: String(localized: "Boot Simulator"),
                         symbolName: "power",
                         iconSize: 11,
-                        fontSize: 12,
                         weight: .semibold
                     )
                 }
@@ -762,12 +761,12 @@ struct K9LiveSimulatorPanel: View {
 
             case .unavailable(let reason):
                 Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 26, weight: .light))
+                    .font(.k9Icon(26, weight: .light))
                     .foregroundStyle(K9Hue.amber.symbolColor)
                 Text("Unable to Stream Simulator")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.k9(.body, weight: .semibold))
                 Text(reason)
-                    .font(.system(size: 11))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.secondary)
                     .multilineTextAlignment(.center)
                 Button("Open in Simulator.app") {
@@ -833,11 +832,11 @@ struct K9LiveSimulatorPanel: View {
 
             HStack(spacing: 6) {
                 Text(streamStatusSummary)
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .font(.k9(.micro, weight: .medium, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
                 Spacer()
                 Text(String(udid.prefix(8)))
-                    .font(.system(size: 10, weight: .regular, design: .monospaced))
+                    .font(.k9(.micro, weight: .regular, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
             }
         }
@@ -856,9 +855,9 @@ struct K9LiveSimulatorPanel: View {
         return Button(action: action) {
             VStack(spacing: 2) {
                 Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.k9Icon(12, weight: .medium))
                 Text(title)
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.k9(.micro, weight: .medium))
                     .lineLimit(1)
             }
             .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)

@@ -32,7 +32,6 @@ struct DiskAuditCardView: View {
                         title: String(localized: "Scan Disk"),
                         symbolName: "magnifyingglass",
                         iconSize: 10.5,
-                        fontSize: 11.5,
                         weight: .semibold,
                         isLoading: store.isAuditingDisk
                     )
@@ -49,7 +48,6 @@ struct DiskAuditCardView: View {
                         title: String(localized: "Safe Clean"),
                         symbolName: "sparkles.rectangle.stack",
                         iconSize: 10.5,
-                        fontSize: 11.5,
                         weight: .semibold,
                         isLoading: store.isCleaningDisk
                     )
@@ -110,7 +108,7 @@ struct DiskAuditCardView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(repoErrors, id: \.key) { repo in
                                 Text(verbatim: "\(repo.key): \(repo.error ?? "")")
-                                    .font(.system(size: 11.5))
+                                    .font(.k9(.caption))
                                     .foregroundStyle(K9Hue.amber.textColor)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -120,14 +118,14 @@ struct DiskAuditCardView: View {
                     if let cleanup = store.lastDiskCleanupResult {
                         HStack(alignment: .center, spacing: 6) {
                             Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 11.5))
+                                .font(.k9Icon(11.5))
                                 .foregroundStyle(K9Hue.green.symbolColor)
                             Text(
                                 String(
                                     localized: "Last cleanup reclaimed \(K9Formatter.formatBytes(cleanup.reclaimedBytes)) (\(String(cleanup.removedWorktrees.count)) worktrees, \(String(cleanup.removedSimulatorUdids.count)) simulators, \(String(cleanup.removedDerivedData.count)) DerivedData)."
                                 )
                             )
-                            .font(.system(size: 11.5))
+                            .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.secondary)
                         }
                     }
@@ -163,17 +161,17 @@ struct DiskAuditCardView: View {
                             .padding(.top, 6)
                         } label: {
                             Text(String(localized: "Inspect \(String(report.safeCleanItemsCount())) safe-to-clean items"))
-                                .font(.system(size: 11.5, weight: .medium))
+                                .font(.k9(.caption, weight: .medium))
                                 .foregroundStyle(K9TextColor.secondary)
                         }
                     }
                 } else {
                     HStack(alignment: .center, spacing: 10) {
                         Image(systemName: "internaldrive")
-                            .font(.system(size: 15))
+                            .font(.k9Icon(15))
                             .foregroundStyle(K9TextColor.tertiary)
                         Text(String(localized: "Scan local Git worktrees, CoreSimulator devices, and Xcode DerivedData into safety buckets before reclaiming disk space."))
-                            .font(.system(size: 12))
+                            .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -193,12 +191,12 @@ struct DiskAuditCardView: View {
     private func bucketTile(bucket: WorktreeSafetyBucket, count: Int) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(bucket.displayLabel)
-                .font(.system(size: 11, weight: .medium))
+                .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(String(count))
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.k9(.largeTitle, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(count > 0 ? bucket.tone.textColor : K9TextColor.secondary)
             }
@@ -218,13 +216,13 @@ struct DiskAuditCardView: View {
     private func sizeSummaryChip(label: String, value: String, detail: String, highlight: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary)
             Text(value)
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .font(.k9(.body, weight: .semibold, design: .monospaced))
                 .foregroundStyle(highlight ? K9Hue.green.textColor : Color.primary)
             Text(detail)
-                .font(.system(size: 10.5))
+                .font(.k9(.meta))
                 .foregroundStyle(K9TextColor.secondary)
         }
         .padding(.horizontal, 10)
@@ -249,17 +247,17 @@ struct DiskAuditCardView: View {
             K9MetaTag(text: category)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name)
-                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .font(.k9(.caption, weight: .medium, design: .monospaced))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(reason)
-                    .font(.system(size: 10.5))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 6)
             Text(K9Formatter.formatBytes(bytes))
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .font(.k9(.meta, weight: .semibold, design: .monospaced))
                 .foregroundStyle(K9TextColor.secondary)
         }
         .padding(8)
@@ -295,7 +293,6 @@ struct ReflectLessonsCardView: View {
                         title: String(localized: "Run Reflect"),
                         symbolName: "sparkles",
                         iconSize: 10.5,
-                        fontSize: 11.5,
                         weight: .semibold,
                         isLoading: store.isRunningReflect
                     )
@@ -325,13 +322,13 @@ struct ReflectLessonsCardView: View {
                         }
                     } trailing: {
                         Text(String(localized: "\(String(report.decisionRowsAnalyzed)) decision rows"))
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.k9(.meta, design: .monospaced))
                             .foregroundStyle(K9TextColor.tertiary)
                     }
 
                     if report.lessons.isEmpty {
                         Text(String(localized: "No recurring failure patterns clustered yet. Run more tasks or trigger Reflect after new runs."))
-                            .font(.system(size: 12))
+                            .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.secondary)
                     } else {
                         VStack(alignment: .leading, spacing: 8) {
@@ -342,19 +339,19 @@ struct ReflectLessonsCardView: View {
                                         K9MetaTag(text: lesson.tierLabel, symbolName: "shield")
                                         K9MetaTag(text: "x\(String(lesson.occurrences))", monospaced: true)
                                         Text(lesson.title)
-                                            .font(.system(size: 12, weight: .semibold))
+                                            .font(.k9(.caption, weight: .semibold))
                                             .lineLimit(2)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
                                     if !lesson.summary.isEmpty {
                                         Text(lesson.summary)
-                                            .font(.system(size: 11.5))
+                                            .font(.k9(.caption))
                                             .foregroundStyle(K9TextColor.secondary)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
                                     if !lesson.recommendedFix.isEmpty {
                                         Text(String(localized: "Recommended: \(lesson.recommendedFix)"))
-                                            .font(.system(size: 11, weight: .medium))
+                                            .font(.k9(.meta, weight: .medium))
                                             .foregroundStyle(.primary.opacity(0.88))
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
@@ -374,7 +371,7 @@ struct ReflectLessonsCardView: View {
                     }
                 } else {
                     Text(String(localized: "Distill recurring failures, CI retries, and review findings into actionable architecture, CI invariant, or test lessons."))
-                        .font(.system(size: 12))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

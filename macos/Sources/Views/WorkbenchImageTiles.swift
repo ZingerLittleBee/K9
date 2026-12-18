@@ -76,9 +76,9 @@ private struct WorkbenchImageTile: View {
                 } else if failed {
                     VStack(spacing: 4) {
                         Image(systemName: "photo.badge.exclamationmark")
-                            .font(.system(size: 16, weight: .medium))
+                            .font(.k9Icon(16, weight: .medium))
                         Text(String(localized: "Image unavailable"))
-                            .font(.system(size: 10))
+                            .font(.k9(.micro))
                             .lineLimit(2)
                             .multilineTextAlignment(.center)
                     }

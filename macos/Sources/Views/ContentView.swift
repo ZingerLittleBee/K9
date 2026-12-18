@@ -442,7 +442,7 @@ struct ContentView: View {
             }
         } label: {
             Image(systemName: "sidebar.left")
-                .font(.system(size: 13, weight: .regular))
+                .font(.k9Icon(13, weight: .regular))
                 .foregroundStyle(isSidebarToggleHovered || (!usesInlineSidebar && isSidebarDrawerPresented) ? Color.primary : K9TextColor.secondary)
                 .frame(width: 26, height: 24, alignment: .center)
                 .background(
@@ -764,14 +764,14 @@ struct ContentView: View {
         HStack(alignment: .center, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
                 Text(store.selectedTab.title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.k9(.body, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
                 if showsHeaderSubtitle {
                     Text(headerSubtitleText)
-                        .font(.system(size: 11.5, weight: .regular))
+                        .font(.k9(.caption, weight: .regular))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
@@ -832,7 +832,7 @@ struct ContentView: View {
                         }
                     } label: {
                         Image(systemName: "iphone")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.k9Icon(12, weight: .medium))
                             .foregroundStyle(isSimOpen ? Color.accentColor : (hoveredTopAction == "simToggle" ? Color.primary : K9TextColor.secondary))
                             .frame(width: 26, height: 24, alignment: .center)
                             .background(
@@ -867,7 +867,7 @@ struct ContentView: View {
                         }
                     } label: {
                         Image(systemName: "globe")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.k9Icon(12, weight: .medium))
                             .foregroundStyle(isPreviewOpen ? Color.accentColor : (hoveredTopAction == "previewToggle" ? Color.primary : K9TextColor.secondary))
                             .frame(width: 26, height: 24, alignment: .center)
                             .background(
@@ -935,7 +935,7 @@ struct ContentView: View {
                             .disabled(!store.connectionState.isConnected || store.isPerformingAction)
                         } label: {
                             Image(systemName: "ellipsis")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.k9Icon(12, weight: .medium))
                                 .foregroundStyle(K9TextColor.secondary)
                                 .frame(width: 26, height: 24, alignment: .center)
                                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -1016,16 +1016,16 @@ struct ContentView: View {
                     ZStack(alignment: .leading) {
                         ForEach(options, id: \.self) { option in
                             Text(K9HarnessMark.displayTitle(for: option))
-                                .font(.system(size: 11.5, weight: .medium))
+                                .font(.k9(.caption, weight: .medium))
                                 .hidden()
                         }
                         Text(K9HarnessMark.displayTitle(for: activeValue))
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.k9(.caption, weight: .medium))
                             .foregroundStyle((isHovered || isOpen) ? Color.primary : K9TextColor.secondary)
                     }
                 }
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
+                    .font(.k9Icon(8.5, weight: .semibold))
                     .foregroundStyle(K9TextColor.tertiary)
             }
             .padding(.horizontal, compact ? 5 : 8)
@@ -1074,7 +1074,7 @@ struct ContentView: View {
 
         return Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .medium))
+                .font(.k9Icon(12, weight: .medium))
                 .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
                 .frame(width: 26, height: 24, alignment: .center)
                 .background(
@@ -1164,7 +1164,7 @@ struct ContentView: View {
                     lineHeight: 16
                 )
                 Text("K9 server is stopped. Start the daemon to resume live polling, Rex monitoring, and IPC actions.")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
             }
         } trailing: {
@@ -1175,7 +1175,6 @@ struct ContentView: View {
                     title: String(localized: "Start K9 Server"),
                     symbolName: "play.fill",
                     iconSize: 10,
-                    fontSize: 11.5,
                     weight: .semibold
                 )
             }
@@ -1204,7 +1203,7 @@ struct ContentView: View {
                         lineHeight: 16
                     )
                     Text(error)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.k9(.caption, weight: .medium))
                         .lineLimit(2)
                     Button {
                         withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
@@ -1212,7 +1211,7 @@ struct ContentView: View {
                         }
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.k9Icon(10, weight: .bold))
                             .foregroundStyle(K9TextColor.secondary)
                             .frame(width: 20, height: 20, alignment: .center)
                             .contentShape(Rectangle())
@@ -1242,7 +1241,7 @@ struct ContentView: View {
                         lineHeight: 16
                     )
                     Text(notice)
-                        .font(K9Type.subhead)
+                        .font(.k9(.caption, weight: .medium))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }

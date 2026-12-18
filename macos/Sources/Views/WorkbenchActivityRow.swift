@@ -42,23 +42,23 @@ struct WorkbenchActivityRow: View {
                     .frame(width: 16, height: 16)
                 if let activity, activity.phase == "tool", let name = activity.toolName {
                     Image(systemName: WorkbenchFormat.toolSymbol(name))
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.k9Icon(10.5, weight: .semibold))
                         .foregroundStyle(K9Hue.purple.symbolColor)
                 } else if isWriting {
                     Image(systemName: "square.and.pencil")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.k9Icon(10.5, weight: .semibold))
                         .foregroundStyle(K9Hue.purple.symbolColor)
                 } else if isStreamingResponse {
                     Image(systemName: "text.bubble")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.k9Icon(10.5, weight: .semibold))
                         .foregroundStyle(K9Hue.purple.symbolColor)
                 }
                 Text(label)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9Hue.purple.textColor)
                 if let detail = detailText {
                     Text(verbatim: detail)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.k9(.meta, design: .monospaced))
                         .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -66,10 +66,10 @@ struct WorkbenchActivityRow: View {
                 Spacer(minLength: 6)
                 if let activity {
                     Text(String(localized: "Step \(activity.step)"))
-                        .font(.system(size: 10.5))
+                        .font(.k9(.meta))
                         .foregroundStyle(K9TextColor.tertiary)
                     Text(WorkbenchFormat.elapsed(since: activity.turnStartedAt, now: context.date))
-                        .font(.system(size: 10.5, design: .monospaced))
+                        .font(.k9(.meta, design: .monospaced))
                         .foregroundStyle(K9TextColor.tertiary)
                 }
             }

@@ -60,7 +60,7 @@ struct SettingsSheetField<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(K9Type.subhead)
+                .font(.k9(.caption, weight: .medium))
             if labelsContent {
                 content()
                     .accessibilityLabel(Text(title))
@@ -69,12 +69,12 @@ struct SettingsSheetField<Content: View>: View {
             }
             if let error, !error.isEmpty {
                 Text(error)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9Hue.red.textColor)
                     .fixedSize(horizontal: false, vertical: true)
             } else if let hint, !hint.isEmpty {
                 Text(hint)
-                    .font(.system(size: 11))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -96,7 +96,7 @@ struct SettingsSheetError: View {
                 lineHeight: 16
             )
             Text(message)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.k9(.caption, weight: .medium))
                 .foregroundStyle(K9Hue.red.textColor)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -109,7 +109,7 @@ struct SettingsSheetStaticValue: View {
 
     var body: some View {
         Text(verbatim: text)
-            .font(.system(size: 12, design: .monospaced))
+            .font(.k9(.caption, design: .monospaced))
             .foregroundStyle(K9TextColor.secondary)
             .lineLimit(1)
             .truncationMode(.middle)
@@ -152,7 +152,6 @@ struct SettingsSheetFooter: View {
                     title: primaryTitle,
                     symbolName: primarySymbol,
                     iconSize: 11.5,
-                    fontSize: 12,
                     weight: .semibold,
                     isLoading: isSubmitting
                 )
@@ -413,7 +412,7 @@ struct ProviderEditorSheet: View {
                 onClose: { dismiss() }
             ) {
                 Text("Saved to config.toml. Only the variable name is stored, never the key.")
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -421,7 +420,7 @@ struct ProviderEditorSheet: View {
             SettingsSheetField(title: String(localized: "Name"), hint: nameHint, error: nameError) {
                 TextField("", text: $name, prompt: Text(verbatim: "claude"))
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .font(.k9(.body, design: .monospaced))
             }
 
             SettingsSheetField(title: String(localized: "Type")) {
@@ -453,25 +452,25 @@ struct ProviderEditorSheet: View {
             SettingsSheetField(title: String(localized: "Model")) {
                 TextField("", text: $model, prompt: Text(verbatim: modelPlaceholder))
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .font(.k9(.body, design: .monospaced))
             }
 
             if isSubscription {
                 Text("Uses your ChatGPT sign-in. Calls draw on your ChatGPT plan and are not billed per token.")
-                    .font(.system(size: 11.5))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 SettingsSheetField(title: String(localized: "API Key Environment Variable"), hint: keyEnvHint, error: keyEnvError) {
                     TextField("", text: $apiKeyEnv, prompt: Text(verbatim: ProviderEditorSheet.defaultKeyEnv(for: type)))
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12.5, design: .monospaced))
+                        .font(.k9(.body, design: .monospaced))
                 }
 
                 SettingsSheetField(title: String(localized: "API Key"), hint: apiKeyValueHint) {
                     SecureField("", text: $apiKeyValue)
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12.5, design: .monospaced))
+                        .font(.k9(.body, design: .monospaced))
                 }
 
                 SettingsSheetField(
@@ -481,7 +480,7 @@ struct ProviderEditorSheet: View {
                 ) {
                     TextField("", text: $baseURL, prompt: Text(verbatim: "https://"))
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12.5, design: .monospaced))
+                        .font(.k9(.body, design: .monospaced))
                 }
 
                 Divider()
@@ -536,7 +535,7 @@ struct ProviderEditorSheet: View {
     private var billingSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Billing")
-                .font(K9Type.sectionTitle)
+                .font(.k9(.body, weight: .semibold))
 
             SettingsSheetField(
                 title: String(localized: "Monthly Budget (USD)"),
@@ -545,7 +544,7 @@ struct ProviderEditorSheet: View {
             ) {
                 TextField("", text: $budget, prompt: Text("No Limit"))
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .font(.k9(.body, design: .monospaced))
             }
 
             SettingsSheetField(
@@ -570,15 +569,15 @@ struct ProviderEditorSheet: View {
     private func priceField(_ title: String, text: Binding<String>, catalog: Double?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.system(size: 11, weight: .medium))
+                .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
             TextField("", text: text, prompt: Text(verbatim: catalog.map { Self.editableAmount($0) } ?? "—"))
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12.5, design: .monospaced))
+                .font(.k9(.body, design: .monospaced))
                 .accessibilityLabel(Text(title))
             if let error = priceError(text.wrappedValue) {
                 Text(error)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9Hue.red.textColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -744,7 +743,7 @@ struct EngineEditorSheet: View {
                 onClose: { dismiss() }
             ) {
                 Text("The command K9 runs in a Rex tab to write code.")
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -752,13 +751,13 @@ struct EngineEditorSheet: View {
             SettingsSheetField(title: String(localized: "Name"), hint: nameHint, error: nameError) {
                 TextField("", text: $name, prompt: Text(verbatim: "claude"))
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .font(.k9(.body, design: .monospaced))
             }
 
             SettingsSheetField(title: String(localized: "Command"), hint: commandHint) {
                 TextField("", text: $command, prompt: Text(verbatim: "claude"))
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .font(.k9(.body, design: .monospaced))
             }
 
             SettingsSheetField(
@@ -766,7 +765,7 @@ struct EngineEditorSheet: View {
                 hint: String(localized: "One per line, or separated by spaces.")
             ) {
                 TextEditor(text: $argsText)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.k9(.caption, design: .monospaced))
                     .frame(minHeight: 56, maxHeight: 110)
                     .padding(6)
                     .scrollContentBackground(.hidden)
@@ -794,7 +793,7 @@ struct EngineEditorSheet: View {
 
             SettingsSheetField(title: String(localized: "Preview"), labelsContent: false) {
                 Text(preview)
-                    .font(.system(size: 11.5, design: .monospaced))
+                    .font(.k9(.caption, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -968,7 +967,7 @@ struct NewSimulatorSheet: View {
                 onClose: { dismiss() }
             ) {
                 Text("Creates an iOS simulator with simctl on this Mac.")
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -983,7 +982,7 @@ struct NewSimulatorSheet: View {
                         lineHeight: 16
                     )
                     Text(unavailableMessage)
-                        .font(.system(size: 11.5))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1019,7 +1018,7 @@ struct NewSimulatorSheet: View {
             HStack(alignment: .center, spacing: 8) {
                 K9Checkbox(isOn: $addToPool, accessibilityTitle: String(localized: "Add to the simulator pool"))
                 Text("Add to the simulator pool")
-                    .font(.system(size: 12.5))
+                    .font(.k9(.body))
                     .onTapGesture {
                         addToPool.toggle()
                     }
@@ -1144,7 +1143,7 @@ struct ProjectEditorSheet: View {
                 onClose: { dismiss() }
             ) {
                 Text("Projects group the repositories K9 watches and share one document with their agents.")
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1162,7 +1161,7 @@ struct ProjectEditorSheet: View {
                 SettingsSheetField(title: String(localized: "Project ID"), error: idError) {
                     TextField("", text: $projectId)
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12.5, design: .monospaced))
+                        .font(.k9(.body, design: .monospaced))
                 }
             }
 
@@ -1458,7 +1457,7 @@ struct RepoEditorSheet: View {
                 onClose: { dismiss() }
             ) {
                 Text(verbatim: project.name)
-                    .font(K9Type.subhead)
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
             }
@@ -1482,7 +1481,7 @@ struct RepoEditorSheet: View {
                     SettingsSheetField(title: String(localized: "Repository Key"), error: keyError) {
                         TextField("", text: $key)
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12.5, design: .monospaced))
+                            .font(.k9(.body, design: .monospaced))
                     }
                 }
                 SettingsSheetField(
@@ -1491,7 +1490,7 @@ struct RepoEditorSheet: View {
                 ) {
                     TextField("", text: $slug)
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12.5, design: .monospaced))
+                        .font(.k9(.body, design: .monospaced))
                         .onChange(of: slug) { _, newValue in
                             guard repo == nil, !didUserEditWorkflow,
                                   let inferred = SettingsGitOriginHelper.inferGitHubSync(slug: newValue) else { return }
@@ -1534,7 +1533,7 @@ struct RepoEditorSheet: View {
                 ) {
                     TextField("", text: $deviceInstallCommand)
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12.5, design: .monospaced))
+                        .font(.k9(.body, design: .monospaced))
                 }
             }
 
@@ -1545,7 +1544,7 @@ struct RepoEditorSheet: View {
                 ) {
                     TextField("", text: $previewCommand, prompt: Text(verbatim: "npm run dev -- --port {{PORT}}"))
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12.5, design: .monospaced))
+                        .font(.k9(.body, design: .monospaced))
                 }
             }
 
@@ -1570,12 +1569,12 @@ struct RepoEditorSheet: View {
                 ) {
                     TextField("", text: $baseBranch)
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12.5, design: .monospaced))
+                        .font(.k9(.body, design: .monospaced))
                 }
                 SettingsSheetField(title: String(localized: "Worktree Directory"), hint: worktreeHint) {
                     TextField("", text: $worktreeRoot)
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12.5, design: .monospaced))
+                        .font(.k9(.body, design: .monospaced))
                 }
             }
 
@@ -1586,7 +1585,7 @@ struct RepoEditorSheet: View {
                         : String(localized: "K9 checks the clone and its origin when you save without polling GitHub. Dispatch tasks locally with ⌘N or Workbench."))
                     : String(localized: "K9 checks the clone and its origin when you save.")
             )
-            .font(.system(size: 11))
+            .font(.k9(.meta))
             .foregroundStyle(K9TextColor.tertiary)
             .fixedSize(horizontal: false, vertical: true)
 

@@ -24,7 +24,7 @@ struct FollowupRunActivityView: View {
     }
 
     private var titleFont: Font {
-        .system(size: compact ? 11 : 11.5)
+        .k9(compact ? .meta : .caption)
     }
 
     var body: some View {
@@ -40,7 +40,7 @@ struct FollowupRunActivityView: View {
                 }
                 if rows.isEmpty {
                     Text(runningFallback)
-                        .font(.system(size: compact ? 11.5 : 12))
+                        .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -56,7 +56,7 @@ struct FollowupRunActivityView: View {
                     HStack(alignment: .center, spacing: 4) {
                         Text(workedTitle)
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 8.5, weight: .semibold))
+                            .font(.k9Icon(8.5, weight: .semibold))
                             .rotationEffect(.degrees(isOpen ? 90 : 0))
                             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isOpen)
                         Spacer(minLength: 0)
@@ -200,11 +200,11 @@ struct TranscriptRowsView: View {
         case .user:
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: "person.fill")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.k9Icon(10, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
                     .frame(width: 14)
                 Text(row.text)
-                    .font(.system(size: compact ? 11.5 : 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(.primary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -247,7 +247,7 @@ private struct TranscriptDisclosureChevron: View {
 
     var body: some View {
         Image(systemName: "chevron.right")
-            .font(.system(size: 8.5, weight: .semibold))
+            .font(.k9Icon(8.5, weight: .semibold))
             .foregroundStyle(K9TextColor.tertiary)
             .rotationEffect(.degrees(isOpen ? 90 : 0))
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isOpen)
@@ -259,7 +259,7 @@ private struct TranscriptRowIcon: View {
 
     var body: some View {
         Image(systemName: symbolName)
-            .font(.system(size: 10.5, weight: .medium))
+            .font(.k9Icon(10.5, weight: .medium))
             .foregroundStyle(K9TextColor.secondary)
             .frame(width: 14)
             .accessibilityHidden(true)
@@ -281,7 +281,7 @@ private struct TranscriptReasoningRow: View {
                     TranscriptDisclosureChevron(isOpen: isOpen)
                     Spacer(minLength: 0)
                 }
-                .font(.system(size: compact ? 11 : 11.5))
+                .font(.k9(compact ? .meta : .caption))
                 .foregroundStyle(K9TextColor.secondary)
                 .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
                 .contentShape(Rectangle())
@@ -291,7 +291,7 @@ private struct TranscriptReasoningRow: View {
 
             if isOpen {
                 Text(text)
-                    .font(.system(size: compact ? 11 : 11.5))
+                    .font(.k9(compact ? .meta : .caption))
                     .lineSpacing(2)
                     .foregroundStyle(K9TextColor.secondary)
                     .textSelection(.enabled)
@@ -327,7 +327,7 @@ private struct TranscriptToolGroupRow: View {
                         .controlSize(.mini)
                 } else if failedCount > 0 {
                     Label(String(localized: "\(failedCount) failed"), systemImage: "xmark.circle")
-                        .font(.system(size: 10.5))
+                        .font(.k9(.meta))
                         .foregroundStyle(K9Hue.red.textColor)
                         .labelStyle(.titleAndIcon)
                         .fixedSize()
@@ -335,7 +335,7 @@ private struct TranscriptToolGroupRow: View {
                 TranscriptDisclosureChevron(isOpen: isOpen)
                 Spacer(minLength: 0)
             }
-            .font(.system(size: compact ? 11 : 11.5))
+            .font(.k9(compact ? .meta : .caption))
             .foregroundStyle(K9TextColor.secondary)
             .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
             .contentShape(Rectangle())
@@ -415,9 +415,7 @@ private struct TranscriptToolRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     TranscriptRowIcon(symbolName: Self.symbolName(for: tool.kind))
                     Text(tool.title)
-                        .font(titleIsCode
-                            ? .system(size: compact ? 10.5 : 11, weight: .regular, design: .monospaced)
-                            : .system(size: compact ? 11 : 11.5))
+                        .font(titleIsCode ? .k9(.meta, design: .monospaced) : .k9(compact ? .meta : .caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(isOpen ? nil : 1)
                         .truncationMode(.middle)
@@ -451,7 +449,7 @@ private struct TranscriptToolRow: View {
                 .accessibilityLabel(String(localized: "Running"))
         case .done:
             Image(systemName: "checkmark")
-                .font(.system(size: 9, weight: .semibold))
+                .font(.k9Icon(9, weight: .semibold))
                 .foregroundStyle(K9TextColor.tertiary)
                 .accessibilityLabel(String(localized: "Done"))
         case .failed:
@@ -459,13 +457,13 @@ private struct TranscriptToolRow: View {
                 tool.exitCode.map { String(localized: "Exit \($0)") } ?? String(localized: "Failed"),
                 systemImage: "xmark.circle"
             )
-            .font(.system(size: 10.5))
+            .font(.k9(.meta))
             .foregroundStyle(K9Hue.red.textColor)
             .labelStyle(.titleAndIcon)
             .fixedSize()
         case .noResult:
             Label(String(localized: "No result"), systemImage: "minus.circle")
-                .font(.system(size: 10.5))
+                .font(.k9(.meta))
                 .foregroundStyle(K9TextColor.tertiary)
                 .labelStyle(.titleAndIcon)
                 .fixedSize()
@@ -477,7 +475,7 @@ private struct TranscriptToolRow: View {
         VStack(alignment: .leading, spacing: 6) {
             if let detail = tool.detail, !detail.isEmpty {
                 Text(detail)
-                    .font(.system(size: 10.5, design: tool.kind == .command ? .monospaced : .default))
+                    .font(.k9(.meta, design: tool.kind == .command ? .monospaced : .default))
                     .foregroundStyle(K9TextColor.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -486,7 +484,7 @@ private struct TranscriptToolRow: View {
                 ZStack(alignment: .topTrailing) {
                     ScrollView(.vertical) {
                         Text(output)
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .font(.k9(.meta, design: .monospaced))
                             .foregroundStyle(.primary)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -501,7 +499,7 @@ private struct TranscriptToolRow: View {
                         copyOutput(output)
                     } label: {
                         Image(systemName: copiedOutput ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.k9Icon(9.5, weight: .semibold))
                             .foregroundStyle(copiedOutput ? K9Hue.green.symbolColor : K9TextColor.secondary)
                             .frame(width: 22, height: 20)
                             .background(
@@ -524,12 +522,12 @@ private struct TranscriptToolRow: View {
                 )
                 if tool.outputTruncated {
                     Text(String(localized: "Output truncated."))
-                        .font(.system(size: 10.5))
+                        .font(.k9(.meta))
                         .foregroundStyle(K9TextColor.tertiary)
                 }
             } else if tool.status == .done || tool.status == .failed {
                 Text(String(localized: "No output."))
-                    .font(.system(size: 10.5))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
             }
         }

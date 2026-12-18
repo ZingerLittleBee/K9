@@ -183,9 +183,9 @@ struct SetupGuideView: View {
                     } label: {
                         HStack(alignment: .center, spacing: 4) {
                             Image(systemName: "chevron.left")
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(.k9Icon(10.5, weight: .semibold))
                             Text("Back")
-                                .font(.system(size: 12.5, weight: .medium))
+                                .font(.k9(.body, weight: .medium))
                         }
                         .foregroundStyle(K9TextColor.secondary)
                         .contentShape(Rectangle())
@@ -275,7 +275,7 @@ struct SetupGuideView: View {
                 title: title,
                 symbolName: symbolName,
                 iconSize: 11.5,
-                fontSize: 12.5,
+                textStyle: .body,
                 weight: .semibold,
                 isLoading: isLoading
             )
@@ -371,7 +371,7 @@ private struct SetupGuideRail: View {
             HStack(alignment: .center, spacing: 9) {
                 K9BrandGlyph(size: 28)
                 Text("Setup")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.k9(.body, weight: .semibold))
             }
             .padding(.horizontal, 16)
             .padding(.top, 20)
@@ -389,7 +389,7 @@ private struct SetupGuideRail: View {
             if store.setupGuideStep != .ready {
                 Button(action: onSkip) {
                     Text("Skip Setup")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.k9(.caption, weight: .medium))
                         .foregroundStyle(K9TextColor.tertiary)
                         .contentShape(Rectangle())
                 }
@@ -427,7 +427,7 @@ private struct SetupGuideRail: View {
                 indicator(step, isCurrent: isCurrent)
                     .frame(width: 18, height: 18)
                 Text(step.title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.k9(.body, weight: .medium))
                     .foregroundStyle(isCurrent ? Color.primary : Color.primary.opacity(0.84))
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -457,7 +457,7 @@ private struct SetupGuideRail: View {
     private func indicator(_ step: SetupGuideStep, isCurrent: Bool) -> some View {
         if isDone(step) {
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 15, weight: .medium))
+                .font(.k9Icon(15, weight: .medium))
                 .foregroundStyle(K9Hue.green.symbolColor)
         } else {
             ZStack {
@@ -467,7 +467,7 @@ private struct SetupGuideRail: View {
                         lineWidth: 1
                     )
                 Text(verbatim: String(step.rawValue + 1))
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.k9(.micro, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(isCurrent ? Color.primary : K9TextColor.tertiary)
             }

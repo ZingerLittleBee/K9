@@ -63,7 +63,7 @@ struct RuntimeView: View {
     private var headerRow: some View {
         K9AdaptiveRow(alignment: .center, horizontalSpacing: 12, verticalSpacing: 8) {
             Text("Live daemon telemetry, leased simulators, active Rex sessions, and server event stream.")
-                .font(K9Type.subhead)
+                .font(.k9(.caption, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         } trailing: {
@@ -170,11 +170,11 @@ struct RuntimeView: View {
             HStack(alignment: .center, spacing: 6) {
                 HStack(alignment: .center, spacing: 5) {
                     Image(systemName: symbol)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.k9Icon(11.5, weight: .semibold))
                         .foregroundStyle(K9TextColor.secondary)
                         .frame(width: 14, height: 14, alignment: .center)
                     Text(title)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.k9(.meta, weight: .semibold))
                         .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                 }
@@ -185,11 +185,11 @@ struct RuntimeView: View {
             }
 
             Text(value)
-                .font(K9Type.heroTitle)
+                .font(.k9(.title, weight: .semibold))
                 .lineLimit(1)
 
             Text(detail)
-                .font(K9Type.microMono)
+                .font(.k9(.micro, weight: .medium, design: .monospaced))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -229,11 +229,11 @@ struct RuntimeView: View {
             HStack(alignment: .center, spacing: 6) {
                 HStack(alignment: .center, spacing: 5) {
                     Image(systemName: symbol)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.k9Icon(11.5, weight: .semibold))
                         .foregroundStyle(K9TextColor.secondary)
                         .frame(width: 14, height: 14, alignment: .center)
                     Text(title)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.k9(.meta, weight: .semibold))
                         .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                 }
@@ -246,12 +246,12 @@ struct RuntimeView: View {
             HStack(alignment: .center, spacing: 8) {
                 K9HarnessBadge(name: activeValue, size: 22, fallbackSymbol: symbol)
                 Text(K9HarnessMark.displayTitle(for: activeValue))
-                    .font(K9Type.heroTitle)
+                    .font(.k9(.title, weight: .semibold))
                     .lineLimit(1)
             }
 
             Text(detail)
-                .font(K9Type.microMono)
+                .font(.k9(.micro, weight: .medium, design: .monospaced))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -289,12 +289,12 @@ struct RuntimeView: View {
     private var simulatorsCard: some View {
         K9SectionCard(title: String(localized: "iOS Simulator Pool"), symbolName: "iphone", expandVertically: true) {
             Text(String(localized: "\(String(store.busySimulatorCount)) / \(String(store.simulators.count)) leased"))
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .font(.k9(.meta, weight: .medium, design: .monospaced))
                 .foregroundStyle(K9TextColor.secondary)
         } content: {
             if store.simulators.isEmpty {
                 Text("No simulators registered in config.toml.")
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.tertiary)
                     .padding(14)
             } else {
@@ -304,15 +304,15 @@ struct RuntimeView: View {
                         K9AdaptiveRow(alignment: .center, horizontalSpacing: 10, verticalSpacing: 8) {
                             HStack(alignment: .center, spacing: 10) {
                                 Image(systemName: "iphone")
-                                    .font(.system(size: 14, weight: .medium))
+                                    .font(.k9Icon(14, weight: .medium))
                                     .foregroundStyle(sim.isBusy ? Color.accentColor : K9Hue.green.symbolColor)
                                     .frame(width: 18, height: 18, alignment: .center)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(sim.name)
-                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .font(.k9(.body, weight: .semibold))
                                         .lineLimit(1)
                                     Text(sim.udid)
-                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .font(.k9(.meta, design: .monospaced))
                                         .foregroundStyle(K9TextColor.tertiary)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
@@ -329,7 +329,7 @@ struct RuntimeView: View {
                                         title: String(localized: "View"),
                                         symbolName: "iphone",
                                         iconSize: 10.5,
-                                        fontSize: 11
+                                        textStyle: .meta
                                     )
                                 }
                                 .buttonStyle(.bordered)
@@ -374,12 +374,12 @@ struct RuntimeView: View {
     private var rexSessionsCard: some View {
         K9SectionCard(title: String(localized: "Active Rex Sessions"), symbolName: "terminal", expandVertically: true) {
             Text(String(localized: "\(String(store.rexSessions.count)) active"))
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .font(.k9(.meta, weight: .medium, design: .monospaced))
                 .foregroundStyle(K9TextColor.secondary)
         } content: {
             if store.rexSessions.isEmpty {
                 Text("No active Rex sessions detected.")
-                    .font(.system(size: 12))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.tertiary)
                     .padding(14)
             } else {
@@ -393,13 +393,13 @@ struct RuntimeView: View {
                         VStack(alignment: .leading, spacing: 7) {
                             HStack(alignment: .center, spacing: 10) {
                                 Image(systemName: "terminal.fill")
-                                    .font(.system(size: 13))
+                                    .font(.k9Icon(13))
                                     .foregroundStyle(Color.accentColor)
                                     .frame(width: 18, height: 18, alignment: .center)
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(alignment: .center, spacing: 6) {
                                         Text(session.label)
-                                            .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                                            .font(.k9(.body, weight: .semibold, design: .monospaced))
                                         if !tabs.isEmpty {
                                             K9StatusBadge(
                                                 text: tabs.count == 1
@@ -410,7 +410,7 @@ struct RuntimeView: View {
                                         }
                                     }
                                     Text("id \(shortSessionId(session.sessionId))")
-                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .font(.k9(.meta, design: .monospaced))
                                         .foregroundStyle(K9TextColor.tertiary)
                                 }
                                 Spacer()
@@ -422,7 +422,7 @@ struct RuntimeView: View {
                                             title: String(localized: "Inspect"),
                                             symbolName: "arrow.right.circle",
                                             iconSize: 11,
-                                            fontSize: 11
+                                            textStyle: .meta
                                         )
                                     }
                                     .buttonStyle(.bordered)
@@ -497,28 +497,28 @@ struct RuntimeView: View {
                 HStack(alignment: .center, spacing: 10) {
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "text.alignleft")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.k9Icon(11.5, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 14, height: 14, alignment: .center)
                         Text("Server Logs")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.k9(.caption, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                     }
                     Text(String(localized: "\(String(filteredLogs.count)) lines"))
-                        .font(.system(size: 10.5, design: .monospaced))
+                        .font(.k9(.meta, design: .monospaced))
                         .foregroundStyle(Color.white.opacity(0.6))
                         .lineLimit(1)
                 }
             } trailing: {
                 HStack(alignment: .center, spacing: 5) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 10.5))
+                        .font(.k9Icon(10.5))
                         .foregroundStyle(Color.white.opacity(0.5))
                         .frame(width: 12, height: 12, alignment: .center)
                     TextField("Filter logs...", text: $logFilter)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 11.5))
+                        .font(.k9(.caption))
                         .foregroundStyle(.white)
                         .frame(minWidth: 110, idealWidth: 160, maxWidth: 180)
                 }
@@ -535,7 +535,7 @@ struct RuntimeView: View {
 
             if filteredLogs.isEmpty {
                 Text("No server logs available yet.")
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.k9(.caption, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(0.5))
                     .frame(maxWidth: .infinity, minHeight: 300, maxHeight: 300)
                     .background(Color(red: 0.095, green: 0.105, blue: 0.125))
@@ -545,7 +545,7 @@ struct RuntimeView: View {
                         LazyVStack(alignment: .leading, spacing: 4) {
                             ForEach(Array(filteredLogs.enumerated()), id: \.offset) { idx, line in
                                 Text(line)
-                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .font(.k9(.caption, design: .monospaced))
                                     .foregroundStyle(logLineColor(line))
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)

@@ -155,12 +155,12 @@ struct ProjectDocumentEditor: View {
             ) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: project.name)
-                        .font(K9Type.subhead)
+                        .font(.k9(.caption, weight: .medium))
                         .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                     if !project.instructionsPath.isEmpty {
                         Text(verbatim: project.instructionsPath)
-                            .font(K9Type.code)
+                            .font(.k9(.meta, weight: .medium, design: .monospaced))
                             .foregroundStyle(K9TextColor.tertiary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -250,7 +250,7 @@ struct ProjectDocumentEditor: View {
                 .frame(height: editorHeight)
 
             Text("HTML comments are not sent. The document is added to every agent prompt of this project, and a short excerpt goes to the model provider used for triage. Edits apply to new runs.")
-                .font(.system(size: 11))
+                .font(.k9(.meta))
                 .foregroundStyle(K9TextColor.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -274,7 +274,7 @@ struct ProjectDocumentEditor: View {
 
             HStack(alignment: .center, spacing: 8) {
                 statusLine
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.k9(.caption, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Button("Cancel", action: requestClose)
@@ -287,7 +287,6 @@ struct ProjectDocumentEditor: View {
                         title: String(localized: "Save"),
                         symbolName: "checkmark",
                         iconSize: 11.5,
-                        fontSize: 12,
                         weight: .semibold,
                         isLoading: isSaving
                     )
@@ -355,7 +354,7 @@ struct ProjectDocumentEditor: View {
             switch mode {
             case .edit:
                 TextEditor(text: $text)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.k9(.caption, design: .monospaced))
                     .padding(6)
                     .scrollContentBackground(.hidden)
                     .disabled(document == nil || isDrafting)
@@ -387,7 +386,7 @@ struct ProjectDocumentEditor: View {
     private var previewContent: some View {
         if Self.visibleText(text).isEmpty {
             Text("Not written yet")
-                .font(.system(size: 12))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.tertiary)
         } else {
             K9MarkdownBody(markdown: text)
