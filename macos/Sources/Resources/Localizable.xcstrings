@@ -6070,6 +6070,40 @@
         }
       }
     },
+    "Defer for Later": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Defer for Later"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂缓"
+          }
+        }
+      }
+    },
+    "Deferred by the maintainer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deferred by the maintainer"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "维护者已暂缓"
+          }
+        }
+      }
+    },
     "Describe an issue in the selected screenshots, ask a question, or request a UI fix and new browser capture...": {
       "extractionState": "manual",
       "localizations": {
@@ -7086,6 +7120,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "K9 会盯住你添加的 GitHub 仓库，在每个 PR 和 issue 上运行编码 agent，每个任务都在独立的 git worktree 和 Rex 标签页里进行。没有你的批准，任何内容都不会发到 GitHub。"
+          }
+        }
+      }
+    },
+    "Move it out of Needs You until you resume it": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move it out of Needs You until you resume it"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移出待我处理，直到你手动恢复"
+          }
+        }
+      }
+    },
+    "Move it out of Needs You; a new comment on the issue brings it back": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move it out of Needs You; a new comment on the issue brings it back"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移出待我处理；issue 有新评论时自动恢复"
           }
         }
       }

@@ -3451,7 +3451,7 @@ struct InspectorView: View {
                 .help(String(localized: "Open a new K9 Agent conversation with this task attached"))
             }
 
-            if task.status != .archived && task.status != .onHold && task.status != .needsDecision {
+            if task.status != .archived && task.status != .onHold && task.status != .needsDecision && !task.isFeatureEval {
                 Button {
                     Task { await store.holdTask(task) }
                 } label: {
@@ -3618,6 +3618,20 @@ struct InspectorView: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
+
+                Button {
+                    Task { await store.holdTask(task, reason: String(localized: "Deferred by the maintainer")) }
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Defer for Later"), symbolName: "tray.and.arrow.down")
+                }
+                .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(isPendingEvalRun || store.isPerformingAction || !store.connectionState.isConnected)
+                .help(
+                    task.hasGitHubItem
+                        ? String(localized: "Move it out of Needs You; a new comment on the issue brings it back")
+                        : String(localized: "Move it out of Needs You until you resume it")
+                )
 
                 Button(role: .destructive) {
                     onRequestRejectEvaluation(RejectEvaluationContext(task: task))
