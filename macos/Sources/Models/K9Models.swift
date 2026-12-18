@@ -1549,6 +1549,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let conflictFilesJson: String?
     public let autoMergeMethod: String?
     public let autoMergeSha: String?
+    public let autoMergeSkipCIRaw: Int
     public let ciFixLoopActiveRaw: Int
     public let ciFixAttempt: Int
     public let ciFixMaxAttempts: Int
@@ -1663,6 +1664,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         case conflictFilesJson = "conflict_files_json"
         case autoMergeMethod = "auto_merge_method"
         case autoMergeSha = "auto_merge_sha"
+        case autoMergeSkipCIRaw = "auto_merge_skip_ci"
         case ciFixLoopActiveRaw = "ci_fix_loop_active"
         case ciFixAttempt = "ci_fix_attempt"
         case ciFixMaxAttempts = "ci_fix_max_attempts"
@@ -1769,6 +1771,13 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         conflictFilesJson = try container.decodeIfPresent(String.self, forKey: .conflictFilesJson)
         autoMergeMethod = try container.decodeIfPresent(String.self, forKey: .autoMergeMethod)
         autoMergeSha = try container.decodeIfPresent(String.self, forKey: .autoMergeSha)
+        if let intVal = try? container.decodeIfPresent(Int.self, forKey: .autoMergeSkipCIRaw) {
+            autoMergeSkipCIRaw = intVal
+        } else if let boolVal = try? container.decodeIfPresent(Bool.self, forKey: .autoMergeSkipCIRaw) {
+            autoMergeSkipCIRaw = boolVal ? 1 : 0
+        } else {
+            autoMergeSkipCIRaw = 0
+        }
         if let intVal = try? container.decodeIfPresent(Int.self, forKey: .ciFixLoopActiveRaw) {
             ciFixLoopActiveRaw = intVal
         } else if let boolVal = try? container.decodeIfPresent(Bool.self, forKey: .ciFixLoopActiveRaw) {
@@ -1979,6 +1988,10 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
 
     public var isCIFixLoopActive: Bool {
         ciFixLoopActiveRaw != 0
+    }
+
+    public var autoMergeSkipsCI: Bool {
+        autoMergeSkipCIRaw != 0
     }
 
     public var ciFixShortSha: String? {

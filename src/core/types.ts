@@ -532,6 +532,7 @@ export interface TaskRecord {
   conflict_files_json: string | null;
   auto_merge_method: "squash" | "merge" | "rebase" | null;
   auto_merge_sha: string | null;
+  auto_merge_skip_ci: number;
   ci_fix_loop_active: number;
   ci_fix_attempt: number;
   ci_fix_max_attempts: number;

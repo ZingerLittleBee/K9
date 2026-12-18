@@ -14716,6 +14716,23 @@
         }
       }
     },
+    "K9 will merge and clean up as soon as GitHub allows it, without waiting for CI to finish.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 will merge and clean up as soon as GitHub allows it, without waiting for CI to finish."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub 允许合并后 K9 会立即合并并清理，不等 CI 跑完。"
+          }
+        }
+      }
+    },
     "Move Down": {
       "extractionState": "manual",
       "localizations": {
@@ -35892,6 +35909,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "因与 %@ 存在合并冲突而暂停。K9 将先解决冲突，再等待 CI 通过后自动合并。"
+          }
+        }
+      }
+    },
+    "Paused for merge conflicts with %@. K9 will resolve conflicts first, then merge without waiting for CI.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused for merge conflicts with %@. K9 will resolve conflicts first, then merge without waiting for CI."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "因与 %@ 存在合并冲突而暂停。K9 将先解决冲突，然后不等 CI 直接合并。"
           }
         }
       }

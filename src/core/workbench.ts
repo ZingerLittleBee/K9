@@ -1071,7 +1071,9 @@ function taskDetail({ host, config }: ToolContext, input: Record<string, unknown
     autonomy: task.autonomy_level ?? `default (${config.autonomy.default_level})`,
     preview: previewDetail(host.db, task.id),
     ci_checks: checks?.slice(0, 15).map((check) => `${check.name}: ${check.conclusion || check.status}`),
-    auto_merge: task.auto_merge_method ? `armed (${task.auto_merge_method})` : undefined,
+    auto_merge: task.auto_merge_method
+      ? `armed (${task.auto_merge_method}${task.auto_merge_skip_ci === 1 ? ", no CI wait" : ""})`
+      : undefined,
     ci_fix_loop: task.ci_fix_loop_active ? `round ${task.ci_fix_attempt}/${task.ci_fix_max_attempts}` : undefined,
     decision_brief: parseJson<Record<string, unknown>>(task.decision_brief_json) ?? undefined,
     issue_brief: parseJson<Record<string, unknown>>(task.issue_brief_json) ?? undefined,

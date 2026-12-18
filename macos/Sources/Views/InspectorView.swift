@@ -942,6 +942,16 @@ struct InspectorView: View {
         let methodTitle = task.autoMergeMethodEnum?.title ?? "Merge"
         let hasLocalCommits = artifacts.diffSummary?.hasAheadCommits == true
         let isConflicting = conflictState == .conflicting
+        let detail: String = switch (isConflicting, task.autoMergeSkipsCI) {
+        case (true, true):
+            String(localized: "Paused for merge conflicts with \(task.baseRef). K9 will resolve conflicts first, then merge without waiting for CI.")
+        case (true, false):
+            String(localized: "Paused for merge conflicts with \(task.baseRef). K9 will resolve conflicts first before waiting for CI to auto-merge.")
+        case (false, true):
+            String(localized: "K9 will merge and clean up as soon as GitHub allows it, without waiting for CI to finish.")
+        case (false, false):
+            String(localized: "Monitoring GitHub CI every 20s. K9 will merge and clean up automatically once all checks pass.")
+        }
 
         return K9AdaptiveRow(alignment: .center, horizontalSpacing: 11, verticalSpacing: 10) {
             HStack(alignment: .center, spacing: 11) {
@@ -954,11 +964,7 @@ struct InspectorView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(String(localized: "Auto-Merge Armed (\(methodTitle))"))
                         .font(.k9(.body, weight: .bold))
-                    Text(
-                        isConflicting
-                            ? String(localized: "Paused for merge conflicts with \(task.baseRef). K9 will resolve conflicts first before waiting for CI to auto-merge.")
-                            : String(localized: "Monitoring GitHub CI every 20s. K9 will merge and clean up automatically once all checks pass.")
-                    )
+                    Text(detail)
                         .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)

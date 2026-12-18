@@ -11001,6 +11001,7 @@ async function cleanupAndArchiveTask(
       live_activity: null,
       auto_merge_method: null,
       auto_merge_sha: null,
+      auto_merge_skip_ci: 0,
       ci_fix_loop_active: 0,
       ci_fix_watched_sha: null,
       ci_fix_pushed_at: null,
@@ -11095,6 +11096,7 @@ export async function holdTaskAction(
     live_activity: null,
     auto_merge_method: null,
     auto_merge_sha: null,
+    auto_merge_skip_ci: 0,
     ci_fix_loop_active: 0,
     ci_fix_watched_sha: null,
     ci_fix_pushed_at: null,
@@ -12543,11 +12545,12 @@ async function updateBehindPRBranchAndArm(
     localClean: boolean | null;
     conflictFilesJson: string | null;
     reason: string;
+    skipCI?: boolean;
     log: LogFn;
   }
 ): Promise<{ task: TaskRecord; headSha: string | null; readBack: PRMergeReadBack | null }> {
   const config = scopeConfigForTask(cfg, task);
-  const { method, previousHeadSha, mergeable, localClean, conflictFilesJson, reason, log } = options;
+  const { method, previousHeadSha, mergeable, localClean, conflictFilesJson, reason, skipCI, log } = options;
   const useRebase = method === "rebase";
   log(
     `PR #${task.number} is behind base branch (${reason}); updating branch on GitHub${useRebase ? " via rebase" : ""}...`
@@ -12584,14 +12587,17 @@ async function updateBehindPRBranchAndArm(
     } catch {}
   }
 
-  const armedTask = db.setTaskAutoMerge(task.id, method, newHeadSha) || db.getTask(task.id) || task;
+  const armedTask = db.setTaskAutoMerge(task.id, method, newHeadSha, skipCI) || db.getTask(task.id) || task;
+  const armedSkipsCI = armedTask.auto_merge_skip_ci === 1;
   db.updateTask(task.id, {
-    progress_step: `Updated PR #${task.number} branch from ${baseBranch}; waiting for CI to auto-merge`,
+    progress_step: armedSkipsCI
+      ? `Updated PR #${task.number} branch from ${baseBranch}; merging once GitHub allows it, without waiting for CI`
+      : `Updated PR #${task.number} branch from ${baseBranch}; waiting for CI to auto-merge`,
   });
   recordTaskDecision(task.id, {
     phase: "merge",
     decision: useRebase ? "branch-updated:rebase" : "branch-updated:merge",
-    why: `PR branch was behind ${baseBranch} (${reason}); updated branch and armed CI auto-merge`,
+    why: `PR branch was behind ${baseBranch} (${reason}); updated branch and armed ${armedSkipsCI ? "auto-merge without waiting for CI" : "CI auto-merge"}`,
     evidence: `old=${(previousHeadSha || "unknown").slice(0, 7)} new=${(newHeadSha || "unknown").slice(0, 7)} mergeState=${readBack?.mergeStateStatus || "UNKNOWN"}`,
     result: "armed",
   });
@@ -12632,6 +12638,8 @@ export async function mergePRAction(
 
   const method: MergeMethod =
     options.method === "squash" || options.method === "rebase" ? options.method : "merge";
+  const skipCI = options.waitForCI === false;
+  const armedLabel = skipCI ? "auto-merge without waiting for CI" : "CI auto-merge";
 
   const baseBranch = task.base_branch || config.base_branch;
   const baseRef = resolveBaseRef(task);
@@ -12886,9 +12894,10 @@ export async function mergePRAction(
       localClean,
       conflictFilesJson,
       reason: "mergeStateStatus=BEHIND",
+      skipCI,
       log,
     });
-    log(`Armed CI auto-merge for ${taskId} (${method}) after updating behind branch`);
+    log(`Armed ${armedLabel} for ${taskId} (${method}) after updating behind branch`);
     return { task: updatedBehind.task, armed: true };
   }
 
@@ -12918,15 +12927,19 @@ export async function mergePRAction(
     if (approval.approvedCount > 0) {
       currentCiStatus = "pending";
       autoMergeBranchUpdateAttempts.delete(taskId);
-      const armedTask = db.setTaskAutoMerge(taskId, method, currentHeadSha) || db.getTask(taskId) || task;
+      const armedTask = db.setTaskAutoMerge(taskId, method, currentHeadSha, skipCI) || db.getTask(taskId) || task;
       db.updateTask(taskId, {
-        progress_step: `Auto-approved ${approval.approvedCount} GitHub Actions workflow run(s); waiting for CI to auto-merge`,
+        progress_step: skipCI
+          ? `Auto-approved ${approval.approvedCount} GitHub Actions workflow run(s); merging once GitHub allows it, without waiting for CI`
+          : `Auto-approved ${approval.approvedCount} GitHub Actions workflow run(s); waiting for CI to auto-merge`,
       });
       refreshTaskDecisionBrief(config, db, taskId);
       if (config.notifications.macos_popup) {
         notifyMacOS(
           "K9 · Workflows Approved & Auto-Merge Armed",
-          `Approved CI for PR #${task.number}; waiting for checks to pass`,
+          skipCI
+            ? `Approved CI for PR #${task.number}; merging once GitHub allows it`
+            : `Approved CI for PR #${task.number}; waiting for checks to pass`,
           task.title
         );
       }
@@ -12942,7 +12955,7 @@ export async function mergePRAction(
   if (shouldWaitForCI && (pushedNewCommits || currentCiStatus !== "passing")) {
     const expectedSha = pushedSha || currentHeadSha;
     autoMergeBranchUpdateAttempts.delete(taskId);
-    const armedTask = db.setTaskAutoMerge(taskId, method, expectedSha) || db.getTask(taskId) || task;
+    const armedTask = db.setTaskAutoMerge(taskId, method, expectedSha, false) || db.getTask(taskId) || task;
     log(`Armed CI auto-merge for ${taskId} (${method})`);
     if (config.notifications.macos_popup) {
       notifyMacOS("K9 · Auto-Merge Armed", `Waiting for CI to pass on PR #${task.number}`, task.title);
@@ -12971,9 +12984,10 @@ export async function mergePRAction(
           localClean,
           conflictFilesJson,
           reason: "head branch is not up to date with base branch",
+          skipCI,
           log,
         });
-        log(`Armed CI auto-merge for ${taskId} (${method}) after updating behind branch`);
+        log(`Armed ${armedLabel} for ${taskId} (${method}) after updating behind branch`);
         return { task: updatedBehind.task, armed: true };
       }
       throw err;
@@ -12993,7 +13007,7 @@ export async function mergePRAction(
     if (!confirmedMerged) {
       const expectedSha = pushedSha || readBack.headRefOid || currentHeadSha;
       autoMergeBranchUpdateAttempts.delete(taskId);
-      const armedTask = db.setTaskAutoMerge(taskId, method, expectedSha) || db.getTask(taskId) || task;
+      const armedTask = db.setTaskAutoMerge(taskId, method, expectedSha, skipCI) || db.getTask(taskId) || task;
       db.updateTask(taskId, {
         progress_step: `Merge queued on GitHub (${readBack.state}); watching until confirmed merged`,
       });
@@ -13060,6 +13074,7 @@ function isPRAutoFixActiveOrEligible(config: K9Config, task: TaskRecord): boolea
 }
 
 let checkingArmedAutoMerges = false;
+const MERGE_STATES_WITHOUT_CI: ReadonlySet<string> = new Set(["CLEAN", "UNSTABLE", "HAS_HOOKS", "BEHIND"]);
 
 export async function checkArmedAutoMerges(
   cfg: K9Config,
@@ -13211,6 +13226,8 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
     const latestAfterSync = db.getTask(task.id) || syncedTask;
     const remoteConflict = mergeable === "CONFLICTING" || mergeStateStatus === "DIRTY";
     const hasMergeConflict = prHasMergeConflict(latestAfterSync);
+    const skipsCI = latestAfterSync.auto_merge_skip_ci === 1;
+    const mergeAllowedWithoutCI = skipsCI && MERGE_STATES_WITHOUT_CI.has(mergeStateStatus || "");
     const remoteConflictAlreadyResolvedLocally =
       remoteConflict && (await conflictResolvedLocally(latestAfterSync, ci.ciStatus));
 
@@ -13276,7 +13293,7 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
       continue;
     }
 
-    if (hasMergeConflict || ci.ciStatus === "failing") {
+    if (hasMergeConflict || (ci.ciStatus === "failing" && !mergeAllowedWithoutCI)) {
       if (isPRAutoFixActiveOrEligible(config, latestAfterSync)) {
         const conflictTarget =
           hasMergeConflict && latestAfterSync.ci_fix_loop_active !== 1
@@ -13360,7 +13377,7 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
       continue;
     }
 
-    if (ci.ciStatus === "passing" && !hasMergeConflict) {
+    if (!hasMergeConflict && (ci.ciStatus === "passing" || mergeAllowedWithoutCI)) {
       if (
         task.ci_fix_loop_active === 1 ||
         task.status === "queued" ||
@@ -13495,7 +13512,11 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
 
       mergingTaskIds.add(task.id);
       try {
-        log(`CI passed for ${task.id}; auto-merging PR #${task.number} via ${method}...`);
+        log(
+          ci.ciStatus === "passing"
+            ? `CI passed for ${task.id}; auto-merging PR #${task.number} via ${method}...`
+            : `GitHub allows merging ${task.id} (mergeState=${mergeStateStatus}, CI=${ci.ciStatus}); auto-merging PR #${task.number} via ${method} without waiting for CI...`
+        );
         await mergePR(config.repo, task.number, method, pr.headRefOid || null);
         const readBack = await readBackPRMergeState(config.repo, task.number);
         const confirmedMerged = readBack.state === "MERGED" && Boolean(readBack.mergedAt);
@@ -13530,7 +13551,11 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
         }
         syncAllPRStacks(config, db);
         if (config.notifications.macos_popup) {
-          notifyMacOS(`K9 · Auto-Merged PR #${task.number}`, "CI passed; merged and cleaned up", task.title);
+          notifyMacOS(
+            `K9 · Auto-Merged PR #${task.number}`,
+            ci.ciStatus === "passing" ? "CI passed; merged and cleaned up" : "Merged without waiting for CI and cleaned up",
+            task.title
+          );
         }
         changed = true;
       } catch (err) {

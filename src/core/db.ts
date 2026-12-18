@@ -219,6 +219,7 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN conflict_files_json TEXT",
       "ALTER TABLE tasks ADD COLUMN auto_merge_method TEXT",
       "ALTER TABLE tasks ADD COLUMN auto_merge_sha TEXT",
+      "ALTER TABLE tasks ADD COLUMN auto_merge_skip_ci INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE tasks ADD COLUMN hold_by TEXT",
       "ALTER TABLE tasks ADD COLUMN hold_reason TEXT",
       "ALTER TABLE tasks ADD COLUMN hold_previous_status TEXT",
@@ -962,14 +963,16 @@ export class K9Database {
   setTaskAutoMerge(
     id: string,
     method: "squash" | "merge" | "rebase" | null,
-    sha: string | null
+    sha: string | null,
+    skipCI?: boolean
   ): TaskRecord | null {
     const now = new Date().toISOString();
+    const skip = method === null ? 0 : skipCI === undefined ? null : skipCI ? 1 : 0;
     this.db
       .query(
-        "UPDATE tasks SET auto_merge_method = ?, auto_merge_sha = ?, updated_at = ? WHERE id = ?"
+        "UPDATE tasks SET auto_merge_method = ?, auto_merge_sha = ?, auto_merge_skip_ci = COALESCE(?, auto_merge_skip_ci), updated_at = ? WHERE id = ?"
       )
-      .run(method, sha, now, id);
+      .run(method, sha, skip, now, id);
     return this.getTask(id);
   }
 
