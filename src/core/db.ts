@@ -344,6 +344,14 @@ export class K9Database {
       WHERE status = 'pr_created';
     `);
 
+    this.db.exec(`
+      UPDATE drafts
+      SET status = 'dismissed',
+          resolved_at = COALESCE(resolved_at, created_at)
+      WHERE status = 'pending'
+        AND task_id IN (SELECT id FROM tasks WHERE status = 'archived');
+    `);
+
     this.migrateRepoBaselines();
   }
 
@@ -815,6 +823,9 @@ export class K9Database {
     const sets = [...keys.map((k) => `${k} = ?`), "updated_at = ?"];
     const values = [...keys.map((k) => patch[k] ?? null), now, id];
     this.db.query(`UPDATE tasks SET ${sets.join(", ")} WHERE id = ?`).run(...values);
+    if (patch.status === "archived") {
+      this.dismissPendingDraftsForTask(id);
+    }
     return this.getTask(id);
   }
 
@@ -1121,12 +1132,22 @@ export class K9Database {
     this.db
       .query("UPDATE drafts SET status = 'dismissed', resolved_at = ? WHERE task_id = ? AND status = 'pending'")
       .run(now, input.task_id);
+    const archived = this.getTask(input.task_id)?.status === "archived";
     const res = this.db
       .query(
-        `INSERT INTO drafts (task_id, target_type, target_number, kind, body, status, created_at)
-         VALUES (?, ?, ?, ?, ?, 'pending', ?)`
+        `INSERT INTO drafts (task_id, target_type, target_number, kind, body, status, created_at, resolved_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(input.task_id, input.target_type, input.target_number, input.kind, input.body, now);
+      .run(
+        input.task_id,
+        input.target_type,
+        input.target_number,
+        input.kind,
+        input.body,
+        archived ? "dismissed" : "pending",
+        now,
+        archived ? now : null
+      );
     return this.getDraft(Number(res.lastInsertRowid))!;
   }
 

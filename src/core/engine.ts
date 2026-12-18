@@ -3133,7 +3133,6 @@ export async function skipTaskAction(
   }
   await stopTaskRexUntilSettled(db, task);
   db.releaseSimulator(taskId);
-  db.dismissPendingDraftsForTask(taskId);
   db.closeOpenRuns(taskId);
   const failedFollowupJson = failPendingFollowupMessages(taskId, "Skipped and archived by maintainer");
   notifiedInputForTask.delete(taskId);
@@ -10383,7 +10382,6 @@ async function cleanupAndArchiveTask(
     db.releaseSimulator(task.id);
     await releasePreview(db, task.id, log);
     db.closeOpenRuns(task.id);
-    db.dismissPendingDraftsForTask(task.id);
     notifiedInputForTask.delete(task.id);
     lastTailHash.delete(task.id);
     clearWorkflowApprovalState(task.id);
