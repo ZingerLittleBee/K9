@@ -3742,6 +3742,12 @@ async function dispatchQueuedTasksOnce(
       } else if (task.kind === "pr") {
         const pr = await getPR(config.repo, task.number);
         prForDispatch = pr;
+        if (pr.state === "MERGED" || pr.state === "CLOSED") {
+          throw new StaleRunCancelled(
+            `PR #${task.number} is ${pr.state.toLowerCase()}`,
+            "not-launched:pr-closed"
+          );
+        }
         body = pr.body || "(no description)";
         discussion = discussionSection(pr, "Pull Request");
         db.markCommentsSeen(task.id, latestCommentAt(visibleComments(pr)) || new Date().toISOString());
