@@ -1994,10 +1994,11 @@ async function enqueuePRAtHead(
         });
       }
 
-      if (config.notifications.macos_popup && mappedStatus !== "on_hold") {
-        notifyMacOS(`K9 · ${taskId} (${mappedStatus})`, detailText, pr.title);
+      const screened = db.getTask(taskId);
+      if (screened) {
+        notifyTaskOutcome(config, screened, `K9 · ${taskId} (${mappedStatus})`, detailText, { subtitle: pr.title });
       }
-      return db.getTask(taskId) || task;
+      return screened || task;
     }
   } else if (screenError) {
     if (buildFiles.length > 0) {
@@ -2431,10 +2432,13 @@ export async function enqueueIssue(
       });
     }
     await addIssueLabels(config.repo, issue.number, ["needs-info"]);
-    if (config.notifications.macos_popup) {
-      notifyMacOS("K9 · Issue Needs Info", `#${issue.number} ${issue.title}`, "Draft ready in Inbox");
+    const triaged = db.getTask(taskId);
+    if (triaged) {
+      notifyTaskOutcome(config, triaged, "K9 · Issue Needs Info", `#${issue.number} ${issue.title}`, {
+        subtitle: "Draft ready in Inbox",
+      });
     }
-    return db.getTask(taskId) || task;
+    return triaged || task;
   }
 
   if (action === "needs_decision") {
@@ -2469,10 +2473,13 @@ export async function enqueueIssue(
     if (kind === "issue_feature") {
       await addIssueLabels(config.repo, issue.number, ["needs-review"]);
     }
-    if (config.notifications.macos_popup) {
-      notifyMacOS("K9 · Needs Decision", `#${issue.number} ${issue.title}`, decisionReason || summary);
+    const triaged = db.getTask(taskId);
+    if (triaged) {
+      notifyTaskOutcome(config, triaged, "K9 · Needs Decision", `#${issue.number} ${issue.title}`, {
+        subtitle: decisionReason || summary,
+      });
     }
-    return db.getTask(taskId) || task;
+    return triaged || task;
   }
 
   if (action === "on_hold") {
@@ -6308,16 +6315,6 @@ async function handleNewComments(
     }
   } catch (err) {
     log(`Comment follow-up failed for ${task.id}: ${err instanceof Error ? err.message : String(err)}`);
-    return;
-  }
-  if (config.notifications.macos_popup) {
-    const action =
-      response === "retriage"
-        ? `re-triaging after a reply from ${authors}`
-        : response === "pr_followup"
-          ? `re-checking the review after a comment from ${authors}`
-          : `re-evaluating after a comment from ${authors}`;
-    notifyMacOS("K9 · New Comment", `${label}: ${action}`, item.title);
   }
 }
 
@@ -6793,6 +6790,39 @@ async function runPostRunAutonomy(
 
 let reaping = false;
 
+const NOTIFIED_STATUSES = new Set<TaskStatus>([
+  "needs_decision",
+  "ready_to_merge",
+  "took_over_and_fixed",
+  "fix_ready_for_pr",
+  "needs_review",
+  "needs_device",
+  "needs_info",
+  "close_recommended",
+  "security_blocked",
+  "stalled",
+  "failed",
+]);
+const notifiedOutcomes = new Map<string, string>();
+
+function notifyTaskOutcome(
+  config: K9Config,
+  task: TaskRecord,
+  title: string,
+  detail: string,
+  options: { requested?: boolean; subtitle?: string } = {}
+): void {
+  if (!config.notifications.macos_popup || !NOTIFIED_STATUSES.has(task.status)) {
+    return;
+  }
+  const key = `${task.status}|${task.head_sha || ""}`;
+  if (!options.requested && notifiedOutcomes.get(task.id) === key) {
+    return;
+  }
+  notifiedOutcomes.set(task.id, key);
+  notifyMacOS(title, detail, options.subtitle ?? task.title);
+}
+
 async function requestFollowOnRun(
   taskId: string,
   log: LogFn,
@@ -7261,17 +7291,6 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
                     ? `Pushed conflict fix (${attempt}/${maxAttempts}); monitoring mergeability & CI...`
                     : `Pushed CI fix (${attempt}/${maxAttempts}); monitoring GitHub CI...`,
                 });
-                if (config.notifications.macos_popup) {
-                  notifyMacOS(
-                    isConflictRun
-                      ? `K9 · Pushed Conflict Fix ${attempt}/${maxAttempts} (${task.id})`
-                      : `K9 · Pushed CI Fix ${attempt}/${maxAttempts} (${task.id})`,
-                    isConflictRun
-                      ? `Pushed ${pushRes.pushedSha.slice(0, 7)}; watching mergeability and GitHub CI`
-                      : `Pushed ${pushRes.pushedSha.slice(0, 7)}; watching GitHub CI until green`,
-                    task.title
-                  );
-                }
               } else {
                 const maxAttempts = refreshedTask.ci_fix_max_attempts || 5;
                 db.setTaskCIFixLoop(task.id, {
@@ -7325,15 +7344,15 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
               }
             }
           }
-        } else if (config.notifications.macos_popup) {
-          notifyMacOS(
-            `K9 · ${task.id} (${completionPatch.status || result.status})`,
-            result.summary,
-            task.title
-          );
         }
         log(`Completed ${task.id} -> ${completionPatch.status || result.status}`);
         await requestFollowOnRun(task.id, log, () => advanceRunQueue(config, db, task.id, log));
+        const settled = db.getTask(task.id);
+        if (settled && settled.ci_fix_loop_active !== 1 && !db.nextPendingRun(task.id)) {
+          notifyTaskOutcome(config, settled, `K9 · ${task.id} (${settled.status})`, result.summary, {
+            requested: run?.requested_by === "operator" || run?.requested_by === "k9_agent",
+          });
+        }
         changed = true;
         continue;
       } catch (err) {
@@ -8665,24 +8684,18 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
             hold_comment_count: null,
           });
           await enqueuePR(config, db, pr.number, { fromPoll: true, log });
-          if (config.notifications.macos_popup) {
-            const wakeMsg = !pr.isDraft && heldAsDraft
-              ? `PR #${pr.number} marked Ready for Review; resumed from On Hold`
-              : `PR #${pr.number} updated with new commits; resumed from On Hold`;
-            notifyMacOS("K9 · Resumed from On Hold", wakeMsg, pr.title);
-          }
         } else if (
           typeof existing.hold_comment_count === "number" &&
           pr.commentsCount > existing.hold_comment_count
         ) {
-          unholdTaskAction(db, taskId, log);
-          if (config.notifications.macos_popup) {
-            notifyMacOS(
-              "K9 · Resumed from On Hold",
-              `PR #${pr.number} received a new comment; resumed from On Hold`,
-              pr.title
-            );
-          }
+          const woken = unholdTaskAction(db, taskId, log);
+          notifyTaskOutcome(
+            config,
+            woken,
+            "K9 · Resumed from On Hold",
+            `PR #${pr.number} received a new comment; resumed from On Hold`,
+            { requested: true, subtitle: pr.title }
+          );
         }
         continue;
       }
@@ -8726,14 +8739,14 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
           typeof existing.hold_comment_count === "number" &&
           issue.commentsCount > existing.hold_comment_count
         ) {
-          unholdTaskAction(db, taskId, log, { promoteNeedsInfoToDecision: true });
-          if (config.notifications.macos_popup) {
-            notifyMacOS(
-              "K9 · Resumed from On Hold",
-              `Issue #${issue.number} received a new reply; resumed from On Hold`,
-              issue.title
-            );
-          }
+          const woken = unholdTaskAction(db, taskId, log, { promoteNeedsInfoToDecision: true });
+          notifyTaskOutcome(
+            config,
+            woken,
+            "K9 · Resumed from On Hold",
+            `Issue #${issue.number} received a new reply; resumed from On Hold`,
+            { requested: true, subtitle: issue.title }
+          );
         }
         continue;
       }
@@ -11515,7 +11528,6 @@ export async function checkActiveCIFixLoops(
           `CI still failing for ${task.id} (${failedCount} job(s)); auto-starting fix round ${nextAttempt}/${maxAttempts}...`
         );
         try {
-          const latestRunBefore = db.listRuns(task.id)[0]?.id ?? 0;
           await fixPRCIAction(config, db, task.id, {
             attempt: nextAttempt,
             maxAttempts,
@@ -11523,18 +11535,6 @@ export async function checkActiveCIFixLoops(
             requestedBy: "autonomy",
             log,
           });
-          const latestAfterDispatch = db.getTask(task.id);
-          const dispatched =
-            (db.listRuns(task.id)[0]?.id ?? 0) !== latestRunBefore ||
-            latestAfterDispatch?.status === "queued" ||
-            latestAfterDispatch?.status === "running";
-          if (dispatched && config.notifications.macos_popup) {
-            notifyMacOS(
-              `K9 · CI Fix Round ${nextAttempt}/${maxAttempts} (${task.id})`,
-              `${failedCount} check(s) still failing; automatically retrying in Rex`,
-              task.title
-            );
-          }
           changed = true;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -12453,13 +12453,6 @@ export async function mergePRAction(
       log,
     });
     log(`Armed CI auto-merge for ${taskId} (${method}) after updating behind branch`);
-    if (config.notifications.macos_popup) {
-      notifyMacOS(
-        "K9 · Auto-Merge Armed",
-        `Updated PR #${task.number} branch; waiting for CI to pass`,
-        task.title
-      );
-    }
     return { task: updatedBehind.task, armed: true };
   }
 
@@ -12545,13 +12538,6 @@ export async function mergePRAction(
           log,
         });
         log(`Armed CI auto-merge for ${taskId} (${method}) after updating behind branch`);
-        if (config.notifications.macos_popup) {
-          notifyMacOS(
-            "K9 · Auto-Merge Armed",
-            `Updated PR #${task.number} branch; waiting for CI to pass`,
-            task.title
-          );
-        }
         return { task: updatedBehind.task, armed: true };
       }
       throw err;
