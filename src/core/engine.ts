@@ -1973,6 +1973,8 @@ async function enqueuePRAtHead(
     db.updateTask(taskId, {
       ...CLEAR_REX_TASK_FIELDS,
       status: "triaging",
+      retry_count: 0,
+      last_retry_at: null,
       progress_step: "Superseded; screening new PR head",
       screenshot_count: 0,
       finished_at: null,
@@ -3803,7 +3805,7 @@ async function dispatchQueuedTasksOnce(
 
     const run = claimNextRun(db, task.id);
     const request = parseJsonSafe<RunRequestPayload>(run.request_json, {});
-    const resumingInterruptedRun = (task.retry_count || 0) > (request.launch_failures || 0);
+    const resumingInterruptedRun = request.resume_interrupted === true;
     const isFollowupMode = run.kind === "followup";
     const isThreadsMode = run.kind === "threads";
     const isVerifyMode = run.kind === "verify";
@@ -4097,7 +4099,12 @@ async function dispatchQueuedTasksOnce(
         body = pr.body || "(no description)";
         discussion = discussionSection(pr, "Pull Request");
         db.markCommentsSeen(task.id, latestCommentAt(visibleComments(pr)) || new Date().toISOString());
-        if (resumingInterruptedRun && task.worktree_path && existsSync(task.worktree_path)) {
+        const resumesWorktree =
+          resumingInterruptedRun &&
+          task.worktree_path &&
+          existsSync(task.worktree_path) &&
+          (await isAncestorCommit(task.worktree_path, (pr.headRefOid || "").trim(), "HEAD")) === true;
+        if (resumesWorktree && task.worktree_path) {
           worktreePath = task.worktree_path;
           branchName = task.branch_name || `k9/pr-${task.number}`;
         } else {
@@ -5200,10 +5207,15 @@ async function requeueTaskForAutoRetry(
   const interrupted = db.getRunningRun(task.id);
   const keepsOwnEngine = Boolean(interrupted && isReviewRunKind(interrupted.kind));
   const retryEngine = keepsOwnEngine ? interrupted?.engine || nextEngine : nextEngine;
-  if (interrupted) {
-    db.updateRun(interrupted.id, { status: "pending", started_at: null, engine: retryEngine });
-  }
   const interruptedReq = parseJsonSafe<RunRequestPayload>(interrupted?.request_json, {});
+  if (interrupted) {
+    db.updateRun(interrupted.id, {
+      status: "pending",
+      started_at: null,
+      engine: retryEngine,
+      request_json: JSON.stringify({ ...interruptedReq, resume_interrupted: true }),
+    });
+  }
   const updatedFollowupEngineJson =
     interrupted?.kind === "followup"
       ? updateRunningFollowupEngine(task.id, retryEngine, interruptedReq.assistant_message_id)
@@ -5292,6 +5304,7 @@ interface RunRequestPayload {
   before_review?: { kind: RunKind; engine: string | null; requested_by: RunRequester };
   agent_session?: AgentSessionRecord;
   launch_failures?: number;
+  resume_interrupted?: boolean;
 }
 
 function mergeFollowupRequest(
