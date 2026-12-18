@@ -5516,16 +5516,24 @@ function hasActiveExecutionSignal(
   return false;
 }
 
-function detectWaitingInput(cleanTail: string, activeSignal = false): string | null {
-  const recentTail = cleanTail
+interface WaitingInput {
+  label: string;
+  prompt: string | null;
+}
+
+function detectWaitingInput(cleanTail: string, activeSignal = false): WaitingInput | null {
+  const recentLines = cleanTail
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean)
-    .slice(-20)
-    .join("\n");
+    .slice(-20);
   for (const rule of INPUT_PROMPT_PATTERNS) {
-    if (rule.explicitPermission && rule.re.test(recentTail)) {
-      return rule.label;
+    if (!rule.explicitPermission) {
+      continue;
+    }
+    const matches = recentLines.filter((line) => rule.re.test(line));
+    if (matches.length > 0) {
+      return { label: rule.label, prompt: `${matches.length}:${matches[matches.length - 1]}` };
     }
   }
   if (activeSignal) {
@@ -5533,10 +5541,31 @@ function detectWaitingInput(cleanTail: string, activeSignal = false): string | n
   }
   for (const rule of INPUT_PROMPT_PATTERNS) {
     if (!rule.explicitPermission && rule.re.test(cleanTail)) {
-      return rule.label;
+      return { label: rule.label, prompt: null };
     }
   }
   return null;
+}
+
+const permissionPromptSeen = new Map<string, { windowId: string | null; prompt: string; firstSeenAt: number }>();
+
+function isAnsweredPermissionPrompt(
+  taskId: string,
+  windowId: string | null,
+  prompt: string | null,
+  progressUpdatedAt: number,
+  now: number
+): boolean {
+  if (!prompt) {
+    permissionPromptSeen.delete(taskId);
+    return false;
+  }
+  const seen = permissionPromptSeen.get(taskId);
+  if (!seen || seen.windowId !== windowId || seen.prompt !== prompt) {
+    permissionPromptSeen.set(taskId, { windowId, prompt, firstSeenAt: now });
+    return false;
+  }
+  return progressUpdatedAt > seen.firstSeenAt;
 }
 
 function extractLiveLine(cleanTail: string): string | null {
@@ -7309,6 +7338,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
 
     const progressPath = getProgressPath(task.id);
     const hasProgressFile = existsSync(progressPath);
+    let progressUpdatedAt = 0;
     if (hasProgressFile) {
       try {
         const p = JSON.parse(readFileSync(progressPath, "utf8")) as {
@@ -7316,6 +7346,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           step?: string;
           updated_at?: string;
         };
+        progressUpdatedAt = Date.parse(p.updated_at || "") || 0;
         if (typeof p.percent === "number") {
           const clamped = Math.max(0, Math.min(100, Math.round(p.percent)));
           if (clamped !== task.progress_percent) {
@@ -7364,7 +7395,12 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
 
     const percentSoFar = patch.progress_percent ?? task.progress_percent;
     const activeSignal = hasActiveExecutionSignal(cleanTail, hasProgressFile, percentSoFar);
-    const waitingLabel = cleanTail ? detectWaitingInput(cleanTail, activeSignal) : null;
+    const waiting = cleanTail ? detectWaitingInput(cleanTail, activeSignal) : null;
+    const waitingLabel =
+      waiting &&
+      !isAnsweredPermissionPrompt(task.id, effectiveWindowId, waiting.prompt, progressUpdatedAt, Date.now())
+        ? waiting.label
+        : null;
 
     if (waitingLabel) {
       if (task.status !== "awaiting_input") {
