@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
-import { trustAgyWorkspace } from "./agy-trust";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { DEMO_MODE } from "./demo";
 import { runCommand } from "./exec";
 import { IS_STANDALONE, K9_HOME, RUNTIME_DIR } from "./paths";
@@ -244,6 +243,23 @@ function buildEngineCommand(
     return [engine.command, ...args, "-i", instruction];
   }
   return [engine.command, ...args, instruction];
+}
+
+function withAgySessionTrust(command: string[], workspace: string): string[] {
+  if (
+    agentSessionKind(command[0]) !== "agy" ||
+    command.some((arg) => arg === "--settings" || arg.startsWith("--settings="))
+  ) {
+    return command;
+  }
+  const paths = [resolve(workspace)];
+  try {
+    const real = realpathSync(workspace);
+    if (!paths.includes(real)) {
+      paths.push(real);
+    }
+  } catch {}
+  return [command[0], "--settings", JSON.stringify({ trustedWorkspaces: paths }), ...command.slice(1)];
 }
 
 function escapeRegex(value: string): string {
@@ -490,15 +506,15 @@ export async function launchRexAgent(input: {
       }
     }
 
-    if (agentSessionKind(engine.command) === "agy") {
-      trustAgyWorkspace(input.cwd);
-    }
     const plan = await planAgentSession(engineName, engine, input.resume || null, input.promptPath);
-    const agentCmd = buildEngineCommand(
-      engine,
-      input.config.executor.effort,
-      plan.launch?.mode === "resume" ? `${RESUME_INSTRUCTION_LEAD}${instruction}` : instruction,
-      plan.launch
+    const agentCmd = withAgySessionTrust(
+      buildEngineCommand(
+        engine,
+        input.config.executor.effort,
+        plan.launch?.mode === "resume" ? `${RESUME_INSTRUCTION_LEAD}${instruction}` : instruction,
+        plan.launch
+      ),
+      input.cwd
     );
 
     if (existingK9) {
@@ -1033,10 +1049,8 @@ export async function focusRexTaskTab(input: {
 
   if (!matchedSessionId && input.worktreePath && existsSync(input.worktreePath)) {
     const k9Session = await findK9Session();
-    const agentCommand = input.agentCommand ? await input.agentCommand() : null;
-    if (agentCommand && agentSessionKind(agentCommand[0]) === "agy") {
-      trustAgyWorkspace(input.worktreePath);
-    }
+    const resolvedCommand = input.agentCommand ? await input.agentCommand() : null;
+    const agentCommand = resolvedCommand ? withAgySessionTrust(resolvedCommand, input.worktreePath) : null;
     const cmdTail =
       agentCommand && agentCommand.length > 0 ? ["--keep-open", "--json", "--", ...agentCommand] : ["--json"];
     if (k9Session) {

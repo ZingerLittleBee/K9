@@ -1,7 +1,6 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
-import { untrustAgyWorkspace } from "./agy-trust";
 import { DEMO_MODE, demoUnavailableMessage } from "./demo";
 import { runCommand } from "./exec";
 
@@ -644,7 +643,6 @@ export async function cleanSafeDiskItems(
           continue;
         }
       }
-      untrustAgyWorkspace(targetPath);
       removedWorktrees.push(targetPath);
       removedPaths.push(targetPath);
       reclaimedBytes += wt.sizeBytes;
