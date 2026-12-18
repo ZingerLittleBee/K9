@@ -1443,6 +1443,23 @@
         }
       }
     },
+    "A K9 run has read this comment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A K9 run has read this comment"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 已在一次运行中读过这条评论"
+          }
+        }
+      }
+    },
     "A message can carry up to %lld images": {
       "extractionState": "manual",
       "localizations": {
@@ -3392,6 +3409,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "自治策略"
+          }
+        }
+      }
+    },
+    "Autonomy is manual for this task, so K9 only notifies you": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autonomy is manual for this task, so K9 only notifies you"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此任务的自治级别为手动，K9 只通知你"
           }
         }
       }
@@ -6852,6 +6886,23 @@
         }
       }
     },
+    "K9 doesn't follow up on comments in the task's current state": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 doesn't follow up on comments in the task's current state"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务当前状态下 K9 不会自动跟进评论"
+          }
+        }
+      }
+    },
     "K9 Is Ready": {
       "extractionState": "manual",
       "localizations": {
@@ -6937,6 +6988,57 @@
         }
       }
     },
+    "K9 Read": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 Read"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 已读"
+          }
+        }
+      }
+    },
+    "K9 Reading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 Reading"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 解读中"
+          }
+        }
+      }
+    },
+    "K9 reads it after the current run": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 reads it after the current run"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前运行结束后 K9 会读它"
+          }
+        }
+      }
+    },
     "K9 relies on a few command-line tools. The server looks for them on your login shell's PATH.": {
       "extractionState": "manual",
       "localizations": {
@@ -6950,6 +7052,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "K9 依赖几个命令行工具，服务会在你登录 shell 的 PATH 里查找它们。"
+          }
+        }
+      }
+    },
+    "K9 starts a re-check at the next GitHub sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 starts a re-check at the next GitHub sync"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下次 GitHub 同步时 K9 会发起复核"
           }
         }
       }
@@ -7069,6 +7188,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "未连接模型"
+          }
+        }
+      }
+    },
+    "Not Read by K9": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Read by K9"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 不自动解读"
           }
         }
       }
@@ -7923,6 +8059,23 @@
         }
       }
     },
+    "The current K9 run is reading this comment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The current K9 run is reading this comment"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 正在当前运行中读这条评论"
+          }
+        }
+      }
+    },
     "The K9 Agent uses it to search repositories.": {
       "extractionState": "manual",
       "localizations": {
@@ -7957,6 +8110,23 @@
         }
       }
     },
+    "The last run failed, so K9 doesn't follow up on comments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The last run failed, so K9 doesn't follow up on comments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次运行失败，K9 不会自动跟进评论"
+          }
+        }
+      }
+    },
     "The sign-in failed.": {
       "extractionState": "manual",
       "localizations": {
@@ -7970,6 +8140,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "登录失败。"
+          }
+        }
+      }
+    },
+    "The task is on hold, so K9 doesn't follow up on comments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The task is on hold, so K9 doesn't follow up on comments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务已暂缓，K9 不会自动跟进评论"
+          }
+        }
+      }
+    },
+    "The task waits for your decision, so K9 doesn't follow up on comments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The task waits for your decision, so K9 doesn't follow up on comments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务在等你决策，K9 不会自动跟进评论"
           }
         }
       }
@@ -8123,6 +8327,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "使用你的 ChatGPT 登录，调用计入 ChatGPT 套餐额度，不按 token 计费。"
+          }
+        }
+      }
+    },
+    "Waiting for K9": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for K9"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待 K9 解读"
           }
         }
       }

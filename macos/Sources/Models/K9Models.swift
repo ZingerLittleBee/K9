@@ -4211,6 +4211,13 @@ public enum TaskCommentKind: String, Hashable, Sendable {
     case reviewComment = "review_comment"
 }
 
+public enum TaskCommentK9State: String, Hashable, Sendable {
+    case read = "read"
+    case reading = "reading"
+    case queued = "queued"
+    case skipped = "skipped"
+}
+
 public struct TaskCommentEntry: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public let kind: TaskCommentKind
@@ -4222,6 +4229,9 @@ public struct TaskCommentEntry: Decodable, Identifiable, Hashable, Sendable {
     public let path: String?
     public let source: String?
     public let unread: Bool
+    public let mine: Bool
+    public let k9State: TaskCommentK9State?
+    public let k9Reason: String?
     public let createdAtDate: Date?
 
     enum CodingKeys: String, CodingKey {
@@ -4235,6 +4245,9 @@ public struct TaskCommentEntry: Decodable, Identifiable, Hashable, Sendable {
         case path
         case source
         case unread
+        case mine
+        case k9State = "k9_state"
+        case k9Reason = "k9_reason"
     }
 
     public init(from decoder: Decoder) throws {
@@ -4254,6 +4267,10 @@ public struct TaskCommentEntry: Decodable, Identifiable, Hashable, Sendable {
         path = try? container.decodeIfPresent(String.self, forKey: .path)
         source = try? container.decodeIfPresent(String.self, forKey: .source)
         unread = (try? container.decodeIfPresent(Bool.self, forKey: .unread)) ?? false
+        mine = (try? container.decodeIfPresent(Bool.self, forKey: .mine)) ?? false
+        k9State = (try? container.decodeIfPresent(String.self, forKey: .k9State))
+            .flatMap(TaskCommentK9State.init(rawValue:))
+        k9Reason = try? container.decodeIfPresent(String.self, forKey: .k9Reason)
         createdAtDate = K9Formatter.parseISO(createdAt)
     }
 }

@@ -199,9 +199,13 @@ struct TaskCommentsCardView: View {
             HStack(alignment: .center, spacing: 6) {
                 Text(verbatim: "@\(entry.author)")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(entry.mine ? K9TextColor.secondary : .primary)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
+                if entry.mine {
+                    K9MetaTag(text: String(localized: "You"))
+                        .fixedSize(horizontal: true, vertical: false)
+                }
                 kindLabel(entry)
                     .font(.system(size: 11.5))
                     .foregroundStyle(kindColor(entry))
@@ -224,6 +228,11 @@ struct TaskCommentsCardView: View {
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 Spacer(minLength: 4)
+                if let state = entry.k9State {
+                    K9MetaTag(text: k9StateLabel(state), symbolName: k9StateSymbol(state), hue: k9StateHue(state))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help(k9StateHelp(state, reason: entry.k9Reason))
+                }
                 if let urlString = entry.url, let url = URL(string: urlString) {
                     Link(destination: url) {
                         Image(systemName: "arrow.up.right.square")
@@ -236,6 +245,7 @@ struct TaskCommentsCardView: View {
 
             if !entry.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 K9MarkdownBody(markdown: entry.body)
+                    .opacity(entry.mine ? 0.72 : 1)
             }
         }
         .padding(10)
@@ -279,6 +289,69 @@ struct TaskCommentsCardView: View {
                 return Text(String(localized: "Commented"))
             }
             return Text("Commented on \(Text(verbatim: path).font(K9Type.code))")
+        }
+    }
+
+    private func k9StateLabel(_ state: TaskCommentK9State) -> String {
+        switch state {
+        case .read:
+            return String(localized: "K9 Read")
+        case .reading:
+            return String(localized: "K9 Reading")
+        case .queued:
+            return String(localized: "Waiting for K9")
+        case .skipped:
+            return String(localized: "Not Read by K9")
+        }
+    }
+
+    private func k9StateSymbol(_ state: TaskCommentK9State) -> String {
+        switch state {
+        case .read:
+            return "checkmark"
+        case .reading:
+            return "ellipsis"
+        case .queued:
+            return "clock"
+        case .skipped:
+            return "minus.circle"
+        }
+    }
+
+    private func k9StateHue(_ state: TaskCommentK9State) -> K9Hue? {
+        switch state {
+        case .read, .skipped:
+            return nil
+        case .reading:
+            return .indigo
+        case .queued:
+            return .amber
+        }
+    }
+
+    private func k9StateHelp(_ state: TaskCommentK9State, reason: String?) -> String {
+        switch state {
+        case .read:
+            return String(localized: "A K9 run has read this comment")
+        case .reading:
+            return String(localized: "The current K9 run is reading this comment")
+        case .queued, .skipped:
+            switch reason {
+            case "after_run":
+                return String(localized: "K9 reads it after the current run")
+            case "next_sync":
+                return String(localized: "K9 starts a re-check at the next GitHub sync")
+            case "needs_decision":
+                return String(localized: "The task waits for your decision, so K9 doesn't follow up on comments")
+            case "on_hold":
+                return String(localized: "The task is on hold, so K9 doesn't follow up on comments")
+            case "failed":
+                return String(localized: "The last run failed, so K9 doesn't follow up on comments")
+            case "manual_autonomy":
+                return String(localized: "Autonomy is manual for this task, so K9 only notifies you")
+            default:
+                return String(localized: "K9 doesn't follow up on comments in the task's current state")
+            }
         }
     }
 
