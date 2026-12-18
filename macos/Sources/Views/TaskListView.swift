@@ -115,22 +115,16 @@ struct TaskListView: View {
                             .padding(.trailing, 8)
                     }
                 } else if store.selectedTab == .inbox {
+                    let groupCounts = store.inboxGroupCounts
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
-                            K9MetaTag(
-                                text: store.decisionCount == 1
-                                    ? String(localized: "1 Decision")
-                                    : String(localized: "\(String(store.decisionCount)) Decisions"),
-                                symbolName: "diamond.fill",
-                                hue: store.decisionCount > 0 ? .purple : nil
-                            )
-                            K9MetaTag(
-                                text: store.pendingDraftCount == 1
-                                    ? String(localized: "1 Draft")
-                                    : String(localized: "\(String(store.pendingDraftCount)) Drafts"),
-                                symbolName: "doc.text",
-                                hue: store.pendingDraftCount > 0 ? .amber : nil
-                            )
+                            ForEach(K9InboxGroup.allCases.filter { (groupCounts[$0] ?? 0) > 0 }, id: \.self) { group in
+                                K9MetaTag(
+                                    text: "\(group.title) \(String(groupCounts[group] ?? 0))",
+                                    symbolName: group.symbolName,
+                                    hue: inboxGroupHue(group)
+                                )
+                            }
                         }
                         .padding(.trailing, 8)
                     }
@@ -181,22 +175,26 @@ struct TaskListView: View {
             if items.isEmpty {
                 emptyStateView(
                     symbolName: "tray",
-                    title: String(localized: "Inbox Clear"),
-                    subtitle: String(localized: "No maintainer decisions or pending GitHub drafts right now.")
+                    title: String(localized: "Nothing Needs You"),
+                    subtitle: String(localized: "Tasks waiting for your decision, merge, review, fix or draft approval show up here.")
                 )
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(spacing: 3) {
-                            ForEach(items) { item in
+                        LazyVStack(alignment: .leading, spacing: 3) {
+                            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                 let isSelected: Bool = {
                                     switch item {
-                                    case .decision(let task):
+                                    case .task(let task, _, _):
                                         return selectedDraftId == nil && selectedTaskId == task.id
                                     case .draft(let draft, _):
                                         return selectedDraftId == draft.id
                                     }
                                 }()
+                                if index == 0 || items[index - 1].group != item.group {
+                                    inboxGroupHeader(item.group)
+                                        .padding(.top, index == 0 ? 2 : 10)
+                                }
                                 InboxRowView(
                                     item: item,
                                     isSelected: isSelected,
@@ -218,14 +216,14 @@ struct TaskListView: View {
                     .onChange(of: store.selectedTaskId) { _, newId in
                         if let newId {
                             withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                proxy.scrollTo("decision:\(newId)", anchor: .center)
+                                proxy.scrollTo("task-\(newId)", anchor: .center)
                             }
                         }
                     }
                     .onChange(of: store.selectedDraftId) { _, newId in
                         if let newId {
                             withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                proxy.scrollTo("draft:\(newId)", anchor: .center)
+                                proxy.scrollTo("draft-\(newId)", anchor: .center)
                             }
                         }
                     }
@@ -290,6 +288,28 @@ struct TaskListView: View {
                 }
             }
         }
+    }
+
+    private func inboxGroupHeader(_ group: K9InboxGroup) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: group.symbolName)
+                .font(.system(size: K9IconSize.compact, weight: .semibold))
+                .foregroundStyle(inboxGroupHue(group).symbolColor)
+            Text(group.title)
+                .font(K9Type.captionSemibold)
+                .foregroundStyle(K9TextColor.secondary)
+            Text(String(store.inboxGroupCounts[group] ?? 0))
+                .font(K9Type.caption)
+                .foregroundStyle(K9TextColor.tertiary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func inboxGroupHue(_ group: K9InboxGroup) -> K9Hue {
+        group.hue
     }
 
     private func emptyStateView(symbolName: String, title: String, subtitle: String) -> some View {
@@ -414,7 +434,7 @@ struct TaskListView: View {
             guard !items.isEmpty else { return }
             let currentIdx = items.firstIndex { item in
                 switch item {
-                case .decision(let t): return store.selectedTaskId == t.id && store.selectedDraftId == nil
+                case .task(let t, _, _): return store.selectedTaskId == t.id && store.selectedDraftId == nil
                 case .draft(let d, _): return store.selectedDraftId == d.id
                 }
             }
@@ -1225,6 +1245,19 @@ private struct TaskRowContextMenuContent: View {
     }
 }
 
+private extension K9InboxGroup {
+    var hue: K9Hue {
+        switch self {
+        case .waitingOnYou: return .amber
+        case .decision: return .purple
+        case .ready: return .green
+        case .evaluation: return .indigo
+        case .failed: return .red
+        case .drafts: return .amber
+        }
+    }
+}
+
 private struct InboxRowView: View, Equatable {
     let item: K9InboxItem
     let isSelected: Bool
@@ -1249,11 +1282,11 @@ private struct InboxRowView: View, Equatable {
         Button(action: onSelect) {
             VStack(alignment: .leading, spacing: 5) {
                 switch item {
-                case .decision(let task):
+                case .task(let task, let group, let draftCount):
                     HStack(alignment: .center, spacing: 6) {
-                        Image(systemName: "diamond.fill")
+                        Image(systemName: group.symbolName)
                             .font(.system(size: K9IconSize.compact, weight: .semibold))
-                            .foregroundStyle(isEmphasized ? Color.white : K9Hue.purple.symbolColor)
+                            .foregroundStyle(isEmphasized ? Color.white : group.hue.symbolColor)
                             .frame(width: 14, height: 14, alignment: .center)
                         Text((task.isLocal || task.isFeatureEval) ? task.displayBadgeTag : "\(task.kind.shortLabel) #\(String(task.number))")
                             .font(K9Type.code)
@@ -1264,23 +1297,46 @@ private struct InboxRowView: View, Equatable {
                             K9MetaTag(text: repoTag)
                         }
                         Spacer(minLength: 4)
-                        K9StatusBadge(text: String(localized: "Decision"), tone: .purple, inverted: isEmphasized)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .layoutPriority(1)
+                        K9StatusBadge(
+                            text: task.effectiveStatusDisplayLabel(hasAheadCommits: false),
+                            tone: task.effectiveStatusTone(hasAheadCommits: false),
+                            inverted: isEmphasized
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(1)
                     }
                     Text(task.title)
                         .font(K9Type.bodyMedium)
                         .foregroundStyle(isEmphasized ? Color.white : Color.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
+                    if group == .decision, let reason = task.decisionReason, !reason.isEmpty {
+                        Text(reason)
+                            .font(K9Type.caption)
+                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.85) : K9TextColor.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                     HStack(alignment: .center, spacing: 6) {
                         Text("@\(task.author) · \(task.relativeUpdatedAge)")
                             .font(K9Type.caption)
                             .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : K9TextColor.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                        if task.hasUnreadComments {
+                        if draftCount > 0 || task.hasUnreadComments {
                             Spacer(minLength: 6)
+                        }
+                        if draftCount > 0 {
+                            K9MetaTag(
+                                text: draftCount == 1
+                                    ? String(localized: "1 Draft")
+                                    : String(localized: "\(String(draftCount)) Drafts"),
+                                symbolName: "doc.text",
+                                hue: .amber
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        if task.hasUnreadComments {
                             UnreadCommentsPill(task: task, inverted: isEmphasized, colorScheme: colorScheme)
                         }
                     }

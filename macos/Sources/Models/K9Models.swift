@@ -5188,7 +5188,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .issues: return String(localized: "Issues")
         case .evaluations: return String(localized: "Feature Evaluation")
         case .local: return String(localized: "Local Branches")
-        case .inbox: return String(localized: "Decisions & Inbox")
+        case .inbox: return String(localized: "Needs You")
         case .liveRex: return String(localized: "Live Rex")
         case .runtime: return String(localized: "Runtime & Logs")
         case .settings: return String(localized: "Settings")
@@ -5203,7 +5203,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .issues: return String(localized: "Issues")
         case .evaluations: return String(localized: "Evaluation")
         case .local: return String(localized: "Local")
-        case .inbox: return String(localized: "Inbox")
+        case .inbox: return String(localized: "Needs You")
         case .liveRex: return String(localized: "Live Rex")
         case .runtime: return String(localized: "Runtime")
         case .settings: return String(localized: "Settings")
@@ -5316,22 +5316,79 @@ public enum K9ConnectionState: String, Equatable, Sendable {
     }
 }
 
+public enum K9InboxGroup: Int, CaseIterable, Hashable, Sendable {
+    case waitingOnYou
+    case decision
+    case ready
+    case evaluation
+    case failed
+    case drafts
+
+    public var title: String {
+        switch self {
+        case .waitingOnYou: return String(localized: "Waiting on You")
+        case .decision: return String(localized: "Needs Decision")
+        case .ready: return String(localized: "Ready")
+        case .evaluation: return String(localized: "Evaluations to Review")
+        case .failed: return String(localized: "Failed")
+        case .drafts: return String(localized: "Drafts to Send")
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .waitingOnYou: return "hand.raised.fill"
+        case .decision: return "diamond.fill"
+        case .ready: return "checkmark.seal.fill"
+        case .evaluation: return "lightbulb.max.fill"
+        case .failed: return "exclamationmark.triangle.fill"
+        case .drafts: return "doc.text.fill"
+        }
+    }
+
+    public static func of(_ task: TaskRecord) -> K9InboxGroup? {
+        switch task.status {
+        case .awaitingInput, .needsDevice:
+            return .waitingOnYou
+        case .needsDecision, .closeRecommended:
+            return .decision
+        case .needsReview:
+            return task.isFeatureEval ? .evaluation : .decision
+        case .readyToMerge, .tookOverAndFixed, .fixReadyForPr, .reproduced:
+            return task.isAutoMergeArmed ? nil : .ready
+        case .failed, .stalled, .securityBlocked:
+            return .failed
+        case .queued, .triaging, .tracking, .running, .needsInfo, .onHold, .archived:
+            return nil
+        }
+    }
+}
+
 public enum K9InboxItem: Identifiable, Hashable, Sendable {
-    case decision(TaskRecord)
+    case task(TaskRecord, K9InboxGroup, draftCount: Int)
     case draft(DraftRecord, TaskRecord?)
 
     public var id: String {
         switch self {
-        case .decision(let task):
-            return "decision-\(task.id)"
+        case .task(let task, _, _):
+            return "task-\(task.id)"
         case .draft(let draft, _):
             return "draft-\(draft.id)"
         }
     }
 
+    public var group: K9InboxGroup {
+        switch self {
+        case .task(_, let group, _):
+            return group
+        case .draft:
+            return .drafts
+        }
+    }
+
     public var task: TaskRecord? {
         switch self {
-        case .decision(let task):
+        case .task(let task, _, _):
             return task
         case .draft(_, let task):
             return task
@@ -5340,7 +5397,7 @@ public enum K9InboxItem: Identifiable, Hashable, Sendable {
 
     public var draft: DraftRecord? {
         switch self {
-        case .decision:
+        case .task:
             return nil
         case .draft(let draft, _):
             return draft

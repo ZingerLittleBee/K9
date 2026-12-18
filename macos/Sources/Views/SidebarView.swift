@@ -622,21 +622,13 @@ struct SidebarView: View {
             }.count
         case .inProgress:
             return store.inProgressCount
-        case .prs:
-            return store.prActiveCount
-        case .issues:
-            return store.issueActiveCount
-        case .evaluations:
-            return store.evaluationActiveCount
-        case .local:
-            return store.localActiveCount
         case .inbox:
             return store.inboxCount
         case .liveRex:
             return store.liveRexTabCount
         case .runtime:
             return store.runningCount
-        case .settings:
+        case .prs, .issues, .evaluations, .local, .settings:
             return 0
         }
     }
@@ -662,11 +654,9 @@ struct SidebarView: View {
             return store.allAwaitingInputCount > 0 ? K9Hue.amber.symbolColor : nil
         case .settings:
             return store.configProblemCount > 0 ? K9Hue.amber.symbolColor : nil
-        case .evaluations:
-            return store.evaluationPendingReviewCount > 0 ? K9Hue.purple.symbolColor : nil
         case .prs, .issues:
             return hasNewComments(in: tab) ? K9Hue.blue.symbolColor : nil
-        case .local:
+        case .evaluations, .local:
             return nil
         }
     }

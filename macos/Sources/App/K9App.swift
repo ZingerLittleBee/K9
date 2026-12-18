@@ -168,7 +168,7 @@ struct K9App: App {
                 }
                 .keyboardShortcut("6", modifiers: [.command])
 
-                Button("Decisions & Inbox") {
+                Button("Needs You") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                         store.selectTab(.inbox)
                     }

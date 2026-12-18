@@ -137,23 +137,6 @@
         }
       }
     },
-    "%@ Decisions": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ Decisions"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 项待决策"
-          }
-        }
-      }
-    },
     "%@ Drafts": {
       "extractionState": "manual",
       "localizations": {
@@ -1048,23 +1031,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 个步骤"
-          }
-        }
-      }
-    },
-    "1 Decision": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 Decision"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 项待决策"
           }
         }
       }
@@ -6359,6 +6325,23 @@
         }
       }
     },
+    "Drafts to Send": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drafts to Send"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待发草稿"
+          }
+        }
+      }
+    },
     "Draws text with slightly heavier strokes.": {
       "extractionState": "manual",
       "localizations": {
@@ -6389,6 +6372,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "出错"
+          }
+        }
+      }
+    },
+    "Evaluations to Review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Evaluations to Review"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "评估待审"
           }
         }
       }
@@ -7107,6 +7107,23 @@
         }
       }
     },
+    "Needs You": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs You"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待我处理"
+          }
+        }
+      }
+    },
     "New issues are triaged. Bugs get reproduced with evidence before any fix starts.": {
       "extractionState": "manual",
       "localizations": {
@@ -7273,6 +7290,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "不会自动推进：K9 只筛查和汇报，下一步都由你来启动。"
+          }
+        }
+      }
+    },
+    "Nothing Needs You": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing Needs You"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有需要你处理的事"
           }
         }
       }
@@ -8025,6 +8059,23 @@
         }
       }
     },
+    "Tasks waiting for your decision, merge, review, fix or draft approval show up here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tasks waiting for your decision, merge, review, fix or draft approval show up here."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要你决策、合并、审阅、排查或批准草稿的任务会出现在这里。"
+          }
+        }
+      }
+    },
     "Test Connection": {
       "extractionState": "manual",
       "localizations": {
@@ -8344,6 +8395,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "待 K9 解读"
+          }
+        }
+      }
+    },
+    "Waiting on You": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting on You"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等你回应"
           }
         }
       }
@@ -10037,23 +10105,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "待决策"
-          }
-        }
-      }
-    },
-    "Decisions & Inbox": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Decisions & Inbox"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待决策与收件箱"
           }
         }
       }
@@ -12921,40 +12972,6 @@
         }
       }
     },
-    "Inbox": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Inbox"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "收件箱"
-          }
-        }
-      }
-    },
-    "Inbox Clear": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Inbox Clear"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "收件箱已清空"
-          }
-        }
-      }
-    },
     "Included in chat": {
       "extractionState": "manual",
       "localizations": {
@@ -15385,23 +15402,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "没有找到 iPhone 或 iPad 设备类型。"
-          }
-        }
-      }
-    },
-    "No maintainer decisions or pending GitHub drafts right now.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No maintainer decisions or pending GitHub drafts right now."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前没有待维护者决策的任务或待审批 GitHub 草稿。"
           }
         }
       }

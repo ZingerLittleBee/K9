@@ -660,42 +660,49 @@ public final class K9Store {
     }
 
     public var inboxItems: [K9InboxItem] {
-        var result: [K9InboxItem] = []
+        buildInboxItems(applyingSearch: true)
+    }
+
+    public var inboxCount: Int {
+        buildInboxItems(applyingSearch: false).count
+    }
+
+    public var inboxGroupCounts: [K9InboxGroup: Int] {
+        Dictionary(grouping: buildInboxItems(applyingSearch: false), by: \.group).mapValues(\.count)
+    }
+
+    private func buildInboxItems(applyingSearch: Bool) -> [K9InboxItem] {
         let lookup = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
-        let decisionTasks = tasks
-            .filter { $0.status == .needsDecision }
-            .sorted { lhs, rhs in
-                if lhs.number != rhs.number {
-                    return lhs.number > rhs.number
-                }
-                return lhs.id < rhs.id
+        var entries: [(task: TaskRecord, group: K9InboxGroup, draftCount: Int)] = []
+        for task in tasks where task.status != .onHold && task.status != .archived {
+            let draftCount = pendingDraftCount(for: task.id)
+            guard let group = K9InboxGroup.of(task) ?? (draftCount > 0 ? .drafts : nil) else { continue }
+            if applyingSearch {
+                let haystack = "\(task.id) \(githubNumberSearchTerm(task)) \(task.title) \(task.author) \(task.summary ?? "")\(repoSearchTerm(task))"
+                guard matchesSearch(haystack) else { continue }
             }
-        for task in decisionTasks {
-            let haystack = "\(task.id) \(githubNumberSearchTerm(task)) \(task.title) \(task.author) \(task.summary ?? "")\(repoSearchTerm(task))"
-            if matchesSearch(haystack) {
-                result.append(.decision(task))
-            }
+            entries.append((task, group, draftCount))
         }
-        let sortedDrafts = drafts.sorted { $0.id > $1.id }
-        for draft in sortedDrafts {
-            let relatedTask = lookup[draft.taskId]
-            if relatedTask?.status == .onHold {
-                continue
+        entries.sort { lhs, rhs in
+            if lhs.group != rhs.group {
+                return lhs.group.rawValue < rhs.group.rawValue
             }
-            let haystack = "\(draft.taskId) #\(draft.targetNumber) \(draft.body) \(relatedTask?.title ?? "")\(repoSearchTerm(relatedTask))"
-            if matchesSearch(haystack) {
-                result.append(.draft(draft, relatedTask))
+            let left = lhs.task.updatedAtDate ?? .distantPast
+            let right = rhs.task.updatedAtDate ?? .distantPast
+            if left != right {
+                return left > right
             }
+            return lhs.task.id < rhs.task.id
+        }
+        var result = entries.map { K9InboxItem.task($0.task, $0.group, draftCount: $0.draftCount) }
+        for draft in drafts.sorted(by: { $0.id > $1.id }) where lookup[draft.taskId] == nil {
+            if applyingSearch {
+                let haystack = "\(draft.taskId) #\(draft.targetNumber) \(draft.body)"
+                guard matchesSearch(haystack) else { continue }
+            }
+            result.append(.draft(draft, nil))
         }
         return result
-    }
-
-    public var prActiveCount: Int {
-        tasks.filter { $0.kind == .pr && $0.status != .archived && $0.status != .onHold }.count
-    }
-
-    public var issueActiveCount: Int {
-        tasks.filter { $0.isIssue && $0.status != .archived && $0.status != .onHold }.count
     }
 
     public var hasUnreadPRComments: Bool {
@@ -704,18 +711,6 @@ public final class K9Store {
 
     public var hasUnreadIssueComments: Bool {
         tasks.contains { $0.isIssue && $0.hasUnreadComments }
-    }
-
-    public var evaluationActiveCount: Int {
-        tasks.filter { $0.isFeatureEval && $0.status != .archived && $0.status != .onHold }.count
-    }
-
-    public var evaluationPendingReviewCount: Int {
-        tasks.filter { $0.isFeatureEval && ($0.status == .needsReview || $0.status == .needsDecision) }.count
-    }
-
-    public var localActiveCount: Int {
-        tasks.filter { $0.isLocal && $0.status != .archived && $0.status != .onHold }.count
     }
 
     public var prOnHoldCount: Int {
@@ -728,19 +723,6 @@ public final class K9Store {
 
     public var localOnHoldCount: Int {
         tasks.filter { $0.isLocal && $0.status == .onHold }.count
-    }
-
-    public var decisionCount: Int {
-        tasks.filter { $0.status == .needsDecision }.count
-    }
-
-    public var pendingDraftCount: Int {
-        let onHoldIds = Set(tasks.filter { $0.status == .onHold }.map(\.id))
-        return drafts.filter { !onHoldIds.contains($0.taskId) }.count
-    }
-
-    public var inboxCount: Int {
-        decisionCount + pendingDraftCount
     }
 
     public var runningCount: Int {
@@ -1036,7 +1018,7 @@ public final class K9Store {
         applyInboxSelection(item)
         let taskId: String
         switch item {
-        case .decision(let task):
+        case .task(let task, _, _):
             taskId = task.id
         case .draft(let draft, _):
             taskId = draft.taskId
@@ -1048,7 +1030,7 @@ public final class K9Store {
 
     private func applyInboxSelection(_ item: K9InboxItem) {
         switch item {
-        case .decision(let task):
+        case .task(let task, _, _):
             selectedDraftId = nil
             selectedTaskId = task.id
         case .draft(let draft, _):
