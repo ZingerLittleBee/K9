@@ -518,6 +518,7 @@ const PR_DIFF_GIT_ARGS = [
   "--no-color",
   "--no-ext-diff",
   "--no-textconv",
+  "--no-renames",
   "--src-prefix=a/",
   "--dst-prefix=b/",
   "--no-relative",
@@ -644,7 +645,7 @@ async function filesChangedSince(
       return null;
     }
   }
-  const res = await runCommand([...diffCommand, "--no-renames", "--name-only", "-z", sinceHead, headSha, "--"], {
+  const res = await runCommand([...diffCommand, "--name-only", "-z", sinceHead, headSha, "--"], {
     timeoutMs: 30000,
   });
   return res.exitCode === 0 ? res.stdout.split("\0").filter(Boolean) : null;
@@ -714,7 +715,7 @@ async function fetchPRChanges(
         const changed = new Set(changedSince);
         sinceHead = acceptedHead;
         diffFiles = files.filter((file) => changed.has(file));
-        diffArgs = ["--no-renames", acceptedHead, headSha, "--", ...diffFiles.map((file) => `:(literal)${file}`)];
+        diffArgs = [acceptedHead, headSha, "--", ...diffFiles.map((file) => `:(literal)${file}`)];
       }
     }
     if (sinceHead && diffFiles.length === 0) {
