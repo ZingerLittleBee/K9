@@ -266,6 +266,7 @@ export async function runServerDaemon(): Promise<void> {
   let pauseCount = 0;
   let ticking = false;
   let tickRequested = false;
+  let manualTickRequested = false;
   let monitoring = false;
   let checkingAutoMerge = false;
   let briefingIssues = false;
@@ -661,17 +662,21 @@ export async function runServerDaemon(): Promise<void> {
     }
     void executeIssueBriefs();
     if (tickRequested) {
+      const manualRequested = manualTickRequested;
       tickRequested = false;
-      void executeTick();
+      manualTickRequested = false;
+      void executeTick(manualRequested);
     }
   };
 
-  const requestTick = () => {
+  const requestTick = (manual = false): boolean => {
     if (ticking) {
       tickRequested = true;
-      return;
+      manualTickRequested ||= manual;
+      return true;
     }
-    void executeTick();
+    void executeTick(manual);
+    return false;
   };
 
   const executeIssueBriefs = async () => {
@@ -802,7 +807,7 @@ export async function runServerDaemon(): Promise<void> {
       return cfg;
     },
     syncNow: () => {
-      void executeTick(true);
+      requestTick(true);
     },
     changed: (refreshRex) => {
       if (refreshRex) {
@@ -873,6 +878,7 @@ export async function runServerDaemon(): Promise<void> {
           pollIntervalEffectiveSeconds = cfg.poll_interval_seconds;
         }
         tickRequested = false;
+        manualTickRequested = false;
         syncWorkbenchMonitor(false, true);
         log("No repositories configured; stopped background polling");
       } else {
@@ -1080,8 +1086,8 @@ export async function runServerDaemon(): Promise<void> {
               break;
             }
             case "tick": {
-              void executeTick(true);
-              sendResp(true, { triggered: true });
+              const queued = requestTick(true);
+              sendResp(true, { triggered: true, queued });
               break;
             }
             case "gc": {
