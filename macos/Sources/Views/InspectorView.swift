@@ -312,7 +312,8 @@ struct InspectorView: View {
                     headline: nonEmpty(issueBrief?.headline),
                     summary: (showDecisionCard || task.status == .tracking || task.status == .archived
                         || (task.isFeatureEval && (issueBrief != nil || task.decisionBriefing != nil))
-                        || (isUnprocessed && (issueBrief != nil || task.status == .needsDecision)))
+                        || task.status == .needsDecision
+                        || (isUnprocessed && issueBrief != nil))
                         ? nil
                         : effectiveSummary
                 )
@@ -377,7 +378,7 @@ struct InspectorView: View {
                         decisionCallout(
                             task: task,
                             openQuestions: issueBrief?.openQuestions ?? [],
-                            reason: isUnprocessed ? task.decisionReason : nil
+                            reason: task.decisionReason
                         )
                     }
 
