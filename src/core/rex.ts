@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { trustAgyWorkspace } from "./agy-trust";
 import { DEMO_MODE } from "./demo";
 import { runCommand } from "./exec";
 import { IS_STANDALONE, K9_HOME, RUNTIME_DIR } from "./paths";
@@ -489,6 +490,9 @@ export async function launchRexAgent(input: {
       }
     }
 
+    if (agentSessionKind(engine.command) === "agy") {
+      trustAgyWorkspace(input.cwd);
+    }
     const plan = await planAgentSession(engineName, engine, input.resume || null, input.promptPath);
     const agentCmd = buildEngineCommand(
       engine,
@@ -1030,6 +1034,9 @@ export async function focusRexTaskTab(input: {
   if (!matchedSessionId && input.worktreePath && existsSync(input.worktreePath)) {
     const k9Session = await findK9Session();
     const agentCommand = input.agentCommand ? await input.agentCommand() : null;
+    if (agentCommand && agentSessionKind(agentCommand[0]) === "agy") {
+      trustAgyWorkspace(input.worktreePath);
+    }
     const cmdTail =
       agentCommand && agentCommand.length > 0 ? ["--keep-open", "--json", "--", ...agentCommand] : ["--json"];
     if (k9Session) {

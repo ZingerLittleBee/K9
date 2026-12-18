@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { untrustAgyWorkspace } from "./agy-trust";
 import { runCommand } from "./exec";
 import type { RepoScopedConfig } from "./types";
 
@@ -218,6 +219,9 @@ export async function removeWorktree(
     await runCommand(["git", "-C", repoPath, "worktree", "remove", "--force", worktreePath], {
       timeoutMs: 30000,
     });
+  }
+  if (worktreePath && !existsSync(worktreePath)) {
+    untrustAgyWorkspace(worktreePath);
   }
   await runCommand(["git", "-C", repoPath, "worktree", "prune"], { timeoutMs: 15000 });
   if (branchName) {
