@@ -1526,7 +1526,13 @@ function refreshTaskDecisionBrief(
     : latestRecordedResult(taskId);
   const screen = parseJsonSafe<PRScreenRecord | null>(task.screen_json, null);
   const currentScreen = screen && screen.head_sha === task.head_sha ? screen : null;
-  const stale = Boolean(currentScreen && recorded && recorded.recordedAt < currentScreen.screened_at);
+  const lastRunBase = parseJsonSafe<RunRequestPayload>(
+    db.listRuns(taskId, { status: "done" })[0]?.request_json,
+    {}
+  ).stale_base;
+  const staleBase = typeof lastRunBase === "string" && lastRunBase ? lastRunBase : null;
+  const screenedAfterResult = Boolean(currentScreen && recorded && recorded.recordedAt < currentScreen.screened_at);
+  const stale = Boolean(staleBase) || screenedAfterResult;
   const runResult = stale ? null : (recorded?.result ?? null);
   const reviewThreads = parseJsonSafe<ReviewThreadSummary[]>(task.review_threads_json, []);
   const ciChecks = parseJsonSafe<CICheckItem[]>(task.ci_checks_json, []);
@@ -1549,8 +1555,9 @@ function refreshTaskDecisionBrief(
       requireIndependentVerifier: config.autonomy.require_independent_verifier,
       commentSlopMustKillCount: slopReport?.mustKillCount ?? 0,
       screen: currentScreen,
-      staleHead:
-        stale && recorded && currentScreen
+      staleHead: staleBase
+        ? shortSha(staleBase)
+        : screenedAfterResult && recorded && currentScreen
           ? analysedHeadBefore(db, taskId, recorded.result, currentScreen.screened_at)
           : null,
     });
@@ -5305,6 +5312,8 @@ interface RunRequestPayload {
   agent_session?: AgentSessionRecord;
   launch_failures?: number;
   resume_interrupted?: boolean;
+  stale_base?: string;
+  stale_base_rerun?: boolean;
 }
 
 function mergeFollowupRequest(
@@ -7185,6 +7194,26 @@ export async function reapCompletedAndStalledRuns(
   }
 }
 
+const STALE_BASE_RUN_KINDS = new Set<RunKind>(["default", "followup", "verify"]);
+
+async function staleRunBase(worktreePath: string, prHead: string | null): Promise<string | null> {
+  const head = (prHead || "").trim();
+  if (!head) {
+    return null;
+  }
+  const contained = await isAncestorCommit(worktreePath, head, "HEAD");
+  if (contained === true || (contained === null && (await hasCommitObject(worktreePath, head)))) {
+    return null;
+  }
+  const baseRes = await runCommand(["git", "-C", worktreePath, "merge-base", "HEAD", head], { timeoutMs: 15000 });
+  const base = baseRes.exitCode === 0 ? baseRes.stdout.trim() : "";
+  if (base) {
+    return base;
+  }
+  const localRes = await runCommand(["git", "-C", worktreePath, "rev-parse", "HEAD"], { timeoutMs: 10000 });
+  return localRes.stdout.trim() || "unknown";
+}
+
 function reapSuperseded(db: K9Database, taskId: string, runId: number | null, log: LogFn): boolean {
   const status = db.getTask(taskId)?.status;
   if ((status === "running" || status === "awaiting_input") && (db.getRunningRun(taskId)?.id ?? null) === runId) {
@@ -7485,6 +7514,42 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           }
         }
 
+        const completedRequest = parseJsonSafe<RunRequestPayload>(run?.request_json, {});
+        const currentHead = task.kind === "pr" ? (db.getTask(task.id) || task).head_sha : null;
+        const staleBase =
+          task.kind === "pr" &&
+          worktreePath &&
+          STALE_BASE_RUN_KINDS.has(runKind) &&
+          completionPatch.status &&
+          REVIEWABLE_STATUSES.includes(completionPatch.status)
+            ? await staleRunBase(worktreePath, currentHead)
+            : null;
+        let rerunsFromHead = false;
+        if (staleBase && currentHead) {
+          const acceptedHead = (db.getTask(task.id) || task).accepted_head_sha;
+          rerunsFromHead =
+            runKind === "default" && !completedRequest.stale_base_rerun && acceptedHead === currentHead;
+          const reportedStatus = completionPatch.status;
+          completionPatch.status = "needs_review";
+          completionPatch.progress_step = rerunsFromHead
+            ? `Re-running from ${shortSha(currentHead)}: the run worked on the earlier commit ${shortSha(staleBase)}`
+            : `Finished on the earlier commit ${shortSha(staleBase)}, not the PR head ${shortSha(currentHead)}`;
+          recordTaskDecision(task.id, {
+            phase: "quality-gate",
+            decision: rerunsFromHead ? "stale-base:rerun" : "stale-base:hold",
+            why: `The ${runKind} run worked on ${shortSha(staleBase)}, which does not contain the PR head ${shortSha(currentHead)}, so K9 did not accept its ${reportedStatus}${
+              rerunsFromHead ? ` and runs the PR again from ${shortSha(currentHead)}` : ""
+            }`,
+            evidence: `run=${run?.id ?? "none"}:${runKind} base=${shortSha(staleBase)} head=${shortSha(currentHead)} local=${shortSha(runHeadSha)}`,
+            result: rerunsFromHead ? "queued" : "needs_review",
+          });
+          log(
+            `${task.id} ${runKind} run worked on ${shortSha(staleBase)}, not the PR head ${shortSha(currentHead)}; ${
+              rerunsFromHead ? "running it again from the head" : "holding it for review"
+            }`
+          );
+        }
+
         const issueHold = await deferredIssueHold(config, task, runKind, result, log);
         if (reapSuperseded(db, task.id, runId, log)) {
           continue;
@@ -7492,6 +7557,14 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
         Object.assign(completionPatch, issueHold);
         const revokedSha = revokesAcceptance ? db.getTask(task.id)?.accepted_head_sha || null : null;
         db.updateTask(task.id, completionPatch);
+        if (rerunsFromHead) {
+          db.createRun({
+            task_id: task.id,
+            kind: "default",
+            requested_by: "system",
+            request: { stale_base_rerun: true },
+          });
+        }
         if (revokedSha) {
           recordTaskDecision(task.id, {
             phase: "complete",
@@ -7511,6 +7584,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
             patch_id: runPatchId,
             verdict: runVerdict,
             finished_at: nowIso,
+            ...(staleBase ? { request_json: JSON.stringify({ ...completedRequest, stale_base: staleBase }) } : {}),
           });
           archiveRunArtifacts(task.id, run, result);
           const archivedShotCount = countRunScreenshots(task.id, {
@@ -7554,13 +7628,15 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
         refreshTaskDecisionBrief(config, db, task.id, result);
 
         await resumeReviewAfterConflictRound(config, db, task.id, run, log);
-        await runPostRunAutonomy(config, db, task.id, runKind, result, log);
+        if (!staleBase) {
+          await runPostRunAutonomy(config, db, task.id, runKind, result, log);
+        }
 
         if (!isReviewRunKind(runKind)) {
           await labelIssueForStatus(config, task, completionPatch.status);
         }
 
-        if (hasGitHubItem(task) && result.draft_github_comment && result.draft_github_comment.trim()) {
+        if (!staleBase && hasGitHubItem(task) && result.draft_github_comment && result.draft_github_comment.trim()) {
           const targetType = task.kind === "pr" ? "pr" : "issue";
           const draftKind = result.status === "close_recommended" ? "close" : "comment";
           db.createDraft({
