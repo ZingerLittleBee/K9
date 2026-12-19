@@ -3068,7 +3068,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已为 PR #%1$@ 开启 CI 自动合并 (%2$@)"
+            "value": "已为 PR #%1$@ 开启自动合并 (%2$@)"
           }
         }
       }
@@ -3272,7 +3272,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已开启 CI 自动合并 (%@)"
+            "value": "已开启自动合并 (%@)"
           }
         }
       }
@@ -30467,6 +30467,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "通过*"
+          }
+        }
+      }
+    },
+    "Waiting for GitHub to allow the merge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for GitHub to allow the merge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等 GitHub 允许后立即合并"
           }
         }
       }

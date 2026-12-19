@@ -596,6 +596,9 @@ private struct TaskRowView: View, Equatable {
                !step.hasPrefix("Finished (") {
                 return step
             }
+            if task.autoMergeSkipsCI {
+                return String(localized: "Waiting for GitHub to allow the merge")
+            }
             if task.ciStatus == .pending || task.ciStatus == .actionRequired {
                 return String(localized: "Waiting for CI to auto-merge")
             }
