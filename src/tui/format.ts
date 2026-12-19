@@ -36,6 +36,36 @@ export function unreadCommentMarker(task: TaskRecord | null | undefined): string
   return task && hasUnreadComments(task) ? `${COMMENT_GLYPH}${task.unread_comment_count}` : "";
 }
 
+function decisionAfterRunReason(task: TaskRecord): string {
+  return task.kind === "pr" ? (task.decision_after_run || "").trim() : "";
+}
+
+export function isParkedForDecision(task: TaskRecord): boolean {
+  return (
+    Boolean(decisionAfterRunReason(task)) &&
+    task.status === "needs_decision" &&
+    Boolean(task.decision_after_run_status) &&
+    Boolean(task.accepted_head_sha) &&
+    task.accepted_head_sha === task.head_sha
+  );
+}
+
+const DECISION_BEFORE_RUN_STATUSES: TaskRecord["status"][] = [
+  "queued",
+  "triaging",
+  "running",
+  "awaiting_input",
+  "needs_decision",
+  "failed",
+  "stalled",
+];
+
+export function visibleDecisionAfterRun(task: TaskRecord): string {
+  return isParkedForDecision(task) || DECISION_BEFORE_RUN_STATUSES.includes(task.status)
+    ? decisionAfterRunReason(task)
+    : "";
+}
+
 export function stripAnsi(text: string): string {
   return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\r/g, "");
 }

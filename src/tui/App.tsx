@@ -23,6 +23,7 @@ import {
 import { RuntimeTab } from "./components/RuntimeTab";
 import {
   formatAge,
+  isParkedForDecision,
   kindShortLabel,
   parseFixes,
   readTaskRunResult,
@@ -33,6 +34,7 @@ import {
   taskBaseId,
   truncate,
   unreadCommentMarker,
+  visibleDecisionAfterRun,
 } from "./format";
 
 type TabKey = "prs" | "issues" | "inbox" | "runtime";
@@ -186,6 +188,10 @@ function buildReaderLines(target: InspectorTarget, liveRexMode: boolean, liveRex
     `Simulator: ${task.simulator_udid || "-"}`,
   ];
   const lines: string[] = [...header, "", "--- Summary ---", task.summary || "(none)"];
+  const decisionReason = visibleDecisionAfterRun(task);
+  if (decisionReason) {
+    lines.push("", "--- Decide After the Run ---", decisionReason);
+  }
   if (fixes.length > 0) {
     lines.push("", "--- Agent Fixes Applied ---", ...fixes.map((f) => `+ ${f}`));
   }
@@ -743,7 +749,9 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
       void fireAction(
         "dispatch_task",
         { task_id: selectedTask.id },
-        `Approved ${selectedTask.id} -> Rex (${snapshot?.active_engine})`
+        isParkedForDecision(selectedTask)
+          ? `Approved ${selectedTask.id} after its run`
+          : `Approved ${selectedTask.id} -> Rex (${snapshot?.active_engine})`
       );
       return;
     }

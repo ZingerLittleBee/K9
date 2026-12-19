@@ -356,6 +356,29 @@ export const WEB_CONSOLE_CLIENT_JS = `
     return null;
   }
 
+  function decisionAfterRunReason(task) {
+    return task.kind === "pr" && typeof task.decision_after_run === "string" ? task.decision_after_run.trim() : "";
+  }
+
+  function isParkedForDecision(task) {
+    return (
+      Boolean(decisionAfterRunReason(task)) &&
+      task.status === "needs_decision" &&
+      Boolean(task.decision_after_run_status) &&
+      Boolean(task.accepted_head_sha) &&
+      task.accepted_head_sha === task.head_sha
+    );
+  }
+
+  var DECISION_BEFORE_RUN_STATUSES = ["queued", "triaging", "running", "awaiting_input", "needs_decision", "failed", "stalled"];
+
+  function showsDecisionAfterRun(task) {
+    return (
+      isParkedForDecision(task) ||
+      (Boolean(decisionAfterRunReason(task)) && DECISION_BEFORE_RUN_STATUSES.indexOf(task.status) !== -1)
+    );
+  }
+
   function renderHeader() {
     var modePill = el("demo-pill");
     if (modePill) {
@@ -1178,7 +1201,11 @@ export const WEB_CONSOLE_CLIENT_JS = `
       buttons.push({ action: "archive", label: "Archive", cls: "btn-danger", confirm: true });
     } else {
       if (task.status === "needs_decision" || task.status === "queued" || task.status === "tracking") {
-        buttons.push({ action: "dispatch", label: "Approve & Run", cls: "btn-primary" });
+        buttons.push({
+          action: "dispatch",
+          label: isParkedForDecision(task) ? "Approve" : "Approve & Run",
+          cls: "btn-primary"
+        });
       }
       if (task.status === "failed" || task.status === "stalled") {
         buttons.push({ action: "rerun", label: "Retry Task", cls: "btn-primary" });
@@ -1381,13 +1408,26 @@ export const WEB_CONSOLE_CLIENT_JS = `
       "</div></div></div>";
 
     var summaryBody = (runResult && runResult.summary) || task.summary || "";
-    if (summaryBody || decisionCard || fixes.length > 0 || issueBrief) {
+    var decisionReason = showsDecisionAfterRun(task) ? decisionAfterRunReason(task) : "";
+    if (summaryBody || decisionReason || decisionCard || fixes.length > 0 || issueBrief) {
       html += '<div class="section-card"><div class="section-header"><h2 class="section-title">Summary</h2>';
       if (decisionCard && decisionCard.risk_level) {
         var rTone = decisionCard.risk_level === "high" ? "danger" : decisionCard.risk_level === "medium" ? "warn" : "ok";
         html += '<span class="meta-tag ' + rTone + '">Risk: ' + escapeHtml(decisionCard.risk_level) + "</span>";
       }
       html += "</div>";
+      if (decisionReason) {
+        html +=
+          '<div class="banner-warn"><strong>' +
+          (isParkedForDecision(task)
+            ? task.screenshot_count > 0
+              ? "K9 ran this PR; decide after reviewing its report and screenshots:"
+              : "K9 ran this PR; decide after reviewing its report:"
+            : "Waits for your decision after the run:") +
+          "</strong> " +
+          escapeHtml(decisionReason) +
+          "</div>";
+      }
       if (summaryBody) {
         html += '<div class="prose" style="margin-bottom:10px">' + escapeHtml(summaryBody) + "</div>";
       }

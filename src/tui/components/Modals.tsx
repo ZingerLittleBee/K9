@@ -183,6 +183,7 @@ export function HelpModal(props: { maxWidth: number; maxHeight: number }): React
     ["v or Enter", "Open full-screen reader (details, comments, draft, or Rex output)"],
     ["l", "Toggle live Rex terminal preview inside Inspector"],
     ["y", "Approve needs_decision / on_hold / failed task and dispatch to Rex"],
+    ["y (parked PR)", "Approve after the run: a parked PR continues without a new run"],
     ["r", "Re-run selected task in Rex with current active engine"],
     ["K (Shift+k)", "Stop running Rex session and release simulator lock"],
     ["x", "Skip and archive selected task"],

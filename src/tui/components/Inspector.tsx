@@ -5,6 +5,7 @@ import {
   COMMENT_GLYPH,
   formatAge,
   hasUnreadComments,
+  isParkedForDecision,
   kindShortLabel,
   parseFixes,
   readTaskRunResult,
@@ -13,6 +14,7 @@ import {
   statusGlyph,
   stripAnsi,
   truncate,
+  visibleDecisionAfterRun,
   wrapLines,
 } from "../format";
 
@@ -146,17 +148,33 @@ export function Inspector(props: {
       : { unread: false, text: `Last comment${commentAuthor} ${formatAge(task.latest_comment_at)}` };
 
   const reportReserved = task.report_path ? 1 : 0;
+  const decisionReason = visibleDecisionAfterRun(task);
+  const parkedForDecision = isParkedForDecision(task);
   const alertLine =
     task.status === "awaiting_input"
       ? { color: "yellow" as const, text: `! Action Needed: switch to Rex "${task.rex_session_label || task.id}" to confirm prompt.` }
-      : task.status === "needs_decision"
-        ? { color: "magenta" as const, text: "◆ Decision: [y] approve & run in Rex · [x] skip/archive · [o] report" }
-        : task.needs_device === 1
-          ? { color: "yellow" as const, text: "▲ Device Check: verify on a real device before merging" }
-          : null;
+      : parkedForDecision
+        ? { color: "magenta" as const, text: "◆ Decide after the run: [y] approve & continue · [x] skip/archive · [o] report" }
+        : task.status === "needs_decision"
+          ? { color: "magenta" as const, text: "◆ Decision: [y] approve & run in Rex · [x] skip/archive · [o] report" }
+          : task.needs_device === 1
+            ? { color: "yellow" as const, text: "▲ Device Check: verify on a real device before merging" }
+            : null;
+  const decisionLine = decisionReason
+    ? parkedForDecision
+      ? `  ${decisionReason}`
+      : `◇ Decide after the run: ${decisionReason}`
+    : null;
 
   const baseLines =
-    2 + metaLines.length + (showProgress ? 1 : 0) + (showLiveLine ? 1 : 0) + reportReserved + 2 + (alertLine ? 1 : 0);
+    2 +
+    metaLines.length +
+    (showProgress ? 1 : 0) +
+    (showLiveLine ? 1 : 0) +
+    reportReserved +
+    2 +
+    (alertLine ? 1 : 0) +
+    (decisionLine ? 1 : 0);
   const commentLine = commentCandidate && maxLines - baseLines >= 1 ? commentCandidate : null;
   let linesUsed =
     2 + metaLines.length + (commentLine ? 1 : 0) + (showProgress ? 1 : 0) + (showLiveLine ? 1 : 0) + reportReserved;
@@ -164,6 +182,9 @@ export function Inspector(props: {
   const summaryLines = wrapLines(task.summary || "-", innerWidth, summaryMaxLines);
   linesUsed += 1 + summaryLines.length;
   if (alertLine) {
+    linesUsed += 1;
+  }
+  if (decisionLine) {
     linesUsed += 1;
   }
 
@@ -272,6 +293,12 @@ export function Inspector(props: {
       {alertLine && (
         <Text bold color={alertLine.color} wrap="truncate-end">
           {truncate(alertLine.text, innerWidth)}
+        </Text>
+      )}
+
+      {decisionLine && (
+        <Text color="magenta" wrap="truncate-end">
+          {truncate(decisionLine, innerWidth)}
         </Text>
       )}
 
