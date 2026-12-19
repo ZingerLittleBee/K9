@@ -37612,6 +37612,159 @@
           }
         }
       }
+    },
+    "Decide After the Run": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decide After the Run"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跑完后再拍板"
+          }
+        }
+      }
+    },
+    "K9 ran this PR. Review its screenshots and report, then approve to continue (verification and pushing K9's fixes follow your autonomy settings), hold it, or close it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 ran this PR. Review its screenshots and report, then approve to continue (verification and pushing K9's fixes follow your autonomy settings), hold it, or close it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 已经跑完这个 PR。先看截图和报告，再批准让它继续（验证和推送 K9 的修复按自治设置执行），或者搁置、关闭。"
+          }
+        }
+      }
+    },
+    "Your Decision Follows the Run": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Decision Follows the Run"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跑完后等你决定"
+          }
+        }
+      }
+    },
+    "K9 runs this PR first. When the run finishes, it waits for you to review the report and screenshots before it continues.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 runs this PR first. When the run finishes, it waits for you to review the report and screenshots before it continues."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 会先跑这个 PR。跑完后，它会等你看完报告和截图再继续。"
+          }
+        }
+      }
+    },
+    "Approve": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approve"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "批准"
+          }
+        }
+      }
+    },
+    "Approving %@...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approving %@..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在批准 %@..."
+          }
+        }
+      }
+    },
+    "Approved %@; K9 continues": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved %@; K9 continues"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已批准 %@，K9 继续处理"
+          }
+        }
+      }
+    },
+    "K9 ran this PR. Review its report, then approve to continue (verification and pushing K9's fixes follow your autonomy settings), hold it, or close it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 ran this PR. Review its report, then approve to continue (verification and pushing K9's fixes follow your autonomy settings), hold it, or close it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 已经跑完这个 PR。先看报告，再批准让它继续（验证和推送 K9 的修复按自治设置执行），或者搁置、关闭。"
+          }
+        }
+      }
+    },
+    "K9 runs this PR first. When the run finishes, it waits for you to review the report before it continues.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 runs this PR first. When the run finishes, it waits for you to review the report before it continues."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 会先跑这个 PR。跑完后，它会等你看完报告再继续。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

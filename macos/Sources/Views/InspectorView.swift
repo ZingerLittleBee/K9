@@ -299,7 +299,7 @@ struct InspectorView: View {
         )
         let isUnprocessed = runResult == nil
             && !hasEvalResultHistory
-            && (task.isIssue || task.isFeatureEval || task.status == .needsDecision)
+            && (task.isIssue || task.isFeatureEval || (task.status == .needsDecision && !task.isParkedForDecisionAfterRun))
         let issueBrief = task.issueBrief
         let showDecisionCard = (task.isFinishedForDecisionCard || task.isFeatureEval) && artifacts.decisionCard != nil && !isUnprocessed
 
@@ -313,7 +313,7 @@ struct InspectorView: View {
                     headline: nonEmpty(issueBrief?.headline),
                     summary: (showDecisionCard || task.status == .tracking || task.status == .archived
                         || (task.isFeatureEval && (issueBrief != nil || task.decisionBriefing != nil))
-                        || task.status == .needsDecision
+                        || (task.status == .needsDecision && !task.isParkedForDecisionAfterRun)
                         || (isUnprocessed && issueBrief != nil))
                         ? nil
                         : effectiveSummary
@@ -381,6 +381,12 @@ struct InspectorView: View {
                             openQuestions: issueBrief?.openQuestions ?? [],
                             reason: task.decisionReason
                         )
+                    }
+
+                    if let pendingDecision = task.pendingDecisionAfterRun,
+                       !task.isParkedForDecisionAfterRun,
+                       [.queued, .triaging, .running, .awaitingInput, .needsDecision, .failed, .stalled].contains(task.status) {
+                        decisionAfterRunNote(task: task, reason: pendingDecision)
                     }
 
                     if task.isPR && task.status == .tracking {
@@ -1263,6 +1269,9 @@ struct InspectorView: View {
     ) -> some View {
         let changedFiles = mergedChangedFiles(card: card, diffSummary: diffSummary)
         let effectiveVerdict: (text: String, tone: K9StatusTone, symbol: String) = {
+            if task.isParkedForDecisionAfterRun {
+                return (DecisionVerdict.needsReview.displayLabel, DecisionVerdict.needsReview.tone, DecisionVerdict.needsReview.symbolName)
+            }
             if card.verdict == .close || task.status == .closeRecommended || task.status == .securityBlocked {
                 return (card.verdict.displayLabel, card.verdict.tone, card.verdict.symbolName)
             }
@@ -2080,7 +2089,7 @@ struct InspectorView: View {
             )
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Maintainer Decision Needed")
+                Text(task.isParkedForDecisionAfterRun ? String(localized: "Decide After the Run") : String(localized: "Maintainer Decision Needed"))
                     .font(.k9(.body, weight: .semibold))
                 if let reason {
                     Text(K9MarkdownBlock.inline(reason))
@@ -2117,6 +2126,15 @@ struct InspectorView: View {
                     .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                } else if task.isParkedForDecisionAfterRun {
+                    Text(
+                        task.capturesScreenshots
+                            ? String(localized: "K9 ran this PR. Review its screenshots and report, then approve to continue (verification and pushing K9's fixes follow your autonomy settings), hold it, or close it.")
+                            : String(localized: "K9 ran this PR. Review its report, then approve to continue (verification and pushing K9's fixes follow your autonomy settings), hold it, or close it.")
+                    )
+                    .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text(
                         task.isIOSRepo
@@ -2136,6 +2154,47 @@ struct InspectorView: View {
         .background(
             RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
                 .fill(Color(nsColor: .systemPurple).opacity(colorScheme == .dark ? 0.11 : 0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .strokeBorder(Color(nsColor: .systemPurple).opacity(0.26), lineWidth: 0.5)
+        )
+    }
+
+    private func decisionAfterRunNote(task: TaskRecord, reason: String) -> some View {
+        HStack(alignment: .top, spacing: 11) {
+            K9LineAlignedIcon(
+                symbolName: "diamond",
+                color: K9Hue.purple.symbolColor,
+                iconSize: K9IconSize.standard,
+                boxWidth: 18,
+                lineHeight: 18
+            )
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Your Decision Follows the Run")
+                    .font(.k9(.body, weight: .semibold))
+                Text(K9MarkdownBlock.inline(reason))
+                    .font(.k9(.body))
+                    .lineSpacing(3)
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    task.capturesScreenshots
+                        ? String(localized: "K9 runs this PR first. When the run finishes, it waits for you to review the report and screenshots before it continues.")
+                        : String(localized: "K9 runs this PR first. When the run finishes, it waits for you to review the report before it continues.")
+                )
+                .font(.k9(.caption, weight: .medium))
+                .foregroundStyle(K9TextColor.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(13)
+        .background(
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .fill(K9Surface.cardFill(colorScheme))
         )
         .overlay(
             RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
@@ -3758,6 +3817,17 @@ struct InspectorView: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected)
                 } else {
+                    if task.isParkedForDecisionAfterRun && task.hasGitHubItem {
+                        Button(role: .destructive) {
+                            onRequestCloseTask(CloseTaskContext(task: task, defaultComment: ""))
+                        } label: {
+                            K9ActionButtonLabel(title: String(localized: "Close PR"), symbolName: "xmark.octagon")
+                        }
+                        .buttonStyle(.bordered)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                    }
+
                     Button {
                         Task { await store.holdTask(task) }
                     } label: {
@@ -3768,9 +3838,18 @@ struct InspectorView: View {
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
                     Button {
-                        Task { await store.approveAndRunTask(task.id) }
+                        if task.isParkedForDecisionAfterRun {
+                            Task { await store.approveTaskAfterRun(task.id) }
+                        } else {
+                            Task { await store.approveAndRunTask(task.id) }
+                        }
                     } label: {
-                        K9ActionButtonLabel(title: String(localized: "Approve → Rex"), symbolName: "play.fill", iconSize: 10.5, weight: .semibold)
+                        K9ActionButtonLabel(
+                            title: task.isParkedForDecisionAfterRun ? String(localized: "Approve") : String(localized: "Approve → Rex"),
+                            symbolName: task.isParkedForDecisionAfterRun ? "checkmark.circle.fill" : "play.fill",
+                            iconSize: 10.5,
+                            weight: .semibold
+                        )
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(K9Hue.purple.solidFillColor)

@@ -1940,6 +1940,15 @@ public final class K9Store {
         )
     }
 
+    public func approveTaskAfterRun(_ taskId: String) async {
+        await performIPCAction(
+            label: String(localized: "Approving \(taskId)..."),
+            action: .dispatchTask,
+            payload: ["task_id": .string(taskId)],
+            successNotice: String(localized: "Approved \(taskId); K9 continues")
+        )
+    }
+
     public func rerunTask(_ taskId: String, engine: String? = nil) async {
         var payload: [String: JSONValue] = ["task_id": .string(taskId)]
         if let engine, !engine.isEmpty {
@@ -5276,7 +5285,7 @@ public final class K9Store {
         }
         if (task.kind == .pr || task.kind == .issueBug)
             && screenshots.isEmpty
-            && task.status != .needsDecision
+            && (task.status != .needsDecision || task.isParkedForDecisionAfterRun)
             && task.status != .onHold
             && task.isIOSRepo {
             unverifiedGaps.append(String(localized: "No Simulator UI screenshots captured"))

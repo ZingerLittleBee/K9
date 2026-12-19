@@ -1596,6 +1596,8 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let verifierSummary: String?
     public let interrogateReportJson: String?
     public let decisionBriefJson: String?
+    public let decisionAfterRun: String?
+    public let decisionAfterRunStatus: TaskStatus?
     public let commentSlopJson: String?
     public let followupMessagesJson: String?
     public let issueBody: String?
@@ -1711,6 +1713,8 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         case verifierSummary = "verifier_summary"
         case interrogateReportJson = "interrogate_report_json"
         case decisionBriefJson = "decision_brief_json"
+        case decisionAfterRun = "decision_after_run"
+        case decisionAfterRunStatus = "decision_after_run_status"
         case commentSlopJson = "comment_slop_json"
         case followupMessagesJson = "followup_messages_json"
         case issueBody = "issue_body"
@@ -1842,6 +1846,8 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         verifierSummary = try container.decodeIfPresent(String.self, forKey: .verifierSummary)
         interrogateReportJson = try container.decodeIfPresent(String.self, forKey: .interrogateReportJson)
         decisionBriefJson = try container.decodeIfPresent(String.self, forKey: .decisionBriefJson)
+        decisionAfterRun = try? container.decodeIfPresent(String.self, forKey: .decisionAfterRun)
+        decisionAfterRunStatus = try? container.decodeIfPresent(TaskStatus.self, forKey: .decisionAfterRunStatus)
         commentSlopJson = try container.decodeIfPresent(String.self, forKey: .commentSlopJson)
         followupMessagesJson = try container.decodeIfPresent(String.self, forKey: .followupMessagesJson)
         issueBody = try? container.decodeIfPresent(String.self, forKey: .issueBody)
@@ -2037,7 +2043,25 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         return try? JSONDecoder().decode(DecisionBriefing.self, from: data)
     }
 
+    public var pendingDecisionAfterRun: String? {
+        guard isPR, let text = decisionAfterRun?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            return nil
+        }
+        return text
+    }
+
+    public var isParkedForDecisionAfterRun: Bool {
+        pendingDecisionAfterRun != nil
+            && status == .needsDecision
+            && decisionAfterRunStatus != nil
+            && acceptedHeadSha != nil
+            && acceptedHeadSha == headSha
+    }
+
     public var decisionReason: String? {
+        if isParkedForDecisionAfterRun {
+            return pendingDecisionAfterRun
+        }
         guard let text = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             return nil
         }

@@ -556,6 +556,9 @@ private struct TaskRowView: View, Equatable {
            !reason.isEmpty {
             return reason
         }
+        if task.isParkedForDecisionAfterRun, let reason = task.pendingDecisionAfterRun {
+            return reason
+        }
         if task.isRunningInRex,
            let step = task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines),
            !step.isEmpty {
