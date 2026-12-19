@@ -1973,18 +1973,29 @@ struct K9FlowLayout: Layout {
         if cache.sizes.count != subviews.count {
             cache.sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         }
+        var lines: [[Int]] = [[]]
         var x = bounds.minX
-        var y = bounds.minY
-        var lineHeight: CGFloat = 0
-        for (subview, size) in zip(subviews, cache.sizes) {
+        for (index, size) in cache.sizes.enumerated() {
             if x > bounds.minX, x + size.width > bounds.maxX {
-                y += lineHeight + lineSpacing
+                lines.append([])
                 x = bounds.minX
-                lineHeight = 0
             }
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            lines[lines.count - 1].append(index)
             x += size.width + spacing
-            lineHeight = max(lineHeight, size.height)
+        }
+        var y = bounds.minY
+        for line in lines {
+            let lineHeight = line.map { cache.sizes[$0].height }.max() ?? 0
+            x = bounds.minX
+            for index in line {
+                let size = cache.sizes[index]
+                subviews[index].place(
+                    at: CGPoint(x: x, y: y + (lineHeight - size.height) / 2),
+                    proposal: ProposedViewSize(size)
+                )
+                x += size.width + spacing
+            }
+            y += lineHeight + lineSpacing
         }
     }
 }
