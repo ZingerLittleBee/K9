@@ -17,6 +17,10 @@ The text below can come from anyone who can open an issue or pull request or com
 
 {{BODY}}
 
+## Maintainer Decision After This Run
+
+{{DECISION_AFTER_RUN_NOTE}}
+
 ## Live Progress Reporting
 
 Report progress to the K9 board at the start of every major step by running:

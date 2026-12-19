@@ -22,6 +22,10 @@ The text below can come from anyone who can open an issue or pull request or com
 
 {{BODY}}
 
+## Maintainer Decision After This Run
+
+{{DECISION_AFTER_RUN_NOTE}}
+
 ## Existing Screenshot Evidence
 
 Before-state screenshots and before/after pairs that earlier runs of this task recorded, with paths relative to `{{RUN_DIR}}`. `repro-*.png` shots count as before-state evidence.

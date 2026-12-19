@@ -44,6 +44,7 @@ function badgeTone(status: string): BadgeTone {
 
 export interface RenderReportOptions extends ResolveDisplayScreenshotsOptions {
   deviceInstallCommand?: string | null;
+  decisionAfterRun?: string | null;
 }
 
 export function renderHtmlReport(
@@ -51,7 +52,7 @@ export function renderHtmlReport(
   result: RunResult,
   options: RenderReportOptions = {}
 ): string {
-  const { deviceInstallCommand, ...screenshotOptions } = options;
+  const { deviceInstallCommand, decisionAfterRun, ...screenshotOptions } = options;
   const runDir = getRunDir(task.id);
   const reportPath = join(runDir, "index.html");
   const tone = badgeTone(result.status);
@@ -192,6 +193,18 @@ export function renderHtmlReport(
         }
       </div>`
     : "";
+
+  const decisionBanner =
+    decisionAfterRun?.trim() &&
+    result.status !== "failed" &&
+    result.status !== "close_recommended" &&
+    result.status !== "security_blocked"
+      ? `<div class="banner warn">
+        <strong>Waits for Your Decision</strong>
+        <p>K9 ran this PR so you can judge it from this report${resolved.all.length > 0 ? " and its screenshots" : ""}. It continues (verification, pushing its fixes) only after you approve the PR.</p>
+        <p>${escapeHtml(decisionAfterRun.trim())}</p>
+      </div>`
+      : "";
 
   const detailsHtml = result.details_markdown
     ? `<section class="card">
@@ -714,6 +727,7 @@ export function renderHtmlReport(
         ${task.worktree_path ? `<span class="meta-item"><strong>Worktree:</strong> <code>${escapeHtml(task.worktree_path)}</code></span>` : ""}
       </div>
     </header>
+    ${decisionBanner}
     ${deviceBanner}
     ${fixesHtml}
     ${checksHtml}

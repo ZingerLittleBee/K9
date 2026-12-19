@@ -68,6 +68,8 @@ export interface KetchupBriefingInput {
     needs_device?: number | boolean | null;
     screenshot_count?: number | null;
     retry_count?: number | null;
+    decision_after_run?: string | null;
+    decision_after_run_status?: string | null;
   };
   result?: RunResult | null;
   reviewThreads?: ReviewThreadSummary[];
@@ -383,6 +385,29 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   }
 
   const attention: string[] = [];
+  const decisionAfterRun = task.kind === "pr" ? (task.decision_after_run || "").trim() : "";
+  const parkedForDecision =
+    Boolean(decisionAfterRun) &&
+    task.status === "needs_decision" &&
+    Boolean(task.decision_after_run_status) &&
+    Boolean(task.accepted_head_sha) &&
+    task.accepted_head_sha === task.head_sha;
+  const beforeItsRun = ["queued", "triaging", "running", "awaiting_input", "needs_decision", "failed", "stalled"].includes(
+    task.status
+  );
+  if (decisionAfterRun && (parkedForDecision || beforeItsRun)) {
+    const evidence =
+      effectiveShotCount > 0 ? (isZh ? "报告和截图" : "report and screenshots") : isZh ? "报告" : "report";
+    attention.push(
+      parkedForDecision
+        ? isZh
+          ? `K9 已经跑完这个 PR，看完${evidence}后由你决定：${decisionAfterRun}`
+          : `K9 ran this PR; decide after reviewing its ${evidence}: ${decisionAfterRun}`
+        : isZh
+          ? `跑完后等你决定：${decisionAfterRun}`
+          : `Waits for your decision after the run: ${decisionAfterRun}`
+    );
+  }
   if (screen) {
     if (screen.build_files.length > 0) {
       attention.push(
@@ -510,7 +535,7 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     recommendedAction = isZh ? "等待" : "Wait";
   } else if (task.status === "security_blocked") {
     recommendedAction = isZh ? "安全拦截" : "Blocked";
-  } else if (task.status === "needs_decision" && task.kind === "pr" && !headAccepted) {
+  } else if (task.status === "needs_decision" && task.kind === "pr" && (!headAccepted || parkedForDecision)) {
     recommendedAction = isZh ? "待拍板" : "Needs Decision";
   } else if (hasUnresolvedConflict) {
     recommendedAction = isZh ? "先解冲突" : "Resolve Conflicts";

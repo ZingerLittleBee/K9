@@ -497,6 +497,7 @@ export interface PRScreenRecord {
   screened_files: string[];
   oversized_files: string[];
   build_files: string[];
+  decision_after_run?: string;
 }
 
 export interface TaskRecord {
@@ -566,6 +567,8 @@ export interface TaskRecord {
   comment_activity_json: string | null;
   github_synced_at: string | null;
   screen_json: string | null;
+  decision_after_run: string | null;
+  decision_after_run_status: TaskStatus | null;
   base_branch: string | null;
   head_ref_name: string | null;
   parent_task_id: string | null;

@@ -10,7 +10,7 @@ Task ids and repository keys are described in [Projects](projects.md), and engin
 | `k9 pr <number> [--repo KEY] [--engine NAME]` | Screen and enqueue a PR |
 | `k9 issue <number> [--repo KEY] [--engine NAME]` | Triage and enqueue an issue |
 | `k9 local <branch> [--repo KEY] [--engine NAME] [--guidance TEXT]` | Enqueue a local branch for pre-PR QA |
-| `k9 run <task_id> [--engine NAME]` | Run a task that is not running, such as one waiting for your decision |
+| `k9 run <task_id> [--engine NAME]` | Run a task that is not running, such as one waiting for your decision. A PR that waits for your decision after its run is approved instead, and K9 continues from that run without running QA again. |
 | `k9 babysit <task_id>` | Run one babysitting step on a PR task |
 | `k9 progress <task_id> <percent> <step…>` | Report progress (agents call this) |
 | `k9 preview start` / `stop` / `status <task_id>` | Start (or restart), stop, or inspect a web task's preview server ([Projects](projects.md)). `start` waits until the port answers and prints the URL, or prints the end of the preview log and exits non-zero. |

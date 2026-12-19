@@ -6,7 +6,7 @@ K9 is a local macOS orchestrator that turns GitHub pull requests, issues, and lo
 
 ## What K9 does
 
-- **PR review and QA.** K9 screens new PRs and runs QA on the ones it accepts, in an isolated worktree: code review, the repository's checks, and for iOS repositories a Simulator build with before and after screenshots. The agent's small fixes are pushed to the PR once the quality gates pass.
+- **PR review and QA.** K9 screens new PRs and runs QA on the ones it accepts, in an isolated worktree: code review, the repository's checks, and for iOS repositories a Simulator build with before and after screenshots. The agent's small fixes are pushed to the PR once the quality gates pass. Someone else's PR that needs a product judgment from you, such as a new feature, runs first and then waits for your decision with its report and any screenshots.
 - **Quality gates.** An independent verifier re-checks each result in a fresh agent context, and medium- or high-risk diffs also get an adversarial interrogation. An optional comment gate flags code comments, TODO markers, and lint suppressions that a change adds.
 - **PR babysitting.** K9 fixes failing checks and merge conflicts, triages review threads, and merges the PR once you arm auto-merge and its checks pass.
 - **Issues and feature requests.** K9 triages each issue, reproduces bugs with evidence, implements the fix and opens the PR, and gives feature requests a read-only evaluation.

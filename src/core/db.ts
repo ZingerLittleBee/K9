@@ -285,6 +285,8 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN comment_activity_json TEXT",
       "ALTER TABLE tasks ADD COLUMN github_synced_at TEXT",
       "ALTER TABLE tasks ADD COLUMN screen_json TEXT",
+      "ALTER TABLE tasks ADD COLUMN decision_after_run TEXT",
+      "ALTER TABLE tasks ADD COLUMN decision_after_run_status TEXT",
       "ALTER TABLE workbench_sessions ADD COLUMN project_id TEXT",
       "CREATE INDEX IF NOT EXISTS tasks_repo_key_number ON tasks (repo_key, number)",
     ];
@@ -309,6 +311,8 @@ export class K9Database {
       "comment_activity_json",
       "github_synced_at",
       "screen_json",
+      "decision_after_run",
+      "decision_after_run_status",
     ]) {
       this.assertColumn("tasks", column);
     }

@@ -15,7 +15,7 @@ A task with comments from other people that you have not read shows `✎` and th
 | `v`, Enter | Full-screen reader: comments, summary, fixes, checks, details, draft comment |
 | `l` | Live preview of the task's Rex tab |
 | `n` | Enqueue a PR or issue |
-| `y` | Run the task now |
+| `y` | Run the task now, or approve a PR that waits for your decision after its run and continue from that run |
 | `r` | Rerun the task |
 | `K` | Kill the task |
 | `x` | Skip (archive) the task |
