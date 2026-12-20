@@ -1589,6 +1589,9 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let unresolvedThreadsCount: Int
     public let reviewThreadsJson: String?
     public let blockerTier: String?
+    public let additions: Int?
+    public let deletions: Int?
+    public let changedFiles: Int?
     public let rebaseAttempts: Int
     public let autonomyLevel: String?
     public let existingFixRef: String?
@@ -1706,6 +1709,9 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         case unresolvedThreadsCount = "unresolved_threads_count"
         case reviewThreadsJson = "review_threads_json"
         case blockerTier = "blocker_tier"
+        case additions
+        case deletions
+        case changedFiles = "changed_files"
         case rebaseAttempts = "rebase_attempts"
         case autonomyLevel = "autonomy_level"
         case existingFixRef = "existing_fix_ref"
@@ -1835,6 +1841,9 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         stackId = try container.decodeIfPresent(String.self, forKey: .stackId)
         stackOrder = try? container.decodeIfPresent(Int.self, forKey: .stackOrder)
         stackTotal = try? container.decodeIfPresent(Int.self, forKey: .stackTotal)
+        additions = try? container.decodeIfPresent(Int.self, forKey: .additions)
+        deletions = try? container.decodeIfPresent(Int.self, forKey: .deletions)
+        changedFiles = try? container.decodeIfPresent(Int.self, forKey: .changedFiles)
         reviewDecision = try container.decodeIfPresent(String.self, forKey: .reviewDecision)
         unresolvedThreadsCount = (try? container.decodeIfPresent(Int.self, forKey: .unresolvedThreadsCount)) ?? 0
         reviewThreadsJson = try container.decodeIfPresent(String.self, forKey: .reviewThreadsJson)

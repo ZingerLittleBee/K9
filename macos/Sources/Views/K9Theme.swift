@@ -1085,6 +1085,57 @@ struct K9MetaTag: View {
     }
 }
 
+struct K9DiffStat: View {
+    let additions: Int
+    let deletions: Int
+    var changedFiles: Int? = nil
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 6) {
+            Text(verbatim: "+" + additions.formatted())
+                .foregroundStyle(K9Hue.green.textColor)
+            Text(verbatim: "\u{2212}" + deletions.formatted())
+                .foregroundStyle(K9Hue.red.textColor)
+            HStack(spacing: 2) {
+                ForEach(Array(blockColors.enumerated()), id: \.offset) { _, color in
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(color)
+                        .frame(width: 8, height: 8)
+                }
+            }
+        }
+        .font(.k9(.meta, weight: .semibold))
+        .monospacedDigit()
+        .lineLimit(1)
+        .frame(minHeight: 14)
+        .padding(.horizontal, 2)
+        .padding(.vertical, 3)
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary)
+        .help(summary)
+    }
+
+    private var blockColors: [Color] {
+        let total = additions + deletions
+        let added = total < 5 ? additions : additions * 5 / total
+        let removed = total < 5 ? deletions : deletions * 5 / total
+        return Array(repeating: K9Hue.green.symbolColor, count: added)
+            + Array(repeating: K9Hue.red.symbolColor, count: removed)
+            + Array(repeating: K9Surface.strongBorder(colorScheme), count: 5 - added - removed)
+    }
+
+    private var summary: String {
+        let added = additions.formatted()
+        let removed = deletions.formatted()
+        if let changedFiles {
+            return String(localized: "Files changed: \(changedFiles.formatted()) · Lines added: \(added) · Lines removed: \(removed)")
+        }
+        return String(localized: "Lines added: \(added) · Lines removed: \(removed)")
+    }
+}
+
 enum K9LayoutMode: Equatable {
     case compact
     case medium

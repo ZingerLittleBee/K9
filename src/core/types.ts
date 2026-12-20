@@ -581,6 +581,9 @@ export interface TaskRecord {
   restack_onto_sha: string | null;
   restack_onto_base: string | null;
   is_cross_repository: number | null;
+  additions: number | null;
+  deletions: number | null;
+  changed_files: number | null;
   verifier_verdict: VerifierVerdict | null;
   verifier_engine: string | null;
   verifier_summary: string | null;

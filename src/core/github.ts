@@ -49,6 +49,9 @@ export interface GitHubPR {
   mergeable?: MergeableStatus;
   mergeStateStatus?: string;
   reviewDecision?: string | null;
+  additions?: number;
+  deletions?: number;
+  changedFiles?: number;
   comments?: GitHubComment[];
   commentsCount: number;
   createdAt?: string;
@@ -158,7 +161,7 @@ export async function listOpenPRs(repo: string, limit = 50): Promise<GitHubPR[]>
       "--limit",
       String(limit),
       "--json",
-      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,isCrossRepository,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,comments,closingIssuesReferences,createdAt",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,isCrossRepository,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,additions,deletions,changedFiles,comments,closingIssuesReferences,createdAt",
     ],
     { timeoutMs: 25000 }
   );
@@ -251,7 +254,7 @@ export async function getPR(repo: string, number: number): Promise<GitHubPR> {
       "--repo",
       repo,
       "--json",
-      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,isCrossRepository,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,comments",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,isCrossRepository,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,additions,deletions,changedFiles,comments",
     ],
     { timeoutMs: 20000 }
   );

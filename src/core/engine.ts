@@ -1676,6 +1676,17 @@ async function syncPRWatchMetadata(
   if (existing.blocker_tier !== decision.tier) {
     patch.blocker_tier = decision.tier;
   }
+  if (typeof pr.additions === "number" && typeof pr.deletions === "number") {
+    if (existing.additions !== pr.additions) {
+      patch.additions = pr.additions;
+    }
+    if (existing.deletions !== pr.deletions) {
+      patch.deletions = pr.deletions;
+    }
+    if (typeof pr.changedFiles === "number" && existing.changed_files !== pr.changedFiles) {
+      patch.changed_files = pr.changedFiles;
+    }
+  }
 
   if (Object.keys(patch).length > 0) {
     db.updateTask(taskId, patch);

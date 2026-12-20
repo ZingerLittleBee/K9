@@ -737,6 +737,9 @@ struct InspectorView: View {
                     if let sha = task.shortSha {
                         K9MetaTag(text: sha, symbolName: "number", monospaced: true)
                     }
+                    if task.isPR, let additions = task.additions, let deletions = task.deletions {
+                        K9DiffStat(additions: additions, deletions: deletions, changedFiles: task.changedFiles)
+                    }
                     if task.rexSessionId != nil {
                         K9MetaTag(
                             text: "k9 / \(task.rexDisplayTabLabel)",

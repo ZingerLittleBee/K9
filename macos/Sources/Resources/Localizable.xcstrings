@@ -6512,6 +6512,23 @@
         }
       }
     },
+    "Files changed: %@ · Lines added: %@ · Lines removed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files changed: %@ · Lines added: %@ · Lines removed: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改动 %@ 个文件 · 新增 %@ 行 · 删除 %@ 行"
+          }
+        }
+      }
+    },
     "Finish Setup": {
       "extractionState": "manual",
       "localizations": {
@@ -7137,6 +7154,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "K9 会盯住你添加的 GitHub 仓库，在每个 PR 和 issue 上运行编码 agent，每个任务都在独立的 git worktree 和 Rex 标签页里进行。没有你的批准，任何内容都不会发到 GitHub。"
+          }
+        }
+      }
+    },
+    "Lines added: %@ · Lines removed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lines added: %@ · Lines removed: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增 %@ 行 · 删除 %@ 行"
           }
         }
       }

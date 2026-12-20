@@ -246,6 +246,9 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN unresolved_threads_count INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE tasks ADD COLUMN review_threads_json TEXT",
       "ALTER TABLE tasks ADD COLUMN blocker_tier TEXT",
+      "ALTER TABLE tasks ADD COLUMN additions INTEGER",
+      "ALTER TABLE tasks ADD COLUMN deletions INTEGER",
+      "ALTER TABLE tasks ADD COLUMN changed_files INTEGER",
       "ALTER TABLE tasks ADD COLUMN rebase_attempts INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE tasks ADD COLUMN autonomy_level TEXT",
       "ALTER TABLE tasks ADD COLUMN existing_fix_ref TEXT",
@@ -315,6 +318,9 @@ export class K9Database {
       "screen_json",
       "decision_after_run",
       "decision_after_run_status",
+      "additions",
+      "deletions",
+      "changed_files",
     ]) {
       this.assertColumn("tasks", column);
     }
