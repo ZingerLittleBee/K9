@@ -974,11 +974,11 @@ public struct K9LocalImageThumbnail: View {
                 Button {
                     openLightbox()
                 } label: {
+                    let size = fittedSize(of: image)
                     Image(nsImage: image)
                         .resizable()
                         .interpolation(.high)
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: maxWidth, maxHeight: height, alignment: .leading)
+                        .frame(width: size.width, height: size.height)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -1060,6 +1060,14 @@ public struct K9LocalImageThumbnail: View {
             K9ImageLightboxSheet(urls: item.urls, initialIndex: item.initialIndex, title: item.title)
                 .focusEffectDisabled()
         }
+    }
+
+    private func fittedSize(of image: NSImage) -> CGSize {
+        guard image.size.width > 0, image.size.height > 0 else {
+            return CGSize(width: min(220, maxWidth), height: height)
+        }
+        let scale = min(maxWidth / image.size.width, height / image.size.height)
+        return CGSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
     }
 
     private func openLightbox() {

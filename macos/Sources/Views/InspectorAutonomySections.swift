@@ -2376,23 +2376,20 @@ struct FollowupMessageBubbleView: View {
                 K9LocalImageThumbnail(
                     url: single.url,
                     title: displayName,
-                    height: compact ? 110 : 168,
-                    maxWidth: compact ? 220 : 360
+                    height: compact ? 140 : 240,
+                    maxWidth: compact ? 240 : 420
                 ) { _ in
                     handleImageSelection(filename: single.filename, allURLs: allURLs, index: 0)
                 }
             } else if resolved.count > 1 {
-                let columns = [
-                    GridItem(.adaptive(minimum: compact ? 110 : 156, maximum: compact ? 160 : 210), spacing: 8)
-                ]
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+                K9FlowLayout(spacing: 8, lineSpacing: 8) {
                     ForEach(Array(resolved.enumerated()), id: \.offset) { idx, item in
                         let displayName = URL(fileURLWithPath: item.filename).lastPathComponent
                         K9LocalImageThumbnail(
                             url: item.url,
                             title: displayName,
-                            height: compact ? 92 : 132,
-                            maxWidth: compact ? 160 : 210
+                            height: compact ? 120 : 200,
+                            maxWidth: compact ? 200 : 320
                         ) { _ in
                             handleImageSelection(filename: item.filename, allURLs: allURLs, index: idx)
                         }
