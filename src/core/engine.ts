@@ -1814,6 +1814,7 @@ interface EnqueuePROptions {
   preferredEngine?: string | null;
   force?: boolean;
   fromPoll?: boolean;
+  onlyIfHeadMoved?: boolean;
   requestedBy?: RunRequester;
   log?: LogFn;
 }
@@ -1831,6 +1832,13 @@ export async function enqueuePR(
   assertIdFormAllowsNewTasks(config, db);
   const log = options.log || (() => {});
   const pr = await getPR(config.repo, prNumber);
+  if (options.onlyIfHeadMoved) {
+    const current = db.getTask(prTaskId(config, pr.number));
+    if (current && current.head_sha === pr.headRefOid) {
+      log(`Skipped screening ${current.id} again: it is already at the PR head ${shortSha(pr.headRefOid)}`);
+      return current;
+    }
+  }
   const key = `${prTaskId(config, pr.number)}@${pr.headRefOid}`;
   const inFlight = options.force ? undefined : prScreensInFlight.get(key);
   let task: TaskRecord;
@@ -9276,7 +9284,7 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
         continue;
       }
       if (!existing || (existing.head_sha && existing.head_sha !== pr.headRefOid)) {
-        await enqueuePR(config, db, pr.number, { fromPoll: true, log });
+        await enqueuePR(config, db, pr.number, { fromPoll: true, onlyIfHeadMoved: true, log });
         continue;
       }
       await runAutoBabysitIfEligible(config, db, taskId, log);
