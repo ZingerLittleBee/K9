@@ -127,16 +127,16 @@ struct K9App: App {
 
                 Divider()
 
-                Button("Workbench") {
+                Button(K9Tab.overview.title) {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        store.selectTab(.workbench)
+                        store.selectTab(.overview)
                     }
                 }
                 .keyboardShortcut("1", modifiers: [.command])
 
-                Button("In Progress") {
+                Button("Workbench") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        store.selectTab(.inProgress)
+                        store.selectTab(.workbench)
                     }
                 }
                 .keyboardShortcut("2", modifiers: [.command])
@@ -168,13 +168,6 @@ struct K9App: App {
                     }
                 }
                 .keyboardShortcut("6", modifiers: [.command])
-
-                Button("Needs You") {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        store.selectTab(.inbox)
-                    }
-                }
-                .keyboardShortcut("7", modifiers: [.command])
 
                 Button("Live Rex") {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {

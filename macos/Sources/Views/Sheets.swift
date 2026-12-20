@@ -740,6 +740,7 @@ struct MergePRSheet: View {
     @State private var waitForCI: Bool
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
+    @State private var publishesReplies: Bool = true
 
     private let bannerHorizontalPadding: CGFloat = 12
     private let bannerVerticalPadding: CGFloat = 10
@@ -1032,6 +1033,19 @@ struct MergePRSheet: View {
                     .strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 0.5)
             )
 
+            if !pendingReplies.isEmpty {
+                Toggle(isOn: $publishesReplies) {
+                    Text(
+                        pendingReplies.count == 1
+                            ? String(localized: "Publish the pending reply on GitHub first")
+                            : String(localized: "Publish the \(String(pendingReplies.count)) pending replies on GitHub first")
+                    )
+                    .font(.k9(.caption))
+                }
+                .toggleStyle(.checkbox)
+                .padding(.horizontal, bannerHorizontalPadding)
+            }
+
             if let submitError {
                 HStack(alignment: .firstTextBaseline, spacing: bannerSpacing) {
                     bannerIcon(
@@ -1224,6 +1238,10 @@ struct MergePRSheet: View {
             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
     }
 
+    private var pendingReplies: [DraftRecord] {
+        store.drafts(for: context.task.id)
+    }
+
     private func submit() {
         submitError = nil
         isSubmitting = true
@@ -1232,7 +1250,8 @@ struct MergePRSheet: View {
                 context.task,
                 method: method,
                 pushFixes: pushFixes,
-                waitForCI: waitForCI
+                waitForCI: waitForCI,
+                publishingDrafts: publishesReplies ? pendingReplies : []
             )
             isSubmitting = false
             if ok {

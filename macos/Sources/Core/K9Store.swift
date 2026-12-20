@@ -46,10 +46,9 @@ public final class K9Store {
     public private(set) var localFilterCounts: [K9FilterMode: Int] = [:]
     public var connectionState: K9ConnectionState = .connecting
     public var inspectorTab: InspectorTab = .overview
-    public var selectedTab: K9Tab = .prs {
+    public var selectedTab: K9Tab = .overview {
         didSet {
             if oldValue != selectedTab {
-                settledInProgressTaskId = nil
                 ensureValidSelection()
                 noteNavigationChange()
                 if selectedTab.showsTaskList || selectedTab == .workbench {
@@ -78,14 +77,15 @@ public final class K9Store {
     public var selectedTaskId: String? {
         didSet {
             if oldValue != selectedTaskId {
-                settledInProgressTaskId = nil
                 userOpenedTaskId = nil
                 handleSelectedTaskChanged()
                 noteNavigationChange()
             }
         }
     }
-    private var settledInProgressTaskId: String?
+    public var expandedOverviewGroup: K9TurnGroup?
+    private var turnAdvanceTaskId: String?
+    private var turnAdvanceOrder: [String] = []
     public private(set) var userOpenedTaskId: String?
     public var selectedDraftId: Int? {
         didSet {
@@ -120,7 +120,17 @@ public final class K9Store {
     public var activeSimulatorUdid: String? = nil
     public var activePreviewTaskId: String? = nil
     public var searchFocusRequestId: Int = 0
-    public var isPerformingAction: Bool = false
+    public var isPerformingAction: Bool = false {
+        didSet {
+            guard oldValue != isPerformingAction else { return }
+            if isPerformingAction {
+                armTurnAdvance()
+            } else {
+                turnAdvanceTaskId = nil
+                turnAdvanceOrder = []
+            }
+        }
+    }
     public var activeActionLabel: String?
     public var installingTaskId: String?
     public var regeneratingDraftId: Int?
@@ -406,9 +416,7 @@ public final class K9Store {
             return scopeHasGitHubRepo || hasOpenPRTasksInScope
         case .issues:
             return scopeHasGitHubRepo || hasOpenIssueTasksInScope
-        case .inbox:
-            return scopeHasGitHubRepo || inboxCount > 0
-        case .workbench, .inProgress, .evaluations, .local, .liveRex, .runtime, .settings:
+        case .overview, .workbench, .evaluations, .local, .liveRex, .runtime, .settings:
             return true
         }
     }
@@ -538,17 +546,6 @@ public final class K9Store {
         }
     }
 
-    public var inProgressTasks: [TaskRecord] {
-        let query = normalizedSearchQuery
-        return tasks
-            .filter { task in
-                (K9FilterMode.running.matches(task)
-                    || (task.id == settledInProgressTaskId && task.status != .archived))
-                    && matchesSearch(task, query: query)
-            }
-            .sorted(by: Self.stableTaskOrder)
-    }
-
     public func filterCount(for tab: K9Tab, mode: K9FilterMode) -> Int {
         switch tab {
         case .prs:
@@ -559,7 +556,7 @@ public final class K9Store {
             return evaluationFilterCounts[mode] ?? 0
         case .local:
             return localFilterCounts[mode] ?? 0
-        case .workbench, .inProgress, .inbox, .liveRex, .runtime, .settings:
+        case .overview, .workbench, .liveRex, .runtime, .settings:
             return 0
         }
     }
@@ -597,10 +594,6 @@ public final class K9Store {
 
     public var selectedWorkbenchStream: WorkbenchLiveStream? {
         selectedWorkbenchSessionId.flatMap { workbenchStreamsBySessionId[$0] }
-    }
-
-    public var inProgressCount: Int {
-        tasks.filter { K9FilterMode.running.matches($0) }.count
     }
 
     private static func statusSortBucket(_ status: TaskStatus) -> Int {
@@ -659,24 +652,58 @@ public final class K9Store {
         return lhs.id < rhs.id
     }
 
-    public var inboxItems: [K9InboxItem] {
-        buildInboxItems(applyingSearch: true)
+    public var overviewItems: [K9OverviewItem] {
+        buildOverviewItems(applyingSearch: true)
     }
 
-    public var inboxCount: Int {
-        buildInboxItems(applyingSearch: false).count
+    public var waitingOnYouCount: Int {
+        buildOverviewItems(applyingSearch: false).filter { $0.group.owner == .you }.count
     }
 
-    public var inboxGroupCounts: [K9InboxGroup: Int] {
-        Dictionary(grouping: buildInboxItems(applyingSearch: false), by: \.group).mapValues(\.count)
+    public func turnGroup(for task: TaskRecord) -> K9TurnGroup? {
+        K9TurnGroup.of(task, draftCount: pendingDraftCount(for: task.id))
     }
 
-    private func buildInboxItems(applyingSearch: Bool) -> [K9InboxItem] {
+    public func expandedOverviewGroup(in items: [K9OverviewItem]) -> K9TurnGroup? {
+        let waiting = items.filter { $0.group.owner == .you }
+        if let expandedOverviewGroup, waiting.contains(where: { $0.group == expandedOverviewGroup }) {
+            return expandedOverviewGroup
+        }
+        if selectedTab == .overview,
+           let selected = waiting.first(where: { isSelected($0) }) {
+            return selected.group
+        }
+        return waiting.first?.group
+    }
+
+    public func visibleOverviewItems(_ items: [K9OverviewItem]) -> [K9OverviewItem] {
+        let expanded = expandedOverviewGroup(in: items)
+        return items.filter { $0.group.owner != .you || $0.group == expanded }
+    }
+
+    public func isSelected(_ item: K9OverviewItem) -> Bool {
+        switch item {
+        case .task(let task, _, _):
+            return selectedDraftId == nil && selectedTaskId == task.id
+        case .draft(let draft, _):
+            return selectedDraftId == draft.id
+        }
+    }
+
+    public func nextWaitingItem(after taskId: String) -> K9OverviewItem? {
+        let waiting = overviewItems.filter { $0.group.owner == .you }
+        guard let index = waiting.firstIndex(where: { $0.draft == nil && $0.task?.id == taskId }) else {
+            return waiting.first { $0.task?.id != taskId }
+        }
+        return waiting[(index + 1)...].first ?? waiting[..<index].first
+    }
+
+    private func buildOverviewItems(applyingSearch: Bool) -> [K9OverviewItem] {
         let lookup = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
-        var entries: [(task: TaskRecord, group: K9InboxGroup, draftCount: Int)] = []
-        for task in tasks where task.status != .onHold && task.status != .archived {
+        var entries: [(task: TaskRecord, group: K9TurnGroup, draftCount: Int)] = []
+        for task in tasks {
             let draftCount = pendingDraftCount(for: task.id)
-            guard let group = K9InboxGroup.of(task) ?? (draftCount > 0 ? .drafts : nil) else { continue }
+            guard let group = K9TurnGroup.of(task, draftCount: draftCount) else { continue }
             if applyingSearch {
                 let haystack = "\(task.id) \(githubNumberSearchTerm(task)) \(task.title) \(task.author) \(task.summary ?? "")\(repoSearchTerm(task))"
                 guard matchesSearch(haystack) else { continue }
@@ -687,22 +714,60 @@ public final class K9Store {
             if lhs.group != rhs.group {
                 return lhs.group.rawValue < rhs.group.rawValue
             }
-            let left = lhs.task.updatedAtDate ?? .distantPast
-            let right = rhs.task.updatedAtDate ?? .distantPast
-            if left != right {
-                return left > right
+            if lhs.group.owner == .you {
+                let left = lhs.task.updatedAtDate ?? .distantPast
+                let right = rhs.task.updatedAtDate ?? .distantPast
+                if left != right {
+                    return left > right
+                }
+            } else if lhs.task.number != rhs.task.number {
+                return lhs.task.number > rhs.task.number
             }
             return lhs.task.id < rhs.task.id
         }
-        var result = entries.map { K9InboxItem.task($0.task, $0.group, draftCount: $0.draftCount) }
+        let items = entries.map { K9OverviewItem.task($0.task, $0.group, draftCount: $0.draftCount) }
+        var orphanDrafts: [K9OverviewItem] = []
         for draft in drafts.sorted(by: { $0.id > $1.id }) where lookup[draft.taskId] == nil {
             if applyingSearch {
                 let haystack = "\(draft.taskId) #\(draft.targetNumber) \(draft.body)"
                 guard matchesSearch(haystack) else { continue }
             }
-            result.append(.draft(draft, nil))
+            orphanDrafts.append(.draft(draft, nil))
         }
-        return result
+        let yours = items.filter { $0.group.owner == .you }
+        let rest = items.filter { $0.group.owner != .you }
+        return yours + orphanDrafts + rest
+    }
+
+    private func armTurnAdvance() {
+        guard selectedTab == .overview,
+              selectedDraftId == nil,
+              let task = selectedTask,
+              turnGroup(for: task)?.owner == .you
+        else {
+            turnAdvanceTaskId = nil
+            turnAdvanceOrder = []
+            return
+        }
+        turnAdvanceTaskId = task.id
+        turnAdvanceOrder = overviewItems.filter { $0.group.owner == .you }.map(\.id)
+    }
+
+    private func advanceTurnIfHandled(_ items: [K9OverviewItem]) -> Bool {
+        guard let taskId = turnAdvanceTaskId, selectedTaskId == taskId, selectedDraftId == nil else { return false }
+        let stillYours = items.contains { $0.draft == nil && $0.task?.id == taskId && $0.group.owner == .you }
+        guard !stillYours else { return false }
+        let order = turnAdvanceOrder
+        turnAdvanceTaskId = nil
+        turnAdvanceOrder = []
+        let waiting = items.filter { $0.group.owner == .you && $0.task?.id != taskId }
+        var next: K9OverviewItem?
+        if let index = order.firstIndex(of: "task-\(taskId)") {
+            next = order[(index + 1)...].lazy.compactMap { id in waiting.first { $0.id == id } }.first
+        }
+        guard let target = next ?? waiting.first else { return false }
+        applyOverviewSelection(target)
+        return true
     }
 
     public var hasUnreadPRComments: Bool {
@@ -757,7 +822,7 @@ public final class K9Store {
     }
 
     public var inspectorSelection: K9InspectorSelection? {
-        if selectedTab == .inbox, let draft = selectedDraft {
+        if selectedTab == .overview, let draft = selectedDraft {
             return .draft(draft, tasks.first { $0.id == draft.taskId })
         }
         if let task = selectedTask {
@@ -1014,8 +1079,8 @@ public final class K9Store {
         selectedDraftId = draftId
     }
 
-    public func selectInboxItem(_ item: K9InboxItem) {
-        applyInboxSelection(item)
+    public func selectOverviewItem(_ item: K9OverviewItem) {
+        applyOverviewSelection(item)
         let taskId: String
         switch item {
         case .task(let task, _, _):
@@ -1028,7 +1093,14 @@ public final class K9Store {
         }
     }
 
-    private func applyInboxSelection(_ item: K9InboxItem) {
+    public func expandOverviewGroup(_ group: K9TurnGroup) {
+        expandedOverviewGroup = group
+    }
+
+    private func applyOverviewSelection(_ item: K9OverviewItem) {
+        if item.group.owner == .you {
+            expandedOverviewGroup = item.group
+        }
         switch item {
         case .task(let task, _, _):
             selectedDraftId = nil
@@ -1147,7 +1219,7 @@ public final class K9Store {
         K9NavigationLocation(
             tab: selectedTab,
             taskId: selectedTab.showsTaskList ? selectedTaskId : nil,
-            draftId: selectedTab == .inbox ? selectedDraftId : nil,
+            draftId: selectedTab == .overview ? selectedDraftId : nil,
             workbenchSessionId: selectedTab == .workbench ? selectedWorkbenchSessionId : nil,
             workbenchTaskId: selectedTab == .workbench ? selectedWorkbenchTaskId : nil,
             projectScopeId: projectScopeId
@@ -1201,14 +1273,17 @@ public final class K9Store {
                 showsArchivedWorkbenchSessions = session?.isArchived ?? false
                 selectedWorkbenchSessionId = location.workbenchSessionId
                 selectedWorkbenchTaskId = location.workbenchTaskId
-            case .inbox:
+            case .overview:
                 if let draftId = location.draftId {
                     selectedDraftId = draftId
                 } else {
                     selectedDraftId = nil
                     selectedTaskId = location.taskId
                 }
-            case .inProgress, .prs, .issues, .evaluations, .local:
+                if let item = overviewItems.first(where: { isSelected($0) }), item.group.owner == .you {
+                    expandedOverviewGroup = item.group
+                }
+            case .prs, .issues, .evaluations, .local:
                 selectedDraftId = nil
                 selectedTaskId = location.taskId
             case .liveRex, .runtime, .settings:
@@ -1256,14 +1331,12 @@ public final class K9Store {
             }
             guard let sessionId = location.workbenchSessionId else { return true }
             return workbench.sessions.contains { $0.id == sessionId }
-        case .inbox:
+        case .overview:
             if let draftId = location.draftId {
-                return inboxItems.contains { $0.draft?.id == draftId }
+                return overviewItems.contains { $0.draft?.id == draftId }
             }
             guard let taskId = location.taskId else { return true }
-            return inboxItems.contains { $0.draft == nil && $0.task?.id == taskId }
-        case .inProgress:
-            return listed(inProgressTasks)
+            return overviewItems.contains { $0.draft == nil && $0.task?.id == taskId }
         case .prs:
             return listed(filteredPRTasks)
         case .issues:
@@ -2028,13 +2101,14 @@ public final class K9Store {
         )
     }
 
-    public func approveDraft(_ draftId: Int, editedBody: String? = nil) async {
+    @discardableResult
+    public func approveDraft(_ draftId: Int, editedBody: String? = nil) async -> Bool {
         let draftIdText = String(draftId)
         var payload: [String: JSONValue] = ["id": .int(draftId)]
         if let editedBody, !editedBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             payload["body"] = .string(editedBody.trimmingCharacters(in: .whitespacesAndNewlines))
         }
-        await performIPCAction(
+        return await performIPCAction(
             label: String(localized: "Publishing draft #\(draftIdText)..."),
             action: .approveDraft,
             payload: payload,
@@ -2042,7 +2116,8 @@ public final class K9Store {
         )
     }
 
-    public func approveDraft(_ draft: DraftRecord, editedBody: String? = nil) async {
+    @discardableResult
+    public func approveDraft(_ draft: DraftRecord, editedBody: String? = nil) async -> Bool {
         await approveDraft(draft.id, editedBody: editedBody)
     }
 
@@ -3062,8 +3137,12 @@ public final class K9Store {
         _ task: TaskRecord,
         method: PRMergeMethod = .merge,
         pushFixes: Bool = false,
-        waitForCI: Bool = true
+        waitForCI: Bool = true,
+        publishingDrafts drafts: [DraftRecord] = []
     ) async -> Bool {
+        for draft in drafts {
+            guard await approveDraft(draft) else { return false }
+        }
         let payload: [String: JSONValue] = [
             "task_id": .string(task.id),
             "method": .string(method.rawValue),
@@ -4506,13 +4585,6 @@ public final class K9Store {
     }
 
     private func applySnapshot(_ incoming: ServerSnapshot) {
-        if selectedTab == .inProgress,
-           let current = selectedTaskId.flatMap(task(for:)),
-           K9FilterMode.running.matches(current),
-           let updated = incoming.tasks.first(where: { $0.id == current.id }),
-           !K9FilterMode.running.matches(updated) {
-            settledInProgressTaskId = current.id
-        }
         let finishedWorkbenchTurns = trackFinishedWorkbenchTurns(incoming)
         projectDraftCenter.observe(incoming, store: self)
         let wasChannelReady = setupCenter.apiChannelReady
@@ -4785,8 +4857,6 @@ public final class K9Store {
             return
         }
         switch selectedTab {
-        case .inProgress:
-            keepTaskSelection(within: inProgressTasks)
         case .prs:
             keepTaskSelection(within: filteredPRTasks)
         case .issues:
@@ -4795,8 +4865,11 @@ public final class K9Store {
             keepTaskSelection(within: filteredEvaluationTasks)
         case .local:
             keepTaskSelection(within: filteredLocalTasks)
-        case .inbox:
-            let items = inboxItems
+        case .overview:
+            let items = overviewItems
+            if advanceTurnIfHandled(items) {
+                return
+            }
             if let currentDraftId = selectedDraftId,
                items.contains(where: { $0.draft?.id == currentDraftId }) {
                 return
@@ -4807,7 +4880,7 @@ public final class K9Store {
                 return
             }
             if let first = items.first {
-                applyInboxSelection(first)
+                applyOverviewSelection(first)
             } else {
                 selectedDraftId = nil
                 selectedTaskId = nil

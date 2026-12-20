@@ -204,11 +204,36 @@ struct SidebarView: View {
     }
 
     private var queuesSection: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(K9Tab.allCases.filter { $0 != .settings && store.isTabVisible($0) }) { tab in
+        let visible = K9Tab.allCases.filter { $0 != .settings && store.isTabVisible($0) }
+        let browse = visible.filter(\.isBrowseTab)
+        let tools = visible.filter(\.isToolTab)
+        return VStack(alignment: .leading, spacing: 2) {
+            ForEach(visible.filter { !$0.isBrowseTab && !$0.isToolTab }) { tab in
                 tabRow(tab)
             }
+            if !browse.isEmpty {
+                navSectionHeader(String(localized: "Browse"))
+                ForEach(browse) { tab in
+                    tabRow(tab)
+                }
+            }
+            if !tools.isEmpty {
+                navSectionHeader(String(localized: "Tools"))
+                ForEach(tools) { tab in
+                    tabRow(tab)
+                }
+            }
         }
+    }
+
+    private func navSectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.k9(.micro, weight: .semibold))
+            .foregroundStyle(K9TextColor.tertiary)
+            .padding(.horizontal, 8)
+            .padding(.top, 12)
+            .padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var simulatorsSection: some View {
@@ -312,12 +337,24 @@ struct SidebarView: View {
                     .frame(width: 6, height: 6)
                     .opacity(dotColor == nil ? 0 : 1)
 
-                Text(badgeCount > 0 ? String(badgeCount) : "0")
-                    .font(.k9(.meta, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(isSelected ? K9TextColor.secondary : K9TextColor.tertiary)
-                    .frame(minWidth: 16, alignment: .trailing)
-                    .opacity(badgeCount > 0 ? 1 : 0)
+                if tab == .overview {
+                    Text(String(badgeCount))
+                        .font(.k9(.meta, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(K9Hue.amber.textColor)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(K9Hue.amber.softFillColor))
+                        .opacity(badgeCount > 0 ? 1 : 0)
+                        .accessibilityLabel(String(localized: "\(String(badgeCount)) waiting on you"))
+                } else {
+                    Text(badgeCount > 0 ? String(badgeCount) : "0")
+                        .font(.k9(.meta, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? K9TextColor.secondary : K9TextColor.tertiary)
+                        .frame(minWidth: 16, alignment: .trailing)
+                        .opacity(badgeCount > 0 ? 1 : 0)
+                }
             }
             .padding(.horizontal, 8)
             .frame(height: 30)
@@ -620,10 +657,8 @@ struct SidebarView: View {
             return store.workbench.sessions.filter { session in
                 store.unreadWorkbenchSessionIds.contains(session.id) && store.isWorkbenchSessionInScope(session)
             }.count
-        case .inProgress:
-            return store.inProgressCount
-        case .inbox:
-            return store.inboxCount
+        case .overview:
+            return store.waitingOnYouCount
         case .liveRex:
             return store.liveRexTabCount
         case .runtime:
@@ -638,10 +673,8 @@ struct SidebarView: View {
         case .workbench:
             return store.workbench.sessions.contains(where: { $0.busy && store.isWorkbenchSessionInScope($0) })
                 ? K9Hue.purple.symbolColor : nil
-        case .inProgress:
-            return store.awaitingInputCount > 0 ? K9Hue.amber.symbolColor : nil
-        case .inbox:
-            return store.inboxCount > 0 ? K9Hue.amber.symbolColor : nil
+        case .overview:
+            return nil
         case .liveRex:
             if store.allAwaitingInputCount > 0 {
                 return K9Hue.amber.symbolColor
@@ -667,7 +700,7 @@ struct SidebarView: View {
             return store.hasUnreadPRComments
         case .issues:
             return store.hasUnreadIssueComments
-        case .workbench, .inProgress, .evaluations, .local, .inbox, .liveRex, .runtime, .settings:
+        case .overview, .workbench, .evaluations, .local, .liveRex, .runtime, .settings:
             return false
         }
     }

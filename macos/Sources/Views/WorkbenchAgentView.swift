@@ -1124,7 +1124,7 @@ struct WorkbenchAgentView: View {
         return LazyVGrid(columns: columns, spacing: 8) {
             metricTile(String(localized: "Running"), value: running, symbolName: "play.circle", hue: .green)
             metricTile(String(localized: "Queued"), value: queued, symbolName: "clock", hue: .blue)
-            metricTile(String(localized: "Waiting on you"), value: store.inboxCount, symbolName: "tray.full", hue: .amber)
+            metricTile(String(localized: "Waiting on you"), value: store.waitingOnYouCount, symbolName: "tray.full", hue: .amber)
             metricTile(String(localized: "Failed"), value: failed, symbolName: "exclamationmark.triangle", hue: .red)
         }
     }

@@ -987,7 +987,7 @@ struct WorkbenchComposer: View {
     private func mentionCandidates(_ query: String) -> [TaskRecord] {
         let needle = query.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         let attached = Set(draft.taskIds)
-        let inProgress = Set(store.inProgressTasks.map(\.id))
+        let inProgress = Set(store.tasks.filter { K9FilterMode.running.matches($0) }.map(\.id))
         let sessionProjectId = store.selectedWorkbenchSession?.projectId
         let matches = store.tasks.filter { task in
             guard task.status != .archived, !attached.contains(task.id) else { return false }

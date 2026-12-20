@@ -76,91 +76,44 @@ struct TaskListView: View {
                     .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
             )
 
-            Group {
-                if store.selectedTab == .prs || store.selectedTab == .issues || store.selectedTab == .evaluations || store.selectedTab == .local {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 3) {
-                            ForEach(K9FilterMode.allCases) { mode in
-                                FilterPillView(
-                                    mode: mode,
-                                    isActive: store.filterMode == mode,
-                                    count: store.filterCount(for: store.selectedTab, mode: mode),
-                                    namespace: filterPillNamespace,
-                                    colorScheme: colorScheme,
-                                    onSelect: {
-                                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                            store.filterMode = mode
-                                        }
+            if store.selectedTab.isBrowseTab {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 3) {
+                        ForEach(K9FilterMode.allCases) { mode in
+                            FilterPillView(
+                                mode: mode,
+                                isActive: store.filterMode == mode,
+                                count: store.filterCount(for: store.selectedTab, mode: mode),
+                                namespace: filterPillNamespace,
+                                colorScheme: colorScheme,
+                                onSelect: {
+                                    withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                        store.filterMode = mode
                                     }
-                                )
-                            }
-                        }
-                        .padding(.vertical, 1)
-                        .padding(.trailing, 8)
-                    }
-                    .mask(
-                        HStack(spacing: 0) {
-                            Color.black
-                            LinearGradient(
-                                colors: [.black, .clear],
-                                startPoint: .leading,
-                                endPoint: .trailing
+                                }
                             )
-                            .frame(width: 16)
                         }
-                    )
-                } else if store.selectedTab == .inProgress {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        inProgressSummary
-                            .padding(.trailing, 8)
                     }
-                } else if store.selectedTab == .inbox {
-                    let groupCounts = store.inboxGroupCounts
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(K9InboxGroup.allCases.filter { (groupCounts[$0] ?? 0) > 0 }, id: \.self) { group in
-                                K9MetaTag(
-                                    text: "\(group.title) \(String(groupCounts[group] ?? 0))",
-                                    symbolName: group.symbolName,
-                                    hue: inboxGroupHue(group)
-                                )
-                            }
-                        }
-                        .padding(.trailing, 8)
-                    }
+                    .padding(.vertical, 1)
+                    .padding(.trailing, 8)
                 }
+                .mask(
+                    HStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(
+                            colors: [.black, .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: 16)
+                    }
+                )
+                .frame(height: 26, alignment: .leading)
             }
-            .frame(height: 26, alignment: .leading)
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .padding(.bottom, 10)
-    }
-
-    private var inProgressSummary: some View {
-        let active = store.tasks.filter { K9FilterMode.running.matches($0) }
-        let waiting = active.filter { $0.status == .awaitingInput }.count
-        let queued = active.filter { $0.status == .queued }.count
-        let running = active.count - waiting - queued
-
-        return HStack(spacing: 6) {
-            if waiting > 0 {
-                K9MetaTag(
-                    text: String(localized: "\(String(waiting)) Awaiting Input"),
-                    symbolName: TaskStatus.awaitingInput.symbolName,
-                    hue: TaskStatus.awaitingInput.tone.hue
-                )
-            }
-            K9MetaTag(
-                text: String(localized: "\(String(running)) Running"),
-                symbolName: TaskStatus.running.symbolName,
-                hue: running > 0 ? TaskStatus.running.tone.hue : nil
-            )
-            K9MetaTag(
-                text: String(localized: "\(String(queued)) Queued"),
-                symbolName: TaskStatus.queued.symbolName
-            )
-        }
     }
 
     @ViewBuilder
@@ -170,74 +123,11 @@ struct TaskListView: View {
         let windowKey = isWindowKey
         let scheme = colorScheme
 
-        if store.selectedTab == .inbox {
-            let items = store.inboxItems
-            if items.isEmpty {
-                emptyStateView(
-                    symbolName: "tray",
-                    title: String(localized: "Nothing Needs You"),
-                    subtitle: String(localized: "Tasks waiting for your decision, merge, review, fix or draft approval show up here.")
-                )
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 3) {
-                            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                                let isSelected: Bool = {
-                                    switch item {
-                                    case .task(let task, _, _):
-                                        return selectedDraftId == nil && selectedTaskId == task.id
-                                    case .draft(let draft, _):
-                                        return selectedDraftId == draft.id
-                                    }
-                                }()
-                                if index == 0 || items[index - 1].group != item.group {
-                                    inboxGroupHeader(item.group)
-                                        .padding(.top, index == 0 ? 2 : 10)
-                                }
-                                InboxRowView(
-                                    item: item,
-                                    isSelected: isSelected,
-                                    isWindowKey: windowKey,
-                                    repoTag: store.repoTag(for: item.task),
-                                    colorScheme: scheme,
-                                    onSelect: {
-                                        isSearchFocused = false
-                                        store.selectInboxItem(item)
-                                        onOpenDetail?()
-                                    }
-                                )
-                                .equatable()
-                                .id(item.id)
-                            }
-                        }
-                        .padding(6)
-                    }
-                    .onChange(of: store.selectedTaskId) { _, newId in
-                        if let newId {
-                            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                proxy.scrollTo("task-\(newId)", anchor: .center)
-                            }
-                        }
-                    }
-                    .onChange(of: store.selectedDraftId) { _, newId in
-                        if let newId {
-                            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                proxy.scrollTo("draft-\(newId)", anchor: .center)
-                            }
-                        }
-                    }
-                }
-            }
+        if store.selectedTab == .overview {
+            overviewList(selectedTaskId: selectedTaskId, selectedDraftId: selectedDraftId, windowKey: windowKey, scheme: scheme)
         } else {
             let tasks = currentTasks
-            if tasks.isEmpty, store.selectedTab == .inProgress, store.searchQuery.isEmpty {
-                emptyStateView(
-                    symbolName: store.selectedTab.symbolName,
-                    title: String(localized: "Nothing in Progress"),
-                    subtitle: String(localized: "Queued, running and waiting tasks from every queue show up here.")
-                )
-            } else if tasks.isEmpty {
+            if tasks.isEmpty {
                 emptyStateView(
                     symbolName: store.selectedTab.symbolName,
                     title: store.searchQuery.isEmpty
@@ -290,26 +180,201 @@ struct TaskListView: View {
         }
     }
 
-    private func inboxGroupHeader(_ group: K9InboxGroup) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: group.symbolName)
-                .font(.k9Icon(K9IconSize.compact, weight: .semibold))
-                .foregroundStyle(inboxGroupHue(group).symbolColor)
+    @ViewBuilder
+    private func overviewList(selectedTaskId: String?, selectedDraftId: Int?, windowKey: Bool, scheme: ColorScheme) -> some View {
+        let items = store.overviewItems
+        if items.isEmpty {
+            emptyStateView(
+                symbolName: "tray",
+                title: store.searchQuery.isEmpty ? String(localized: "Nothing Here Yet") : String(localized: "No Matching Tasks"),
+                subtitle: store.searchQuery.isEmpty
+                    ? String(localized: "Every open task shows up here, grouped by whose turn it is.")
+                    : String(localized: "Clear the search query to see more items.")
+            )
+        } else {
+            let waiting = items.filter { $0.group.owner == .you }
+            let working = items.filter { $0.group.owner == .k9 }
+            let others = items.filter { $0.group.owner == .others }
+            let expanded = store.expandedOverviewGroup(in: items)
+            let collapsed = collapsedGroups(waiting, expanded: expanded)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ownerHeader(.you, count: waiting.count)
+                        if waiting.isEmpty {
+                            overviewHint(String(localized: "Nothing needs you right now."))
+                        }
+                        if let expanded {
+                            turnGroupHeader(expanded, count: waiting.filter { $0.group == expanded }.count)
+                            ForEach(waiting.filter { $0.group == expanded }) { item in
+                                overviewRow(item, selectedTaskId: selectedTaskId, selectedDraftId: selectedDraftId, windowKey: windowKey, scheme: scheme)
+                            }
+                        }
+                        if !collapsed.isEmpty {
+                            K9FlowLayout(spacing: 6, lineSpacing: 6) {
+                                ForEach(collapsed, id: \.group) { entry in
+                                    Button {
+                                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                            store.expandOverviewGroup(entry.group)
+                                        }
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Text(entry.group.title)
+                                                .foregroundStyle(K9TextColor.secondary)
+                                            Text(String(entry.count))
+                                                .monospacedDigit()
+                                                .foregroundStyle(K9TextColor.tertiary)
+                                        }
+                                        .font(.k9(.meta, weight: .medium))
+                                        .padding(.horizontal, 9)
+                                        .frame(height: 24)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .fill(K9Surface.subtleFill(scheme))
+                                        )
+                                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(String(localized: "Show \(entry.group.title), \(String(entry.count)) items"))
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.top, 6)
+                            .padding(.bottom, 2)
+                        }
+                        ownerHeader(.k9, count: working.count)
+                        ForEach(working) { item in
+                            overviewRow(item, selectedTaskId: selectedTaskId, selectedDraftId: selectedDraftId, windowKey: windowKey, scheme: scheme)
+                        }
+                        ownerHeader(.others, count: others.count)
+                        if others.isEmpty {
+                            overviewHint(String(localized: "Tasks waiting for an author or contributor show up here."))
+                        }
+                        ForEach(others) { item in
+                            overviewRow(item, selectedTaskId: selectedTaskId, selectedDraftId: selectedDraftId, windowKey: windowKey, scheme: scheme)
+                        }
+                    }
+                    .padding(6)
+                }
+                .onChange(of: store.selectedTaskId) { _, newId in
+                    if let newId {
+                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                            proxy.scrollTo("task-\(newId)", anchor: .center)
+                        }
+                    }
+                }
+                .onChange(of: store.selectedDraftId) { _, newId in
+                    if let newId {
+                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                            proxy.scrollTo("draft-\(newId)", anchor: .center)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func collapsedGroups(_ waiting: [K9OverviewItem], expanded: K9TurnGroup?) -> [(group: K9TurnGroup, count: Int)] {
+        var result: [(group: K9TurnGroup, count: Int)] = []
+        for item in waiting where item.group != expanded {
+            if let index = result.firstIndex(where: { $0.group == item.group }) {
+                result[index].count += 1
+            } else {
+                result.append((item.group, 1))
+            }
+        }
+        return result
+    }
+
+    private func overviewRow(
+        _ item: K9OverviewItem,
+        selectedTaskId: String?,
+        selectedDraftId: Int?,
+        windowKey: Bool,
+        scheme: ColorScheme
+    ) -> some View {
+        let isSelected: Bool = {
+            switch item {
+            case .task(let task, _, _):
+                return selectedDraftId == nil && selectedTaskId == task.id
+            case .draft(let draft, _):
+                return selectedDraftId == draft.id
+            }
+        }()
+        return OverviewRowView(
+            item: item,
+            isSelected: isSelected,
+            isWindowKey: windowKey,
+            repoTag: store.repoTag(for: item.task),
+            colorScheme: scheme,
+            onSelect: {
+                isSearchFocused = false
+                store.selectOverviewItem(item)
+                onOpenDetail?()
+            }
+        )
+        .equatable()
+        .id(item.id)
+    }
+
+    private func ownerHeader(_ owner: K9TurnOwner, count: Int) -> some View {
+        HStack(spacing: 8) {
+            Group {
+                switch owner {
+                case .you:
+                    Circle().fill(K9Hue.amber.symbolColor)
+                case .k9:
+                    Circle().fill(K9TextColor.tertiary)
+                case .others:
+                    Circle().strokeBorder(K9TextColor.tertiary, lineWidth: 1.5)
+                }
+            }
+            .frame(width: 8, height: 8)
+            Text(owner.title)
+                .font(.k9(.caption, weight: .semibold))
+                .foregroundStyle(Color.primary)
+            Text(String(count))
+                .font(.k9(.caption))
+                .monospacedDigit()
+                .foregroundStyle(K9TextColor.secondary)
+            Rectangle()
+                .fill(K9Surface.hairlineBorder(colorScheme))
+                .frame(height: 0.5)
+                .padding(.leading, 4)
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, owner == .you ? 6 : 16)
+        .padding(.bottom, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func turnGroupHeader(_ group: K9TurnGroup, count: Int) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "chevron.down")
+                .font(.k9Icon(9, weight: .semibold))
+                .foregroundStyle(K9TextColor.tertiary)
             Text(group.title)
                 .font(.k9(.meta, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
-            Text(String(store.inboxGroupCounts[group] ?? 0))
-                .font(.k9(.meta, weight: .medium))
+            Text(String(count))
+                .font(.k9(.meta))
+                .monospacedDigit()
                 .foregroundStyle(K9TextColor.tertiary)
         }
         .padding(.horizontal, 8)
+        .padding(.top, 2)
         .padding(.bottom, 2)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
 
-    private func inboxGroupHue(_ group: K9InboxGroup) -> K9Hue {
-        group.hue
+    private func overviewHint(_ text: String) -> some View {
+        Text(text)
+            .font(.k9(.meta))
+            .foregroundStyle(K9TextColor.tertiary)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 4)
     }
 
     private func emptyStateView(symbolName: String, title: String, subtitle: String) -> some View {
@@ -344,8 +409,6 @@ struct TaskListView: View {
 
     private var currentTasks: [TaskRecord] {
         switch store.selectedTab {
-        case .inProgress:
-            return store.inProgressTasks
         case .prs:
             return store.filteredPRTasks
         case .issues:
@@ -354,7 +417,7 @@ struct TaskListView: View {
             return store.filteredEvaluationTasks
         case .local:
             return store.filteredLocalTasks
-        case .workbench, .inbox, .liveRex, .runtime, .settings:
+        case .overview, .workbench, .liveRex, .runtime, .settings:
             return []
         }
     }
@@ -429,8 +492,8 @@ struct TaskListView: View {
     }
 
     private func stepSelection(delta: Int) {
-        if store.selectedTab == .inbox {
-            let items = store.inboxItems
+        if store.selectedTab == .overview {
+            let items = store.visibleOverviewItems(store.overviewItems)
             guard !items.isEmpty else { return }
             let currentIdx = items.firstIndex { item in
                 switch item {
@@ -444,7 +507,7 @@ struct TaskListView: View {
             } else {
                 nextIdx = delta > 0 ? 0 : items.count - 1
             }
-            store.selectInboxItem(items[nextIdx])
+            store.selectOverviewItem(items[nextIdx])
             return
         }
 
@@ -1251,21 +1314,8 @@ private struct TaskRowContextMenuContent: View {
     }
 }
 
-private extension K9InboxGroup {
-    var hue: K9Hue {
-        switch self {
-        case .waitingOnYou: return .amber
-        case .decision: return .purple
-        case .ready: return .green
-        case .evaluation: return .indigo
-        case .failed: return .red
-        case .drafts: return .amber
-        }
-    }
-}
-
-private struct InboxRowView: View, Equatable {
-    let item: K9InboxItem
+private struct OverviewRowView: View, Equatable {
+    let item: K9OverviewItem
     let isSelected: Bool
     let isWindowKey: Bool
     let repoTag: String?
@@ -1274,7 +1324,7 @@ private struct InboxRowView: View, Equatable {
 
     @State private var isHovered = false
 
-    static func == (lhs: InboxRowView, rhs: InboxRowView) -> Bool {
+    static func == (lhs: OverviewRowView, rhs: OverviewRowView) -> Bool {
         lhs.item == rhs.item
             && lhs.isSelected == rhs.isSelected
             && lhs.isWindowKey == rhs.isWindowKey
@@ -1283,126 +1333,69 @@ private struct InboxRowView: View, Equatable {
     }
 
     var body: some View {
-        let isEmphasized = false
+        let isEmphasized = isSelected && isWindowKey
+        let primary: Color = isEmphasized ? .white : .primary
+        let secondary: Color = isEmphasized ? Color.white.opacity(0.82) : K9TextColor.secondary
+        let tertiary: Color = isEmphasized ? Color.white.opacity(0.72) : K9TextColor.tertiary
 
         Button(action: onSelect) {
-            VStack(alignment: .leading, spacing: 5) {
-                switch item {
-                case .task(let task, let group, let draftCount):
-                    HStack(alignment: .center, spacing: 6) {
-                        Image(systemName: group.symbolName)
-                            .font(.k9Icon(K9IconSize.compact, weight: .semibold))
-                            .foregroundStyle(isEmphasized ? Color.white : group.hue.symbolColor)
-                            .frame(width: 14, height: 14, alignment: .center)
-                        Text((task.isLocal || task.isFeatureEval) ? task.displayBadgeTag : "\(task.kind.shortLabel) #\(String(task.number))")
-                            .font(.k9(.meta, weight: .medium, design: .monospaced))
-                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.9) : K9TextColor.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        if let repoTag {
-                            K9MetaTag(text: repoTag)
-                        }
-                        Spacer(minLength: 4)
-                        K9StatusBadge(
-                            text: task.effectiveStatusDisplayLabel(hasAheadCommits: false),
-                            tone: task.effectiveStatusTone(hasAheadCommits: false),
-                            inverted: isEmphasized
-                        )
-                        .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text(numberText)
+                        .font(.k9(.meta, design: .monospaced))
+                        .foregroundStyle(tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                         .layoutPriority(1)
-                    }
-                    Text(task.title)
-                        .font(.k9(.body, weight: .medium))
-                        .foregroundStyle(isEmphasized ? Color.white : Color.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    if group == .decision, let reason = task.decisionReason, !reason.isEmpty {
-                        Text(reason)
-                            .font(.k9(.meta, weight: .medium))
-                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.85) : K9TextColor.secondary)
+                    Text(titleText)
+                        .font(.k9(.caption, weight: .medium))
+                        .foregroundStyle(primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let author = authorText {
+                        Text(author)
+                            .font(.k9(.meta))
+                            .foregroundStyle(tertiary)
                             .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    HStack(alignment: .center, spacing: 6) {
-                        Text("@\(task.author) · \(task.relativeUpdatedAge)")
-                            .font(.k9(.meta, weight: .medium))
-                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : K9TextColor.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        if draftCount > 0 || task.hasUnreadComments {
-                            Spacer(minLength: 6)
-                        }
-                        if draftCount > 0 {
-                            K9MetaTag(
-                                text: draftCount == 1
-                                    ? String(localized: "1 Draft")
-                                    : String(localized: "\(String(draftCount)) Drafts"),
-                                symbolName: "doc.text",
-                                hue: .amber
-                            )
                             .fixedSize(horizontal: true, vertical: false)
-                        }
-                        if task.hasUnreadComments {
-                            UnreadCommentsPill(task: task, inverted: isEmphasized, colorScheme: colorScheme)
-                        }
                     }
-
-                case .draft(let draft, let relatedTask):
-                    HStack(alignment: .center, spacing: 6) {
-                        Image(systemName: "doc.text.fill")
-                            .font(.k9Icon(K9IconSize.compact, weight: .semibold))
-                            .foregroundStyle(isEmphasized ? Color.white : K9Hue.amber.symbolColor)
-                            .frame(width: 14, height: 14, alignment: .center)
-                        Text(String(localized: "Draft #\(String(draft.id)) · \(draft.targetLabel + (relatedTask?.repoLabelSuffix ?? ""))"))
-                            .font(.k9(.meta, weight: .medium, design: .monospaced))
-                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.9) : K9TextColor.secondary)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(reasonText)
+                        .font(.k9(.meta))
+                        .foregroundStyle(secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let repoTag {
+                        Text(repoTag)
+                            .font(.k9(.micro))
+                            .foregroundStyle(tertiary)
                             .lineLimit(1)
-                            .truncationMode(.middle)
-                        if let repoTag {
-                            K9MetaTag(text: repoTag)
-                        }
-                        Spacer(minLength: 4)
-                        K9StatusBadge(text: localizedDraftKind(draft.kind), tone: .amber, inverted: isEmphasized)
+                    }
+                    if pendingReplies > 0 {
+                        Text(pendingReplies == 1 ? String(localized: "1 reply to send") : String(localized: "\(String(pendingReplies)) replies to send"))
+                            .font(.k9(.micro))
+                            .foregroundStyle(tertiary)
+                            .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
-                            .layoutPriority(1)
-                    }
-                    Text(relatedTask?.title ?? draft.body)
-                        .font(.k9(.body, weight: .medium))
-                        .foregroundStyle(isEmphasized ? Color.white : Color.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    HStack(alignment: .center, spacing: 6) {
-                        Text(draft.body.replacingOccurrences(of: "\n", with: " "))
-                            .font(.k9(.meta, weight: .medium))
-                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : K9TextColor.secondary)
-                            .lineLimit(1)
-                        if let relatedTask, relatedTask.hasUnreadComments {
-                            Spacer(minLength: 6)
-                            UnreadCommentsPill(task: relatedTask, inverted: isEmphasized, colorScheme: colorScheme)
-                        }
                     }
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 9)
+            .padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(
                         isSelected
-                            ? (isWindowKey ? K9Surface.sidebarSelectedFill(colorScheme) : K9Surface.subtleFill(colorScheme))
+                            ? (isWindowKey ? Color.accentColor : K9Surface.subtleFill(colorScheme))
                             : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
                     )
                     .animation(K9Motion.hoverEase, value: isHovered)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                    .strokeBorder(
-                        isSelected && isWindowKey ? K9Surface.strongBorder(colorScheme) : Color.clear,
-                        lineWidth: 0.5
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -1412,11 +1405,70 @@ private struct InboxRowView: View, Equatable {
         }
     }
 
-    private func localizedDraftKind(_ kind: DraftKind) -> String {
-        switch kind {
-        case .comment: return String(localized: "comment")
-        case .close: return String(localized: "close")
-        case .merge: return String(localized: "merge")
+    private var numberText: String {
+        switch item {
+        case .task(let task, _, _):
+            return task.displayNumber
+        case .draft(let draft, _):
+            return "#\(String(draft.targetNumber))"
+        }
+    }
+
+    private var titleText: String {
+        switch item {
+        case .task(let task, _, _):
+            return task.title
+        case .draft(let draft, let task):
+            return task?.title ?? draft.targetLabel
+        }
+    }
+
+    private var authorText: String? {
+        guard let author = item.task?.author, !author.isEmpty else { return nil }
+        return author
+    }
+
+    private var pendingReplies: Int {
+        if case .task(_, let group, let draftCount) = item, group != .replies {
+            return draftCount
+        }
+        return 0
+    }
+
+    private var reasonText: String {
+        switch item {
+        case .draft(let draft, _):
+            return draft.body.replacingOccurrences(of: "\n", with: " ")
+        case .task(let task, let group, let draftCount):
+            return Self.reason(task: task, group: group, draftCount: draftCount)
+        }
+    }
+
+    static func reason(task: TaskRecord, group: K9TurnGroup, draftCount: Int) -> String {
+        func firstLine(_ text: String?) -> String? {
+            guard let text else { return nil }
+            let line = text.split(whereSeparator: \.isNewline).first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
+            return line.isEmpty ? nil : line
+        }
+        switch group {
+        case .decideAfterRun, .approveRun, .issueDirection:
+            return firstLine(task.decisionReason) ?? group.title
+        case .merge:
+            let ci = task.ciStatus.map { $0 == .none ? nil : $0.shortLabel } ?? nil
+            return [group.title, ci].compactMap { $0 }.joined(separator: " · ")
+        case .working:
+            let step = firstLine(task.progressStep)
+            let percent = task.progressPercent > 0 ? "\(String(task.progressPercent))%" : nil
+            return [task.status.displayLabel, percent, step].compactMap { $0 }.joined(separator: " · ")
+        case .failed:
+            return [group.title, firstLine(task.lastError)].compactMap { $0 }.joined(separator: " · ")
+        case .replies:
+            return draftCount == 1 ? String(localized: "1 reply to send") : String(localized: "\(String(draftCount)) replies to send")
+        case .autoMerge:
+            let ci = task.ciStatus.map { $0 == .none ? nil : $0.shortLabel } ?? nil
+            return [group.title, ci].compactMap { $0 }.joined(separator: " · ")
+        case .answer, .device, .openPR, .review, .evaluation, .queued, .ciFix, .waitingForInfo, .tracking:
+            return [group.title, firstLine(task.summary)].compactMap { $0 }.joined(separator: " · ")
         }
     }
 }

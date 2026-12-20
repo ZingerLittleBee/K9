@@ -67,6 +67,7 @@ struct InspectorView: View {
         let showsAgentTab = allowsAgentChat(task)
         let showsLiveRexTab = task.canOpenInRex || task.status != .archived
         let showsTabBar = showsAgentTab || showsLiveRexTab || store.isSecondarySidebarCollapsed || onBackToList != nil
+        let turn = store.turnGroup(for: task)
         let tab: InspectorTab = {
             switch store.inspectorTab {
             case .overview:
@@ -94,6 +95,7 @@ struct InspectorView: View {
             case .overview:
                 overviewContent(
                     task: task,
+                    turn: turn,
                     focusedDraft: focusedDraft,
                     artifacts: artifacts,
                     conflictState: conflictState,
@@ -122,7 +124,13 @@ struct InspectorView: View {
                 Rectangle()
                     .fill(K9Surface.columnSeam(colorScheme))
                     .frame(height: 0.5)
-                bottomActionBar(task: task, artifacts: artifacts, hasWorktree: hasWorktree, conflictState: conflictState)
+                bottomActionBar(
+                    task: task,
+                    artifacts: artifacts,
+                    hasWorktree: hasWorktree,
+                    conflictState: conflictState,
+                    includesPrimary: !(tab == .overview && turn != nil)
+                )
             }
         }
         .task(id: FollowupConversationPane.conversationRefreshKey(store: store, task: task)) {
@@ -278,6 +286,7 @@ struct InspectorView: View {
 
     private func overviewContent(
         task: TaskRecord,
+        turn: K9TurnGroup?,
         focusedDraft: DraftRecord?,
         artifacts: TaskArtifacts,
         conflictState: MergeConflictState,
@@ -302,6 +311,8 @@ struct InspectorView: View {
             && (task.isIssue || task.isFeatureEval || (task.status == .needsDecision && !task.isParkedForDecisionAfterRun))
         let issueBrief = task.issueBrief
         let showDecisionCard = (task.isFinishedForDecisionCard || task.isFeatureEval) && artifacts.decisionCard != nil && !isUnprocessed
+        let cardShowsDecisionReason = turn.map { [.decideAfterRun, .approveRun, .issueDirection].contains($0) } == true
+            && nonEmpty(task.decisionReason) != nil
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 15) {
@@ -318,6 +329,16 @@ struct InspectorView: View {
                         ? nil
                         : effectiveSummary
                 )
+
+                if let turn {
+                    nextStepCard(
+                        task: task,
+                        group: turn,
+                        artifacts: artifacts,
+                        conflictState: conflictState,
+                        replies: store.drafts(for: task.id)
+                    )
+                }
 
                     if !task.repoConfigured {
                         inertRepoBanner(task: task)
@@ -379,7 +400,7 @@ struct InspectorView: View {
                         decisionCallout(
                             task: task,
                             openQuestions: issueBrief?.openQuestions ?? [],
-                            reason: task.decisionReason
+                            reason: cardShowsDecisionReason ? nil : task.decisionReason
                         )
                     }
 
@@ -2165,6 +2186,144 @@ struct InspectorView: View {
         )
     }
 
+    private func nextStepCard(
+        task: TaskRecord,
+        group: K9TurnGroup,
+        artifacts: TaskArtifacts,
+        conflictState: MergeConflictState,
+        replies: [DraftRecord]
+    ) -> some View {
+        let isYours = group.owner == .you
+        let headline: String = {
+            switch group {
+            case .decideAfterRun, .approveRun, .issueDirection:
+                return nonEmpty(task.decisionReason) ?? group.headline
+            default:
+                return group.headline
+            }
+        }()
+        let nextTask = isYours ? store.nextWaitingItem(after: task.id)?.task : nil
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(isYours ? K9Hue.amber.symbolColor : K9TextColor.tertiary)
+                        .frame(width: 6, height: 6)
+                    Text(group.owner.title)
+                }
+                .font(.k9(.meta, weight: .semibold))
+                .foregroundStyle(isYours ? K9Hue.amber.textColor : K9TextColor.secondary)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isYours ? K9Hue.amber.softFillColor : K9Surface.subtleFill(colorScheme))
+                )
+                Text(group.title)
+                    .font(.k9(.meta))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+            }
+            Text(K9MarkdownBlock.inline(headline))
+                .font(.k9(.title, weight: .semibold))
+                .foregroundStyle(Color.primary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            if !replies.isEmpty, group == .merge || group == .replies {
+                pendingRepliesBlock(replies: replies, sendsWithMerge: group == .merge)
+            }
+            Rectangle()
+                .fill(K9Surface.hairlineBorder(colorScheme))
+                .frame(height: 0.5)
+                .padding(.top, 2)
+            HStack(alignment: .center, spacing: 10) {
+                K9FlowLayout(spacing: 6, lineSpacing: 6) {
+                    bottomPrimaryActions(
+                        task: task,
+                        artifacts: artifacts,
+                        conflictState: conflictState
+                    )
+                }
+                Spacer(minLength: 8)
+                if let nextTask {
+                    HStack(spacing: 5) {
+                        Text("Then opens \(nextTask.displayNumber)")
+                        Image(systemName: "arrow.right")
+                            .font(.k9Icon(10, weight: .semibold))
+                    }
+                    .font(.k9(.meta))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help(String(localized: "After you act on this task, K9 opens the next one waiting on you."))
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(K9Surface.cardFill(colorScheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(String(localized: "Next step"))
+    }
+
+    private func pendingRepliesBlock(replies: [DraftRecord], sendsWithMerge: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(replies.enumerated()), id: \.element.id) { index, draft in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .center, spacing: 12) {
+                        Text(
+                            sendsWithMerge
+                                ? String(localized: "Comment that goes out with the merge")
+                                : String(localized: "Reply to \(draft.targetLabel)")
+                        )
+                        .font(.k9(.caption, weight: .semibold))
+                        .foregroundStyle(Color.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        if !sendsWithMerge {
+                            Button(String(localized: "Publish…")) {
+                                onRequestPublishDraft(draft)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                        }
+                        Button(String(localized: "Don't Send")) {
+                            Task { await store.dismissDraft(draft.id) }
+                        }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .foregroundStyle(K9TextColor.secondary)
+                        .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                    }
+                    Text(draft.body)
+                        .font(.k9(.meta, design: .monospaced))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .lineLimit(4)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                if index < replies.count - 1 {
+                    Rectangle()
+                        .fill(K9Surface.hairlineBorder(colorScheme))
+                        .frame(height: 0.5)
+                }
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+        )
+    }
+
     private func decisionAfterRunNote(task: TaskRecord, reason: String) -> some View {
         HStack(alignment: .top, spacing: 11) {
             K9LineAlignedIcon(
@@ -3381,7 +3540,8 @@ struct InspectorView: View {
         task: TaskRecord,
         artifacts: TaskArtifacts,
         hasWorktree: Bool,
-        conflictState: MergeConflictState
+        conflictState: MergeConflictState,
+        includesPrimary: Bool
     ) -> some View {
         let hasReport: Bool = {
             if artifacts.hasReport {
@@ -3405,11 +3565,13 @@ struct InspectorView: View {
                     hasLiveRexTab: hasLiveRexTab
                 )
                 Spacer(minLength: 6)
-                bottomPrimaryActions(
-                    task: task,
-                    artifacts: artifacts,
-                    conflictState: conflictState
-                )
+                if includesPrimary {
+                    bottomPrimaryActions(
+                        task: task,
+                        artifacts: artifacts,
+                        conflictState: conflictState
+                    )
+                }
             }
             HStack(alignment: .center, spacing: 6) {
                 bottomUtilityMenu(
@@ -3419,11 +3581,13 @@ struct InspectorView: View {
                     canOpenRex: canOpenRex
                 )
                 Spacer(minLength: 6)
-                bottomPrimaryActions(
-                    task: task,
-                    artifacts: artifacts,
-                    conflictState: conflictState
-                )
+                if includesPrimary {
+                    bottomPrimaryActions(
+                        task: task,
+                        artifacts: artifacts,
+                        conflictState: conflictState
+                    )
+                }
             }
             K9FlowLayout(spacing: 6, lineSpacing: 6) {
                 bottomUtilityMenu(
@@ -3432,11 +3596,13 @@ struct InspectorView: View {
                     hasWorktree: hasWorktree,
                     canOpenRex: canOpenRex
                 )
-                bottomPrimaryActions(
-                    task: task,
-                    artifacts: artifacts,
-                    conflictState: conflictState
-                )
+                if includesPrimary {
+                    bottomPrimaryActions(
+                        task: task,
+                        artifacts: artifacts,
+                        conflictState: conflictState
+                    )
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -3673,7 +3839,6 @@ struct InspectorView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(task.isAIHeld ? K9Hue.purple.solidFillColor : K9Hue.indigo.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.isFeatureEval && !isReadyForPR(task: task, artifacts: artifacts) {
@@ -3709,7 +3874,6 @@ struct InspectorView: View {
                     K9ActionButtonLabel(title: String(localized: "Reject…"), symbolName: "xmark.circle")
                 }
                 .buttonStyle(.bordered)
-                .tint(K9Hue.red.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
 
@@ -3745,7 +3909,6 @@ struct InspectorView: View {
                         }
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(K9Hue.red.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 } else {
@@ -3765,7 +3928,6 @@ struct InspectorView: View {
                         }
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(K9Hue.green.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(isPendingEvalRun || store.isPerformingAction || store.approvingEvaluationTaskId != nil || !store.connectionState.isConnected)
                 }
@@ -3776,7 +3938,6 @@ struct InspectorView: View {
                     K9ActionButtonLabel(title: String(localized: "Stop Rex"), symbolName: "stop.fill", weight: .semibold)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(K9Hue.red.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.status == .needsDecision {
@@ -3817,7 +3978,6 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(K9Hue.green.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected)
                 } else {
@@ -3856,7 +4016,6 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(K9Hue.purple.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
@@ -3881,7 +4040,6 @@ struct InspectorView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(K9Hue.green.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || store.mergingLocalTaskId != nil || !store.connectionState.isConnected)
             } else if task.repoGitHubSync && isReadyForPR(task: task, artifacts: artifacts) {
@@ -3920,7 +4078,6 @@ struct InspectorView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(K9Hue.green.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || store.creatingPRTaskId != nil || !store.connectionState.isConnected)
             } else if !task.isPR && task.hasGitHubItem && (task.status == .reproduced || task.status == .needsReview) {
@@ -3961,7 +4118,6 @@ struct InspectorView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(K9Hue.red.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || !store.connectionState.isConnected)
             } else if task.isPR && task.isCIFixLoopActive {
@@ -4024,7 +4180,6 @@ struct InspectorView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(K9Hue.amber.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
             } else if task.isPR && task.isAutoMergeArmed {
@@ -4053,7 +4208,6 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(K9Hue.amber.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
 
@@ -4095,7 +4249,6 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(K9Hue.green.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
@@ -4126,7 +4279,6 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(K9Hue.amber.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
 
@@ -4166,7 +4318,6 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(K9Hue.green.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
@@ -4196,7 +4347,6 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(K9Hue.amber.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
 
@@ -4236,7 +4386,6 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(K9Hue.green.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || !store.connectionState.isConnected)
                 }
@@ -4274,7 +4423,6 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(K9Hue.green.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected)
                 } else if canMergeLocally(task: task, artifacts: artifacts) {
@@ -4332,7 +4480,6 @@ struct InspectorView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(K9Hue.amber.solidFillColor)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
                 } else if canMergeLocally(task: task, artifacts: artifacts) {

@@ -196,8 +196,8 @@ struct WorkbenchSubConversationView: View {
     }
 
     private func openTaskDetails(_ task: TaskRecord) {
-        if store.inProgressTasks.contains(where: { $0.id == task.id }) {
-            store.selectTab(.inProgress)
+        if store.turnGroup(for: task) != nil {
+            store.selectTab(.overview)
             store.selectTask(task.id)
         } else {
             store.jumpToTaskDetail(task)

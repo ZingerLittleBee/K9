@@ -124,8 +124,8 @@ struct ContentView: View {
 
     private var currentListCount: Int? {
         switch store.selectedTab {
-        case .inProgress:
-            return store.inProgressTasks.count
+        case .overview:
+            return store.overviewItems.count
         case .prs:
             return store.filteredPRTasks.count
         case .issues:
@@ -134,8 +134,6 @@ struct ContentView: View {
             return store.filteredEvaluationTasks.count
         case .local:
             return store.filteredLocalTasks.count
-        case .inbox:
-            return store.inboxItems.count
         case .workbench:
             return store.visibleWorkbenchSessions.count
         case .liveRex, .runtime, .settings:
@@ -299,7 +297,7 @@ struct ContentView: View {
             }
         }
         .onChange(of: store.selectedDraftId) { _, newId in
-            if newId != nil, store.selectedTab == .inbox {
+            if newId != nil, store.selectedTab == .overview {
                 compactShowsDetail = true
             }
         }

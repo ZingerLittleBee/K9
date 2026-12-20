@@ -5224,13 +5224,12 @@ public struct K9NavigationLocation: Hashable, Sendable {
 }
 
 public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case overview
     case workbench
-    case inProgress
     case prs
     case issues
     case evaluations
     case local
-    case inbox
     case liveRex
     case runtime
     case settings
@@ -5241,15 +5240,22 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         self != .workbench && self != .liveRex && self != .runtime && self != .settings
     }
 
+    public var isBrowseTab: Bool {
+        self == .prs || self == .issues || self == .evaluations || self == .local
+    }
+
+    public var isToolTab: Bool {
+        self == .liveRex || self == .runtime
+    }
+
     public var title: String {
         switch self {
+        case .overview: return String(localized: "tab.overview", defaultValue: "Overview")
         case .workbench: return String(localized: "Workbench")
-        case .inProgress: return String(localized: "In Progress")
         case .prs: return String(localized: "Pull Requests")
         case .issues: return String(localized: "Issues")
         case .evaluations: return String(localized: "Feature Evaluation")
         case .local: return String(localized: "Local Branches")
-        case .inbox: return String(localized: "Needs You")
         case .liveRex: return String(localized: "Live Rex")
         case .runtime: return String(localized: "Runtime & Logs")
         case .settings: return String(localized: "Settings")
@@ -5258,13 +5264,12 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
 
     public var shortTitle: String {
         switch self {
+        case .overview: return String(localized: "tab.overview", defaultValue: "Overview")
         case .workbench: return String(localized: "Workbench")
-        case .inProgress: return String(localized: "In Progress")
         case .prs: return String(localized: "PRs")
         case .issues: return String(localized: "Issues")
         case .evaluations: return String(localized: "Evaluation")
         case .local: return String(localized: "Local")
-        case .inbox: return String(localized: "Needs You")
         case .liveRex: return String(localized: "Live Rex")
         case .runtime: return String(localized: "Runtime")
         case .settings: return String(localized: "Settings")
@@ -5273,13 +5278,12 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
 
     public var symbolName: String {
         switch self {
+        case .overview: return "tray.full"
         case .workbench: return "square.grid.2x2"
-        case .inProgress: return "play.circle"
         case .prs: return "arrow.triangle.pull"
         case .issues: return "exclamationmark.circle"
         case .evaluations: return "lightbulb.max"
         case .local: return "arrow.triangle.branch"
-        case .inbox: return "tray.full"
         case .liveRex: return "terminal.fill"
         case .runtime: return "waveform.path.ecg"
         case .settings: return "gearshape"
@@ -5377,56 +5381,146 @@ public enum K9ConnectionState: String, Equatable, Sendable {
     }
 }
 
-public enum K9InboxGroup: Int, CaseIterable, Hashable, Sendable {
-    case waitingOnYou
-    case decision
-    case ready
-    case evaluation
-    case failed
-    case drafts
+public enum K9TurnOwner: Int, CaseIterable, Hashable, Sendable {
+    case you
+    case k9
+    case others
 
     public var title: String {
         switch self {
-        case .waitingOnYou: return String(localized: "Waiting on You")
-        case .decision: return String(localized: "Needs Decision")
-        case .ready: return String(localized: "Ready")
-        case .evaluation: return String(localized: "Evaluations to Review")
-        case .failed: return String(localized: "Failed")
-        case .drafts: return String(localized: "Drafts to Send")
-        }
-    }
-
-    public var symbolName: String {
-        switch self {
-        case .waitingOnYou: return "hand.raised.fill"
-        case .decision: return "diamond.fill"
-        case .ready: return "checkmark.seal.fill"
-        case .evaluation: return "lightbulb.max.fill"
-        case .failed: return "exclamationmark.triangle.fill"
-        case .drafts: return "doc.text.fill"
-        }
-    }
-
-    public static func of(_ task: TaskRecord) -> K9InboxGroup? {
-        switch task.status {
-        case .awaitingInput, .needsDevice:
-            return .waitingOnYou
-        case .needsDecision, .closeRecommended:
-            return .decision
-        case .needsReview:
-            return task.isFeatureEval ? .evaluation : .decision
-        case .readyToMerge, .tookOverAndFixed, .fixReadyForPr, .reproduced:
-            return task.isAutoMergeArmed ? nil : .ready
-        case .failed, .stalled, .securityBlocked:
-            return .failed
-        case .queued, .triaging, .tracking, .running, .needsInfo, .onHold, .archived:
-            return nil
+        case .you: return String(localized: "Your Turn")
+        case .k9: return String(localized: "K9 Is on It")
+        case .others: return String(localized: "Waiting on Others")
         }
     }
 }
 
-public enum K9InboxItem: Identifiable, Hashable, Sendable {
-    case task(TaskRecord, K9InboxGroup, draftCount: Int)
+public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
+    case answer
+    case device
+    case decideAfterRun
+    case approveRun
+    case issueDirection
+    case merge
+    case openPR
+    case review
+    case evaluation
+    case failed
+    case replies
+    case working
+    case queued
+    case autoMerge
+    case ciFix
+    case waitingForInfo
+    case tracking
+
+    public var owner: K9TurnOwner {
+        switch self {
+        case .answer, .device, .decideAfterRun, .approveRun, .issueDirection, .merge, .openPR, .review, .evaluation, .failed, .replies:
+            return .you
+        case .working, .queued, .autoMerge, .ciFix:
+            return .k9
+        case .waitingForInfo, .tracking:
+            return .others
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .answer: return String(localized: "Answer the Agent")
+        case .device: return String(localized: "Test on a Device")
+        case .decideAfterRun: return String(localized: "Decide After the Run")
+        case .approveRun: return String(localized: "Approve Before the Run")
+        case .issueDirection: return String(localized: "Issue Direction")
+        case .merge: return String(localized: "turn.merge", defaultValue: "Merge")
+        case .openPR: return String(localized: "Open a PR")
+        case .review: return String(localized: "Review Results")
+        case .evaluation: return String(localized: "Feature Evaluation")
+        case .failed: return String(localized: "Handle Failures")
+        case .replies: return String(localized: "Replies to Send")
+        case .working: return String(localized: "Running")
+        case .queued: return String(localized: "Queued")
+        case .autoMerge: return String(localized: "Auto-Merge")
+        case .ciFix: return String(localized: "CI Auto-Fix")
+        case .waitingForInfo: return String(localized: "Needs Info")
+        case .tracking: return String(localized: "Tracking Only")
+        }
+    }
+
+    public var headline: String {
+        switch self {
+        case .answer: return String(localized: "The agent is waiting for your answer.")
+        case .device: return String(localized: "Check this on a physical device.")
+        case .decideAfterRun: return String(localized: "K9 finished the run. Decide whether to accept it.")
+        case .approveRun: return String(localized: "Approve before K9 runs it.")
+        case .issueDirection: return String(localized: "Choose a direction for this issue.")
+        case .merge: return String(localized: "Ready to merge.")
+        case .openPR: return String(localized: "The change is ready. Open a PR or merge it locally.")
+        case .review: return String(localized: "Review the result.")
+        case .evaluation: return String(localized: "Review the evaluation.")
+        case .failed: return String(localized: "The run stopped. Rerun it or close it.")
+        case .replies: return String(localized: "A reply is waiting for you to send.")
+        case .working: return String(localized: "K9 is working on it. Nothing for you to do.")
+        case .queued: return String(localized: "Queued. K9 starts it when a slot frees up.")
+        case .autoMerge: return String(localized: "K9 merges it as soon as GitHub allows.")
+        case .ciFix: return String(localized: "K9 is fixing CI and waiting for the new checks.")
+        case .waitingForInfo: return String(localized: "Waiting for the author to reply.")
+        case .tracking: return String(localized: "Tracking only. K9 does not run it.")
+        }
+    }
+
+    public static func of(_ task: TaskRecord, draftCount: Int) -> K9TurnGroup? {
+        guard task.status != .archived, task.status != .onHold else { return nil }
+        let base = baseGroup(task)
+        if base.owner != .you, draftCount > 0 {
+            return .replies
+        }
+        return base
+    }
+
+    private static func baseGroup(_ task: TaskRecord) -> K9TurnGroup {
+        if task.isWaitingForAutoMerge {
+            return .autoMerge
+        }
+        if task.isWaitingOnCIFixLoopChecks {
+            return .ciFix
+        }
+        switch task.status {
+        case .awaitingInput:
+            return .answer
+        case .needsDevice:
+            return .device
+        case .needsDecision:
+            if task.isParkedForDecisionAfterRun {
+                return .decideAfterRun
+            }
+            return task.isIssue ? .issueDirection : .approveRun
+        case .closeRecommended:
+            return .decideAfterRun
+        case .readyToMerge, .tookOverAndFixed:
+            return task.isPR ? .merge : .openPR
+        case .fixReadyForPr:
+            return .openPR
+        case .reproduced:
+            return task.isPR ? .merge : .review
+        case .needsReview:
+            return task.isFeatureEval ? .evaluation : .review
+        case .failed, .stalled, .securityBlocked:
+            return .failed
+        case .running, .triaging:
+            return .working
+        case .queued:
+            return .queued
+        case .needsInfo:
+            return .waitingForInfo
+        case .tracking, .onHold, .archived:
+            return .tracking
+        }
+    }
+}
+
+public enum K9OverviewItem: Identifiable, Hashable, Sendable {
+    case task(TaskRecord, K9TurnGroup, draftCount: Int)
     case draft(DraftRecord, TaskRecord?)
 
     public var id: String {
@@ -5438,12 +5532,12 @@ public enum K9InboxItem: Identifiable, Hashable, Sendable {
         }
     }
 
-    public var group: K9InboxGroup {
+    public var group: K9TurnGroup {
         switch self {
         case .task(_, let group, _):
             return group
         case .draft:
-            return .drafts
+            return .replies
         }
     }
 
