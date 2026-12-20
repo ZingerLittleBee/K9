@@ -64,6 +64,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "decision_card": {
     "verdict": "merge",
     "risk_level": "low",
+    "risk_reason": "One sentence in {{REPORT_LANGUAGE}}: what could go wrong and who it would affect, or why the change is contained",
     "problem_solved": "Plain-language user problem in {{REPORT_LANGUAGE}}",
     "solution_summary": "Interrogation verdict in {{REPORT_LANGUAGE}}",
     "problem_and_impact": "Risk assessment in {{REPORT_LANGUAGE}}",
@@ -78,5 +79,6 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 }
 ```
 
+{{RISK_RULE}}
 Set `status: "needs_review"` if you report any high/critical finding; otherwise `"ready_to_merge"`. K9 overrides it after re-running the commands.
 Do NOT commit, do NOT push, and do NOT merge.

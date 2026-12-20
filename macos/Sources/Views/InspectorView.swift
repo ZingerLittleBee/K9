@@ -1338,6 +1338,7 @@ struct InspectorView: View {
                                 tone: card.riskLevel.tone,
                                 style: .subtleDot
                             )
+                            .help(card.riskReason)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

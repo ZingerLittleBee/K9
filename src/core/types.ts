@@ -234,12 +234,6 @@ export interface AutonomyConfig {
   auto_restack_children: boolean;
 }
 
-export interface RiskConfig {
-  high_paths: string[];
-  medium_changed_lines: number;
-  high_changed_lines: number;
-}
-
 export interface PRPolicyConfig {
   self_authors: string[];
   self_pr_mode: SelfPRMode;
@@ -288,7 +282,6 @@ export interface K9Config {
   };
   pr_policy: PRPolicyConfig;
   autonomy: AutonomyConfig;
-  risk: RiskConfig;
   dispatcher: {
     active_provider: string;
     fallback_providers: string[];
@@ -588,7 +581,6 @@ export interface TaskRecord {
   restack_onto_sha: string | null;
   restack_onto_base: string | null;
   is_cross_repository: number | null;
-  risk_floor: DecisionRiskLevel | null;
   verifier_verdict: VerifierVerdict | null;
   verifier_engine: string | null;
   verifier_summary: string | null;
@@ -721,6 +713,7 @@ export type DecisionRiskLevel = "low" | "medium" | "high";
 export interface DecisionCard {
   verdict: DecisionVerdict;
   risk_level: DecisionRiskLevel;
+  risk_reason?: string;
   problem_solved: string;
   solution_summary: string;
   problem_and_impact: string;

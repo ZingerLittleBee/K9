@@ -814,6 +814,7 @@ struct MergePRSheet: View {
                         tone: card.riskLevel.tone,
                         style: .subtleDot
                     )
+                    .help(card.riskReason)
                 }
                 if let stat = context.diffSummary?.statLabel {
                     K9MetaTag(text: stat, symbolName: "doc.badge.plus", monospaced: true)
@@ -1308,6 +1309,7 @@ struct CreatePRSheet: View {
                         tone: card.riskLevel.tone,
                         style: .subtleDot
                     )
+                    .help(card.riskReason)
                 }
                 if let stat = context.diffSummary?.statLabel {
                     K9MetaTag(text: stat, symbolName: "doc.badge.plus", monospaced: true)
@@ -1602,6 +1604,7 @@ struct MergeLocalTaskSheet: View {
                         tone: card.riskLevel.tone,
                         style: .subtleDot
                     )
+                    .help(card.riskReason)
                 }
                 if let stat = context.diffSummary?.statLabel {
                     K9MetaTag(text: stat, symbolName: "doc.badge.plus", monospaced: true)

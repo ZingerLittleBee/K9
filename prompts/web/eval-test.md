@@ -94,6 +94,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "decision_card": {
     "verdict": "needs_review",
     "risk_level": "low",
+    "risk_reason": "One sentence in {{REPORT_LANGUAGE}}: what could go wrong and who it would affect, or why the change is contained",
     "problem_solved": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} explaining the user need",
     "solution_summary": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} summarizing what hands-on testing proved and the updated recommendation",
     "problem_and_impact": "Plain-language explanation in {{REPORT_LANGUAGE}} of the requirement and findings",
@@ -111,4 +112,5 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 Valid `recommendation` values: `"accept"`, `"defer"`, `"reject"`.
 Valid `decision_card.verdict` values: `"merge"`, `"needs_review"`, `"close"`.
 Valid `decision_card.risk_level` values: `"low"`, `"medium"`, `"high"`.
+{{RISK_RULE}}
 Do NOT push to GitHub, do NOT create a PR, and do NOT post comments to GitHub.

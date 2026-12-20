@@ -23,6 +23,11 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - iOS runs set the Simulator to light appearance and the language of `report_language` before the first screenshot, and web runs keep the viewport, color scheme and locale fixed, so before and after shots match.
 - K9 writes `screenshots.json` to each run directory with the screenshots, before and after pairs and checks to show, and K9.app and the HTML report read it. The inspector shows only the pairs agents recorded, then the unpaired before, after and other shots in labeled groups, and says when a visual change has no before screenshot.
 - The K9 Agent asks you to confirm before it acts on GitHub, deletes something, or loosens what K9 does on its own, including creating an issue and approving a feature evaluation, which it used to do right away. It shows the action as a card in the conversation, with the full text and values it would send (such as a command or a setting's new value) and Confirm and Cancel. It runs the action only after you confirm, also while K9 is paused, and then reports the result. A card expires after 30 minutes or when the server restarts, and K9 does not run it when the PR, branch or draft changed after the agent proposed it.
+- The agent now rates a change's risk by what it does and what a defect in it would cost, and writes a one-sentence reason that K9.app shows as a Risk row in the decision briefing, as a tooltip on the risk badge, and in the web console. K9 no longer raises the rating by changed lines or by file paths, so a change that is large only because of tests, translations or generated files is no longer marked high risk.
+
+### Removed
+
+- The `[risk]` settings (`high_paths`, `medium_changed_lines` and `high_changed_lines`) and the Risk Assessment page in Settings. K9 ignores a `[risk]` table left in `config.toml`.
 
 ### Fixed
 

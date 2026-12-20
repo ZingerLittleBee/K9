@@ -1438,6 +1438,9 @@ export const WEB_CONSOLE_CLIENT_JS = `
         if (decisionCard.solution_summary) {
           html += '<div class="kv-label">Solution</div><div class="prose" style="margin-bottom:8px">' + escapeHtml(decisionCard.solution_summary) + "</div>";
         }
+        if (decisionCard.risk_reason) {
+          html += '<div class="kv-label">Risk</div><div class="prose" style="margin-bottom:8px">' + escapeHtml(decisionCard.risk_reason) + "</div>";
+        }
         if (Array.isArray(decisionCard.verified_highlights) && decisionCard.verified_highlights.length > 0) {
           html +=
             '<div class="kv-label">Verified Highlights</div><ul class="bullet-list" style="margin-bottom:8px">' +

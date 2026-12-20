@@ -113,7 +113,7 @@ Open K9.app from Applications or with `k9 app`, or open the terminal board with 
 - [The terminal board](docs/terminal-board.md): tabs and keyboard shortcuts.
 - [CLI](docs/cli.md): every `k9` command, and how it picks a repository.
 - [Projects](docs/projects.md): repositories, task ids, the shared project document, and what happens when you add a repository.
-- [Configuration](docs/configuration.md): `config.toml` keys for autonomy, risk, API providers and the ChatGPT sign-in, agent engines, Simulators, and the build cache, and the files under `~/.k9/`.
+- [Configuration](docs/configuration.md): `config.toml` keys for autonomy, API providers and the ChatGPT sign-in, agent engines, Simulators, and the build cache, and the files under `~/.k9/`.
 - [API provider billing](docs/api-billing.md): metering, prices, and monthly budgets.
 - [Demo mode](docs/demo-mode.md): K9 on generated data, for screenshots and walkthroughs.
 - [Development](docs/development.md): running K9 from a checkout, and the Debug app.

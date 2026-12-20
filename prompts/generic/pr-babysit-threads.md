@@ -67,6 +67,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "decision_card": {
     "verdict": "merge",
     "risk_level": "low",
+    "risk_reason": "One sentence in {{REPORT_LANGUAGE}}: what could go wrong and who it would affect, or why the change is contained",
     "problem_solved": "User-facing problem addressed by this PR in {{REPORT_LANGUAGE}}",
     "solution_summary": "Summary of PR + review thread resolutions in {{REPORT_LANGUAGE}}",
     "problem_and_impact": "Combined overview in {{REPORT_LANGUAGE}}",
@@ -81,5 +82,6 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 }
 ```
 
+{{RISK_RULE}}
 Valid `status` values: `"took_over_and_fixed"`, `"ready_to_merge"`, `"needs_review"`, `"failed"`.
 Do NOT push to GitHub, do NOT merge, and do NOT post replies directly.

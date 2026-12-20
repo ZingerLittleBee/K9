@@ -58,6 +58,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "decision_card": {
     "verdict": "needs_review",
     "risk_level": "low",
+    "risk_reason": "One sentence in {{REPORT_LANGUAGE}}: what could go wrong and who it would affect, or why the change is contained",
     "problem_solved": "What was investigated or solved in {{REPORT_LANGUAGE}}",
     "solution_summary": "Key findings or changes made in {{REPORT_LANGUAGE}}",
     "problem_and_impact": "Impact overview in {{REPORT_LANGUAGE}}",
@@ -72,4 +73,5 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 }
 ```
 
+{{RISK_RULE}}
 Valid `status` values: `"fix_ready_for_pr"`, `"needs_review"`, `"failed"`.

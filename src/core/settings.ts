@@ -2,7 +2,6 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "nod
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { agentBudgetBlocked, agentModelProblem, agentProviderLabel } from "./agent-model";
 import {
-  DEFAULT_RISK_CONFIG,
   deviceInstallCommandProblem,
   previewCommandProblem,
   loadConfig,
@@ -97,9 +96,6 @@ export interface SettingsValues {
   self_authors: string[];
   self_pr_mode: SelfPRMode;
   autonomy: AutonomyConfig;
-  risk_high_paths: string[];
-  risk_medium_changed_lines: number;
-  risk_high_changed_lines: number;
   active_provider: string;
   fallback_providers: string[];
   provider_effort: EffortLevel;
@@ -665,9 +661,6 @@ function settingsValues(config: K9Config): SettingsValues {
     self_authors: config.pr_policy.self_authors,
     self_pr_mode: config.pr_policy.self_pr_mode,
     autonomy: config.autonomy,
-    risk_high_paths: config.risk.high_paths,
-    risk_medium_changed_lines: config.risk.medium_changed_lines,
-    risk_high_changed_lines: config.risk.high_changed_lines,
     active_provider: config.dispatcher.active_provider,
     fallback_providers: config.dispatcher.fallback_providers,
     provider_effort: config.dispatcher.effort,
@@ -903,7 +896,7 @@ const repositoryPath: SettingParser = (value, config, key) => {
   return path;
 };
 
-function stringList(trim: boolean): SettingParser {
+function stringList(): SettingParser {
   return (value, _config, key) => {
     if (!Array.isArray(value)) {
       throw new Error(`${key} must be a list`);
@@ -913,9 +906,8 @@ function stringList(trim: boolean): SettingParser {
       if (typeof raw !== "string" || !raw.trim()) {
         throw new Error(`${key} cannot contain empty entries`);
       }
-      const item = trim ? raw.trim() : raw;
-      if (!items.includes(item)) {
-        items.push(item);
+      if (!items.includes(raw)) {
+        items.push(raw);
       }
     }
     return items;
@@ -1000,17 +992,14 @@ const SETTING_RULES: Record<string, SettingRule> = {
   "autonomy.default_level": rule(oneOf(["manual", "babysit", "autopilot"])),
   ...Object.fromEntries(AUTONOMY_FLAGS.map((name) => [`autonomy.${name}`, rule(flag)])),
   "autonomy.verifier_harness": rule(memberName("engine")),
-  "risk.high_paths": rule(stringList(true)),
-  "risk.medium_changed_lines": rule(wholeNumber(1)),
-  "risk.high_changed_lines": rule(wholeNumber(1)),
   "dispatcher.active_provider": rule(memberName("provider"), false),
   "dispatcher.fallback_providers": rule(memberList("provider")),
   "dispatcher.effort": rule(oneOf(EFFORT_LEVELS)),
   "executor.active_engine": rule(memberName("engine"), false),
   "executor.fallback_engines": rule(memberList("engine")),
   "executor.effort": rule(oneOf(EFFORT_LEVELS)),
-  "simulators.names": rule(stringList(false)),
-  "simulators.udids": rule(stringList(false)),
+  "simulators.names": rule(stringList()),
+  "simulators.udids": rule(stringList()),
   "simulators.max_in_use": rule(wholeNumber(1, 32)),
   "build_cache.enabled": rule(flag),
   "build_cache.enable_cas": rule(flag),
@@ -1058,17 +1047,6 @@ function reconcileFallbacks(
     .map((name) => (name === active ? currentActive : name))
     .filter((name, index, all) => Object.hasOwn(known, name) && all.indexOf(name) === index);
   next.set(fallbackKey, swapped);
-}
-
-function effectiveNumber(
-  next: Map<string, TomlValue | null>,
-  key: string,
-  current: number,
-  fallback: number
-): number {
-  if (!next.has(key)) return current;
-  const value = next.get(key);
-  return typeof value === "number" ? value : fallback;
 }
 
 function assertRepoSettingKey(config: K9Config, key: string): void {
@@ -1127,21 +1105,6 @@ function applySettingsChanges(rawChanges: unknown, log: LogFn): SettingsEffects 
     config.executor.engines
   );
 
-  const mediumKey = "risk.medium_changed_lines";
-  const highKey = "risk.high_changed_lines";
-  if (next.has(mediumKey) || next.has(highKey)) {
-    const medium = effectiveNumber(
-      next,
-      mediumKey,
-      config.risk.medium_changed_lines,
-      DEFAULT_RISK_CONFIG.medium_changed_lines
-    );
-    const high = effectiveNumber(next, highKey, config.risk.high_changed_lines, DEFAULT_RISK_CONFIG.high_changed_lines);
-    if (medium >= high) {
-      throw new Error(`${mediumKey} (${medium}) must be lower than ${highKey} (${high})`);
-    }
-  }
-
   const worktreeRoot = next.get("worktree_root");
   if (typeof worktreeRoot === "string") {
     mkdirSync(expandHome(worktreeRoot), { recursive: true });
@@ -1153,7 +1116,7 @@ function applySettingsChanges(rawChanges: unknown, log: LogFn): SettingsEffects 
   const keys = [...next.keys()];
   return {
     decisionBriefs: keys.some(
-      (key) => key === "report_language" || key.startsWith("autonomy.") || key.startsWith("risk.")
+      (key) => key === "report_language" || key.startsWith("autonomy.")
     ),
     simulatorPool: keys.some((key) => key === "max_concurrency" || key.startsWith("simulators.")),
     tick: false,

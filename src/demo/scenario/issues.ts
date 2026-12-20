@@ -1404,7 +1404,6 @@ function seedStreakTimeZone(ctx: SeedContext): void {
       verified_head_sha: fixSha,
       verified_patch_id: fixPatch,
       comment_slop_json: cleanSlop(ctx, 5, "19h21m"),
-      risk_floor: null,
       issue_body: body,
       issue_brief_json: issueBrief(
         ctx,
@@ -2345,7 +2344,6 @@ function seedCareScheduleBranch(ctx: SeedContext): void {
       verified_head_sha: fixSha,
       verified_patch_id: fixPatch,
       comment_slop_json: cleanSlop(ctx, 9, "5h52m"),
-      risk_floor: null,
     },
   });
 
@@ -3615,7 +3613,6 @@ function seedVoiceOverAudit(ctx: SeedContext): void {
       fixes_json: JSON.stringify(fixes),
       issue_body: instructions,
       comment_slop_json: cleanSlop(ctx, 6, "2h55m"),
-      risk_floor: null,
     },
   });
   ctx.adhocSpec(id, { title, instructions, baseBranch: "main", needSimulator: true });

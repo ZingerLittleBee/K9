@@ -5141,6 +5141,7 @@ public final class K9Store {
             return DecisionCard(
                 verdict: explicit.verdict,
                 riskLevel: explicit.riskLevel,
+                riskReason: explicit.riskReason,
                 problemSolved: explicit.problemSolved,
                 solutionSummary: explicit.solutionSummary,
                 problemAndImpact: explicit.problemAndImpact,
@@ -5190,7 +5191,6 @@ public final class K9Store {
             return true
         }
 
-        let totalLinesChanged = (diffSummary?.insertions ?? 0) + (diffSummary?.deletions ?? 0)
         let riskLevel: DecisionRiskLevel
         if task.status == .securityBlocked
             || task.status == .failed
@@ -5201,9 +5201,7 @@ public final class K9Store {
             || task.status == .tookOverAndFixed
             || task.status == .needsDecision
             || task.status == .needsReview
-            || (task.isFeatureEval && runResult?.status == "needs_review")
-            || (diffSummary?.fileCount ?? 0) >= 10
-            || totalLinesChanged >= 500 {
+            || (task.isFeatureEval && runResult?.status == "needs_review") {
             riskLevel = .medium
         } else {
             riskLevel = .low

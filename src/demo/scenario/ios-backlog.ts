@@ -603,7 +603,6 @@ function seedPr479(ctx: SeedContext): void {
       unresolved_threads_count: 0,
       blocker_tier: "ready",
       autonomy_level: "manual",
-      risk_floor: "medium",
       comment_slop_json: cleanSlop(ctx, 9, "3h52m"),
       verifier_verdict: "FAIL",
       verifier_engine: "agy",
@@ -2826,7 +2825,6 @@ function seedPr465(ctx: SeedContext): void {
       review_decision: "REVIEW_REQUIRED",
       unresolved_threads_count: 0,
       blocker_tier: "failing-checks",
-      risk_floor: "medium",
     },
   });
 

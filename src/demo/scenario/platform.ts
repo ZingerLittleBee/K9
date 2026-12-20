@@ -939,7 +939,7 @@ function runEvents(scene: Scene, task: TaskRecord, runs: RunRecord[], index: num
       if (run.requested_by === "autonomy" && previous) {
         add(
           queuedAt - 900,
-          `Auto-triggering adversarial interrogation for ${task.id} after ${previous.kind} run (risk=${task.risk_floor || "medium"})`
+          `Auto-triggering adversarial interrogation for ${task.id} after ${previous.kind} run (risk=medium)`
         );
       }
       add(queuedAt, `Queued adversarial interrogation for ${task.id} using ${engine}`);

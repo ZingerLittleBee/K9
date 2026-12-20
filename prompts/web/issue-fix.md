@@ -95,7 +95,7 @@ Example milestones: `15` (reading codebase & prior findings), `45` (implementing
 
 ## Output Contract
 
-Write all human-facing explanation fields (`summary`, `decision_card.problem_solved`, `decision_card.solution_summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
+Write all human-facing explanation fields (`summary`, `decision_card.problem_solved`, `decision_card.solution_summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`, `decision_card.risk_reason`) in `{{REPORT_LANGUAGE}}`.
 Write `pr_title` and `pr_body` in clean, concise English ready for GitHub:
 - `pr_title`: an imperative title under 72 characters in the repository's PR title style (check `git log` and recent merged PR titles).
 - `pr_body`: Start with `Closes #<Issue Number>` ONLY when `Issue Number` is greater than `0` (NEVER write `Closes #0`), followed by a concise summary of the change and verification performed (no AI attribution).
@@ -127,6 +127,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "decision_card": {
     "verdict": "merge",
     "risk_level": "low",
+    "risk_reason": "One sentence in {{REPORT_LANGUAGE}}: what could go wrong and who it would affect, or why the change is contained",
     "problem_solved": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} explaining the user problem before this fix",
     "solution_summary": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} explaining the fix and user-visible result after",
     "problem_and_impact": "Plain-language explanation in {{REPORT_LANGUAGE}} of what problem this solves and the before/after impact",
@@ -145,4 +146,5 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 Valid `status` values: `"fix_ready_for_pr"`, `"needs_review"`, `"failed"`.
 Valid `decision_card.verdict` values: `"merge"`, `"needs_review"`, `"close"`.
 Valid `decision_card.risk_level` values: `"low"`, `"medium"`, `"high"`.
+{{RISK_RULE}}
 Do NOT push to GitHub, do NOT create a PR, and do NOT post comments directly.

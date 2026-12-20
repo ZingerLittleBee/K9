@@ -72,7 +72,6 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
     case gates
     case verification
     case afterMerge
-    case risk
     case subscriptions
     case providers
     case providerUsage
@@ -95,7 +94,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .server, .sync, .scheduling, .language: return .general
         case .projects: return .projects
         case .location, .myPRs: return .repository
-        case .level, .advance, .gates, .verification, .afterMerge, .risk: return .autonomy
+        case .level, .advance, .gates, .verification, .afterMerge: return .autonomy
         case .subscriptions, .providers, .providerUsage, .providerFallback: return .providers
         case .engines, .engineFallback: return .engines
         case .simulatorPool, .buildCache: return .simulators
@@ -118,7 +117,6 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .gates: return String(localized: "Quality Gates")
         case .verification: return String(localized: "Independent Verification")
         case .afterMerge: return String(localized: "After Merge")
-        case .risk: return String(localized: "Risk Assessment")
         case .subscriptions: return String(localized: "Subscriptions")
         case .providers: return String(localized: "Providers")
         case .providerUsage: return String(localized: "Usage")
@@ -151,7 +149,6 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .gates: return "checkmark.shield"
         case .verification: return "eye"
         case .afterMerge: return "arrow.triangle.merge"
-        case .risk: return "exclamationmark.shield"
         case .subscriptions: return "person.crop.circle.badge.checkmark"
         case .providers: return "cpu"
         case .providerUsage: return "chart.bar"
@@ -485,7 +482,6 @@ struct SettingsView: View {
     @State private var projectModals = ProjectSettingsModalState()
     @State private var pending: [String: JSONValue] = [:]
     @State private var rowErrors: [String: String] = [:]
-    @State private var riskDraft: [String: Int] = [:]
     @State private var providerEditor: ProviderEditorContext?
     @State private var subscriptionSignIn: SubscriptionSignInContext?
     @State private var engineEditor: EngineEditorContext?
@@ -494,19 +490,6 @@ struct SettingsView: View {
     @State private var interfaceLanguage: K9InterfaceLanguage = K9InterfaceLanguage.currentSelection()
     @State private var systemLocalization: String = K9InterfaceLanguage.systemPreferredLocalization()
     @State private var viewWidth: CGFloat = 960
-
-    private static let mediumRiskKey = "risk.medium_changed_lines"
-    private static let highRiskKey = "risk.high_changed_lines"
-    private static let defaultRiskPaths = [
-        ".github/**",
-        "scripts/**",
-        "ci_scripts/**",
-        "Makefile",
-        "project.yml",
-        "lefthook.yml",
-        "**/Package.swift",
-        "**/*.entitlements"
-    ]
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -912,7 +895,7 @@ struct SettingsView: View {
         switch kind {
         case .providerUsage:
             return 380
-        case .projects, .gates, .risk, .providers, .engines:
+        case .projects, .gates, .providers, .engines:
             return 280
         case .advance, .location, .buildCache, .terminalFont, .terminalColors, .simulatorPool:
             return 230
@@ -942,7 +925,7 @@ struct SettingsView: View {
         case .repository:
             kinds = settings == nil ? [] : [.location, .myPRs]
         case .autonomy:
-            kinds = settings == nil ? [] : [.level, .advance, .gates, .verification, .afterMerge, .risk]
+            kinds = settings == nil ? [] : [.level, .advance, .gates, .verification, .afterMerge]
         case .providers:
             if let settings {
                 let leading: [SettingsCardKind] = settings.subscriptions.isEmpty ? [.providers] : [.subscriptions, .providers]
@@ -1060,8 +1043,6 @@ struct SettingsView: View {
             verificationCard(settings, filter)
         case .afterMerge:
             afterMergeCard(settings, filter)
-        case .risk:
-            riskCard(settings, filter)
         case .subscriptions:
             SettingsSubscriptionsCard(
                 store: store,
@@ -1666,107 +1647,6 @@ struct SettingsView: View {
         } note: {
             Text("Not affected by the autonomy level, and runs even while polling is paused.")
         }
-    }
-
-    private func riskCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
-        let values = settings.values
-        let medium = riskDraft[Self.mediumRiskKey] ?? intValue(Self.mediumRiskKey, values.riskMediumChangedLines)
-        let high = riskDraft[Self.highRiskKey] ?? intValue(Self.highRiskKey, values.riskHighChangedLines)
-        let paths = stringsValue("risk.high_paths", values.riskHighPaths)
-        let mediumError = medium >= high
-            ? String(localized: "Must be less than the high-risk line count (\(String(high))).")
-            : nil
-        let showMedium = filter.row("riskMedium")
-        let showHigh = filter.row("riskHigh")
-        let showPaths = filter.row("riskPaths")
-        return SettingsCard(kind: .risk) {
-            if showMedium {
-                row("riskMedium", filter, error: mediumError) {
-                    SettingsStepperField(
-                        label: filter.title("riskMedium"),
-                        value: medium,
-                        range: 1...1_000_000,
-                        step: 50,
-                        unit: String(localized: "lines"),
-                        isDisabled: !canWrite
-                    ) { newValue in
-                        commitRisk(Self.mediumRiskKey, newValue, settings)
-                    }
-                }
-            }
-            if showHigh {
-                if showMedium {
-                    SettingsRowDivider()
-                }
-                row("riskHigh", filter) {
-                    SettingsStepperField(
-                        label: filter.title("riskHigh"),
-                        value: high,
-                        range: 1...1_000_000,
-                        step: 100,
-                        unit: String(localized: "lines"),
-                        isDisabled: !canWrite
-                    ) { newValue in
-                        commitRisk(Self.highRiskKey, newValue, settings)
-                    }
-                }
-            }
-            if showPaths {
-                if showMedium || showHigh {
-                    SettingsRowDivider()
-                }
-                listRow("riskPaths", filter) {
-                    SettingsActionButton(
-                        title: String(localized: "Restore Defaults"),
-                        isEnabled: canWrite && paths != Self.defaultRiskPaths
-                    ) {
-                        apply(["risk.high_paths": jsonArray(Self.defaultRiskPaths)], row: "riskPaths")
-                    }
-                } footer: {
-                    SettingsTagList(
-                        items: paths,
-                        addTitle: String(localized: "Add Path"),
-                        isEnabled: canWrite,
-                        onRemove: { index in
-                            removeTag(at: index, from: paths, key: "risk.high_paths", base: \.riskHighPaths, row: "riskPaths")
-                        },
-                        onAdd: { path in
-                            guard !paths.contains(path) else {
-                                rowErrors["riskPaths"] = String(localized: "\(path) is already in the list.")
-                                return false
-                            }
-                            apply(["risk.high_paths": jsonArray(paths + [path])], row: "riskPaths")
-                            return true
-                        }
-                    )
-                }
-            }
-        } note: {
-            Text("When risk is medium or high and “Auto-Interrogate Medium/High Risk” is on, K9 dispatches an adversarial review.")
-        }
-    }
-
-    private func commitRisk(_ key: String, _ value: Int, _ settings: SettingsPayload) {
-        let savedMedium = intValue(Self.mediumRiskKey, settings.values.riskMediumChangedLines)
-        let savedHigh = intValue(Self.highRiskKey, settings.values.riskHighChangedLines)
-        var draft = riskDraft
-        draft[key] = value
-        let medium = draft[Self.mediumRiskKey] ?? savedMedium
-        let high = draft[Self.highRiskKey] ?? savedHigh
-        guard medium < high else {
-            riskDraft = draft
-            return
-        }
-        riskDraft = [:]
-        var changes: [String: JSONValue] = [:]
-        if medium != savedMedium {
-            changes[Self.mediumRiskKey] = .int(medium)
-        }
-        if high != savedHigh {
-            changes[Self.highRiskKey] = .int(high)
-        }
-        guard !changes.isEmpty else { return }
-        apply(changes, row: key == Self.mediumRiskKey ? "riskMedium" : "riskHigh")
     }
 
     private func providersCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
@@ -2459,7 +2339,7 @@ struct SettingsView: View {
         )
         add(
             "interrogate", .gates, String(localized: "Auto-Interrogate Medium/High Risk"),
-            String(localized: "When a change is medium or high risk, K9 dispatches an adversarial review automatically."),
+            String(localized: "When the agent rates a change medium or high risk, K9 dispatches an adversarial review automatically."),
             ["autonomy.auto_interrogate_high_risk"]
         )
         add(
@@ -2496,21 +2376,6 @@ struct SettingsView: View {
             "updateBranch", .afterMerge, String(localized: "Auto-Update Behind PR Branches"),
             String(localized: "When a PR that K9 auto-merges falls behind its target branch, K9 first updates the PR branch on GitHub and merges after CI passes. It updates up to 5 times, and cancels auto-merge if the PR is still behind."),
             ["auto_merge.update_branch", String(localized: "Always On")]
-        )
-        add(
-            "riskMedium", .risk, String(localized: "Medium-Risk Changed Lines"),
-            String(localized: "When changed lines (excluding exempt files such as generated code) reach this value, risk is at least medium."),
-            [Self.mediumRiskKey]
-        )
-        add(
-            "riskHigh", .risk, String(localized: "High-Risk Changed Lines"),
-            String(localized: "When changed lines reach this value, risk is at least high."),
-            [Self.highRiskKey]
-        )
-        add(
-            "riskPaths", .risk, String(localized: "High-Risk Paths"),
-            String(localized: "When a change touches these paths, risk is at least high."),
-            ["risk.high_paths"] + stringsValue("risk.high_paths", values.riskHighPaths)
         )
 
         for subscription in settings.subscriptions {

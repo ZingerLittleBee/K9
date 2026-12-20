@@ -1023,7 +1023,6 @@ function seedPr483(ctx: SeedContext): RexWindowSeed {
       conflict_files_json: "[]",
       review_decision: "APPROVED",
       blocker_tier: "ready",
-      risk_floor: "low",
       comment_slop_json: cleanSlop(ctx, 5, "16m"),
       verifier_verdict: "PASS",
       verifier_engine: "agy",
@@ -1518,7 +1517,6 @@ function seedPr481(ctx: SeedContext): void {
       conflict_files_json: "[]",
       review_decision: "REVIEW_REQUIRED",
       blocker_tier: "ready",
-      risk_floor: "medium",
       comment_slop_json: cleanSlop(ctx, 4, "20h58m"),
       verifier_verdict: "PASS+NOTES",
       verifier_engine: "agy",
@@ -2082,7 +2080,6 @@ function seedPr477(ctx: SeedContext): void {
       blocker_tier: "ready",
       auto_merge_method: "squash",
       auto_merge_sha: head,
-      risk_floor: "low",
       comment_slop_json: cleanSlop(ctx, 1, "8h40m"),
       verifier_verdict: "PASS",
       verifier_engine: "agy",
@@ -2415,7 +2412,6 @@ function seedPr470(ctx: SeedContext): RexWindowSeed {
       ci_fix_watched_sha: null,
       ci_fix_pushed_at: null,
       autonomy_level: "manual",
-      risk_floor: "low",
     },
   });
 

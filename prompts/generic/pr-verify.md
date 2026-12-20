@@ -53,6 +53,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "decision_card": {
     "verdict": "merge",
     "risk_level": "low",
+    "risk_reason": "One sentence in {{REPORT_LANGUAGE}}: what could go wrong and who it would affect, or why the change is contained",
     "problem_solved": "Plain-language user problem in {{REPORT_LANGUAGE}}",
     "solution_summary": "Independently verified outcome in {{REPORT_LANGUAGE}}",
     "problem_and_impact": "Verified impact in {{REPORT_LANGUAGE}}",
@@ -67,6 +68,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 }
 ```
 
+{{RISK_RULE}}
 Valid `verifier_verdict` values: `"PASS"`, `"PASS+NOTES"`, `"FAIL"`. The field is mandatory: K9 never infers a verdict from `status`, and a missing or invalid value leaves the change unverified. The verdict covers exactly the patch at the current `HEAD`; K9 discards it as soon as the patch changes.
 Valid `status` values: `"ready_to_merge"`, `"needs_review"`, `"failed"`. K9 records `needs_review` instead of `ready_to_merge` whenever the verdict is `"FAIL"` or missing.
 Do NOT edit code, do NOT commit, do NOT push, and do NOT merge.

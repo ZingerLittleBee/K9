@@ -48,7 +48,7 @@ Example milestones: `30` (reading codebase), `80` (writing evaluation).
 
 ## Output Contract
 
-Write all human-facing explanation fields (`summary`, `hold_reason`, `hands_on_test_plan`, `decision_card.problem_solved`, `decision_card.solution_summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`) in `{{REPORT_LANGUAGE}}`.
+Write all human-facing explanation fields (`summary`, `hold_reason`, `hands_on_test_plan`, `decision_card.problem_solved`, `decision_card.solution_summary`, `decision_card.problem_and_impact`, `decision_card.scope_summary`, `decision_card.verified_highlights`, `decision_card.unverified_gaps`, `decision_card.review_caveats`, `decision_card.risk_reason`) in `{{REPORT_LANGUAGE}}`.
 For `draft_github_comment`: leave it as `""` when `URL` is `(standalone)` or unless a brief reply to the requester is genuinely needed. When non-empty, write natural English in 1-2 short sentences max (under 35 words), sounding like a real busy maintainer, with zero internal filenames or checklists.
 
 When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}`:
@@ -67,6 +67,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "decision_card": {
     "verdict": "needs_review",
     "risk_level": "low",
+    "risk_reason": "One sentence in {{REPORT_LANGUAGE}}: what could go wrong and who it would affect, or why the change is contained",
     "problem_solved": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} explaining the user gap or need",
     "solution_summary": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} explaining the proposed approach and recommendation",
     "problem_and_impact": "Plain-language explanation in {{REPORT_LANGUAGE}} of the feature request and user impact",
@@ -90,4 +91,5 @@ Leave `hold_reason` as `""` unless `recommendation` is `defer`.
 Leave `hands_on_test_plan` as `""` unless `needs_hands_on_test` is `true`.
 Valid `decision_card.verdict` values: `"merge"`, `"merge_after_device_check"`, `"needs_review"`, `"close"`.
 Valid `decision_card.risk_level` values: `"low"`, `"medium"`, `"high"`.
+{{RISK_RULE}}
 Do NOT modify any repository files, do NOT run builds/tests/simulators, and do NOT post comments to GitHub.

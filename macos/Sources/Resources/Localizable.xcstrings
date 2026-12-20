@@ -1896,23 +1896,6 @@
         }
       }
     },
-    "Add Path": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add Path"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "添加路径"
-          }
-        }
-      }
-    },
     "Add Project": {
       "extractionState": "manual",
       "localizations": {
@@ -7685,6 +7668,23 @@
         }
       }
     },
+    "Risk": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Risk"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "风险"
+          }
+        }
+      }
+    },
     "Run in Terminal:": {
       "extractionState": "manual",
       "localizations": {
@@ -8616,6 +8616,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "接下来会发生什么"
+          }
+        }
+      }
+    },
+    "When the agent rates a change medium or high risk, K9 dispatches an adversarial review automatically.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When the agent rates a change medium or high risk, K9 dispatches an adversarial review automatically."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 判定改动为中风险或高风险时，自动派一次对抗审查。"
           }
         }
       }
@@ -12877,40 +12894,6 @@
         }
       }
     },
-    "High-Risk Changed Lines": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "High-Risk Changed Lines"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "高风险改动行数"
-          }
-        }
-      }
-    },
-    "High-Risk Paths": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "High-Risk Paths"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "高风险路径"
-          }
-        }
-      }
-    },
     "Hold": {
       "extractionState": "manual",
       "localizations": {
@@ -13939,23 +13922,6 @@
         }
       }
     },
-    "lines": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "lines"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "行"
-          }
-        }
-      }
-    },
     "Live Rex": {
       "extractionState": "manual",
       "localizations": {
@@ -14310,23 +14276,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "中风险"
-          }
-        }
-      }
-    },
-    "Medium-Risk Changed Lines": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Medium-Risk Changed Lines"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "中风险改动行数"
           }
         }
       }
@@ -14763,23 +14712,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "上移"
-          }
-        }
-      }
-    },
-    "Must be less than the high-risk line count (%@).": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Must be less than the high-risk line count (%@)."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要小于高风险改动行数（%@）。"
           }
         }
       }
@@ -18353,23 +18285,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Restore Default"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "恢复默认"
-          }
-        }
-      }
-    },
-    "Restore Defaults": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restore Defaults"
           }
         },
         "zh-Hans": {
@@ -25996,23 +25911,6 @@
         }
       }
     },
-    "Risk Assessment": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Risk Assessment"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "风险判定"
-          }
-        }
-      }
-    },
     "Run K9's pre-PR Simulator QA and quality gates on a local Git branch.": {
       "localizations": {
         "en": {
@@ -26594,23 +26492,6 @@
         }
       }
     },
-    "When changed lines reach this value, risk is at least high.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When changed lines reach this value, risk is at least high."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "改动行数达到这个值，风险至少为高。"
-          }
-        }
-      }
-    },
     "When off, K9 stops discovering new PRs and issues, and stops syncing CI, conflicts and new commits for existing PRs. Auto CI fixes, review triage and wake-ups for held tasks stop too. CI fix loops in progress and auto-merge are not affected.": {
       "extractionState": "manual",
       "localizations": {
@@ -26641,23 +26522,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "开启后，K9 会推送分诊中的修复，并回复已修复的评论和机器人评论。关闭时只记在决策记录里。"
-          }
-        }
-      }
-    },
-    "When risk is medium or high and “Auto-Interrogate Medium/High Risk” is on, K9 dispatches an adversarial review.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When risk is medium or high and “Auto-Interrogate Medium/High Risk” is on, K9 dispatches an adversarial review."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "风险为中或高时，开启了「中高风险自动对抗审查」就会派一次对抗审查。"
           }
         }
       }
@@ -28805,23 +28669,6 @@
         }
       }
     },
-    "When changed lines (excluding exempt files such as generated code) reach this value, risk is at least medium.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When changed lines (excluding exempt files such as generated code) reach this value, risk is at least medium."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "改动行数（不含自动生成等豁免文件）达到这个值，风险至少为中。"
-          }
-        }
-      }
-    },
     "Wrote %lld file": {
       "extractionState": "manual",
       "localizations": {
@@ -29396,40 +29243,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "等待你处理的 Issue 或 PR 收到他人的新评论时，K9 会主动跟进：已评估的需求会结合评论重新评估，等待补充信息的 Issue 会重新分诊，已审查的 PR 会在不改代码的前提下重新复核。他人为已评估需求的 Issue 关联新 PR 时，也会重新评估。"
-          }
-        }
-      }
-    },
-    "When a change is medium or high risk, K9 dispatches an adversarial review automatically.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When a change is medium or high risk, K9 dispatches an adversarial review automatically."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "改动风险为中或高时，自动派一次对抗审查。"
-          }
-        }
-      }
-    },
-    "When a change touches these paths, risk is at least high.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When a change touches these paths, risk is at least high."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "改动命中这些路径时，风险至少为高。"
           }
         }
       }

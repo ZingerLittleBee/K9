@@ -178,6 +178,7 @@ struct DecisionBriefingCardView: View {
                         text: localizedRiskLabel(risk),
                         tone: briefing.riskTone
                     )
+                    .help(briefing.riskReason ?? "")
                 }
                 if !briefing.recommendedAction.isEmpty {
                     K9MetaTag(
@@ -207,6 +208,11 @@ struct DecisionBriefingCardView: View {
                     if !briefing.scope.isEmpty || !briefing.files.isEmpty {
                         briefRow(String(localized: "Blast Radius")) {
                             scopeContent
+                        }
+                    }
+                    if let riskReason = briefing.riskReason, !riskReason.isEmpty {
+                        briefRow(String(localized: "Risk")) {
+                            paragraph(riskReason)
                         }
                     }
                     if !briefing.tradeoffs.isEmpty {

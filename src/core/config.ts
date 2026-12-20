@@ -42,7 +42,6 @@ import type {
   ProjectConfig,
   RepoConfig,
   RepoPlatform,
-  RiskConfig,
   SelfPRMode,
   WebConsoleConfig,
 } from "./types";
@@ -61,21 +60,6 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   require_independent_verifier: false,
   verifier_harness: "claude",
   auto_restack_children: true,
-};
-
-export const DEFAULT_RISK_CONFIG: RiskConfig = {
-  high_paths: [
-    ".github/**",
-    "scripts/**",
-    "ci_scripts/**",
-    "Makefile",
-    "project.yml",
-    "lefthook.yml",
-    "**/Package.swift",
-    "**/*.entitlements",
-  ],
-  medium_changed_lines: 400,
-  high_changed_lines: 1500,
 };
 
 export const DEFAULT_REPORT_LANGUAGE = "en";
@@ -114,11 +98,6 @@ auto_ship_after_gates = true
 require_independent_verifier = false
 verifier_harness = "claude"
 auto_restack_children = true
-
-[risk]
-high_paths = [${DEFAULT_RISK_CONFIG.high_paths.map((path) => `"${path}"`).join(", ")}]
-medium_changed_lines = ${DEFAULT_RISK_CONFIG.medium_changed_lines}
-high_changed_lines = ${DEFAULT_RISK_CONFIG.high_changed_lines}
 
 [dispatcher]
 active_provider = "claude"
@@ -597,19 +576,6 @@ function parseConfig(raw: string): K9Config {
       self_pr_mode: selfPRMode,
     },
     autonomy,
-    risk: {
-      high_paths: Array.isArray(parsed.risk?.high_paths)
-        ? parsed.risk.high_paths.filter((path: unknown): path is string => typeof path === "string")
-        : DEFAULT_RISK_CONFIG.high_paths,
-      medium_changed_lines: Math.max(
-        1,
-        Number(parsed.risk?.medium_changed_lines || DEFAULT_RISK_CONFIG.medium_changed_lines)
-      ),
-      high_changed_lines: Math.max(
-        1,
-        Number(parsed.risk?.high_changed_lines || DEFAULT_RISK_CONFIG.high_changed_lines)
-      ),
-    },
     dispatcher: {
       active_provider: parsed.dispatcher?.active_provider || "claude",
       fallback_providers: parsed.dispatcher?.fallback_providers || [],

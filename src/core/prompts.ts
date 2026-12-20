@@ -33,6 +33,10 @@ const CODE_COMMENT_RULE_ON =
   "Write ZERO code comments (inline comments, block comments, doc comments, TODOs) and ZERO lint/type suppressions.";
 const CODE_COMMENT_RULE_OFF = "Match the comment style of the surrounding code, and add no lint or type suppressions.";
 
+export function riskRule(fieldPrefix: string): string {
+  return `Judge \`${fieldPrefix}risk_level\` by what the change does and what a defect in it would cost (for an issue without a change yet, the fix it calls for), never by its size: many lines of tests, translations, fixtures or generated files do not raise it. \`high\`: a defect could lose or corrupt user data, weaken security, privacy or permissions, break CI, builds, releases, signing or data migrations, or break a core flow for most users in a way that is hard to undo. \`medium\`: it changes shared code, a public interface or a widely used flow that the verification did not fully exercise. \`low\`: the change is contained, easy to revert, and verified where it matters. In \`${fieldPrefix}risk_reason\`, write one sentence that names the concrete thing that could go wrong and who it would affect; for \`low\`, say why the change is contained.`;
+}
+
 let promptTemplateSnapshot: ReadonlyMap<string, string> | null = null;
 
 export function snapshotPromptTemplates(): string | null {
@@ -371,7 +375,7 @@ export function renderPromptFile(
   options: RenderPromptOptions = {}
 ): string {
   requireRepoScope(config, "renderPromptFile");
-  for (const reserved of ["PROJECT_CONTEXT", "CODE_COMMENT_RULE"]) {
+  for (const reserved of ["PROJECT_CONTEXT", "CODE_COMMENT_RULE", "RISK_RULE"]) {
     if (Object.hasOwn(vars, reserved)) {
       throw new Error(`${reserved} is rendered by renderPromptFile and cannot be passed as a variable`);
     }
@@ -383,6 +387,7 @@ export function renderPromptFile(
   const template = readPromptTemplate(templatePath);
   const values: Record<string, string> = {
     CODE_COMMENT_RULE: config.autonomy.comment_gate ? CODE_COMMENT_RULE_ON : CODE_COMMENT_RULE_OFF,
+    RISK_RULE: riskRule("decision_card."),
     ...vars,
   };
   let parts = splitPromptTemplate(templatePath, template);

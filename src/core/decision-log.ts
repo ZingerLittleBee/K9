@@ -40,6 +40,7 @@ export interface DecisionBriefing {
   recommendedAction: string;
   generatedAt: string;
   riskLevel?: DecisionRiskLevel;
+  riskReason?: string;
   staleHead?: string;
 }
 
@@ -604,6 +605,7 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     recommendedAction,
     generatedAt: new Date().toISOString(),
     riskLevel: card?.risk_level,
+    ...(card?.risk_reason?.trim() ? { riskReason: card.risk_reason.trim() } : {}),
     ...(typeof input.staleHead === "string" ? { staleHead: input.staleHead } : {}),
   };
 }

@@ -1289,12 +1289,6 @@ async function isDocsOnlyWorktreeDiff(
   return files.every((file) => file.toLowerCase().endsWith(".md"));
 }
 
-const RISK_RANK: Record<string, number> = { low: 1, medium: 2, high: 3, critical: 4 };
-
-function riskRank(level: string | null | undefined): number {
-  return RISK_RANK[(level || "").trim().toLowerCase()] || 0;
-}
-
 function resolveEffectiveRiskLevel(
   task: TaskRecord,
   result?: RunResult | null
@@ -1304,80 +1298,12 @@ function resolveEffectiveRiskLevel(
     result?.risk,
     parseJsonSafe<{ riskLevel?: string } | null>(task.decision_brief_json, null)?.riskLevel,
   ];
-  const reported =
+  return (
     candidates
       .find((raw): raw is string => typeof raw === "string" && raw.trim().length > 0)
       ?.trim()
-      .toLowerCase() || null;
-  return riskRank(task.risk_floor) > riskRank(reported) ? task.risk_floor : reported;
-}
-
-const RISK_SIZE_EXEMPT_REGEX = /(?:\.lock|\.lockb|\.pbxproj|\.snap|(?:^|\/)(?:Package\.resolved|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|go\.sum))$/;
-
-interface RiskFloor {
-  level: DecisionRiskLevel;
-  sensitiveFiles: string[];
-  changedLines: number;
-}
-
-async function computeRiskFloor(
-  config: K9Config,
-  worktreePath: string,
-  baseRef: string
-): Promise<RiskFloor | null> {
-  const statRes = await runCommand(
-    ["git", "-C", worktreePath, "diff", "--numstat", "--no-renames", `${baseRef}...HEAD`],
-    { timeoutMs: 15000 }
+      .toLowerCase() || null
   );
-  if (statRes.exitCode !== 0) {
-    return null;
-  }
-  const highGlobs = config.risk.high_paths.map((pattern) => new Bun.Glob(pattern));
-  const sensitiveFiles: string[] = [];
-  let changedLines = 0;
-  for (const line of statRes.stdout.split("\n")) {
-    const [added, removed, ...pathParts] = line.split("\t");
-    const file = pathParts.join("\t");
-    if (!file) {
-      continue;
-    }
-    if (highGlobs.some((glob) => glob.match(file))) {
-      sensitiveFiles.push(file);
-    }
-    if (!RISK_SIZE_EXEMPT_REGEX.test(file)) {
-      changedLines += (Number(added) || 0) + (Number(removed) || 0);
-    }
-  }
-  if (sensitiveFiles.length > 0 || changedLines >= config.risk.high_changed_lines) {
-    return { level: "high", sensitiveFiles, changedLines };
-  }
-  return changedLines >= config.risk.medium_changed_lines
-    ? { level: "medium", sensitiveFiles, changedLines }
-    : null;
-}
-
-function raiseReportedRisk(config: K9Config, result: RunResult, floor: RiskFloor | null): boolean {
-  const card = result.decision_card;
-  if (!card || !floor || riskRank(floor.level) <= riskRank(card.risk_level)) {
-    return false;
-  }
-  const isZh = isChineseReportLanguage(config.report_language);
-  const reported = card.risk_level || (isZh ? "未填写" : "unset");
-  const [firstFile] = floor.sensitiveFiles;
-  const moreFiles = floor.sensitiveFiles.length - 1;
-  const cause = firstFile
-    ? isZh
-      ? `改动涉及 ${firstFile}${moreFiles > 0 ? ` 等 ${floor.sensitiveFiles.length} 个敏感路径文件` : ""}`
-      : `the change touches ${firstFile}${moreFiles > 0 ? ` and ${moreFiles} more sensitive path(s)` : ""}`
-    : isZh
-      ? `改动共 ${floor.changedLines} 行`
-      : `the change spans ${floor.changedLines} lines`;
-  const caveat = isZh
-    ? `K9 将风险等级从 ${reported} 上调为 ${floor.level}：${cause}`
-    : `K9 raised the risk level from ${reported} to ${floor.level}: ${cause}`;
-  card.review_caveats = [...(Array.isArray(card.review_caveats) ? card.review_caveats : []), caveat];
-  card.risk_level = floor.level;
-  return true;
 }
 
 function resolveBaseRef(task: Pick<TaskRecord, "id" | "base_branch">): string {
@@ -1615,9 +1541,6 @@ function refreshTaskDecisionBrief(
           ? analysedHeadBefore(db, taskId, recorded.result, currentScreen.screened_at)
           : null,
     });
-    if (task.risk_floor && riskRank(task.risk_floor) > riskRank(brief.riskLevel)) {
-      brief.riskLevel = task.risk_floor;
-    }
     const previous = parseJsonSafe<DecisionBriefing | null>(task.decision_brief_json, null);
     if (previous && JSON.stringify({ ...previous, generatedAt: "" }) === JSON.stringify({ ...brief, generatedAt: "" })) {
       return;
@@ -7284,7 +7207,7 @@ async function runPostRunAutonomy(
       phase: "autonomy",
       decision: "auto-interrogate-high-risk",
       why: `Triggered adversarial interrogation after ${runKind} run (risk=${riskLabel})`,
-      evidence: `autonomy=${level} risk=${riskLabel} floor=${task.risk_floor || "none"}`,
+      evidence: `autonomy=${level} risk=${riskLabel}`,
       result: "queued",
     });
     await requestFollowOnRun(taskId, log, () =>
@@ -7450,16 +7373,12 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
         const baseRef = resolveBaseRef(task);
         const worktreePath =
           task.worktree_path && existsSync(task.worktree_path) ? task.worktree_path : null;
-        const riskFloor = worktreePath ? await computeRiskFloor(config, worktreePath, baseRef) : null;
         if (reapSuperseded(db, task.id, runId, log)) {
           continue;
         }
-        const raisedRisk = raiseReportedRisk(config, result, riskFloor);
-        if (invalidStatus || raisedRisk) {
+        if (invalidStatus) {
           writeFileSync(`${resultPath}.tmp`, JSON.stringify(result, null, 2), "utf8");
           renameSync(`${resultPath}.tmp`, resultPath);
-        }
-        if (invalidStatus) {
           log(`Invalid result.json status for ${task.id}: ${invalidStatus}`);
           recordTaskDecision(task.id, {
             phase: "complete",
@@ -7546,7 +7465,6 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           } else {
             completionPatch.comment_slop_json = null;
           }
-          completionPatch.risk_floor = riskFloor?.level ?? null;
         }
         if (reapSuperseded(db, task.id, runId, log)) {
           continue;
@@ -9800,6 +9718,7 @@ export async function refreshDecisionSummaryAction(
   const normalizedCard: DecisionCard = {
     verdict: normalizeDecisionVerdict(raw.verdict, fallbackVerdict),
     risk_level: normalizeDecisionRisk(raw.risk_level, "medium"),
+    risk_reason: typeof raw.risk_reason === "string" ? raw.risk_reason.trim() : "",
     problem_solved: problemSolved,
     solution_summary: solutionSummary,
     problem_and_impact: problemAndImpact,

@@ -258,7 +258,6 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN decision_brief_json TEXT",
       "ALTER TABLE tasks ADD COLUMN comment_slop_json TEXT",
       "ALTER TABLE tasks ADD COLUMN followup_messages_json TEXT",
-      "ALTER TABLE tasks ADD COLUMN risk_floor TEXT",
       "ALTER TABLE tasks ADD COLUMN issue_body TEXT",
       "ALTER TABLE tasks ADD COLUMN issue_brief_json TEXT",
       "ALTER TABLE tasks ADD COLUMN archive_reason TEXT",
@@ -294,6 +293,9 @@ export class K9Database {
       try {
         this.db.exec(sql);
       } catch {}
+    }
+    if (this.hasColumn("tasks", "risk_floor")) {
+      this.db.exec("ALTER TABLE tasks DROP COLUMN risk_floor");
     }
     this.assertColumn("tasks", "repo_key");
     this.assertColumn("tasks", "related_prs_json");

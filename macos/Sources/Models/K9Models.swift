@@ -552,6 +552,7 @@ public struct DecisionBriefing: Codable, Hashable, Sendable {
     public let recommendedAction: String
     public let generatedAt: String?
     public let riskLevel: String?
+    public let riskReason: String?
     public let staleHead: String?
 
     enum CodingKeys: String, CodingKey {
@@ -568,6 +569,7 @@ public struct DecisionBriefing: Codable, Hashable, Sendable {
         case recommendedAction
         case generatedAt
         case riskLevel
+        case riskReason
         case staleHead
     }
 
@@ -586,6 +588,7 @@ public struct DecisionBriefing: Codable, Hashable, Sendable {
         recommendedAction = (try? container.decodeIfPresent(String.self, forKey: .recommendedAction)) ?? ""
         generatedAt = try? container.decodeIfPresent(String.self, forKey: .generatedAt)
         riskLevel = try? container.decodeIfPresent(String.self, forKey: .riskLevel)
+        riskReason = try? container.decodeIfPresent(String.self, forKey: .riskReason)
         staleHead = try? container.decodeIfPresent(String.self, forKey: .staleHead)
     }
 
@@ -2821,6 +2824,7 @@ public enum LocalMergeMethod: String, Codable, CaseIterable, Identifiable, Hasha
 public struct DecisionCard: Codable, Hashable, Sendable {
     public let verdict: DecisionVerdict
     public let riskLevel: DecisionRiskLevel
+    public let riskReason: String
     public let problemSolved: String
     public let solutionSummary: String
     public let problemAndImpact: String
@@ -2833,6 +2837,7 @@ public struct DecisionCard: Codable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case verdict
         case riskLevel = "risk_level"
+        case riskReason = "risk_reason"
         case problemSolved = "problem_solved"
         case solutionSummary = "solution_summary"
         case problemAndImpact = "problem_and_impact"
@@ -2846,6 +2851,7 @@ public struct DecisionCard: Codable, Hashable, Sendable {
     public init(
         verdict: DecisionVerdict,
         riskLevel: DecisionRiskLevel,
+        riskReason: String = "",
         problemSolved: String = "",
         solutionSummary: String = "",
         problemAndImpact: String,
@@ -2857,6 +2863,7 @@ public struct DecisionCard: Codable, Hashable, Sendable {
     ) {
         self.verdict = verdict
         self.riskLevel = riskLevel
+        self.riskReason = riskReason
         self.problemSolved = problemSolved
         self.solutionSummary = solutionSummary
         self.problemAndImpact = problemAndImpact
@@ -2871,6 +2878,8 @@ public struct DecisionCard: Codable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         verdict = (try? container.decode(DecisionVerdict.self, forKey: .verdict)) ?? .needsReview
         riskLevel = (try? container.decode(DecisionRiskLevel.self, forKey: .riskLevel)) ?? .medium
+        riskReason = ((try? container.decodeIfPresent(String.self, forKey: .riskReason)) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         problemSolved = (try? container.decodeIfPresent(String.self, forKey: .problemSolved)) ?? ""
         solutionSummary = (try? container.decodeIfPresent(String.self, forKey: .solutionSummary)) ?? ""
         problemAndImpact = (try? container.decodeIfPresent(String.self, forKey: .problemAndImpact)) ?? ""
@@ -4506,9 +4515,6 @@ public struct SettingsValues: Codable, Hashable, Sendable {
     public var selfAuthors: [String]
     public var selfPrMode: String
     public var autonomy: AutonomyConfig
-    public var riskHighPaths: [String]
-    public var riskMediumChangedLines: Int
-    public var riskHighChangedLines: Int
     public var activeProvider: String
     public var fallbackProviders: [String]
     public var providerEffort: String
@@ -4538,9 +4544,6 @@ public struct SettingsValues: Codable, Hashable, Sendable {
         case selfAuthors = "self_authors"
         case selfPrMode = "self_pr_mode"
         case autonomy
-        case riskHighPaths = "risk_high_paths"
-        case riskMediumChangedLines = "risk_medium_changed_lines"
-        case riskHighChangedLines = "risk_high_changed_lines"
         case activeProvider = "active_provider"
         case fallbackProviders = "fallback_providers"
         case providerEffort = "provider_effort"

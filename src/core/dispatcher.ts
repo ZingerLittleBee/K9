@@ -5,7 +5,7 @@ import type { GitHubIssue, GitHubPR } from "./github";
 import { formatComments, visibleComments } from "./discussion";
 import { models } from "./pi-models";
 import { renderProjectBrief, requireRepoScope } from "./projects";
-import { formatRelatedPRs } from "./prompts";
+import { formatRelatedPRs, riskRule } from "./prompts";
 import { changedLinesByFile } from "./quality-gates";
 import { channelApiKey, channelReadiness, channelSubscription } from "./subscriptions";
 import { budgetBlockReason, recordApiUsage, tokenUsageFromPi, type TokenUsage, type UsageContext } from "./usage";
@@ -1002,6 +1002,7 @@ const DECISION_CARD_RULES: PlatformTable<string> = {
 {
   "verdict": "merge" | "merge_after_device_check" | "needs_review" | "close",
   "risk_level": "low" | "medium" | "high",
+  "risk_reason": string,
   "problem_solved": string,
   "solution_summary": string,
   "problem_and_impact": string,
@@ -1020,11 +1021,12 @@ Strict Content Rules:
 5. unverified_gaps: real blind spots only (e.g. physical-device-only timing, hardware features, missing repro steps). Omit harmless noise like uninstalled node_modules/oxlint on Swift-only PRs unless actually blocking.
 6. review_caveats: 0-3 short notes for non-blocking code review observations, local takeover commits to push, or merge conflicts if present.
 7. files_changed: keep exact repository-relative file paths unchanged.
-8. verdict & risk_level: align faithfully with the verification status, physical device flag, check results, and scope.`,
+8. verdict: align faithfully with the verification status, physical device flag, and check results.`,
   generic: `Return a single JSON object with exact keys:
 {
   "verdict": "merge" | "needs_review" | "close",
   "risk_level": "low" | "medium" | "high",
+  "risk_reason": string,
   "problem_solved": string,
   "solution_summary": string,
   "problem_and_impact": string,
@@ -1043,7 +1045,7 @@ Strict Content Rules:
 5. unverified_gaps: real blind spots only (e.g. behavior that depends on production data, external services, or environments that are not available locally, missing repro steps). Omit harmless noise such as optional tooling that is not installed unless actually blocking.
 6. review_caveats: 0-3 short notes for non-blocking code review observations, local takeover commits to push, or merge conflicts if present.
 7. files_changed: keep exact repository-relative file paths unchanged.
-8. verdict & risk_level: align faithfully with the verification status, check results, and scope. Never answer "merge_after_device_check": this repository has no physical-device step.`,
+8. verdict: align faithfully with the verification status and check results. Never answer "merge_after_device_check": this repository has no physical-device step.`,
 };
 
 const DECISION_CARD_SIBLING_RULE =
@@ -1068,11 +1070,12 @@ export async function summarizeDecisionCard(
     `You distill a GitHub PR or Issue plus its local verification result into a scannable DecisionCard for a busy maintainer of the GitHub repository ${repoSubject(scoped)}.`,
     byPlatform(DECISION_CARD_RULES, scoped),
     ...(hasSiblingRepos(scoped) ? [DECISION_CARD_SIBLING_RULE] : []),
+    riskRule(""),
     "",
     dispatcherContext(scoped),
     "",
     "Language Requirements:",
-    `- Write problem_solved, solution_summary, problem_and_impact, scope_summary, verified_highlights, unverified_gaps, and review_caveats in ${targetLang}.`,
+    `- Write risk_reason, problem_solved, solution_summary, problem_and_impact, scope_summary, verified_highlights, unverified_gaps, and review_caveats in ${targetLang}.`,
     "- Keep code identifiers, file paths in files_changed, and product, repository and tool names natural and untouched.",
   ].join("\n");
 
