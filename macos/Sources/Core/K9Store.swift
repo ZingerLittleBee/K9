@@ -5199,12 +5199,16 @@ public final class K9Store {
     }
 
     private func refreshVisibleTaskArtifactsIfNeeded() {
-        let workbenchTask = selectedTab == .workbench ? selectedWorkbenchTaskId.flatMap(task(for:)) : nil
-        let targets = [selectedTask, workbenchTask].compactMap { $0 }
-        guard !targets.isEmpty else { return }
-        for task in targets {
-            reloadArtifacts(for: task.id, force: false)
+        let target: TaskRecord?
+        if selectedTab == .workbench {
+            target = selectedWorkbenchTaskId.flatMap(task(for:))
+        } else if selectedTab.showsTaskList {
+            target = selectedTask
+        } else {
+            target = nil
         }
+        guard let target else { return }
+        reloadArtifacts(for: target.id, force: false)
     }
 
     private func recomputeScopedLists() {
@@ -5548,7 +5552,9 @@ public final class K9Store {
         worktreeDiffDebounceTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled, let self else { return }
-            guard self.selectedTaskId == taskId || self.selectedWorkbenchTaskId == taskId else { return }
+            let isActiveTarget = (self.selectedTab == .workbench && self.selectedWorkbenchTaskId == taskId)
+                || (self.selectedTab.showsTaskList && self.selectedTaskId == taskId)
+            guard isActiveTarget else { return }
             guard !self.diffLoadingSignatures.contains(sig) else { return }
             self.diffLoadingSignatures.insert(sig)
             Task.detached(priority: .utility) { [weak self] in

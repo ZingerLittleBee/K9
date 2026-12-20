@@ -5702,6 +5702,20 @@ public enum K9Formatter {
         return era * 146097 + doe - 719468
     }
 
+    private static func maxDay(inMonth month: Int, year: Int) -> Int {
+        switch month {
+        case 1, 3, 5, 7, 8, 10, 12:
+            return 31
+        case 4, 6, 9, 11:
+            return 30
+        case 2:
+            let isLeap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+            return isLeap ? 29 : 28
+        default:
+            return 0
+        }
+    }
+
     private static func parseISOFast(_ value: String) -> Date? {
         var copy = value
         return copy.withUTF8 { bytes in
@@ -5730,7 +5744,7 @@ public enum K9Formatter {
             else { return nil }
             let year = y0 * 1000 + y1 * 100 + y2 * 10 + y3
             guard month >= 1, month <= 12,
-                  day >= 1, day <= 31,
+                  day >= 1, day <= maxDay(inMonth: month, year: year),
                   hour >= 0, hour <= 23,
                   minute >= 0, minute <= 59,
                   second >= 0, second <= 60
