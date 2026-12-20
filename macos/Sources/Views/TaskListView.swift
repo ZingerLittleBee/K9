@@ -274,6 +274,8 @@ struct TaskListView: View {
                                         }
                                     }
                                 )
+                            } footer: {
+                                Color.clear.frame(height: 6)
                             }
                         }
                     }
@@ -578,26 +580,39 @@ private struct OverviewSectionHeader: View {
         Button {
             onToggle(NSEvent.modifierFlags.contains(.option))
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Image(systemName: "chevron.right")
-                    .font(.k9Icon(9, weight: .bold))
+                    .font(.k9Icon(10, weight: .bold))
                     .rotationEffect(.degrees(isCollapsed ? 0 : 90))
                     .frame(width: 12, height: 12, alignment: .center)
-                    .foregroundStyle(K9TextColor.tertiary)
-                Text(group.title)
-                    .font(.k9(.meta, weight: .semibold))
                     .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
+                Text(group.title)
+                    .font(.k9(.body, weight: .semibold))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
                 Text(String(count))
-                    .font(.k9(.meta))
+                    .font(.k9(.micro, weight: .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(K9TextColor.tertiary)
+                    .foregroundStyle(K9TextColor.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(K9Surface.subtleFill(colorScheme)))
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 28)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.cardFill(colorScheme))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.vertical, 2)
         .background(K9Surface.listBackground(colorScheme))
         .onHover { hovering in
             if isHovered != hovering {
