@@ -3471,6 +3471,7 @@ public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable
     public let busy: Bool
     public let activity: WorkbenchActivity?
     public let watching: [String]?
+    public let pendingActions: Int
     public let preview: String?
     public let messageCount: Int
     public let createdAt: String
@@ -3485,6 +3486,7 @@ public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable
         case busy
         case activity
         case watching
+        case pendingActions = "pending_actions"
         case preview
         case messageCount = "message_count"
         case createdAt = "created_at"
@@ -3501,6 +3503,7 @@ public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable
         busy = try container.decode(Bool.self, forKey: .busy)
         activity = try container.decodeIfPresent(WorkbenchActivity.self, forKey: .activity)
         watching = try container.decodeIfPresent([String].self, forKey: .watching)
+        pendingActions = try container.decodeIfPresent(Int.self, forKey: .pendingActions) ?? 0
         preview = try container.decodeIfPresent(String.self, forKey: .preview)
         messageCount = try container.decode(Int.self, forKey: .messageCount)
         createdAt = try container.decode(String.self, forKey: .createdAt)
@@ -5258,7 +5261,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 
     public var isToolTab: Bool {
-        self == .liveRex || self == .runtime
+        self == .liveRex || self == .runtime || self == .settings
     }
 
     public var title: String {

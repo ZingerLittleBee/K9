@@ -6,12 +6,25 @@ struct SidebarView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.controlActiveState) private var controlActiveState
     @Namespace private var sidebarSelectionNamespace
     @State private var hoveredTab: K9Tab?
     @State private var hoveredSimulatorId: String?
     @State private var hoveredPreviewId: String?
+    @State private var hoveredSessionId: String?
+    @State private var hoveredControl: String?
     @State private var isServerActionHovered = false
     @State private var isFinishSetupHovered = false
+    @State private var isSimulatorPopoverPresented = false
+    @State private var isSearchingConversations = false
+    @State private var conversationQuery = ""
+    @FocusState private var isConversationSearchFocused: Bool
+
+    private static let archiveToggleRowId = "workbench-archive-toggle"
+
+    private var isWindowKey: Bool {
+        controlActiveState == .key || controlActiveState == .active
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -29,20 +42,25 @@ struct SidebarView: View {
                     .padding(.bottom, 10)
             }
 
-            ScrollView(.vertical, showsIndicators: false) {
-                let previews = visiblePreviews
-                VStack(alignment: .leading, spacing: 18) {
-                    queuesSection
-                    if store.scopeHasIOSRepo {
-                        simulatorsSection
-                    }
-                    if !previews.isEmpty {
-                        previewsSection(previews)
-                    }
+            let previews = visiblePreviews
+            VStack(alignment: .leading, spacing: 18) {
+                queuesSection
+                if !previews.isEmpty {
+                    previewsSection(previews)
                 }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 14)
             }
+            .padding(.horizontal, 8)
+
+            conversationsHeader
+                .padding(.horizontal, 8)
+                .padding(.top, 14)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                conversationsList
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 14)
+            }
+            .frame(maxHeight: .infinity)
 
             Rectangle()
                 .fill(K9Surface.columnSeam(colorScheme))
@@ -53,18 +71,14 @@ struct SidebarView: View {
                     finishSetupRow
                         .transition(.opacity)
                 }
-                tabRow(.settings)
-                    .help(String(localized: "Settings (⌘,)"))
+                if store.scopeHasIOSRepo {
+                    simulatorFooterRow
+                }
+                serverFooter
             }
             .padding(.horizontal, 8)
             .padding(.top, 6)
             .padding(.bottom, 8)
-
-            Rectangle()
-                .fill(K9Surface.columnSeam(colorScheme))
-                .frame(height: 0.5)
-
-            serverFooter
         }
         .background(K9Surface.sidebarBackground(colorScheme))
     }
@@ -204,7 +218,7 @@ struct SidebarView: View {
     }
 
     private var queuesSection: some View {
-        let visible = K9Tab.allCases.filter { $0 != .settings && store.isTabVisible($0) }
+        let visible = K9Tab.allCases.filter { $0 != .workbench && store.isTabVisible($0) }
         let browse = visible.filter(\.isBrowseTab)
         let tools = visible.filter(\.isToolTab)
         return VStack(alignment: .leading, spacing: 2) {
@@ -234,38 +248,6 @@ struct SidebarView: View {
             .padding(.top, 12)
             .padding(.bottom, 2)
             .accessibilityAddTraits(.isHeader)
-    }
-
-    private var simulatorsSection: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 4) {
-                Text(String(localized: "Simulators"))
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.tertiary)
-                Spacer(minLength: 4)
-                if !store.simulators.isEmpty {
-                    let limit = store.simulatorLimit ?? store.simulators.count
-                    Text("\(String(store.busySimulatorCount))/\(String(limit))")
-                        .font(.k9(.meta, weight: .regular, design: .monospaced))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .help(String(localized: "\(String(store.busySimulatorCount)) in use (limit \(String(limit))) · \(String(store.bootedSimulatorCount)) booted · \(String(store.simulators.count)) in pool"))
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 2)
-
-            if store.simulators.isEmpty {
-                Text("No simulators configured")
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-            } else {
-                ForEach(store.simulators) { sim in
-                    simulatorRow(sim)
-                }
-            }
-        }
     }
 
     private var finishSetupRow: some View {
@@ -376,13 +358,361 @@ struct SidebarView: View {
             .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(commentsHint ?? "")
+        .help(tab == .settings ? String(localized: "Settings (⌘,)") : (commentsHint ?? ""))
         .accessibilityHint(commentsHint ?? "")
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 hoveredTab = hovering ? tab : (hoveredTab == tab ? nil : hoveredTab)
             }
         }
+    }
+
+    private var filteredConversations: [WorkbenchSessionSummary] {
+        let query = conversationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return store.visibleWorkbenchSessions }
+        return store.visibleWorkbenchSessions.filter { session in
+            session.title.localizedCaseInsensitiveContains(query)
+                || (session.preview?.localizedCaseInsensitiveContains(query) ?? false)
+        }
+    }
+
+    private var conversationsHeader: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 2) {
+                Text(store.showsArchivedWorkbenchSessions ? String(localized: "Archived Conversations") : K9Tab.workbench.title)
+                    .font(.k9(.micro, weight: .semibold))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 4)
+                headerIconButton(
+                    id: "search",
+                    symbolName: "magnifyingglass",
+                    isOn: isSearchingConversations,
+                    help: String(localized: "Search conversations")
+                ) {
+                    withAnimation(K9Motion.hoverEase) {
+                        if isSearchingConversations {
+                            closeConversationSearch()
+                        } else {
+                            isSearchingConversations = true
+                            isConversationSearchFocused = true
+                        }
+                    }
+                }
+                headerIconButton(
+                    id: "compose",
+                    symbolName: "square.and.pencil",
+                    isOn: false,
+                    help: String(localized: "Start a new conversation (⇧⌘N)")
+                ) {
+                    startNewConversation()
+                }
+            }
+            .padding(.leading, 8)
+            .frame(height: 24)
+
+            if isSearchingConversations {
+                conversationSearchField
+                    .transition(.opacity)
+            }
+        }
+        .padding(.bottom, 4)
+    }
+
+    private func headerIconButton(
+        id: String,
+        symbolName: String,
+        isOn: Bool,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isHovered = hoveredControl == id
+        return Button(action: action) {
+            Image(systemName: symbolName)
+                .font(.k9Icon(11.5, weight: .medium))
+                .foregroundStyle(isOn || isHovered ? Color.primary : K9TextColor.tertiary)
+                .frame(width: 22, height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isOn ? K9Surface.sidebarSelectedFill(colorScheme) : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear))
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredControl = hovering ? id : (hoveredControl == id ? nil : hoveredControl)
+            }
+        }
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    private var conversationSearchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.k9Icon(10.5, weight: .medium))
+                .foregroundStyle(K9TextColor.tertiary)
+            TextField(String(localized: "Search conversations"), text: $conversationQuery)
+                .textFieldStyle(.plain)
+                .font(.k9(.caption))
+                .focused($isConversationSearchFocused)
+                .onExitCommand {
+                    withAnimation(K9Motion.hoverEase) {
+                        closeConversationSearch()
+                    }
+                }
+            if !conversationQuery.isEmpty {
+                Button {
+                    conversationQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.k9Icon(10.5))
+                        .foregroundStyle(K9TextColor.tertiary)
+                }
+                .buttonStyle(.plain)
+                .help(String(localized: "Clear search"))
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 26)
+        .background(
+            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                .fill(K9Surface.subtleFill(colorScheme))
+        )
+    }
+
+    private func closeConversationSearch() {
+        conversationQuery = ""
+        isConversationSearchFocused = false
+        isSearchingConversations = false
+    }
+
+    private var conversationsList: some View {
+        let sessions = filteredConversations
+        let isSearching = !conversationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let showsDraftRow = store.selectedTab == .workbench
+            && store.selectedWorkbenchSessionId == nil
+            && !store.showsArchivedWorkbenchSessions
+            && !isSearching
+        return LazyVStack(alignment: .leading, spacing: 1) {
+            if showsDraftRow {
+                draftConversationRow
+            }
+            ForEach(sessions) { session in
+                conversationRow(session)
+            }
+            if sessions.isEmpty && !showsDraftRow {
+                Text(
+                    isSearching
+                        ? String(localized: "No conversations match your search.")
+                        : (store.showsArchivedWorkbenchSessions
+                            ? String(localized: "Archived conversations show up here.")
+                            : String(localized: "No conversations yet."))
+                )
+                .font(.k9(.caption))
+                .foregroundStyle(K9TextColor.tertiary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+            }
+            if !isSearching {
+                archiveToggleRow
+            }
+        }
+    }
+
+    private var draftConversationRow: some View {
+        conversationRowLabel(
+            title: String(localized: "New Conversation"),
+            stamp: String(localized: "Now"),
+            isSelected: true,
+            isHovered: false,
+            isUnread: false
+        ) {
+            EmptyView()
+        }
+        .accessibilityAddTraits(.isSelected)
+    }
+
+    private func conversationRow(_ session: WorkbenchSessionSummary) -> some View {
+        let isSelected = store.selectedTab == .workbench && store.selectedWorkbenchSessionId == session.id
+        let isHovered = hoveredSessionId == session.id
+        let isUnread = store.unreadWorkbenchSessionIds.contains(session.id)
+        let isEmphasized = isSelected && isWindowKey
+
+        return Button {
+            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                store.selectWorkbenchSession(session)
+            }
+            onSelectNavigation?()
+        } label: {
+            conversationRowLabel(
+                title: session.title,
+                stamp: WorkbenchFormat.shortStamp(session.updatedAt),
+                isSelected: isSelected,
+                isHovered: isHovered,
+                isUnread: isUnread
+            ) {
+                conversationIndicator(session, isUnread: isUnread, isEmphasized: isEmphasized)
+            }
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredSessionId = hovering ? session.id : (hoveredSessionId == session.id ? nil : hoveredSessionId)
+            }
+        }
+        .contextMenu {
+            Button(String(localized: "Rename")) {
+                store.selectWorkbenchSession(session)
+                store.renamingWorkbenchSessionId = session.id
+                onSelectNavigation?()
+            }
+            .disabled(session.isArchived)
+            Divider()
+            if session.isArchived {
+                Button(String(localized: "Restore")) {
+                    Task { await store.setWorkbenchSessionArchived(session.id, archived: false) }
+                }
+            } else {
+                Button(String(localized: "Archive")) {
+                    Task { await store.setWorkbenchSessionArchived(session.id, archived: true) }
+                }
+                .disabled(session.busy)
+            }
+        }
+        .help(session.title)
+        .accessibilityLabel(conversationAccessibilityLabel(session, isUnread: isUnread))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func conversationRowLabel<Indicator: View>(
+        title: String,
+        stamp: String,
+        isSelected: Bool,
+        isHovered: Bool,
+        isUnread: Bool,
+        @ViewBuilder indicator: () -> Indicator
+    ) -> some View {
+        let isEmphasized = isSelected && isWindowKey
+        return HStack(alignment: .center, spacing: 6) {
+            indicator()
+                .frame(width: 10, height: 10)
+            Text(title)
+                .font(.k9(.body, weight: isUnread ? .semibold : .regular))
+                .foregroundStyle(isEmphasized ? Color.white : Color.primary.opacity(0.9))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            Text(stamp)
+                .font(.k9(.meta))
+                .monospacedDigit()
+                .foregroundStyle(isEmphasized ? Color.white.opacity(0.78) : K9TextColor.tertiary)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 8)
+        .frame(height: 28)
+        .background(
+            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                .fill(
+                    isSelected
+                        ? (isWindowKey ? Color.accentColor : K9Surface.sidebarSelectedFill(colorScheme))
+                        : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
+                )
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func conversationIndicator(_ session: WorkbenchSessionSummary, isUnread: Bool, isEmphasized: Bool) -> some View {
+        if session.pendingActions > 0 {
+            Circle()
+                .fill(K9Hue.amber.symbolColor)
+                .frame(width: 7, height: 7)
+                .overlay(
+                    Circle()
+                        .strokeBorder(Color.white.opacity(isEmphasized ? 1 : 0), lineWidth: 1.5)
+                        .frame(width: 9, height: 9)
+                )
+                .help(String(localized: "Waiting for your confirmation"))
+        } else if session.busy {
+            ProgressView()
+                .controlSize(.mini)
+                .scaleEffect(0.6)
+                .tint(isEmphasized ? Color.white : nil)
+        } else if isUnread {
+            Circle()
+                .fill(isEmphasized ? Color.white : Color.accentColor)
+                .frame(width: 7, height: 7)
+        }
+    }
+
+    private var archiveToggleRow: some View {
+        let showsArchived = store.showsArchivedWorkbenchSessions
+        let isHovered = hoveredSessionId == Self.archiveToggleRowId
+        let count = store.workbenchSessionCount(archived: !showsArchived)
+        return Button {
+            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                store.showsArchivedWorkbenchSessions.toggle()
+                store.selectTab(.workbench)
+            }
+            onSelectNavigation?()
+        } label: {
+            HStack(alignment: .center, spacing: 6) {
+                Image(systemName: showsArchived ? "chevron.left" : "archivebox")
+                    .font(.k9Icon(10.5, weight: .medium))
+                    .frame(width: 10, height: 10)
+                Text(showsArchived ? String(localized: "Back to Conversations") : String(localized: "Archived"))
+                    .font(.k9(.caption))
+                    .lineLimit(1)
+                if count > 0 {
+                    Text(String(count))
+                        .font(.k9(.meta))
+                        .monospacedDigit()
+                }
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(isHovered ? K9TextColor.secondary : K9TextColor.tertiary)
+            .padding(.leading, 6)
+            .padding(.trailing, 8)
+            .frame(height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .fill(isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 2)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredSessionId = hovering ? Self.archiveToggleRowId : (hoveredSessionId == Self.archiveToggleRowId ? nil : hoveredSessionId)
+            }
+        }
+    }
+
+    private func startNewConversation() {
+        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+            closeConversationSearch()
+            store.startWorkbenchConversation()
+        }
+        onSelectNavigation?()
+    }
+
+    private func conversationAccessibilityLabel(_ session: WorkbenchSessionSummary, isUnread: Bool) -> String {
+        var parts = [session.title]
+        if session.pendingActions > 0 {
+            parts.append(String(localized: "Waiting for your confirmation"))
+        } else if session.busy {
+            parts.append(WorkbenchFormat.activityLabel(session.activity))
+        } else if isUnread {
+            parts.append(String(localized: "New reply"))
+        }
+        parts.append(WorkbenchFormat.shortStamp(session.updatedAt))
+        return parts.joined(separator: ", ")
     }
 
     private var visiblePreviews: [WebPreview] {
@@ -491,6 +821,7 @@ struct SidebarView: View {
         let isActive = store.activeSimulatorUdid?.caseInsensitiveCompare(sim.udid) == .orderedSame
 
         return Button {
+            isSimulatorPopoverPresented = false
             withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                 store.toggleSimulator(sim.udid)
             }
@@ -564,6 +895,82 @@ struct SidebarView: View {
         }
     }
 
+    private var simulatorFooterRow: some View {
+        let limit = store.simulatorLimit ?? store.simulators.count
+        let isHovered = hoveredControl == "simulators"
+        let isActive = store.activeSimulatorUdid != nil
+        return Button {
+            isSimulatorPopoverPresented.toggle()
+        } label: {
+            HStack(alignment: .center, spacing: 9) {
+                Image(systemName: "iphone")
+                    .font(.k9Icon(12.5, weight: .medium))
+                    .foregroundStyle(isActive ? Color.accentColor : K9TextColor.secondary)
+                    .frame(width: 18, alignment: .center)
+                Text(String(localized: "Simulators"))
+                    .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(Color.primary.opacity(0.9))
+                    .lineLimit(1)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                Text(
+                    store.simulators.isEmpty
+                        ? String(localized: "None")
+                        : String(localized: "\(String(store.busySimulatorCount))/\(String(limit)) in use")
+                )
+                .font(.k9(.meta))
+                .monospacedDigit()
+                .foregroundStyle(store.busySimulatorCount > 0 ? K9Hue.blue.textColor : K9TextColor.tertiary)
+                .lineLimit(1)
+                .fixedSize()
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .fill(isHovered || isSimulatorPopoverPresented ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredControl = hovering ? "simulators" : (hoveredControl == "simulators" ? nil : hoveredControl)
+            }
+        }
+        .help(
+            store.simulators.isEmpty
+                ? String(localized: "No simulators configured")
+                : String(localized: "\(String(store.busySimulatorCount)) in use (limit \(String(limit))) · \(String(store.bootedSimulatorCount)) booted · \(String(store.simulators.count)) in pool")
+        )
+        .popover(isPresented: $isSimulatorPopoverPresented, arrowEdge: .trailing) {
+            simulatorPopover
+                .focusEffectDisabled()
+        }
+    }
+
+    private var simulatorPopover: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(String(localized: "Simulators"))
+                .font(.k9(.caption, weight: .semibold))
+                .foregroundStyle(K9TextColor.secondary)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 4)
+            if store.simulators.isEmpty {
+                Text("No simulators configured")
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+            } else {
+                ForEach(store.simulators) { sim in
+                    simulatorRow(sim)
+                }
+            }
+        }
+        .padding(8)
+        .frame(width: 280)
+    }
+
     private var serverFooter: some View {
         HStack(alignment: .center, spacing: 9) {
             Circle()
@@ -571,18 +978,18 @@ struct SidebarView: View {
                 .frame(width: 7, height: 7)
                 .frame(width: 18, alignment: .center)
 
-            VStack(alignment: .leading, spacing: 0.5) {
-                Text("k9 server")
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(Color.primary.opacity(0.9))
-                    .lineLimit(1)
-                Text(serverSubtitle)
-                    .font(.k9(.micro, weight: .regular, design: .monospaced))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            Text("k9 server")
+                .font(.k9(.caption, weight: .medium))
+                .foregroundStyle(Color.primary.opacity(0.9))
+                .lineLimit(1)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+            Text(serverSubtitle)
+                .font(.k9(.meta))
+                .monospacedDigit()
+                .foregroundStyle(K9TextColor.tertiary)
+                .lineLimit(1)
+                .fixedSize()
 
             Button {
                 Task {
@@ -604,8 +1011,8 @@ struct SidebarView: View {
                         .font(.k9(.meta, weight: .medium))
                 }
                 .foregroundStyle(isServerActionHovered ? Color.primary : K9TextColor.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3.5)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(isServerActionHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
@@ -620,8 +1027,8 @@ struct SidebarView: View {
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 8)
+        .frame(height: 28)
         .help(serverTooltip)
     }
 
@@ -646,10 +1053,7 @@ struct SidebarView: View {
     private var serverSubtitle: String {
         switch store.connectionState {
         case .connected:
-            if let pid = store.serverPid {
-                return "pid \(String(pid))"
-            }
-            return String(localized: "connected")
+            return String(localized: "Running")
         case .connecting:
             return String(localized: "connecting...")
         case .disconnected:
@@ -669,27 +1073,20 @@ struct SidebarView: View {
 
     private func count(for tab: K9Tab) -> Int {
         switch tab {
-        case .workbench:
-            return store.workbench.sessions.filter { session in
-                store.unreadWorkbenchSessionIds.contains(session.id) && store.isWorkbenchSessionInScope(session)
-            }.count
         case .overview:
             return store.waitingOnYouCount
         case .liveRex:
             return store.liveRexTabCount
         case .runtime:
             return store.runningCount
-        case .prs, .issues, .evaluations, .local, .settings:
+        case .workbench, .prs, .issues, .evaluations, .local, .settings:
             return 0
         }
     }
 
     private func statusDotColor(for tab: K9Tab) -> Color? {
         switch tab {
-        case .workbench:
-            return store.workbench.sessions.contains(where: { $0.busy && store.isWorkbenchSessionInScope($0) })
-                ? K9Hue.purple.symbolColor : nil
-        case .overview:
+        case .workbench, .overview:
             return nil
         case .liveRex:
             if store.allAwaitingInputCount > 0 {

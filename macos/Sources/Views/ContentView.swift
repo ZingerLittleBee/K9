@@ -103,7 +103,7 @@ struct ContentView: View {
     }
 
     private var compactListBackLabel: String {
-        store.selectedTab == .workbench ? String(localized: "Sessions") : store.selectedTab.title
+        store.selectedTab.title
     }
 
     private var isServerStopped: Bool {
@@ -296,18 +296,9 @@ struct ContentView: View {
                 compactShowsDetail = true
             }
         }
-        .onChange(of: store.selectedWorkbenchTaskId) { _, newId in
-            if newId != nil, store.selectedTab == .workbench {
-                compactShowsDetail = true
-            }
-        }
         .onChange(of: store.isSecondarySidebarCollapsed) { _, _ in
             guard layoutMode == .compact || rightPaneWidth < 600 else { return }
-            if store.selectedTab == .workbench {
-                withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                    compactShowsDetail.toggle()
-                }
-            } else if store.selectedTab.showsTaskList, store.selectedTask != nil {
+            if store.selectedTab.showsTaskList, store.selectedTask != nil {
                 withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                     compactShowsDetail.toggle()
                 }
@@ -395,7 +386,7 @@ struct ContentView: View {
     }
 
     private var sidebarDrawerOverlay: some View {
-        let drawerWidth = min(256, max(220, windowWidth - 52))
+        let drawerWidth = min(Self.sidebarWidth, max(220, windowWidth - 52))
         return ZStack(alignment: .leading) {
             Color.black.opacity(colorScheme == .dark ? 0.44 : 0.22)
                 .ignoresSafeArea()
@@ -492,7 +483,9 @@ struct ContentView: View {
         )
     }
 
-    private static let sidebarWidth: CGFloat = 228
+    private static let sidebarWidth: CGFloat = 248
+    private static let workbenchPanelWidth: CGFloat = 300
+    private static let workbenchPanelMinimumPaneWidth: CGFloat = 800
     private static let sidebarToggleLeading: CGFloat = 78
     private static let chromeButtonWidth: CGFloat = 26
     private static let navigationButtonSpacing: CGFloat = 2
@@ -541,6 +534,8 @@ struct ContentView: View {
                     } else if store.selectedTab == .settings {
                         SettingsView(store: store)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if store.selectedTab == .workbench {
+                        workbenchPane
                     } else {
                         GeometryReader { splitGeo in
                             let usesSinglePane = layoutMode == .compact || splitGeo.size.width < 600
@@ -551,23 +546,15 @@ struct ContentView: View {
                                 let minDetailWidth: CGFloat = splitGeo.size.width < 760 ? 340 : 420
                                 let maxAllowedList = max(minListWidth, min(460, splitGeo.size.width - minDetailWidth))
                                 let resolvedListWidth = min(max(CGFloat(taskListWidth), minListWidth), maxAllowedList)
-                                let isSecondaryCollapsed = store.selectedTab == .workbench
-                                    ? store.isSecondarySidebarCollapsed
-                                    : (store.isSecondarySidebarCollapsed && store.selectedTask != nil)
+                                let isSecondaryCollapsed = store.isSecondarySidebarCollapsed && store.selectedTask != nil
                                 HStack(spacing: 0) {
                                     if !isSecondaryCollapsed {
-                                        Group {
-                                            if store.selectedTab == .workbench {
-                                                WorkbenchSessionListView(store: store)
-                                            } else {
-                                                TaskListView(
-                                                    store: store,
-                                                    onRequestForceApproveEvaluation: { context in
-                                                        forceApproveEvalContext = context
-                                                    }
-                                                )
+                                        TaskListView(
+                                            store: store,
+                                            onRequestForceApproveEvaluation: { context in
+                                                forceApproveEvalContext = context
                                             }
-                                        }
+                                        )
                                         .frame(width: resolvedListWidth)
                                         .frame(maxHeight: .infinity)
                                         .transition(
@@ -621,14 +608,44 @@ struct ContentView: View {
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: showsOutdatedServerBanner)
     }
 
+    private var workbenchPane: some View {
+        GeometryReader { geo in
+            let canShowPanel = geo.size.width >= Self.workbenchPanelMinimumPaneWidth
+            let showsPanel = canShowPanel && !store.isWorkbenchPanelCollapsed
+            HStack(spacing: 0) {
+                WorkbenchAgentView(
+                    store: store,
+                    onOpenLightbox: { context in
+                        lightboxContext = context
+                    },
+                    canShowTaskPanel: canShowPanel,
+                    isTaskPanelVisible: showsPanel
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if showsPanel {
+                    Rectangle()
+                        .fill(K9Surface.columnSeam(colorScheme))
+                        .frame(width: 0.5)
+
+                    WorkbenchContextPanel(store: store)
+                        .frame(width: Self.workbenchPanelWidth)
+                        .frame(maxHeight: .infinity)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .move(edge: .trailing).combined(with: .opacity)
+                        )
+                }
+            }
+            .clipped()
+            .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: showsPanel)
+        }
+    }
+
     @ViewBuilder
     private var singlePaneSplitContent: some View {
-        let showDetail: Bool = {
-            if store.selectedTab == .workbench {
-                return compactShowsDetail
-            }
-            return compactShowsDetail && store.selectedTask != nil
-        }()
+        let showDetail = compactShowsDetail && store.selectedTask != nil
 
         ZStack {
             if showDetail {
@@ -639,27 +656,17 @@ struct ContentView: View {
                 })
                 .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
             } else {
-                Group {
-                    if store.selectedTab == .workbench {
-                        WorkbenchSessionListView(store: store) {
-                            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                                compactShowsDetail = true
-                            }
+                TaskListView(
+                    store: store,
+                    onRequestForceApproveEvaluation: { context in
+                        forceApproveEvalContext = context
+                    },
+                    onOpenDetail: {
+                        withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                            compactShowsDetail = true
                         }
-                    } else {
-                        TaskListView(
-                            store: store,
-                            onRequestForceApproveEvaluation: { context in
-                                forceApproveEvalContext = context
-                            },
-                            onOpenDetail: {
-                                withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                                    compactShowsDetail = true
-                                }
-                            }
-                        )
                     }
-                }
+                )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
             }
@@ -668,49 +675,37 @@ struct ContentView: View {
         .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: showDetail)
     }
 
-    @ViewBuilder
     private func detailPaneView(onBackToList: (() -> Void)?) -> some View {
-        if store.selectedTab == .workbench {
-            WorkbenchAgentView(
-                store: store,
-                onOpenLightbox: { context in
-                    lightboxContext = context
-                },
-                onBackToList: onBackToList
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            InspectorView(
-                store: store,
-                onOpenLightbox: { context in
-                    lightboxContext = context
-                },
-                onRequestPublishDraft: { draft in
-                    pendingPublishDraft = draft
-                },
-                onRequestMergePR: { context in
-                    mergePRContext = context
-                },
-                onRequestCreatePR: { context in
-                    createPRContext = context
-                },
-                onRequestMergeLocal: { context in
-                    mergeLocalContext = context
-                },
-                onRequestCloseTask: { context in
-                    closeTaskContext = context
-                },
-                onRequestRejectEvaluation: { context in
-                    rejectEvalContext = context
-                },
-                onRequestForceApproveEvaluation: { context in
-                    forceApproveEvalContext = context
-                },
-                onBackToList: onBackToList,
-                backLabel: compactListBackLabel
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+        InspectorView(
+            store: store,
+            onOpenLightbox: { context in
+                lightboxContext = context
+            },
+            onRequestPublishDraft: { draft in
+                pendingPublishDraft = draft
+            },
+            onRequestMergePR: { context in
+                mergePRContext = context
+            },
+            onRequestCreatePR: { context in
+                createPRContext = context
+            },
+            onRequestMergeLocal: { context in
+                mergeLocalContext = context
+            },
+            onRequestCloseTask: { context in
+                closeTaskContext = context
+            },
+            onRequestRejectEvaluation: { context in
+                rejectEvalContext = context
+            },
+            onRequestForceApproveEvaluation: { context in
+                forceApproveEvalContext = context
+            },
+            onBackToList: onBackToList,
+            backLabel: compactListBackLabel
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder

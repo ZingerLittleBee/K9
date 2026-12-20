@@ -1985,6 +1985,7 @@ struct MergeLocalContext: Identifiable, Equatable {
 struct K9FlowLayout: Layout {
     var spacing: CGFloat = 6
     var lineSpacing: CGFloat = 6
+    var centersLines = false
 
     struct Cache {
         var sizes: [CGSize] = []
@@ -2037,7 +2038,8 @@ struct K9FlowLayout: Layout {
         var y = bounds.minY
         for line in lines {
             let lineHeight = line.map { cache.sizes[$0].height }.max() ?? 0
-            x = bounds.minX
+            let lineWidth = line.map { cache.sizes[$0].width }.reduce(0, +) + spacing * CGFloat(max(0, line.count - 1))
+            x = centersLines ? bounds.minX + max(0, (bounds.width - lineWidth) / 2) : bounds.minX
             for index in line {
                 let size = cache.sizes[index]
                 subviews[index].place(

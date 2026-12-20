@@ -34,6 +34,14 @@ struct K9App: App {
         commandLineTool = K9CommandLineTool()
     }
 
+    private var secondarySidebarMenuTitle: String {
+        let isCollapsed = store.isSecondarySidebarEffectivelyCollapsed
+        if store.selectedTab == .workbench {
+            return isCollapsed ? String(localized: "Show Task Panel") : String(localized: "Hide Task Panel")
+        }
+        return isCollapsed ? String(localized: "Show List Sidebar") : String(localized: "Hide List Sidebar")
+    }
+
     var body: some Scene {
         WindowGroup("K9") {
             ContentView(
@@ -99,11 +107,7 @@ struct K9App: App {
                 }
                 .keyboardShortcut("/", modifiers: [.command])
 
-                Button(
-                    store.isSecondarySidebarEffectivelyCollapsed
-                        ? String(localized: "Show List Sidebar")
-                        : String(localized: "Hide List Sidebar")
-                ) {
+                Button(secondarySidebarMenuTitle) {
                     withAnimation(K9Motion.sidebarSpring(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) {
                         store.toggleSecondarySidebar()
                     }

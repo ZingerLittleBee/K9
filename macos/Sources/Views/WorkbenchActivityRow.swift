@@ -4,6 +4,8 @@ struct WorkbenchActivityRow: View {
     let activity: WorkbenchActivity?
     var isStreamingResponse: Bool = false
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private var isWriting: Bool {
         activity?.phase == "writing"
     }
@@ -43,19 +45,19 @@ struct WorkbenchActivityRow: View {
                 if let activity, activity.phase == "tool", let name = activity.toolName {
                     Image(systemName: WorkbenchFormat.toolSymbol(name))
                         .font(.k9Icon(10.5, weight: .semibold))
-                        .foregroundStyle(K9Hue.purple.symbolColor)
+                        .foregroundStyle(K9TextColor.secondary)
                 } else if isWriting {
                     Image(systemName: "square.and.pencil")
                         .font(.k9Icon(10.5, weight: .semibold))
-                        .foregroundStyle(K9Hue.purple.symbolColor)
+                        .foregroundStyle(K9TextColor.secondary)
                 } else if isStreamingResponse {
                     Image(systemName: "text.bubble")
                         .font(.k9Icon(10.5, weight: .semibold))
-                        .foregroundStyle(K9Hue.purple.symbolColor)
+                        .foregroundStyle(K9TextColor.secondary)
                 }
                 Text(label)
                     .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9Hue.purple.textColor)
+                    .foregroundStyle(K9TextColor.secondary)
                 if let detail = detailText {
                     Text(verbatim: detail)
                         .font(.k9(.meta, design: .monospaced))
@@ -77,11 +79,11 @@ struct WorkbenchActivityRow: View {
             .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                    .fill(K9Hue.purple.softFillColor.opacity(0.6))
+                    .fill(K9Surface.subtleFill(colorScheme))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                    .strokeBorder(K9Hue.purple.borderColor.opacity(0.6), lineWidth: 0.5)
+                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
             )
         }
     }

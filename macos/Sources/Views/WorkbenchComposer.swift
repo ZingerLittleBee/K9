@@ -363,7 +363,6 @@ struct WorkbenchCommand: Identifiable {
     let id: String
     let title: String
     let symbolName: String
-    let hue: K9Hue
     let action: Action
 }
 
@@ -434,6 +433,7 @@ struct WorkbenchComposer: View {
     @State private var isDropTargeted = false
     @State private var imageTasks: [UUID: Task<Void, Never>] = [:]
     @State private var composerWidth: CGFloat = 680
+    @State private var hoveredToolbarButton: String?
 
     private static let attachmentThreshold = 1200
     private static let attachmentLineThreshold = 15
@@ -633,7 +633,7 @@ struct WorkbenchComposer: View {
             if let queued, let sessionId {
                 contextChip(
                     symbolName: "clock.arrow.circlepath",
-                    hue: .purple,
+                    hue: nil,
                     title: String(localized: "Queued"),
                     detail: queuedDetail(queued),
                     removeHelp: String(localized: "Cancel the queued message")
@@ -739,26 +739,36 @@ struct WorkbenchComposer: View {
     }
 
     private var toolbar: some View {
-        HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .center, spacing: 2) {
             toolbarButton(
+                id: "attach",
                 symbolName: "paperclip",
                 help: String(localized: "Attach images, text files, or folders. You can also paste or drop them here.")
             ) {
                 presentAttachPanel()
             }
-            toolbarButton(symbolName: "at", help: String(localized: "Mention a task (@)")) {
+            toolbarButton(id: "mention", symbolName: "at", help: String(localized: "Mention a task (@)")) {
                 startTrigger("@")
             }
-            toolbarButton(symbolName: "slash.circle", help: String(localized: "Commands (/)")) {
+            toolbarButton(id: "command", symbolName: "slash.circle", help: String(localized: "Commands (/)")) {
                 startTrigger("/")
             }
             Spacer(minLength: 8)
-            if composerWidth >= 460 {
+            if let hint, composerWidth >= 420 {
                 Text(hint)
                     .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .truncationMode(.head)
+                    .padding(.trailing, 6)
+            } else if let provider = store.workbench.provider, composerWidth >= 360 {
+                Text(provider)
+                    .font(.k9(.meta))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.trailing, 6)
+                    .help(String(localized: "Runs on the first ready Anthropic, Gemini or ChatGPT channel"))
             }
             if isBusy {
                 Button {
@@ -780,20 +790,26 @@ struct WorkbenchComposer: View {
         }
     }
 
-    private func toolbarButton(symbolName: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func toolbarButton(id: String, symbolName: String, help: String, action: @escaping () -> Void) -> some View {
+        let isHovered = hoveredToolbarButton == id
+        return Button(action: action) {
             Image(systemName: symbolName)
-                .font(.k9Icon(11.5, weight: .medium))
-                .foregroundStyle(K9TextColor.secondary)
-                .frame(width: 26, height: 24)
+                .font(.k9Icon(12.5, weight: .regular))
+                .foregroundStyle(isHovered ? Color.primary : K9TextColor.tertiary)
+                .frame(width: 28, height: 26)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(K9Surface.subtleFill(colorScheme))
+                        .fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
                 )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!store.connectionState.isConnected)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                hoveredToolbarButton = hovering ? id : (hoveredToolbarButton == id ? nil : hoveredToolbarButton)
+            }
+        }
         .help(help)
         .accessibilityLabel(help)
     }
@@ -813,7 +829,7 @@ struct WorkbenchComposer: View {
                 }
             }
             .frame(width: 28, height: 28)
-            .background(Circle().fill(canSubmit ? (queues ? K9Hue.purple.solidFillColor : Color.accentColor) : K9Surface.subtleFill(colorScheme)))
+            .background(Circle().fill(canSubmit ? Color.accentColor : K9Surface.subtleFill(colorScheme)))
         }
         .buttonStyle(K9PressableStyle(pressedScale: 0.92))
         .disabled(!canSubmit)
@@ -821,7 +837,7 @@ struct WorkbenchComposer: View {
         .accessibilityLabel(queues ? String(localized: "Queue") : String(localized: "Send"))
     }
 
-    private var hint: String {
+    private var hint: String? {
         if !suggestions.isEmpty {
             return String(localized: "↑↓ to choose · ⏎ to pick · esc to close")
         }
@@ -830,7 +846,7 @@ struct WorkbenchComposer: View {
                 ? String(localized: "⏎ queues it for after this reply")
                 : String(localized: "One message is already queued")
         }
-        return String(localized: "⏎ to send · ⇧⏎ for a new line · ↑ for history")
+        return nil
     }
 
     private var suggestionPopup: some View {
@@ -905,12 +921,12 @@ struct WorkbenchComposer: View {
                     .fixedSize()
             case .command(let command):
                 Image(systemName: command.symbolName)
-                    .font(.k9Icon(11, weight: .semibold))
-                    .foregroundStyle(command.hue.symbolColor)
+                    .font(.k9Icon(11, weight: .medium))
+                    .foregroundStyle(K9TextColor.secondary)
                     .frame(width: 22, height: 22)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(command.hue.softFillColor)
+                            .fill(K9Surface.subtleFill(colorScheme))
                     )
                 Text(verbatim: "/\(command.id)")
                     .font(.k9(.caption, weight: .medium, design: .monospaced))
@@ -947,32 +963,32 @@ struct WorkbenchComposer: View {
 
     private var commands: [WorkbenchCommand] {
         var list: [WorkbenchCommand] = [
-            WorkbenchCommand(id: "status", title: String(localized: "How is K9 doing right now?"), symbolName: "gauge.with.dots.needle.33percent", hue: .blue, action: .send(String(localized: "How is K9 doing right now?"))),
-            WorkbenchCommand(id: "stuck", title: String(localized: "Which tasks are stuck or failed, and why?"), symbolName: "exclamationmark.triangle", hue: .red, action: .send(String(localized: "Which tasks are stuck or failed, and why?"))),
-            WorkbenchCommand(id: "decisions", title: String(localized: "What is waiting on my decision?"), symbolName: "tray.full", hue: .amber, action: .send(String(localized: "What is waiting on my decision?"))),
-            WorkbenchCommand(id: "logs", title: String(localized: "Anything unusual in the recent server log?"), symbolName: "text.magnifyingglass", hue: .cyan, action: .send(String(localized: "Anything unusual in the recent server log?"))),
-            WorkbenchCommand(id: "task", title: String(localized: "Dispatch a task: "), symbolName: "paperplane", hue: .purple, action: .fill(String(localized: "Dispatch a task: ")))
+            WorkbenchCommand(id: "status", title: String(localized: "How is K9 doing right now?"), symbolName: "gauge.with.dots.needle.33percent", action: .send(String(localized: "How is K9 doing right now?"))),
+            WorkbenchCommand(id: "stuck", title: String(localized: "Which tasks are stuck or failed, and why?"), symbolName: "exclamationmark.triangle", action: .send(String(localized: "Which tasks are stuck or failed, and why?"))),
+            WorkbenchCommand(id: "decisions", title: String(localized: "What is waiting on my decision?"), symbolName: "tray.full", action: .send(String(localized: "What is waiting on my decision?"))),
+            WorkbenchCommand(id: "logs", title: String(localized: "Anything unusual in the recent server log?"), symbolName: "text.magnifyingglass", action: .send(String(localized: "Anything unusual in the recent server log?"))),
+            WorkbenchCommand(id: "task", title: String(localized: "Dispatch a task: "), symbolName: "paperplane", action: .fill(String(localized: "Dispatch a task: ")))
         ]
         if store.scopeHasGitHubRepo {
             list.append(contentsOf: [
-                WorkbenchCommand(id: "implement", title: String(localized: "Implement Issue #"), symbolName: "hammer", hue: .purple, action: .fill(String(localized: "Implement Issue #"))),
-                WorkbenchCommand(id: "verify", title: String(localized: "Verify PR # again"), symbolName: "checkmark.seal", hue: .green, action: .fill(String(localized: "Verify PR # again"))),
-                WorkbenchCommand(id: "pause", title: String(localized: "Pause GitHub polling"), symbolName: "pause.circle", hue: .indigo, action: .fill(String(localized: "Pause GitHub polling"))),
-                WorkbenchCommand(id: "resume", title: String(localized: "Resume GitHub polling"), symbolName: "play.circle", hue: .indigo, action: .fill(String(localized: "Resume GitHub polling"))),
-                WorkbenchCommand(id: "sync", title: String(localized: "Sync with GitHub now"), symbolName: "arrow.triangle.2.circlepath", hue: .blue, action: .fill(String(localized: "Sync with GitHub now")))
+                WorkbenchCommand(id: "implement", title: String(localized: "Implement Issue #"), symbolName: "hammer", action: .fill(String(localized: "Implement Issue #"))),
+                WorkbenchCommand(id: "verify", title: String(localized: "Verify PR # again"), symbolName: "checkmark.seal", action: .fill(String(localized: "Verify PR # again"))),
+                WorkbenchCommand(id: "pause", title: String(localized: "Pause GitHub polling"), symbolName: "pause.circle", action: .fill(String(localized: "Pause GitHub polling"))),
+                WorkbenchCommand(id: "resume", title: String(localized: "Resume GitHub polling"), symbolName: "play.circle", action: .fill(String(localized: "Resume GitHub polling"))),
+                WorkbenchCommand(id: "sync", title: String(localized: "Sync with GitHub now"), symbolName: "arrow.triangle.2.circlepath", action: .fill(String(localized: "Sync with GitHub now")))
             ])
         } else {
             list.append(contentsOf: [
-                WorkbenchCommand(id: "eval", title: String(localized: "Evaluate a feature: "), symbolName: "lightbulb.max", hue: .amber, action: .fill(String(localized: "Evaluate a feature: "))),
-                WorkbenchCommand(id: "local", title: String(localized: "Review local branch "), symbolName: "arrow.triangle.branch", hue: .blue, action: .fill(String(localized: "Review local branch "))),
-                WorkbenchCommand(id: "merge", title: String(localized: "Merge task "), symbolName: "arrow.triangle.merge", hue: .green, action: .fill(String(localized: "Merge task ")))
+                WorkbenchCommand(id: "eval", title: String(localized: "Evaluate a feature: "), symbolName: "lightbulb.max", action: .fill(String(localized: "Evaluate a feature: "))),
+                WorkbenchCommand(id: "local", title: String(localized: "Review local branch "), symbolName: "arrow.triangle.branch", action: .fill(String(localized: "Review local branch "))),
+                WorkbenchCommand(id: "merge", title: String(localized: "Merge task "), symbolName: "arrow.triangle.merge", action: .fill(String(localized: "Merge task ")))
             ])
         }
-        list.append(WorkbenchCommand(id: "new", title: String(localized: "New Conversation"), symbolName: "square.and.pencil", hue: .purple, action: .newConversation))
+        list.append(WorkbenchCommand(id: "new", title: String(localized: "New Conversation"), symbolName: "square.and.pencil", action: .newConversation))
         if sessionId != nil {
-            list.append(WorkbenchCommand(id: "rename", title: String(localized: "Rename this conversation"), symbolName: "pencil", hue: .blue, action: .rename))
+            list.append(WorkbenchCommand(id: "rename", title: String(localized: "Rename this conversation"), symbolName: "pencil", action: .rename))
             if !isBusy {
-                list.append(WorkbenchCommand(id: "archive", title: String(localized: "Archive this conversation"), symbolName: "archivebox", hue: .amber, action: .archive))
+                list.append(WorkbenchCommand(id: "archive", title: String(localized: "Archive this conversation"), symbolName: "archivebox", action: .archive))
             }
         }
         return list

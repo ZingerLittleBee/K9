@@ -111,6 +111,12 @@ public final class K9Store {
             UserDefaults.standard.set(isSecondarySidebarCollapsed, forKey: Self.secondarySidebarCollapsedDefaultsKey)
         }
     }
+    public var isWorkbenchPanelCollapsed: Bool = false {
+        didSet {
+            guard oldValue != isWorkbenchPanelCollapsed, !K9DemoMode.isEnabled else { return }
+            UserDefaults.standard.set(isWorkbenchPanelCollapsed, forKey: Self.workbenchPanelCollapsedDefaultsKey)
+        }
+    }
     public private(set) var navigationBackStack: [K9NavigationLocation] = []
     public private(set) var navigationForwardStack: [K9NavigationLocation] = []
     private var committedNavigationLocation: K9NavigationLocation?
@@ -260,6 +266,7 @@ public final class K9Store {
     private static let followupDraftEnginesDefaultsKey = "k9.followup.draftEngines.v1"
     private static let scopeDefaultsKey = "k9.projectScope.v1"
     private static let secondarySidebarCollapsedDefaultsKey = "k9.secondarySidebarCollapsed"
+    private static let workbenchPanelCollapsedDefaultsKey = "k9.workbenchPanelCollapsed"
     private static let collapsedOverviewGroupsDefaultsKey = "k9.collapsedOverviewGroups"
 
     public init(client: K9SocketClient = K9SocketClient()) {
@@ -267,6 +274,7 @@ public final class K9Store {
         self.setupCenter = K9SetupCenter(homePath: client.k9HomeURL.path)
         guard !K9DemoMode.isEnabled else { return }
         self.isSecondarySidebarCollapsed = UserDefaults.standard.bool(forKey: Self.secondarySidebarCollapsedDefaultsKey)
+        self.isWorkbenchPanelCollapsed = UserDefaults.standard.bool(forKey: Self.workbenchPanelCollapsedDefaultsKey)
         if let savedGroups = UserDefaults.standard.array(forKey: Self.collapsedOverviewGroupsDefaultsKey) as? [Int] {
             self.collapsedOverviewGroups = Set(savedGroups.compactMap(K9TurnGroup.init(rawValue:)))
         }
@@ -1188,7 +1196,7 @@ public final class K9Store {
             return terminalManager.isRailCollapsed
         }
         if selectedTab == .workbench {
-            return isSecondarySidebarCollapsed
+            return isWorkbenchPanelCollapsed
         }
         if selectedTab.showsTaskList {
             return isSecondarySidebarCollapsed && selectedTask != nil
@@ -1200,7 +1208,9 @@ public final class K9Store {
         guard canToggleSecondarySidebar else { return }
         if selectedTab == .liveRex {
             terminalManager.isRailCollapsed.toggle()
-        } else if selectedTab.showsTaskList || selectedTab == .workbench {
+        } else if selectedTab == .workbench {
+            isWorkbenchPanelCollapsed.toggle()
+        } else if selectedTab.showsTaskList {
             isSecondarySidebarCollapsed.toggle()
         }
     }
@@ -2942,6 +2952,18 @@ public final class K9Store {
         selectedWorkbenchSessionId = nil
         selectedWorkbenchTaskId = nil
         renamingWorkbenchSessionId = nil
+    }
+
+    public func selectWorkbenchSession(_ session: WorkbenchSessionSummary) {
+        selectedTab = .workbench
+        if showsArchivedWorkbenchSessions != session.isArchived {
+            showsArchivedWorkbenchSessions = session.isArchived
+        }
+        selectedWorkbenchSessionId = session.id
+        selectedWorkbenchTaskId = nil
+        if renamingWorkbenchSessionId != session.id {
+            renamingWorkbenchSessionId = nil
+        }
     }
 
     public func openWorkbenchSubConversation(_ taskId: String) {
