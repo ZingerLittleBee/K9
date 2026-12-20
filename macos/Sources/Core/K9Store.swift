@@ -50,6 +50,7 @@ public final class K9Store {
         didSet {
             if oldValue != selectedTab {
                 ensureValidSelection()
+                expandSelectedTurnGroup()
                 noteNavigationChange()
                 if selectedTab.showsTaskList || selectedTab == .workbench {
                     refreshVisibleTaskArtifactsIfNeeded()
@@ -78,6 +79,7 @@ public final class K9Store {
         didSet {
             if oldValue != selectedTaskId {
                 userOpenedTaskId = nil
+                expandSelectedTurnGroup()
                 handleSelectedTaskChanged()
                 noteNavigationChange()
             }
@@ -1097,6 +1099,16 @@ public final class K9Store {
         expandedOverviewGroup = group
     }
 
+    private func expandSelectedTurnGroup() {
+        guard selectedTab == .overview,
+              selectedDraftId == nil,
+              let task = selectedTask,
+              let group = turnGroup(for: task),
+              group.owner == .you
+        else { return }
+        expandedOverviewGroup = group
+    }
+
     private func applyOverviewSelection(_ item: K9OverviewItem) {
         if item.group.owner == .you {
             expandedOverviewGroup = item.group
@@ -1279,9 +1291,6 @@ public final class K9Store {
                 } else {
                     selectedDraftId = nil
                     selectedTaskId = location.taskId
-                }
-                if let item = overviewItems.first(where: { isSelected($0) }), item.group.owner == .you {
-                    expandedOverviewGroup = item.group
                 }
             case .prs, .issues, .evaluations, .local:
                 selectedDraftId = nil

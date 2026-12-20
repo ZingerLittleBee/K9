@@ -14876,23 +14876,6 @@
         }
       }
     },
-    "Maintainer Decision Needed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Maintainer Decision Needed"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等待维护者决策"
-          }
-        }
-      }
-    },
     "Manage Projects…": {
       "extractionState": "manual",
       "localizations": {

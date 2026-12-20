@@ -311,8 +311,8 @@ struct InspectorView: View {
             && (task.isIssue || task.isFeatureEval || (task.status == .needsDecision && !task.isParkedForDecisionAfterRun))
         let issueBrief = task.issueBrief
         let showDecisionCard = (task.isFinishedForDecisionCard || task.isFeatureEval) && artifacts.decisionCard != nil && !isUnprocessed
-        let cardShowsDecisionReason = turn.map { [.decideAfterRun, .approveRun, .issueDirection].contains($0) } == true
-            && nonEmpty(task.decisionReason) != nil
+        let cardCoversDecision = task.status == .needsDecision
+            && turn.map { [.decideAfterRun, .approveRun, .issueDirection].contains($0) } == true
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 15) {
@@ -336,7 +336,8 @@ struct InspectorView: View {
                         group: turn,
                         artifacts: artifacts,
                         conflictState: conflictState,
-                        replies: store.drafts(for: task.id)
+                        replies: store.drafts(for: task.id),
+                        openQuestions: cardCoversDecision ? issueBrief?.openQuestions ?? [] : nil
                     )
                 }
 
@@ -394,14 +395,6 @@ struct InspectorView: View {
 
                     if task.isFeatureEval && task.status != .archived && !isReadyForPR(task: task, artifacts: artifacts) {
                         featureEvaluationCard(task: task, artifacts: artifacts)
-                    }
-
-                    if task.status == .needsDecision {
-                        decisionCallout(
-                            task: task,
-                            openQuestions: issueBrief?.openQuestions ?? [],
-                            reason: cardShowsDecisionReason ? nil : task.decisionReason
-                        )
                     }
 
                     if let pendingDecision = task.pendingDecisionAfterRun,
@@ -2100,90 +2093,52 @@ struct InspectorView: View {
         return ":\(String(preview.port)) · \(status)"
     }
 
-    private func decisionCallout(task: TaskRecord, openQuestions: [String], reason: String?) -> some View {
+    @ViewBuilder
+    private func decisionGuidance(task: TaskRecord, openQuestions: [String]) -> some View {
         let engineLabel = K9HarnessMark.displayTitle(for: store.snapshot?.activeEngine)
         let isActionableIssue = !task.isPR && (task.kind == .issueFeature || task.kind == .issueBug)
-
-        return HStack(alignment: .top, spacing: 11) {
-            K9LineAlignedIcon(
-                symbolName: "diamond.fill",
-                color: K9Hue.purple.symbolColor,
-                iconSize: K9IconSize.standard,
-                boxWidth: 18,
-                lineHeight: 18
-            )
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(task.isParkedForDecisionAfterRun ? String(localized: "Decide After the Run") : String(localized: "Maintainer Decision Needed"))
-                    .font(.k9(.body, weight: .semibold))
-                if let reason {
-                    Text(K9MarkdownBlock.inline(reason))
-                        .font(.k9(.body))
-                        .lineSpacing(3)
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 3)
-                        .padding(.bottom, openQuestions.isEmpty ? 4 : 0)
-                }
-                if !openQuestions.isEmpty {
-                    if reason != nil {
-                        HStack(alignment: .center, spacing: 5) {
-                            Image(systemName: "questionmark.circle")
-                                .font(.k9Icon(10.5, weight: .semibold))
-                                .frame(width: 14, height: 14, alignment: .center)
-                            Text("Open Questions")
-                                .font(.k9(.meta, weight: .semibold))
-                        }
-                        .foregroundStyle(K9TextColor.secondary)
-                        .padding(.top, 6)
-                    }
-                    IssueBulletList(items: openQuestions, bulletColor: K9Hue.purple.symbolColor)
-                        .padding(.top, 3)
-                        .padding(.bottom, 4)
-                }
-                if isActionableIssue {
-                    Text(
-                        task.kind == .issueFeature
-                            ? String(localized: "Dispatch \(engineLabel) in Rex directly to implement this feature and prepare a PR, evaluate it first, or put on hold.")
-                            : String(localized: "Dispatch \(engineLabel) in Rex directly to fix this bug and prepare a PR, reproduce it first, or put on hold.")
-                    )
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                } else if task.isParkedForDecisionAfterRun {
-                    Text(
-                        task.capturesScreenshots
-                            ? String(localized: "K9 ran this PR. Review its screenshots and report, then approve to continue (verification and pushing K9's fixes follow your autonomy settings), hold it, or close it.")
-                            : String(localized: "K9 ran this PR. Review its report, then approve to continue (verification and pushing K9's fixes follow your autonomy settings), hold it, or close it.")
-                    )
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text(
-                        task.isIOSRepo
-                            ? String(localized: "Approve to create an isolated worktree, lease an available simulator, and run \(engineLabel) in Rex, or put on hold until a new reply or update arrives.")
-                            : String(localized: "Approve to create an isolated worktree and run \(engineLabel) in Rex, or put on hold until a new reply or update arrives.")
-                    )
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                AskK9AgentButton(store: store, task: task)
-                    .padding(.top, 6)
+        if !openQuestions.isEmpty {
+            HStack(alignment: .center, spacing: 5) {
+                Image(systemName: "questionmark.circle")
+                    .font(.k9Icon(10.5, weight: .semibold))
+                    .frame(width: 14, height: 14, alignment: .center)
+                Text("Open Questions")
+                    .font(.k9(.meta, weight: .semibold))
             }
-            Spacer(minLength: 4)
+            .foregroundStyle(K9TextColor.secondary)
+            .padding(.top, 6)
+            IssueBulletList(items: openQuestions, bulletColor: K9TextColor.tertiary)
+                .padding(.top, 3)
+                .padding(.bottom, 4)
         }
-        .padding(13)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .fill(Color(nsColor: .systemPurple).opacity(colorScheme == .dark ? 0.11 : 0.08))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .strokeBorder(Color(nsColor: .systemPurple).opacity(0.26), lineWidth: 0.5)
-        )
+        if isActionableIssue {
+            Text(
+                task.kind == .issueFeature
+                    ? String(localized: "Dispatch \(engineLabel) in Rex directly to implement this feature and prepare a PR, evaluate it first, or put on hold.")
+                    : String(localized: "Dispatch \(engineLabel) in Rex directly to fix this bug and prepare a PR, reproduce it first, or put on hold.")
+            )
+            .font(.k9(.caption, weight: .medium))
+            .foregroundStyle(K9TextColor.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        } else if task.isParkedForDecisionAfterRun {
+            Text(
+                task.capturesScreenshots
+                    ? String(localized: "K9 ran this PR. Review its screenshots and report, then approve to continue (verification and pushing K9's fixes follow your autonomy settings), hold it, or close it.")
+                    : String(localized: "K9 ran this PR. Review its report, then approve to continue (verification and pushing K9's fixes follow your autonomy settings), hold it, or close it.")
+            )
+            .font(.k9(.caption, weight: .medium))
+            .foregroundStyle(K9TextColor.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            Text(
+                task.isIOSRepo
+                    ? String(localized: "Approve to create an isolated worktree, lease an available simulator, and run \(engineLabel) in Rex, or put on hold until a new reply or update arrives.")
+                    : String(localized: "Approve to create an isolated worktree and run \(engineLabel) in Rex, or put on hold until a new reply or update arrives.")
+            )
+            .font(.k9(.caption, weight: .medium))
+            .foregroundStyle(K9TextColor.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func nextStepCard(
@@ -2191,7 +2146,8 @@ struct InspectorView: View {
         group: K9TurnGroup,
         artifacts: TaskArtifacts,
         conflictState: MergeConflictState,
-        replies: [DraftRecord]
+        replies: [DraftRecord],
+        openQuestions: [String]?
     ) -> some View {
         let isYours = group.owner == .you
         let headline: String = {
@@ -2229,6 +2185,11 @@ struct InspectorView: View {
                 .foregroundStyle(Color.primary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+            if let openQuestions {
+                VStack(alignment: .leading, spacing: 4) {
+                    decisionGuidance(task: task, openQuestions: openQuestions)
+                }
+            }
             if !replies.isEmpty, group == .merge || group == .replies {
                 pendingRepliesBlock(replies: replies, sendsWithMerge: group == .merge)
             }
