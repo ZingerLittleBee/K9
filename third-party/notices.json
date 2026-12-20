@@ -525,7 +525,7 @@
           "source": "https://github.com/primer/octicons/tree/v19.44.0",
           "license": "MIT",
           "notes": [
-            "The overview row icons in K9.app's asset catalog (the Octicon image sets) are GitHub's Octicons, copied unchanged from the @primer/octicons package."
+            "The overview row and group header icons in K9.app's asset catalog (the Octicon image sets) are GitHub's Octicons, copied unchanged from the @primer/octicons package."
           ],
           "files": ["octicons/LICENSE"]
         }

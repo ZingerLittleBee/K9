@@ -574,6 +574,12 @@ private struct OverviewSectionHeader: View {
                     .rotationEffect(.degrees(isCollapsed ? 0 : 90))
                     .frame(width: 12, height: 12, alignment: .center)
                     .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
+                Image(group.octiconName)
+                    .renderingMode(.template)
+                    .resizable()
+                    .frame(width: iconSide, height: iconSide)
+                    .foregroundStyle(Color.primary)
+                    .accessibilityHidden(true)
                 Text(group.title)
                     .font(.k9(.body, weight: .semibold))
                     .foregroundStyle(Color.primary)
@@ -611,6 +617,10 @@ private struct OverviewSectionHeader: View {
         .accessibilityLabel("\(group.title), \(String(count))")
         .accessibilityValue(isCollapsed ? String(localized: "Collapsed") : String(localized: "Expanded"))
         .accessibilityAddTraits(.isHeader)
+    }
+
+    private var iconSide: CGFloat {
+        K9TextScale.shared.scaled(16)
     }
 }
 

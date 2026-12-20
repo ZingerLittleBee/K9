@@ -5479,6 +5479,27 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         }
     }
 
+    public var octiconName: String {
+        switch self {
+        case .answer: return "Octicon/comment-discussion"
+        case .device: return "Octicon/device-mobile"
+        case .decideAfterRun: return "Octicon/checklist"
+        case .approveRun: return "Octicon/shield-check"
+        case .issueDirection: return "Octicon/milestone"
+        case .merge: return "Octicon/git-merge"
+        case .openPR: return "Octicon/repo-push"
+        case .review: return "Octicon/code-review"
+        case .evaluation: return "Octicon/beaker"
+        case .failed: return "Octicon/alert"
+        case .working: return "Octicon/play"
+        case .queued: return "Octicon/clock"
+        case .autoMerge: return "Octicon/git-merge-queue"
+        case .ciFix: return "Octicon/tools"
+        case .waitingForInfo: return "Octicon/question"
+        case .tracking: return "Octicon/eye"
+        }
+    }
+
     public static func of(_ task: TaskRecord) -> K9TurnGroup? {
         guard task.status != .archived, task.status != .onHold else { return nil }
         if task.isWaitingForAutoMerge {
