@@ -31,17 +31,8 @@ struct InspectorView: View {
 
     var body: some View {
         Group {
-            if let selection = store.inspectorSelection {
-                switch selection {
-                case .task(let task):
-                    taskInspector(task: task, focusedDraft: nil)
-                case .draft(let draft, let relatedTask):
-                    if let relatedTask {
-                        taskInspector(task: relatedTask, focusedDraft: draft)
-                    } else {
-                        standaloneDraftInspector(draft: draft)
-                    }
-                }
+            if let task = store.selectedTask {
+                taskInspector(task: task)
             } else {
                 emptyInspector
             }
@@ -60,7 +51,7 @@ struct InspectorView: View {
         inspectorWidth < 520 ? 12 : 20
     }
 
-    private func taskInspector(task: TaskRecord, focusedDraft: DraftRecord?) -> some View {
+    private func taskInspector(task: TaskRecord) -> some View {
         let artifacts = store.artifacts(for: task.id)
         let hasWorktree = worktreeExists(for: task)
         let conflictState = task.isPR ? task.mergeConflictState(diffSummary: artifacts.diffSummary) : .unknown
@@ -96,7 +87,6 @@ struct InspectorView: View {
                 overviewContent(
                     task: task,
                     turn: turn,
-                    focusedDraft: focusedDraft,
                     artifacts: artifacts,
                     conflictState: conflictState,
                     hasWorktree: hasWorktree
@@ -287,7 +277,6 @@ struct InspectorView: View {
     private func overviewContent(
         task: TaskRecord,
         turn: K9TurnGroup?,
-        focusedDraft: DraftRecord?,
         artifacts: TaskArtifacts,
         conflictState: MergeConflictState,
         hasWorktree: Bool
@@ -296,7 +285,7 @@ struct InspectorView: View {
         let simulator = store.simulator(for: task.simulatorUdid)
         let fixes = mergedFixes(task: task, runResult: runResult)
         let checks = runResult?.checks ?? []
-        let taskDrafts = mergedDrafts(taskId: task.id, focusedDraft: focusedDraft)
+        let taskDrafts = store.drafts(for: task.id)
         let effectiveSummary = nonEmpty(task.summary) ?? nonEmpty(runResult?.summary)
         let needsDevice = task.needsDevice || (runResult?.needsPhysicalDevice == true)
         let hasEvalResultHistory = task.isFeatureEval && (
@@ -467,7 +456,7 @@ struct InspectorView: View {
                     }
 
                     ForEach(taskDrafts) { draft in
-                        draftCard(draft: draft, task: task, highlighted: focusedDraft?.id == draft.id)
+                        draftCard(draft: draft)
                     }
 
                     let screenshotSimulatorName = simulator?.name ?? store.simulator(for: runResult?.simulatorUdid)?.name
@@ -519,46 +508,6 @@ struct InspectorView: View {
                 .task(id: "\(task.id)|\(task.updatedAt)|\(task.issueBriefJson ?? "")") {
                     await store.fetchTaskApiUsage(for: task.id)
                 }
-        }
-    }
-
-    private func standaloneDraftInspector(draft: DraftRecord) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 6) {
-                    if let onBackToList {
-                        K9CompactBackButton(title: backLabel ?? String(localized: "Back"), action: onBackToList)
-                    }
-                    K9FlowLayout(spacing: 6, lineSpacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(store.task(for: draft.taskId).flatMap { store.repo(for: $0) }?.shortName ?? shortRepoName)
-                                .font(.k9(.caption, weight: .semibold))
-                                .foregroundStyle(K9TextColor.secondary)
-                            Text("/")
-                                .foregroundStyle(K9TextColor.tertiary)
-                            Text(String(localized: "Draft #\(String(draft.id))"))
-                                .font(.k9(.caption, weight: .semibold))
-                        }
-                        K9MetaTag(text: store.targetLabel(for: draft), monospaced: true)
-                    }
-                    Spacer(minLength: 4)
-                    if onBackToList == nil {
-                        K9FocusExpandButton(
-                            isCollapsed: store.isSecondarySidebarCollapsed,
-                            expandHelp: String(localized: "Expand Details (⌘B)"),
-                            restoreHelp: String(localized: "Show List (⌘B)"),
-                            expandAccessibilityLabel: String(localized: "Expand Details"),
-                            restoreAccessibilityLabel: String(localized: "Show List")
-                        ) {
-                            store.toggleSecondarySidebar()
-                        }
-                    }
-                }
-                draftCard(draft: draft, task: nil, highlighted: true)
-            }
-            .padding(.horizontal, horizontalContentPadding)
-            .padding(.top, 12)
-            .padding(.bottom, 20)
         }
     }
 
@@ -2159,7 +2108,7 @@ struct InspectorView: View {
             }
         }()
         let nextTask = isYours ? store.nextWaitingItem(after: task.id)?.task : nil
-        let handoff = isYours ? store.turnHandoff.flatMap { $0.nextItemId == "task-\(task.id)" ? $0 : nil } : nil
+        let handoff = isYours ? store.turnHandoff.flatMap { $0.nextItemId == task.id ? $0 : nil } : nil
         return VStack(alignment: .leading, spacing: 10) {
             if let handoff {
                 HStack(alignment: .center, spacing: 6) {
@@ -2210,8 +2159,8 @@ struct InspectorView: View {
                     decisionGuidance(task: task, openQuestions: openQuestions)
                 }
             }
-            if !replies.isEmpty, group == .merge || group == .replies {
-                pendingRepliesBlock(replies: replies, sendsWithMerge: group == .merge)
+            if group == .merge, !replies.isEmpty {
+                mergeCommentsBlock(replies)
             }
             Rectangle()
                 .fill(K9Surface.hairlineBorder(colorScheme))
@@ -2254,27 +2203,15 @@ struct InspectorView: View {
         .accessibilityLabel(String(localized: "Next step"))
     }
 
-    private func pendingRepliesBlock(replies: [DraftRecord], sendsWithMerge: Bool) -> some View {
+    private func mergeCommentsBlock(_ replies: [DraftRecord]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(replies.enumerated()), id: \.element.id) { index, draft in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .center, spacing: 12) {
-                        Text(
-                            sendsWithMerge
-                                ? String(localized: "Comment that goes out with the merge")
-                                : String(localized: "Reply to \(draft.targetLabel)")
-                        )
-                        .font(.k9(.caption, weight: .semibold))
-                        .foregroundStyle(Color.primary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        if !sendsWithMerge {
-                            Button(String(localized: "Publish…")) {
-                                onRequestPublishDraft(draft)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-                        }
+                        Text(String(localized: "Comment that goes out with the merge"))
+                            .font(.k9(.caption, weight: .semibold))
+                            .foregroundStyle(Color.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         Button(String(localized: "Don't Send")) {
                             Task { await store.dismissDraft(draft.id) }
                         }
@@ -3312,11 +3249,10 @@ struct InspectorView: View {
         )
     }
 
-    private func draftCard(draft: DraftRecord, task: TaskRecord?, highlighted: Bool) -> some View {
+    private func draftCard(draft: DraftRecord) -> some View {
         DraftReviewCard(
             store: store,
             draft: draft,
-            highlighted: highlighted,
             onRequestPublishDraft: onRequestPublishDraft
         )
         .id(draft.id)
@@ -4539,14 +4475,6 @@ struct InspectorView: View {
         return card.filesChanged
     }
 
-    private func mergedDrafts(taskId: String, focusedDraft: DraftRecord?) -> [DraftRecord] {
-        var list = store.drafts(for: taskId)
-        if let focusedDraft, !list.contains(where: { $0.id == focusedDraft.id }) {
-            list.insert(focusedDraft, at: 0)
-        }
-        return list
-    }
-
     private func nonEmpty(_ value: String?) -> String? {
         guard let value else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4733,7 +4661,6 @@ private struct RelatedPRRowView: View {
 private struct DraftReviewCard: View {
     @Bindable var store: K9Store
     let draft: DraftRecord
-    let highlighted: Bool
     let onRequestPublishDraft: (DraftRecord) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -4782,10 +4709,7 @@ private struct DraftReviewCard: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(
-                                highlighted ? Color.accentColor.opacity(0.45) : Color(nsColor: .separatorColor).opacity(0.6),
-                                lineWidth: highlighted ? 1 : 0.5
-                            )
+                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.5)
                     )
 
                 if draft.status == .pending {

@@ -296,11 +296,6 @@ struct ContentView: View {
                 compactShowsDetail = true
             }
         }
-        .onChange(of: store.selectedDraftId) { _, newId in
-            if newId != nil, store.selectedTab == .overview {
-                compactShowsDetail = true
-            }
-        }
         .onChange(of: store.selectedWorkbenchTaskId) { _, newId in
             if newId != nil, store.selectedTab == .workbench {
                 compactShowsDetail = true
@@ -312,7 +307,7 @@ struct ContentView: View {
                 withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                     compactShowsDetail.toggle()
                 }
-            } else if store.selectedTab.showsTaskList, store.inspectorSelection != nil {
+            } else if store.selectedTab.showsTaskList, store.selectedTask != nil {
                 withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                     compactShowsDetail.toggle()
                 }
@@ -558,7 +553,7 @@ struct ContentView: View {
                                 let resolvedListWidth = min(max(CGFloat(taskListWidth), minListWidth), maxAllowedList)
                                 let isSecondaryCollapsed = store.selectedTab == .workbench
                                     ? store.isSecondarySidebarCollapsed
-                                    : (store.isSecondarySidebarCollapsed && store.inspectorSelection != nil)
+                                    : (store.isSecondarySidebarCollapsed && store.selectedTask != nil)
                                 HStack(spacing: 0) {
                                     if !isSecondaryCollapsed {
                                         Group {
@@ -632,7 +627,7 @@ struct ContentView: View {
             if store.selectedTab == .workbench {
                 return compactShowsDetail
             }
-            return compactShowsDetail && store.inspectorSelection != nil
+            return compactShowsDetail && store.selectedTask != nil
         }()
 
         ZStack {

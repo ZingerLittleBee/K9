@@ -15,7 +15,6 @@ struct TaskListView: View {
     @FocusState private var isSearchFocused: Bool
     @State private var arrowKeyMonitor: Any?
     @State private var clickedTaskId: String?
-    @State private var clickedDraftId: Int?
 
     private var isWindowKey: Bool {
         controlActiveState == .key || controlActiveState == .active
@@ -141,12 +140,11 @@ struct TaskListView: View {
     @ViewBuilder
     private var listBody: some View {
         let selectedTaskId = store.selectedTaskId
-        let selectedDraftId = store.selectedDraftId
         let windowKey = isWindowKey
         let scheme = colorScheme
 
         if store.selectedTab == .overview {
-            overviewList(selectedTaskId: selectedTaskId, selectedDraftId: selectedDraftId, windowKey: windowKey, scheme: scheme)
+            overviewList(selectedTaskId: selectedTaskId, windowKey: windowKey, scheme: scheme)
         } else {
             let tasks = currentTasks
             if tasks.isEmpty {
@@ -168,7 +166,7 @@ struct TaskListView: View {
                             ForEach(tasks) { task in
                                 TaskRowView(
                                     task: task,
-                                    isSelected: selectedTaskId == task.id && selectedDraftId == nil,
+                                    isSelected: selectedTaskId == task.id,
                                     isWindowKey: windowKey,
                                     pendingDraftCount: store.pendingDraftCount(for: task.id),
                                     linkedIssues: task.isPR ? store.linkedIssues(for: task) : [],
@@ -206,7 +204,7 @@ struct TaskListView: View {
     }
 
     @ViewBuilder
-    private func overviewList(selectedTaskId: String?, selectedDraftId: Int?, windowKey: Bool, scheme: ColorScheme) -> some View {
+    private func overviewList(selectedTaskId: String?, windowKey: Bool, scheme: ColorScheme) -> some View {
         let owner = store.overviewOwner
         let handledRow = store.turnHandoff.flatMap { $0.showsHandledRow && $0.handled.group.owner == owner ? $0 : nil }
         let handledId = handledRow?.handled.id
@@ -254,7 +252,6 @@ struct TaskListView: View {
                                             item,
                                             handledOutcome: item.id == handledId ? handledRow?.outcome.label : nil,
                                             selectedTaskId: selectedTaskId,
-                                            selectedDraftId: selectedDraftId,
                                             windowKey: windowKey,
                                             scheme: scheme
                                         )
@@ -293,16 +290,7 @@ struct TaskListView: View {
                     clickedTaskId = nil
                     if let newId {
                         withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                            proxy.scrollTo("task-\(newId)", anchor: anchor)
-                        }
-                    }
-                }
-                .onChange(of: store.selectedDraftId) { _, newId in
-                    let anchor = scrollAnchor(clicked: clickedDraftId == newId)
-                    clickedDraftId = nil
-                    if let newId {
-                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                            proxy.scrollTo("draft-\(newId)", anchor: anchor)
+                            proxy.scrollTo(newId, anchor: anchor)
                         }
                     }
                 }
@@ -347,33 +335,19 @@ struct TaskListView: View {
         _ item: K9OverviewItem,
         handledOutcome: String?,
         selectedTaskId: String?,
-        selectedDraftId: Int?,
         windowKey: Bool,
         scheme: ColorScheme
     ) -> some View {
-        let isSelected: Bool = {
-            switch item {
-            case .task(let task, _, _):
-                return selectedDraftId == nil && selectedTaskId == task.id
-            case .draft(let draft, _):
-                return selectedDraftId == draft.id
-            }
-        }()
-        return OverviewRowView(
+        OverviewRowView(
             item: item,
             handledOutcome: handledOutcome,
-            isSelected: isSelected,
+            isSelected: selectedTaskId == item.task.id,
             isWindowKey: windowKey,
             repoTag: store.repoTag(for: item.task),
             colorScheme: scheme,
             onSelect: {
                 isSearchFocused = false
-                switch item {
-                case .task(let task, _, _):
-                    clickedTaskId = task.id
-                case .draft(let draft, _):
-                    clickedDraftId = draft.id
-                }
+                clickedTaskId = item.task.id
                 store.selectOverviewItem(item)
                 onOpenDetail?()
             }
@@ -500,12 +474,7 @@ struct TaskListView: View {
         if store.selectedTab == .overview {
             let items = store.visibleOverviewItems(store.overviewItems)
             guard !items.isEmpty else { return }
-            let currentIdx = items.firstIndex { item in
-                switch item {
-                case .task(let t, _, _): return store.selectedTaskId == t.id && store.selectedDraftId == nil
-                case .draft(let d, _): return store.selectedDraftId == d.id
-                }
-            }
+            let currentIdx = items.firstIndex { store.selectedTaskId == $0.task.id }
             let nextIdx: Int
             if let currentIdx {
                 nextIdx = max(0, min(items.count - 1, currentIdx + delta))
@@ -1402,12 +1371,12 @@ private struct OverviewRowView: View, Equatable {
         let isEmphasized = isSelected && isWindowKey
         let primary: Color = isEmphasized ? .white : .primary
         let tertiary: Color = isEmphasized ? Color.white.opacity(0.78) : K9TextColor.tertiary
-        let title = item.task?.kind == .pr ? Self.splitTitle(titleText) : (scope: nil, text: titleText)
+        let title = item.task.kind == .pr ? Self.splitTitle(item.task.title) : (scope: nil, text: item.task.title)
         let contentOpacity: Double = handledOutcome == nil ? 1 : 0.5
 
         Button(action: onSelect) {
             HStack(alignment: .center, spacing: 10) {
-                octicon(iconName, size: 16)
+                octicon(item.task.kind.octiconName, size: 16)
                     .foregroundStyle(isEmphasized ? Color.white : K9TextColor.secondary)
                     .frame(width: tileSize, height: tileSize)
                     .background(
@@ -1496,31 +1465,26 @@ private struct OverviewRowView: View, Equatable {
                 )
                 .fixedSize()
         }
-        if item.task?.ciStatus == .failing {
+        if item.task.ciStatus == .failing {
             octicon("Octicon/x", size: 14)
                 .foregroundStyle(isEmphasized ? Color.white : Color(nsColor: .systemRed))
                 .help(String(localized: "CI Failing"))
         }
-        if pendingReplies > 0 {
+        if item.draftCount > 0 {
             HStack(spacing: 3) {
                 octicon("Octicon/comment", size: 14)
-                Text(String(pendingReplies))
+                Text(String(item.draftCount))
                     .font(.k9(.meta))
                     .monospacedDigit()
             }
             .foregroundStyle(tertiary)
             .fixedSize()
-            .help(pendingReplies == 1 ? String(localized: "1 reply to send") : String(localized: "\(String(pendingReplies)) replies to send"))
+            .help(repliesText)
         }
     }
 
-    private var iconName: String {
-        switch item {
-        case .task(let task, _, _):
-            return task.kind.octiconName
-        case .draft:
-            return "Octicon/comment"
-        }
+    private var repliesText: String {
+        item.draftCount == 1 ? String(localized: "1 reply to send") : String(localized: "\(String(item.draftCount)) replies to send")
     }
 
     private func octicon(_ name: String, size: CGFloat) -> some View {
@@ -1535,27 +1499,8 @@ private struct OverviewRowView: View, Equatable {
         K9TextScale.shared.scaled(28)
     }
 
-    private var titleText: String {
-        switch item {
-        case .task(let task, _, _):
-            return task.title
-        case .draft(let draft, let task):
-            return task?.title ?? draft.targetLabel
-        }
-    }
-
     private var recommendation: FeatureEvalRecommendation? {
-        guard case .task(let task, _, _) = item, task.isFeatureEval else { return nil }
-        return task.evalRecommendationEnum
-    }
-
-    private var pendingReplies: Int {
-        switch item {
-        case .task(_, _, let draftCount):
-            return draftCount
-        case .draft:
-            return 1
-        }
+        item.task.isFeatureEval ? item.task.evalRecommendationEnum : nil
     }
 
     private func metaText(scope: String?) -> String {
@@ -1563,38 +1508,34 @@ private struct OverviewRowView: View, Equatable {
         if let repoTag {
             parts.append(repoTag)
         }
-        switch item {
-        case .draft(let draft, _):
-            parts.append("#\(String(draft.targetNumber))")
-        case .task(let task, let group, _):
-            if task.isLocal {
-                parts.append(String(localized: "Local Branch"))
-            } else {
-                parts.append(task.displayNumber)
+        let task = item.task
+        if task.isLocal {
+            parts.append(String(localized: "Local Branch"))
+        } else {
+            parts.append(task.displayNumber)
+        }
+        switch item.group {
+        case .working:
+            if task.progressPercent > 0 {
+                parts.append("\(String(task.progressPercent))%")
             }
-            switch group {
-            case .working:
-                if task.progressPercent > 0 {
-                    parts.append("\(String(task.progressPercent))%")
-                }
-                if let step = Self.firstLine(task.progressStep) {
-                    parts.append(step)
-                }
-            case .autoMerge, .ciFix:
-                if let ci = task.ciStatus, ci != .none {
-                    parts.append(ci.shortLabel)
-                }
-            case .failed:
-                if let error = Self.firstLine(task.lastError) {
-                    parts.append(error)
-                }
-            default:
-                if let scope {
-                    parts.insert(scope, at: parts.count - 1)
-                }
-                if !task.isLocal, !task.author.isEmpty {
-                    parts.append(task.author)
-                }
+            if let step = Self.firstLine(task.progressStep) {
+                parts.append(step)
+            }
+        case .autoMerge, .ciFix:
+            if let ci = task.ciStatus, ci != .none {
+                parts.append(ci.shortLabel)
+            }
+        case .failed:
+            if let error = Self.firstLine(task.lastError) {
+                parts.append(error)
+            }
+        default:
+            if let scope {
+                parts.insert(scope, at: parts.count - 1)
+            }
+            if !task.isLocal, !task.author.isEmpty {
+                parts.append(task.author)
             }
         }
         return parts.joined(separator: " · ")
@@ -1605,11 +1546,11 @@ private struct OverviewRowView: View, Equatable {
         if let recommendation {
             parts.append(recommendation.shortLabel)
         }
-        if item.task?.ciStatus == .failing {
+        if item.task.ciStatus == .failing {
             parts.append(String(localized: "CI Failing"))
         }
-        if pendingReplies > 0 {
-            parts.append(pendingReplies == 1 ? String(localized: "1 reply to send") : String(localized: "\(String(pendingReplies)) replies to send"))
+        if item.draftCount > 0 {
+            parts.append(repliesText)
         }
         return parts.joined(separator: ", ")
     }

@@ -5231,7 +5231,6 @@ public struct IpcEvent: Decodable, Sendable {
 public struct K9NavigationLocation: Hashable, Sendable {
     public let tab: K9Tab
     public let taskId: String?
-    public let draftId: Int?
     public let workbenchSessionId: String?
     public let workbenchTaskId: String?
     public var projectScopeId: String? = nil
@@ -5420,7 +5419,6 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
     case review
     case evaluation
     case failed
-    case replies
     case working
     case queued
     case autoMerge
@@ -5430,7 +5428,7 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
 
     public var owner: K9TurnOwner {
         switch self {
-        case .answer, .device, .decideAfterRun, .approveRun, .issueDirection, .merge, .openPR, .review, .evaluation, .failed, .replies:
+        case .answer, .device, .decideAfterRun, .approveRun, .issueDirection, .merge, .openPR, .review, .evaluation, .failed:
             return .you
         case .working, .queued, .autoMerge, .ciFix:
             return .k9
@@ -5451,7 +5449,6 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         case .review: return String(localized: "Review Results")
         case .evaluation: return String(localized: "Feature Evaluation")
         case .failed: return String(localized: "Handle Failures")
-        case .replies: return String(localized: "Replies to Send")
         case .working: return String(localized: "Running")
         case .queued: return String(localized: "Queued")
         case .autoMerge: return String(localized: "Auto-Merge")
@@ -5473,7 +5470,6 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         case .review: return String(localized: "Review the result.")
         case .evaluation: return String(localized: "Review the evaluation.")
         case .failed: return String(localized: "The run stopped. Rerun it or close it.")
-        case .replies: return String(localized: "A reply is waiting for you to send.")
         case .working: return String(localized: "K9 is working on it. Nothing for you to do.")
         case .queued: return String(localized: "Queued. K9 starts it when a slot frees up.")
         case .autoMerge: return String(localized: "K9 merges it as soon as GitHub allows.")
@@ -5483,16 +5479,8 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         }
     }
 
-    public static func of(_ task: TaskRecord, draftCount: Int) -> K9TurnGroup? {
+    public static func of(_ task: TaskRecord) -> K9TurnGroup? {
         guard task.status != .archived, task.status != .onHold else { return nil }
-        let base = baseGroup(task)
-        if base.owner != .you, draftCount > 0 {
-            return .replies
-        }
-        return base
-    }
-
-    private static func baseGroup(_ task: TaskRecord) -> K9TurnGroup {
         if task.isWaitingForAutoMerge {
             return .autoMerge
         }
@@ -5608,55 +5596,18 @@ public struct K9TurnHandoff: Equatable, Sendable {
     public var showsHandledRow: Bool
 
     public var message: String {
-        let number = handled.task?.displayNumber ?? ""
-        return String(localized: "\(outcome.label) \(number). This is the next task waiting on you.")
+        String(localized: "\(outcome.label) \(handled.task.displayNumber). This is the next task waiting on you.")
     }
 }
 
-public enum K9OverviewItem: Identifiable, Hashable, Sendable {
-    case task(TaskRecord, K9TurnGroup, draftCount: Int)
-    case draft(DraftRecord, TaskRecord?)
+public struct K9OverviewItem: Identifiable, Hashable, Sendable {
+    public let task: TaskRecord
+    public let group: K9TurnGroup
+    public let draftCount: Int
 
     public var id: String {
-        switch self {
-        case .task(let task, _, _):
-            return "task-\(task.id)"
-        case .draft(let draft, _):
-            return "draft-\(draft.id)"
-        }
+        task.id
     }
-
-    public var group: K9TurnGroup {
-        switch self {
-        case .task(_, let group, _):
-            return group
-        case .draft:
-            return .replies
-        }
-    }
-
-    public var task: TaskRecord? {
-        switch self {
-        case .task(let task, _, _):
-            return task
-        case .draft(_, let task):
-            return task
-        }
-    }
-
-    public var draft: DraftRecord? {
-        switch self {
-        case .task:
-            return nil
-        case .draft(let draft, _):
-            return draft
-        }
-    }
-}
-
-public enum K9InspectorSelection: Equatable, Sendable {
-    case task(TaskRecord)
-    case draft(DraftRecord, TaskRecord?)
 }
 
 public enum K9Formatter {

@@ -1613,23 +1613,6 @@
         }
       }
     },
-    "A reply is waiting for you to send.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A reply is waiting for you to send."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "有回复等你发出。"
-          }
-        }
-      }
-    },
     "A running task with no activity for this long is retried automatically. From the 2nd retry it switches to the fallback engine, and after 3 retries it's marked stalled.": {
       "extractionState": "manual",
       "localizations": {
@@ -8144,23 +8127,6 @@
         }
       }
     },
-    "Publish…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Publish…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "发布…"
-          }
-        }
-      }
-    },
     "Pull requests and issues opened before you added the repository are left alone. Enqueue them with ⌘N.": {
       "extractionState": "manual",
       "localizations": {
@@ -8242,40 +8208,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在从 GitHub 刷新…"
-          }
-        }
-      }
-    },
-    "Replies to Send": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Replies to Send"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "回复待发"
-          }
-        }
-      }
-    },
-    "Reply to %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reply to %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "回复 %@"
           }
         }
       }
@@ -12020,23 +11952,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "草稿"
-          }
-        }
-      }
-    },
-    "Draft #%@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Draft #%@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "草稿 #%@"
           }
         }
       }
