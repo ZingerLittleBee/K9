@@ -576,7 +576,7 @@ struct K9LiveSimulatorPanel: View {
                 } label: {
                     HStack(spacing: 8) {
                         Circle()
-                            .fill(sim.isBusy ? K9Hue.blue.symbolColor : K9Hue.green.symbolColor)
+                            .fill(sim.statusDotColor)
                             .frame(width: 6.5, height: 6.5)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(sim.name)

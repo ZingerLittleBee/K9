@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ (%@): Booted, no task is using it. K9 shuts it down after 10 minutes without a task · Click to view live": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (%@): Booted, no task is using it. K9 shuts it down after 10 minutes without a task · Click to view live"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@): 已开机，没有任务在用。连续 10 分钟没有任务使用，K9 会把它关掉 · 点击实时查看"
+          }
+        }
+      }
+    },
     "%@ (%@): Busy on %@": {
       "extractionState": "manual",
       "localizations": {
@@ -18,6 +35,40 @@
         }
       }
     },
+    "%@ (%@): Busy on %@ · Click to view live": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (%@): Busy on %@ · Click to view live"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@): 正运行 %3$@ · 点击实时查看"
+          }
+        }
+      }
+    },
+    "%@ (%@): No task is using it · Click to view live": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (%@): No task is using it · Click to view live"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@): 没有任务在用 · 点击实时查看"
+          }
+        }
+      }
+    },
     "%@ (%@): Ready": {
       "extractionState": "manual",
       "localizations": {
@@ -31,6 +82,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ (%2$@): 就绪"
+          }
+        }
+      }
+    },
+    "%@ (%@): Shut down · Click to view live": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (%@): Shut down · Click to view live"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@): 已关机 · 点击实时查看"
           }
         }
       }
@@ -133,6 +201,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ 当前指向 %2$@。要把它替换成指向这份 K9 内置 k9 命令的链接吗？"
+          }
+        }
+      }
+    },
+    "%@ in use (limit %@) · %@ booted · %@ in pool": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ in use (limit %@) · %@ booted · %@ in pool"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用中 %1$@ 台（上限 %2$@）· 已开机 %3$@ 台 · 池中 %4$@ 台"
           }
         }
       }
@@ -800,6 +885,23 @@
         }
       }
     },
+    "%@ · Booted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Booted"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · 已开机"
+          }
+        }
+      }
+    },
     "%@ · Click to view live": {
       "extractionState": "manual",
       "localizations": {
@@ -817,19 +919,19 @@
         }
       }
     },
-    "%@ · Ready": {
+    "%@ · Idle": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ · Ready"
+            "value": "%@ · Idle"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ · 就绪"
+            "value": "%@ · 空闲"
           }
         }
       }
@@ -847,6 +949,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ · 并发 %2$@"
+          }
+        }
+      }
+    },
+    "%@ · Off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Off"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · 已关机"
           }
         }
       }

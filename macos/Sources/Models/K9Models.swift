@@ -2525,6 +2525,7 @@ public struct SimulatorLease: Codable, Identifiable, Hashable, Sendable {
     public let name: String
     public let taskId: String?
     public let leasedAt: String?
+    public let booted: Bool?
 
     public var id: String { udid }
     public var isBusy: Bool { taskId != nil }
@@ -2534,6 +2535,7 @@ public struct SimulatorLease: Codable, Identifiable, Hashable, Sendable {
         case name
         case taskId = "task_id"
         case leasedAt = "leased_at"
+        case booted
     }
 }
 
@@ -3819,6 +3821,7 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
     public let archivedCount: Int
     public let drafts: [DraftRecord]
     public let simulators: [SimulatorLease]
+    public let simulatorLimit: Int?
     public let previews: [WebPreview]
     public let rexSessions: [RexSessionInfo]
     public let recentLogs: [String]
@@ -3854,6 +3857,7 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
         case archivedCount = "archived_count"
         case drafts
         case simulators
+        case simulatorLimit = "simulator_limit"
         case previews
         case rexSessions = "rex_sessions"
         case recentLogs = "recent_logs"
@@ -3900,6 +3904,7 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
         archivedCount = (try? container.decodeIfPresent(Int.self, forKey: .archivedCount)) ?? 0
         drafts = try container.decode([DraftRecord].self, forKey: .drafts)
         simulators = try container.decode([SimulatorLease].self, forKey: .simulators)
+        simulatorLimit = try? container.decodeIfPresent(Int.self, forKey: .simulatorLimit)
         previews = (try? container.decodeIfPresent(K9LossyArray<WebPreview>.self, forKey: .previews))?.elements ?? []
         rexSessions = try container.decode([RexSessionInfo].self, forKey: .rexSessions)
         recentLogs = try container.decode([String].self, forKey: .recentLogs)

@@ -667,6 +667,10 @@ export interface SimulatorLease {
   released_at: string | null;
 }
 
+export interface SimulatorSnapshot extends SimulatorLease {
+  booted: boolean | null;
+}
+
 export type WebPreviewStatus = "stopped" | "starting" | "running" | "failed";
 
 export interface WebPreviewRecord {
@@ -1020,7 +1024,8 @@ export interface ServerSnapshot {
   open_runs: OpenRunSummary[];
   archived_count: number;
   drafts: DraftRecord[];
-  simulators: SimulatorLease[];
+  simulators: SimulatorSnapshot[];
+  simulator_limit: number;
   previews: WebPreviewSnapshot[];
   rex_sessions: RexSessionInfo[];
   recent_logs: string[];

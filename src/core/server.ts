@@ -86,7 +86,7 @@ import {
   unholdTaskAction,
 } from "./engine";
 import { getCanonicalRepoSlug } from "./github";
-import { shutDownIdleSimulators } from "./idle-simulators";
+import { simulatorBooted, watchSimulators } from "./idle-simulators";
 import { closeIdleFinishedTabs } from "./idle-tabs";
 import { isServerAlive, sendIpcRequest } from "./ipc";
 import { AUTH_PATH, CONFIG_PATH, EXECUTABLE_PATH, IS_STANDALONE, LOG_PATH, PID_PATH, RUNS_DIR, SOCK_PATH } from "./paths";
@@ -579,7 +579,8 @@ export async function runServerDaemon(): Promise<void> {
       open_runs: db.listOpenRuns(),
       archived_count: archivedCount,
       drafts: db.listDrafts("pending"),
-      simulators: db.listSimulators(),
+      simulators: db.listSimulators().map((sim) => ({ ...sim, booted: simulatorBooted(sim.udid) })),
+      simulator_limit: cfg.simulators.max_in_use,
       previews: previewSnapshots(db),
       rex_sessions: cachedRexSessions,
       recent_logs: recentLogs.slice(-30),
@@ -750,9 +751,11 @@ export async function runServerDaemon(): Promise<void> {
         }
       }
       const closedTabs = await closeIdleFinishedTabs(cfg, db, log);
-      await shutDownIdleSimulators(cfg, db, log);
+      const simulatorsChanged = await watchSimulators(cfg, db, log);
       if (changed || closedTabs) {
         await refreshRexSessions();
+        broadcastSnapshot();
+      } else if (simulatorsChanged) {
         broadcastSnapshot();
       }
     } catch (err) {

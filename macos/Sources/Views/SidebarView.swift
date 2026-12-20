@@ -244,9 +244,11 @@ struct SidebarView: View {
                     .foregroundStyle(K9TextColor.tertiary)
                 Spacer(minLength: 4)
                 if !store.simulators.isEmpty {
-                    Text("\(String(store.busySimulatorCount))/\(String(store.simulators.count))")
+                    let limit = store.simulatorLimit ?? store.simulators.count
+                    Text("\(String(store.busySimulatorCount))/\(String(limit))")
                         .font(.k9(.meta, weight: .regular, design: .monospaced))
                         .foregroundStyle(K9TextColor.tertiary)
+                        .help(String(localized: "\(String(store.busySimulatorCount)) in use (limit \(String(limit))) · \(String(store.bootedSimulatorCount)) booted · \(String(store.simulators.count)) in pool"))
                 }
             }
             .padding(.horizontal, 8)
@@ -484,7 +486,7 @@ struct SidebarView: View {
 
     private func simulatorRow(_ sim: SimulatorLease) -> some View {
         let shortId = String(sim.udid.prefix(8))
-        let dotColor: Color = sim.isBusy ? K9Hue.blue.symbolColor : K9Hue.green.symbolColor
+        let dotColor = sim.statusDotColor
         let isHovered = hoveredSimulatorId == sim.id
         let isActive = store.activeSimulatorUdid?.caseInsensitiveCompare(sim.udid) == .orderedSame
 
@@ -506,11 +508,7 @@ struct SidebarView: View {
                         .foregroundStyle(isActive ? Color.primary : Color.primary.opacity(0.88))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    Text(
-                        sim.isBusy
-                            ? String(localized: "\(sim.taskId ?? String(localized: "Busy")) · Active")
-                            : String(localized: "\(shortId) · Ready")
-                    )
+                    Text(simulatorStatusLine(sim, shortId: shortId))
                     .font(.k9(.meta, weight: .regular, design: .monospaced))
                     .foregroundStyle(sim.isBusy ? K9Hue.blue.textColor : K9TextColor.tertiary)
                     .lineLimit(1)
@@ -541,11 +539,29 @@ struct SidebarView: View {
                 hoveredSimulatorId = hovering ? sim.id : (hoveredSimulatorId == sim.id ? nil : hoveredSimulatorId)
             }
         }
-        .help(
-            sim.isBusy
-                ? String(localized: "\(sim.name) (\(sim.udid)): Busy on \(sim.taskId ?? "task") · Click to view live")
-                : String(localized: "\(sim.name) (\(sim.udid)): Ready · Click to view live")
-        )
+        .help(simulatorHelp(sim))
+    }
+
+    private func simulatorStatusLine(_ sim: SimulatorLease, shortId: String) -> String {
+        if sim.isBusy {
+            return String(localized: "\(sim.taskId ?? String(localized: "Busy")) · Active")
+        }
+        switch sim.booted {
+        case true: return String(localized: "\(shortId) · Booted")
+        case false: return String(localized: "\(shortId) · Off")
+        case nil: return String(localized: "\(shortId) · Idle")
+        }
+    }
+
+    private func simulatorHelp(_ sim: SimulatorLease) -> String {
+        if sim.isBusy {
+            return String(localized: "\(sim.name) (\(sim.udid)): Busy on \(sim.taskId ?? "task") · Click to view live")
+        }
+        switch sim.booted {
+        case true: return String(localized: "\(sim.name) (\(sim.udid)): Booted, no task is using it. K9 shuts it down after 10 minutes without a task · Click to view live")
+        case false: return String(localized: "\(sim.name) (\(sim.udid)): Shut down · Click to view live")
+        case nil: return String(localized: "\(sim.name) (\(sim.udid)): No task is using it · Click to view live")
+        }
     }
 
     private var serverFooter: some View {
@@ -703,5 +719,14 @@ struct SidebarView: View {
         case .overview, .workbench, .evaluations, .local, .liveRex, .runtime, .settings:
             return false
         }
+    }
+}
+
+extension SimulatorLease {
+    var statusDotColor: Color {
+        if isBusy {
+            return K9Hue.blue.symbolColor
+        }
+        return booted == false ? K9TextColor.tertiary.opacity(0.5) : K9Hue.green.symbolColor
     }
 }

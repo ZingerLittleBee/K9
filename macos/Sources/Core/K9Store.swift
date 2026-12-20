@@ -23,6 +23,7 @@ public final class K9Store {
     public private(set) var engineChainLabel: String?
     public private(set) var engineEffort: String?
     public private(set) var simulators: [SimulatorLease] = []
+    public private(set) var simulatorLimit: Int?
     public private(set) var simulatorLeaseByUdid: [String: SimulatorLease] = [:]
     public private(set) var previews: [WebPreview] = []
     public private(set) var rexSessions: [RexSessionInfo] = []
@@ -809,6 +810,10 @@ public final class K9Store {
 
     public var busySimulatorCount: Int {
         simulators.filter(\.isBusy).count
+    }
+
+    public var bootedSimulatorCount: Int {
+        simulators.filter { $0.booted == true }.count
     }
 
     public var selectedDraft: DraftRecord? {
@@ -4774,6 +4779,9 @@ public final class K9Store {
                 incoming.simulators.map { ($0.udid, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
+        }
+        if simulatorLimit != incoming.simulatorLimit {
+            simulatorLimit = incoming.simulatorLimit
         }
         if previews != incoming.previews {
             previews = incoming.previews
