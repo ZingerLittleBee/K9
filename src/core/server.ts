@@ -86,6 +86,7 @@ import {
   unholdTaskAction,
 } from "./engine";
 import { getCanonicalRepoSlug } from "./github";
+import { shutDownIdleSimulators } from "./idle-simulators";
 import { closeIdleFinishedTabs } from "./idle-tabs";
 import { isServerAlive, sendIpcRequest } from "./ipc";
 import { AUTH_PATH, CONFIG_PATH, EXECUTABLE_PATH, IS_STANDALONE, LOG_PATH, PID_PATH, RUNS_DIR, SOCK_PATH } from "./paths";
@@ -749,6 +750,7 @@ export async function runServerDaemon(): Promise<void> {
         }
       }
       const closedTabs = await closeIdleFinishedTabs(cfg, db, log);
+      await shutDownIdleSimulators(cfg, db, log);
       if (changed || closedTabs) {
         await refreshRexSessions();
         broadcastSnapshot();

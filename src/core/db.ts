@@ -272,6 +272,7 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN eval_tested_at TEXT",
       "ALTER TABLE tasks ADD COLUMN eval_auto_pr INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE simulator_leases ADD COLUMN family TEXT",
+      "ALTER TABLE simulator_leases ADD COLUMN released_at TEXT",
       "ALTER TABLE tasks ADD COLUMN repo_key TEXT",
       "ALTER TABLE tasks ADD COLUMN related_prs_json TEXT",
       "ALTER TABLE tasks ADD COLUMN accepted_head_sha TEXT",
@@ -334,6 +335,7 @@ export class K9Database {
       this.setMeta("comment_activity_version", "2");
     }
     this.assertColumn("workbench_sessions", "project_id");
+    this.assertColumn("simulator_leases", "released_at");
 
     this.db.exec(`
       UPDATE tasks
@@ -1268,8 +1270,8 @@ export class K9Database {
 
   releaseSimulator(taskId: string): void {
     this.db
-      .query("UPDATE simulator_leases SET task_id = NULL, leased_at = NULL WHERE task_id = ?")
-      .run(taskId);
+      .query("UPDATE simulator_leases SET task_id = NULL, leased_at = NULL, released_at = ? WHERE task_id = ?")
+      .run(new Date().toISOString(), taskId);
   }
 
   listPreviews(): WebPreviewRecord[] {

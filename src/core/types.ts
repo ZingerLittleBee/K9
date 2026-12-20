@@ -664,6 +664,7 @@ export interface SimulatorLease {
   family: SimulatorFamily | null;
   task_id: string | null;
   leased_at: string | null;
+  released_at: string | null;
 }
 
 export type WebPreviewStatus = "stopped" | "starting" | "running" | "failed";
