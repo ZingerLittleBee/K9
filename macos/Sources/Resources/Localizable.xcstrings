@@ -22950,19 +22950,19 @@
         }
       }
     },
-    "Will merge immediately without waiting for CI to finish.": {
+    "Won't wait for CI. If GitHub requires checks that are still running, K9 merges as soon as they pass.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Will merge immediately without waiting for CI to finish."
+            "value": "Won't wait for CI. If GitHub requires checks that are still running, K9 merges as soon as they pass."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将不等 CI 完成直接合并。"
+            "value": "不等 CI 完成；如果 GitHub 要求的检查还在跑，K9 会在它们通过后立即合并。"
           }
         }
       }

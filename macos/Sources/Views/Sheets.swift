@@ -976,7 +976,7 @@ struct MergePRSheet: View {
                                     iconSize: 12,
                                     boxWidth: 14
                                 )
-                                Text("Will merge immediately without waiting for CI to finish.")
+                                Text("Won't wait for CI. If GitHub requires checks that are still running, K9 merges as soon as they pass.")
                                     .font(.k9(.caption, weight: .medium))
                                     .foregroundStyle(K9Hue.amber.textColor)
                                     .fixedSize(horizontal: false, vertical: true)
