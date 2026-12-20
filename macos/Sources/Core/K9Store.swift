@@ -2699,6 +2699,7 @@ public final class K9Store {
         errorMessage = nil
         sendingFollowupTaskId = task.id
         isPerformingAction = true
+        resetTurnAdvance()
         activeActionLabel = String(localized: "Sending follow-up to \(tabLabel)...")
         defer {
             sendingFollowupTaskId = nil
