@@ -983,6 +983,7 @@ export interface WorkbenchSessionSummary extends WorkbenchSessionRow {
   busy: boolean;
   activity: WorkbenchActivity | null;
   watching: string[];
+  pending_actions: number;
   usage: ApiUsageTotals | null;
 }
 

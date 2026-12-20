@@ -135,6 +135,7 @@ import type {
   WorkbenchNoticeCode,
   WorkbenchRole,
   WorkbenchSessionRecord,
+  WorkbenchSessionRow,
   WorkbenchState,
   WorkbenchStreamEvent,
 } from "./types";
@@ -620,12 +621,41 @@ function saveWatches(db: K9Database, watches: WorkbenchWatch[]): void {
   db.setMeta(WATCH_META_KEY, JSON.stringify(watches));
 }
 
+const pendingExpiryCache = new Map<string, { updatedAt: string; expiries: number[] }>();
+
+function pendingActionCounts(db: K9Database, rows: WorkbenchSessionRow[]): Map<string, number> {
+  const mentioning = new Set(db.listWorkbenchSessionIdsMentioning('"state":"pending"'));
+  const counts = new Map<string, number>();
+  const now = Date.now();
+  for (const row of rows) {
+    if (!mentioning.has(row.id)) {
+      pendingExpiryCache.delete(row.id);
+      continue;
+    }
+    let cached = pendingExpiryCache.get(row.id);
+    if (!cached || cached.updatedAt !== row.updated_at) {
+      const session = db.getWorkbenchSession(row.id);
+      const expiries = session
+        ? loadConversation(session).messages.flatMap((message) =>
+            message.action?.state === "pending" ? [Date.parse(message.action.expires_at)] : []
+          )
+        : [];
+      cached = { updatedAt: row.updated_at, expiries };
+      pendingExpiryCache.set(row.id, cached);
+    }
+    const count = cached.expiries.filter((expiry) => expiry > now).length;
+    if (count > 0) counts.set(row.id, count);
+  }
+  return counts;
+}
+
 export function workbenchSnapshot(config: K9Config, db: K9Database): WorkbenchState {
   const watching = new Map<string, string[]>();
   for (const watch of loadWatches(db)) {
     watching.set(watch.session_id, [...(watching.get(watch.session_id) ?? []), watch.task_id]);
   }
   const rows = db.listWorkbenchSessions();
+  const pending = pendingActionCounts(db, rows);
   const usage = db.apiUsageTotalsBySession(rows.map((row) => row.id));
   const demoActivity = new Map(Object.entries(readDemoState()?.workbench_activity ?? {}));
   return {
@@ -641,6 +671,7 @@ export function workbenchSnapshot(config: K9Config, db: K9Database): WorkbenchSt
         busy: liveRuns.has(row.id) || demoActivity.has(row.id),
         activity: liveRuns.has(row.id) ? (activities.get(row.id) ?? null) : (demoActivity.get(row.id) ?? null),
         watching: watching.get(row.id) ?? [],
+        pending_actions: pending.get(row.id) ?? 0,
         usage: usage.get(row.id) ?? null,
       };
     }),
