@@ -627,7 +627,6 @@ struct LiveRexView: View {
     }
 
     private var terminalCanvas: some View {
-        let mountedSessions = Array(manager.sessionsById.values).sorted { $0.id < $1.id }
         let emptyCanvasBg = colorScheme == .dark
             ? Color(red: 0.078, green: 0.086, blue: 0.106)
             : Color(red: 0.973, green: 0.976, blue: 0.984)
@@ -639,11 +638,14 @@ struct LiveRexView: View {
                 emptyCanvasBg
             }
 
-            ForEach(mountedSessions) { session in
-                let isActive = isLiveRexActive && session.id == manager.activeTabId
-                LiveRexSurfaceContainer(session: session, isActive: isActive)
-                    .opacity(isActive ? 1 : 0)
-                    .allowsHitTesting(isActive)
+            if isLiveRexActive {
+                let mountedSessions = Array(manager.sessionsById.values).sorted { $0.id < $1.id }
+                ForEach(mountedSessions) { session in
+                    let isActive = session.id == manager.activeTabId
+                    LiveRexSurfaceContainer(session: session, isActive: isActive)
+                        .opacity(isActive ? 1 : 0)
+                        .allowsHitTesting(isActive)
+                }
             }
 
             if manager.activeSession == nil {
