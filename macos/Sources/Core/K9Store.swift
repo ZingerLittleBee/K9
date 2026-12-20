@@ -50,7 +50,7 @@ public final class K9Store {
         didSet {
             if oldValue != selectedTab {
                 ensureValidSelection()
-                expandSelectedTurnGroup()
+                revealSelectedOverviewTask()
                 noteNavigationChange()
                 if selectedTab.showsTaskList || selectedTab == .workbench {
                     refreshVisibleTaskArtifactsIfNeeded()
@@ -79,13 +79,19 @@ public final class K9Store {
         didSet {
             if oldValue != selectedTaskId {
                 userOpenedTaskId = nil
-                expandSelectedTurnGroup()
+                revealSelectedOverviewTask()
                 handleSelectedTaskChanged()
                 noteNavigationChange()
             }
         }
     }
-    public var expandedOverviewGroup: K9TurnGroup?
+    public private(set) var overviewOwner: K9TurnOwner = .you
+    public private(set) var collapsedOverviewGroups: Set<K9TurnGroup> = [] {
+        didSet {
+            guard oldValue != collapsedOverviewGroups, !K9DemoMode.isEnabled else { return }
+            UserDefaults.standard.set(collapsedOverviewGroups.map(\.rawValue).sorted(), forKey: Self.collapsedOverviewGroupsDefaultsKey)
+        }
+    }
     private var turnAdvanceTaskId: String?
     private var turnAdvanceOrder: [String] = []
     public private(set) var userOpenedTaskId: String?
@@ -262,12 +268,16 @@ public final class K9Store {
     private static let followupDraftEnginesDefaultsKey = "k9.followup.draftEngines.v1"
     private static let scopeDefaultsKey = "k9.projectScope.v1"
     private static let secondarySidebarCollapsedDefaultsKey = "k9.secondarySidebarCollapsed"
+    private static let collapsedOverviewGroupsDefaultsKey = "k9.collapsedOverviewGroups"
 
     public init(client: K9SocketClient = K9SocketClient()) {
         self.client = client
         self.setupCenter = K9SetupCenter(homePath: client.k9HomeURL.path)
         guard !K9DemoMode.isEnabled else { return }
         self.isSecondarySidebarCollapsed = UserDefaults.standard.bool(forKey: Self.secondarySidebarCollapsedDefaultsKey)
+        if let savedGroups = UserDefaults.standard.array(forKey: Self.collapsedOverviewGroupsDefaultsKey) as? [Int] {
+            self.collapsedOverviewGroups = Set(savedGroups.compactMap(K9TurnGroup.init(rawValue:)))
+        }
         if let savedTexts = UserDefaults.standard.dictionary(forKey: Self.followupDraftTextsDefaultsKey) as? [String: String] {
             self.followupDraftTexts = savedTexts.filter { !$0.value.isEmpty }
         }
@@ -666,21 +676,14 @@ public final class K9Store {
         K9TurnGroup.of(task, draftCount: pendingDraftCount(for: task.id))
     }
 
-    public func expandedOverviewGroup(in items: [K9OverviewItem]) -> K9TurnGroup? {
-        let waiting = items.filter { $0.group.owner == .you }
-        if let expandedOverviewGroup, waiting.contains(where: { $0.group == expandedOverviewGroup }) {
-            return expandedOverviewGroup
-        }
-        if selectedTab == .overview,
-           let selected = waiting.first(where: { isSelected($0) }) {
-            return selected.group
-        }
-        return waiting.first?.group
+    public func visibleOverviewItems(_ items: [K9OverviewItem]) -> [K9OverviewItem] {
+        items.filter { $0.group.owner == overviewOwner && !collapsedOverviewGroups.contains($0.group) }
     }
 
-    public func visibleOverviewItems(_ items: [K9OverviewItem]) -> [K9OverviewItem] {
-        let expanded = expandedOverviewGroup(in: items)
-        return items.filter { $0.group.owner != .you || $0.group == expanded }
+    private func waitingItemsInOrder(_ items: [K9OverviewItem]) -> [K9OverviewItem] {
+        let waiting = items.filter { $0.group.owner == .you }
+        let open = waiting.filter { !collapsedOverviewGroups.contains($0.group) }
+        return open.isEmpty ? waiting : open
     }
 
     public func isSelected(_ item: K9OverviewItem) -> Bool {
@@ -693,7 +696,7 @@ public final class K9Store {
     }
 
     public func nextWaitingItem(after taskId: String) -> K9OverviewItem? {
-        let waiting = overviewItems.filter { $0.group.owner == .you }
+        let waiting = waitingItemsInOrder(overviewItems)
         guard let index = waiting.firstIndex(where: { $0.draft == nil && $0.task?.id == taskId }) else {
             return waiting.first { $0.task?.id != taskId }
         }
@@ -752,7 +755,7 @@ public final class K9Store {
             return
         }
         turnAdvanceTaskId = task.id
-        turnAdvanceOrder = overviewItems.filter { $0.group.owner == .you }.map(\.id)
+        turnAdvanceOrder = waitingItemsInOrder(overviewItems).map(\.id)
     }
 
     private func advanceTurnIfHandled(_ items: [K9OverviewItem]) -> Bool {
@@ -762,7 +765,7 @@ public final class K9Store {
         let order = turnAdvanceOrder
         turnAdvanceTaskId = nil
         turnAdvanceOrder = []
-        let waiting = items.filter { $0.group.owner == .you && $0.task?.id != taskId }
+        let waiting = waitingItemsInOrder(items).filter { $0.task?.id != taskId }
         var next: K9OverviewItem?
         if let index = order.firstIndex(of: "task-\(taskId)") {
             next = order[(index + 1)...].lazy.compactMap { id in waiting.first { $0.id == id } }.first
@@ -1095,24 +1098,50 @@ public final class K9Store {
         }
     }
 
-    public func expandOverviewGroup(_ group: K9TurnGroup) {
-        expandedOverviewGroup = group
+    public func selectOverviewOwner(_ owner: K9TurnOwner) {
+        guard owner != overviewOwner else { return }
+        overviewOwner = owner
+        let items = overviewItems.filter { $0.group.owner == owner }
+        if let first = visibleOverviewItems(items).first {
+            applyOverviewSelection(first)
+        } else {
+            selectedDraftId = nil
+            selectedTaskId = nil
+        }
     }
 
-    private func expandSelectedTurnGroup() {
+    public func toggleOverviewGroup(_ group: K9TurnGroup) {
+        if collapsedOverviewGroups.contains(group) {
+            collapsedOverviewGroups.remove(group)
+        } else {
+            collapsedOverviewGroups.insert(group)
+        }
+    }
+
+    public func setOverviewGroups(_ groups: [K9TurnGroup], collapsed: Bool) {
+        if collapsed {
+            collapsedOverviewGroups.formUnion(groups)
+        } else {
+            collapsedOverviewGroups.subtract(groups)
+        }
+    }
+
+    private func revealSelectedOverviewTask() {
         guard selectedTab == .overview,
               selectedDraftId == nil,
               let task = selectedTask,
-              let group = turnGroup(for: task),
-              group.owner == .you
+              let group = turnGroup(for: task)
         else { return }
-        expandedOverviewGroup = group
+        reveal(group)
+    }
+
+    private func reveal(_ group: K9TurnGroup) {
+        collapsedOverviewGroups.remove(group)
+        overviewOwner = group.owner
     }
 
     private func applyOverviewSelection(_ item: K9OverviewItem) {
-        if item.group.owner == .you {
-            expandedOverviewGroup = item.group
-        }
+        reveal(item.group)
         switch item {
         case .task(let task, _, _):
             selectedDraftId = nil
@@ -4875,20 +4904,15 @@ public final class K9Store {
         case .local:
             keepTaskSelection(within: filteredLocalTasks)
         case .overview:
-            let items = overviewItems
-            if advanceTurnIfHandled(items) {
+            let all = overviewItems
+            if advanceTurnIfHandled(all) {
                 return
             }
-            if let currentDraftId = selectedDraftId,
-               items.contains(where: { $0.draft?.id == currentDraftId }) {
+            if let current = all.first(where: { isSelected($0) }) {
+                overviewOwner = current.group.owner
                 return
             }
-            if let currentTaskId = selectedTaskId,
-               selectedDraftId == nil,
-               items.contains(where: { $0.draft == nil && $0.task?.id == currentTaskId }) {
-                return
-            }
-            if let first = items.first {
+            if let first = visibleOverviewItems(all).first {
                 applyOverviewSelection(first)
             } else {
                 selectedDraftId = nil

@@ -76,12 +76,32 @@ struct TaskListView: View {
                     .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
             )
 
-            if store.selectedTab.isBrowseTab {
+            if store.selectedTab == .overview {
+                let items = store.overviewItems
+                HStack(spacing: 3) {
+                    ForEach(K9TurnOwner.allCases, id: \.self) { owner in
+                        FilterPillView(
+                            title: owner.title,
+                            isActive: store.overviewOwner == owner,
+                            count: items.filter { $0.group.owner == owner }.count,
+                            namespace: filterPillNamespace,
+                            colorScheme: colorScheme,
+                            onSelect: {
+                                withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                    store.selectOverviewOwner(owner)
+                                }
+                            }
+                        )
+                    }
+                }
+                .padding(.vertical, 1)
+                .frame(height: 26, alignment: .leading)
+            } else if store.selectedTab.isBrowseTab {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 3) {
                         ForEach(K9FilterMode.allCases) { mode in
                             FilterPillView(
-                                mode: mode,
+                                title: mode.title,
                                 isActive: store.filterMode == mode,
                                 count: store.filterCount(for: store.selectedTab, mode: mode),
                                 namespace: filterPillNamespace,
@@ -182,79 +202,74 @@ struct TaskListView: View {
 
     @ViewBuilder
     private func overviewList(selectedTaskId: String?, selectedDraftId: Int?, windowKey: Bool, scheme: ColorScheme) -> some View {
-        let items = store.overviewItems
+        let owner = store.overviewOwner
+        let items = store.overviewItems.filter { $0.group.owner == owner }
         if items.isEmpty {
-            emptyStateView(
-                symbolName: "tray",
-                title: store.searchQuery.isEmpty ? String(localized: "Nothing Here Yet") : String(localized: "No Matching Tasks"),
-                subtitle: store.searchQuery.isEmpty
-                    ? String(localized: "Every open task shows up here, grouped by whose turn it is.")
-                    : String(localized: "Clear the search query to see more items.")
-            )
+            if store.searchQuery.isEmpty {
+                switch owner {
+                case .you:
+                    emptyStateView(
+                        symbolName: "checkmark.circle",
+                        title: String(localized: "All Caught Up"),
+                        subtitle: String(localized: "Nothing needs you right now.")
+                    )
+                case .k9:
+                    emptyStateView(
+                        symbolName: "bolt",
+                        title: String(localized: "K9 Is Idle"),
+                        subtitle: String(localized: "Running, queued and auto-merging tasks show up here.")
+                    )
+                case .others:
+                    emptyStateView(
+                        symbolName: "hourglass",
+                        title: String(localized: "Nothing Waiting on Others"),
+                        subtitle: String(localized: "Tasks waiting for an author or contributor show up here.")
+                    )
+                }
+            } else {
+                emptyStateView(
+                    symbolName: "magnifyingglass",
+                    title: String(localized: "No Matching Tasks"),
+                    subtitle: String(localized: "Clear the search query to see more items.")
+                )
+            }
         } else {
-            let waiting = items.filter { $0.group.owner == .you }
-            let working = items.filter { $0.group.owner == .k9 }
-            let others = items.filter { $0.group.owner == .others }
-            let expanded = store.expandedOverviewGroup(in: items)
-            let collapsed = collapsedGroups(waiting, expanded: expanded)
+            let sections = overviewSections(items)
+            let collapsed = store.collapsedOverviewGroups
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ownerHeader(.you, count: waiting.count)
-                        if waiting.isEmpty {
-                            overviewHint(String(localized: "Nothing needs you right now."))
-                        }
-                        if let expanded {
-                            turnGroupHeader(expanded, count: waiting.filter { $0.group == expanded }.count)
-                            ForEach(waiting.filter { $0.group == expanded }) { item in
-                                overviewRow(item, selectedTaskId: selectedTaskId, selectedDraftId: selectedDraftId, windowKey: windowKey, scheme: scheme)
-                            }
-                        }
-                        if !collapsed.isEmpty {
-                            K9FlowLayout(spacing: 6, lineSpacing: 6) {
-                                ForEach(collapsed, id: \.group) { entry in
-                                    Button {
-                                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                            store.expandOverviewGroup(entry.group)
-                                        }
-                                    } label: {
-                                        HStack(spacing: 5) {
-                                            Text(entry.group.title)
-                                                .foregroundStyle(K9TextColor.secondary)
-                                            Text(String(entry.count))
-                                                .monospacedDigit()
-                                                .foregroundStyle(K9TextColor.tertiary)
-                                        }
-                                        .font(.k9(.meta, weight: .medium))
-                                        .padding(.horizontal, 9)
-                                        .frame(height: 24)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                .fill(K9Surface.subtleFill(scheme))
-                                        )
-                                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    LazyVStack(alignment: .leading, spacing: 2, pinnedViews: [.sectionHeaders]) {
+                        ForEach(sections, id: \.group) { section in
+                            Section {
+                                if !collapsed.contains(section.group) {
+                                    ForEach(section.items) { item in
+                                        overviewRow(item, selectedTaskId: selectedTaskId, selectedDraftId: selectedDraftId, windowKey: windowKey, scheme: scheme)
                                     }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel(String(localized: "Show \(entry.group.title), \(String(entry.count)) items"))
                                 }
+                            } header: {
+                                OverviewSectionHeader(
+                                    group: section.group,
+                                    count: section.items.count,
+                                    isCollapsed: collapsed.contains(section.group),
+                                    colorScheme: scheme,
+                                    onToggle: { togglesAll in
+                                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                            if togglesAll {
+                                                store.setOverviewGroups(
+                                                    sections.map(\.group),
+                                                    collapsed: !collapsed.contains(section.group)
+                                                )
+                                            } else {
+                                                store.toggleOverviewGroup(section.group)
+                                            }
+                                        }
+                                    }
+                                )
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.top, 6)
-                            .padding(.bottom, 2)
-                        }
-                        ownerHeader(.k9, count: working.count)
-                        ForEach(working) { item in
-                            overviewRow(item, selectedTaskId: selectedTaskId, selectedDraftId: selectedDraftId, windowKey: windowKey, scheme: scheme)
-                        }
-                        ownerHeader(.others, count: others.count)
-                        if others.isEmpty {
-                            overviewHint(String(localized: "Tasks waiting for an author or contributor show up here."))
-                        }
-                        ForEach(others) { item in
-                            overviewRow(item, selectedTaskId: selectedTaskId, selectedDraftId: selectedDraftId, windowKey: windowKey, scheme: scheme)
                         }
                     }
-                    .padding(6)
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 6)
                 }
                 .onChange(of: store.selectedTaskId) { _, newId in
                     if let newId {
@@ -274,13 +289,13 @@ struct TaskListView: View {
         }
     }
 
-    private func collapsedGroups(_ waiting: [K9OverviewItem], expanded: K9TurnGroup?) -> [(group: K9TurnGroup, count: Int)] {
-        var result: [(group: K9TurnGroup, count: Int)] = []
-        for item in waiting where item.group != expanded {
+    private func overviewSections(_ items: [K9OverviewItem]) -> [(group: K9TurnGroup, items: [K9OverviewItem])] {
+        var result: [(group: K9TurnGroup, items: [K9OverviewItem])] = []
+        for item in items {
             if let index = result.firstIndex(where: { $0.group == item.group }) {
-                result[index].count += 1
+                result[index].items.append(item)
             } else {
-                result.append((item.group, 1))
+                result.append((item.group, [item]))
             }
         }
         return result
@@ -317,66 +332,6 @@ struct TaskListView: View {
         .id(item.id)
     }
 
-    private func ownerHeader(_ owner: K9TurnOwner, count: Int) -> some View {
-        HStack(spacing: 8) {
-            Group {
-                switch owner {
-                case .you:
-                    Circle().fill(K9Hue.amber.symbolColor)
-                case .k9:
-                    Circle().fill(K9TextColor.tertiary)
-                case .others:
-                    Circle().strokeBorder(K9TextColor.tertiary, lineWidth: 1.5)
-                }
-            }
-            .frame(width: 8, height: 8)
-            Text(owner.title)
-                .font(.k9(.caption, weight: .semibold))
-                .foregroundStyle(Color.primary)
-            Text(String(count))
-                .font(.k9(.caption))
-                .monospacedDigit()
-                .foregroundStyle(K9TextColor.secondary)
-            Rectangle()
-                .fill(K9Surface.hairlineBorder(colorScheme))
-                .frame(height: 0.5)
-                .padding(.leading, 4)
-        }
-        .padding(.horizontal, 8)
-        .padding(.top, owner == .you ? 6 : 16)
-        .padding(.bottom, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    private func turnGroupHeader(_ group: K9TurnGroup, count: Int) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "chevron.down")
-                .font(.k9Icon(9, weight: .semibold))
-                .foregroundStyle(K9TextColor.tertiary)
-            Text(group.title)
-                .font(.k9(.meta, weight: .semibold))
-                .foregroundStyle(K9TextColor.secondary)
-            Text(String(count))
-                .font(.k9(.meta))
-                .monospacedDigit()
-                .foregroundStyle(K9TextColor.tertiary)
-        }
-        .padding(.horizontal, 8)
-        .padding(.top, 2)
-        .padding(.bottom, 2)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    private func overviewHint(_ text: String) -> some View {
-        Text(text)
-            .font(.k9(.meta))
-            .foregroundStyle(K9TextColor.tertiary)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 4)
-    }
-
     private func emptyStateView(symbolName: String, title: String, subtitle: String) -> some View {
         VStack(spacing: 8) {
             Spacer()
@@ -391,7 +346,7 @@ struct TaskListView: View {
                 .foregroundStyle(K9TextColor.tertiary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 20)
-            if !store.searchQuery.isEmpty || store.filterMode != .active {
+            if !store.searchQuery.isEmpty || (store.selectedTab.isBrowseTab && store.filterMode != .active) {
                 Button("Reset Filters") {
                     withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
                         store.searchQuery = ""
@@ -525,7 +480,7 @@ struct TaskListView: View {
 }
 
 private struct FilterPillView: View {
-    let mode: K9FilterMode
+    let title: String
     let isActive: Bool
     let count: Int
     let namespace: Namespace.ID
@@ -538,10 +493,10 @@ private struct FilterPillView: View {
         Button(action: onSelect) {
             HStack(alignment: .center, spacing: 3) {
                 ZStack {
-                    Text(mode.title)
+                    Text(title)
                         .font(.k9(.meta, weight: .semibold))
                         .hidden()
-                    Text(mode.title)
+                    Text(title)
                         .font(.k9(.meta, weight: isActive ? .semibold : .medium))
                 }
                 if count > 0 {
@@ -578,6 +533,52 @@ private struct FilterPillView: View {
                 isHovered = hovering
             }
         }
+    }
+}
+
+private struct OverviewSectionHeader: View {
+    let group: K9TurnGroup
+    let count: Int
+    let isCollapsed: Bool
+    let colorScheme: ColorScheme
+    let onToggle: (_ togglesAll: Bool) -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
+            onToggle(NSEvent.modifierFlags.contains(.option))
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.k9Icon(9, weight: .bold))
+                    .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                    .frame(width: 12, height: 12, alignment: .center)
+                    .foregroundStyle(K9TextColor.tertiary)
+                Text(group.title)
+                    .font(.k9(.meta, weight: .semibold))
+                    .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
+                Text(String(count))
+                    .font(.k9(.meta))
+                    .monospacedDigit()
+                    .foregroundStyle(K9TextColor.tertiary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(K9Surface.listBackground(colorScheme))
+        .onHover { hovering in
+            if isHovered != hovering {
+                isHovered = hovering
+            }
+        }
+        .help(String(localized: "Option-click to collapse or expand every group."))
+        .accessibilityLabel("\(group.title), \(String(count))")
+        .accessibilityValue(isCollapsed ? String(localized: "Collapsed") : String(localized: "Expanded"))
+        .accessibilityAddTraits(.isHeader)
     }
 }
 

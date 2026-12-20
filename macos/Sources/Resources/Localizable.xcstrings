@@ -1545,6 +1545,23 @@
         }
       }
     },
+    "All Caught Up": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Caught Up"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "都处理完了"
+          }
+        }
+      }
+    },
     "Answer the Agent": {
       "extractionState": "manual",
       "localizations": {
@@ -6597,23 +6614,6 @@
         }
       }
     },
-    "Every open task shows up here, grouped by whose turn it is.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Every open task shows up here, grouped by whose turn it is."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "所有未结束的任务都在这里，按轮到谁处理分组。"
-          }
-        }
-      }
-    },
     "Expired": {
       "extractionState": "manual",
       "localizations": {
@@ -7209,6 +7209,23 @@
         }
       }
     },
+    "K9 Is Idle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 Is Idle"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 现在空闲"
+          }
+        }
+      }
+    },
     "K9 Is on It": {
       "extractionState": "manual",
       "localizations": {
@@ -7702,23 +7719,6 @@
         }
       }
     },
-    "Nothing Here Yet": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nothing Here Yet"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂时没有任务"
-          }
-        }
-      }
-    },
     "Nothing needs you right now.": {
       "extractionState": "manual",
       "localizations": {
@@ -7732,6 +7732,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "现在没有等你处理的事。"
+          }
+        }
+      }
+    },
+    "Nothing Waiting on Others": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing Waiting on Others"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有在等别人的任务"
           }
         }
       }
@@ -7817,6 +7834,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开说明"
+          }
+        }
+      }
+    },
+    "Option-click to collapse or expand every group.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Option-click to collapse or expand every group."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按住 Option 点击可折叠或展开全部分组。"
           }
         }
       }
@@ -8246,6 +8280,23 @@
         }
       }
     },
+    "Running, queued and auto-merging tasks show up here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running, queued and auto-merging tasks show up here."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行中、排队中和等待自动合并的任务会出现在这里。"
+          }
+        }
+      }
+    },
     "Runs on the first ready Anthropic, Gemini or ChatGPT channel": {
       "extractionState": "manual",
       "localizations": {
@@ -8361,23 +8412,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "设置向导…"
-          }
-        }
-      }
-    },
-    "Show %@, %@ items": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show %@, %@ items"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "展开「%1$@」，共 %2$@ 项"
           }
         }
       }
