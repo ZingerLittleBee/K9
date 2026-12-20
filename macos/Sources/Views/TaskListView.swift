@@ -1341,10 +1341,7 @@ private struct OverviewRowView: View, Equatable {
 
         Button(action: onSelect) {
             HStack(alignment: .center, spacing: 10) {
-                Image(iconName)
-                    .renderingMode(.template)
-                    .resizable()
-                    .frame(width: iconSize, height: iconSize)
+                octicon(iconName, size: 16)
                     .foregroundStyle(isEmphasized ? Color.white : K9TextColor.secondary)
                     .frame(width: tileSize, height: tileSize)
                     .background(
@@ -1407,15 +1404,13 @@ private struct OverviewRowView: View, Equatable {
                 .fixedSize()
         }
         if item.task?.ciStatus == .failing {
-            Image(systemName: "xmark.circle.fill")
-                .font(.k9Icon(11, weight: .semibold))
+            octicon("Octicon/x", size: 14)
                 .foregroundStyle(isEmphasized ? Color.white : Color(nsColor: .systemRed))
                 .help(String(localized: "CI Failing"))
         }
         if pendingReplies > 0 {
             HStack(spacing: 3) {
-                Image(systemName: "bubble.left")
-                    .font(.k9Icon(10.5, weight: .medium))
+                octicon("Octicon/comment", size: 14)
                 Text(String(pendingReplies))
                     .font(.k9(.meta))
                     .monospacedDigit()
@@ -1435,8 +1430,12 @@ private struct OverviewRowView: View, Equatable {
         }
     }
 
-    private var iconSize: CGFloat {
-        K9TextScale.shared.scaled(16)
+    private func octicon(_ name: String, size: CGFloat) -> some View {
+        let side = K9TextScale.shared.scaled(size)
+        return Image(name)
+            .renderingMode(.template)
+            .resizable()
+            .frame(width: side, height: side)
     }
 
     private var tileSize: CGFloat {
