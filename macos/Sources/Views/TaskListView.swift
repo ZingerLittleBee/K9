@@ -1341,10 +1341,12 @@ private struct OverviewRowView: View, Equatable {
 
         Button(action: onSelect) {
             HStack(alignment: .center, spacing: 10) {
-                Image(systemName: symbolName)
-                    .font(.k9Icon(14, weight: .medium))
+                Image(iconName)
+                    .renderingMode(.template)
+                    .resizable()
+                    .frame(width: iconSize, height: iconSize)
                     .foregroundStyle(isEmphasized ? Color.white : K9TextColor.secondary)
-                    .frame(width: 28, height: 28)
+                    .frame(width: tileSize, height: tileSize)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .fill(isEmphasized ? Color.white.opacity(0.18) : K9Surface.subtleFill(colorScheme))
@@ -1424,13 +1426,21 @@ private struct OverviewRowView: View, Equatable {
         }
     }
 
-    private var symbolName: String {
+    private var iconName: String {
         switch item {
         case .task(let task, _, _):
-            return task.kind.symbolName
+            return task.kind.octiconName
         case .draft:
-            return "bubble.left"
+            return "Octicon/comment"
         }
+    }
+
+    private var iconSize: CGFloat {
+        K9TextScale.shared.scaled(16)
+    }
+
+    private var tileSize: CGFloat {
+        K9TextScale.shared.scaled(28)
     }
 
     private var titleText: String {

@@ -518,6 +518,16 @@
             "The agent logos in K9.app's asset catalog (the AgentMark and AgentArt image sets) are based on LobeHub's lobe-icons. Product names and logos are trademarks of their respective owners. K9 shows them only to identify the matching command-line agent, and their use implies no affiliation or endorsement."
           ],
           "files": ["lobe-icons/LICENSE"]
+        },
+        {
+          "name": "Octicons",
+          "version": "19.44.0",
+          "source": "https://github.com/primer/octicons/tree/v19.44.0",
+          "license": "MIT",
+          "notes": [
+            "The task kind icons in K9.app's asset catalog (the Octicon image sets) are GitHub's Octicons, copied unchanged from the @primer/octicons package."
+          ],
+          "files": ["octicons/LICENSE"]
         }
       ]
     }

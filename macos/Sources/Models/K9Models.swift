@@ -66,6 +66,15 @@ public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
         case .local: return "arrow.triangle.branch"
         }
     }
+
+    public var octiconName: String {
+        switch self {
+        case .pr: return "Octicon/git-pull-request"
+        case .issueBug, .issueFeature, .issueQuestion: return "Octicon/issue-opened"
+        case .featureEval: return "Octicon/light-bulb"
+        case .local: return "Octicon/git-branch"
+        }
+    }
 }
 
 public enum FeatureEvalStage: String, Codable, CaseIterable, Hashable, Sendable {
