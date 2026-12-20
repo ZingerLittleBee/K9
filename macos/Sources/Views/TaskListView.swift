@@ -1342,7 +1342,7 @@ private struct OverviewRowView: View, Equatable {
         Button(action: onSelect) {
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: symbolName)
-                    .font(.k9Icon(13, weight: .medium))
+                    .font(.k9Icon(14, weight: .medium))
                     .foregroundStyle(isEmphasized ? Color.white : K9TextColor.secondary)
                     .frame(width: 28, height: 28)
                     .background(
