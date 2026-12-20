@@ -68,6 +68,103 @@ public enum K9StreamEvent: Sendable {
     case disconnected(String)
 }
 
+private struct IpcResponseHeader: Decodable {
+    let type: IpcEventType
+    let id: String?
+}
+
+private struct IpcStreamTypeHeader: Decodable {
+    let type: IpcEventType
+}
+
+private struct IpcStrictEnvelope<T: Decodable & Sendable>: Decodable, Sendable {
+    let type: IpcEventType
+    let id: String?
+    let ok: Bool?
+    let error: String?
+    let data: T?
+    let snapshot: ServerSnapshot?
+
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case id
+        case ok
+        case error
+        case data
+        case snapshot
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        type = try container.decode(IpcEventType.self, forKey: .type)
+        id = try container.decodeIfPresent(String.self, forKey: .id)
+        ok = try container.decodeIfPresent(Bool.self, forKey: .ok)
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+        snapshot = try? container.decodeIfPresent(ServerSnapshot.self, forKey: .snapshot)
+        if ok == true {
+            data = try container.decode(T.self, forKey: .data)
+        } else {
+            data = nil
+        }
+    }
+}
+
+public struct IpcStrictResponse<T: Decodable & Sendable>: Sendable {
+    public let ok: Bool
+    public let error: String?
+    public let data: T?
+    public let snapshot: ServerSnapshot?
+}
+
+private struct K9LineFramer {
+    private static let maxRetainedCapacity = 4 * 1024 * 1024
+    private var buffer = Data()
+    private var scanOffset = 0
+
+    mutating func append(_ bytes: UnsafePointer<UInt8>, count: Int) {
+        buffer.append(bytes, count: count)
+    }
+
+    mutating func extractLines() -> [Data] {
+        let totalCount = buffer.count
+        guard scanOffset < totalCount else { return [] }
+        var lines: [Data] = []
+        var lineStart = 0
+        var searchFrom = scanOffset
+        buffer.withUnsafeBytes { raw in
+            guard let baseRaw = raw.baseAddress else { return }
+            while searchFrom < totalCount {
+                guard let found = Darwin.memchr(baseRaw.advanced(by: searchFrom), 0x0A, totalCount - searchFrom) else {
+                    break
+                }
+                let newlineOffset = baseRaw.distance(to: UnsafeRawPointer(found))
+                if newlineOffset > lineStart {
+                    lines.append(Data(bytes: baseRaw.advanced(by: lineStart), count: newlineOffset - lineStart))
+                }
+                lineStart = newlineOffset + 1
+                searchFrom = lineStart
+            }
+        }
+        if lineStart > 0 {
+            if lineStart >= totalCount {
+                buffer.removeAll(keepingCapacity: buffer.count <= Self.maxRetainedCapacity)
+                scanOffset = 0
+            } else {
+                buffer.removeFirst(lineStart)
+                scanOffset = buffer.count
+            }
+        } else {
+            scanOffset = totalCount
+        }
+        return lines
+    }
+
+    mutating func reset(keepingCapacity: Bool = false) {
+        buffer.removeAll(keepingCapacity: keepingCapacity)
+        scanOffset = 0
+    }
+}
+
 public final class K9SocketClient: @unchecked Sendable {
     public let k9HomeURL: URL
     public let socketPath: String
@@ -76,13 +173,13 @@ public final class K9SocketClient: @unchecked Sendable {
     public let configFileURL: URL
 
     private let streamQueue = DispatchQueue(label: "dev.bybee.k9.ipc.stream", qos: .userInitiated)
-    private let rpcQueue = DispatchQueue(label: "dev.bybee.k9.ipc.rpc", qos: .userInitiated)
+    private let rpcQueue = DispatchQueue(label: "dev.bybee.k9.ipc.rpc", qos: .userInitiated, attributes: .concurrent)
     private let processQueue = DispatchQueue(label: "dev.bybee.k9.ipc.process", qos: .userInitiated)
 
     private var isSubscribing = false
     private var streamEventHandler: (@Sendable (K9StreamEvent) -> Void)?
     private var streamReadSource: DispatchSourceRead?
-    private var streamBuffer = Data()
+    private var streamFramer = K9LineFramer()
     private var streamReceivedShutdown = false
     private var reconnectWorkItem: DispatchWorkItem?
     private var reconnectAttempt = 0
@@ -184,6 +281,54 @@ public final class K9SocketClient: @unchecked Sendable {
         payload: [String: JSONValue]? = nil,
         timeoutSeconds: TimeInterval? = nil
     ) async throws -> IpcEvent {
+        try await sendAndDecode(action: action, payload: payload, timeoutSeconds: timeoutSeconds) { lineData, decoder in
+            let event = try decoder.decode(IpcEvent.self, from: lineData)
+            return Self.explainingUnknownAction(event)
+        }
+    }
+
+    public func send<T: Decodable & Sendable>(
+        action: IpcAction,
+        payload: [String: JSONValue]? = nil,
+        timeoutSeconds: TimeInterval? = nil,
+        decoding type: T.Type
+    ) async throws -> IpcTypedEvent<T> {
+        try await sendAndDecode(action: action, payload: payload, timeoutSeconds: timeoutSeconds) { lineData, decoder in
+            let event = try decoder.decode(IpcTypedEvent<T>.self, from: lineData)
+            return Self.explainingUnknownAction(event)
+        }
+    }
+
+    public func sendStrict<T: Decodable & Sendable>(
+        action: IpcAction,
+        payload: [String: JSONValue]? = nil,
+        timeoutSeconds: TimeInterval? = nil,
+        decoding type: T.Type
+    ) async throws -> IpcStrictResponse<T> {
+        try await sendAndDecode(action: action, payload: payload, timeoutSeconds: timeoutSeconds) { lineData, decoder in
+            let envelope = try decoder.decode(IpcStrictEnvelope<T>.self, from: lineData)
+            let rawError = envelope.error
+            let explainedError: String?
+            if envelope.ok == false, let rawError, rawError.hasPrefix("Unknown action: ") {
+                explainedError = String(localized: "The K9 server is older than this app and can't do this yet. Restart the K9 server to load the current version.")
+            } else {
+                explainedError = rawError
+            }
+            return IpcStrictResponse(
+                ok: envelope.ok == true,
+                error: explainedError,
+                data: envelope.data,
+                snapshot: envelope.snapshot
+            )
+        }
+    }
+
+    private func sendAndDecode<ResultType: Sendable>(
+        action: IpcAction,
+        payload: [String: JSONValue]? = nil,
+        timeoutSeconds: TimeInterval? = nil,
+        decode: @escaping @Sendable (Data, JSONDecoder) throws -> ResultType
+    ) async throws -> ResultType {
         let defaultTimeout: TimeInterval = action == .installOnDevice
             ? 250.0
             : action == .regenerateDraft
@@ -194,9 +339,10 @@ public final class K9SocketClient: @unchecked Sendable {
         let request = IpcRequest(id: requestId, action: action, payload: payload)
         let encoded = try Self.encodeNDJSON(request)
         let path = self.socketPath
+        let requestQueue = DispatchQueue(label: "dev.bybee.k9.ipc.rpc.req", qos: .userInitiated, target: self.rpcQueue)
 
         return try await withCheckedThrowingContinuation { continuation in
-            rpcQueue.async {
+            requestQueue.async {
                 if !FileManager.default.fileExists(atPath: path) {
                     continuation.resume(throwing: K9SocketError.socketNotFound(path))
                     return
@@ -213,21 +359,21 @@ public final class K9SocketClient: @unchecked Sendable {
                 }
 
                 var settled = false
-                var readBuffer = Data()
-                var chunk = [UInt8](repeating: 0, count: 16384)
+                var framer = K9LineFramer()
+                var chunk = [UInt8](repeating: 0, count: 65536)
                 let decoder = JSONDecoder()
 
-                let readSource = DispatchSource.makeReadSource(fileDescriptor: fd, queue: self.rpcQueue)
-                let timer = DispatchSource.makeTimerSource(queue: self.rpcQueue)
+                let readSource = DispatchSource.makeReadSource(fileDescriptor: fd, queue: requestQueue)
+                let timer = DispatchSource.makeTimerSource(queue: requestQueue)
 
-                let finish: (Result<IpcEvent, Error>) -> Void = { result in
+                let finish: (Result<ResultType, Error>) -> Void = { result in
                     guard !settled else { return }
                     settled = true
                     timer.cancel()
                     readSource.cancel()
                     switch result {
-                    case .success(let event):
-                        continuation.resume(returning: event)
+                    case .success(let value):
+                        continuation.resume(returning: value)
                     case .failure(let error):
                         continuation.resume(throwing: error)
                     }
@@ -238,21 +384,14 @@ public final class K9SocketClient: @unchecked Sendable {
                 }
 
                 readSource.setEventHandler {
+                    var closed = false
                     while true {
                         let bytesRead = Darwin.read(fd, &chunk, chunk.count)
                         if bytesRead > 0 {
-                            readBuffer.append(chunk, count: bytesRead)
-                            for lineData in Self.extractLines(from: &readBuffer) {
-                                if let event = try? decoder.decode(IpcEvent.self, from: lineData),
-                                   event.type == .response,
-                                   event.id == requestId {
-                                    finish(.success(Self.explainingUnknownAction(event)))
-                                    return
-                                }
-                            }
+                            framer.append(chunk, count: bytesRead)
                         } else if bytesRead == 0 {
-                            finish(.failure(K9SocketError.closedBeforeResponse))
-                            return
+                            closed = true
+                            break
                         } else {
                             let err = errno
                             if err == EAGAIN || err == EWOULDBLOCK {
@@ -261,9 +400,29 @@ public final class K9SocketClient: @unchecked Sendable {
                             if err == EINTR {
                                 continue
                             }
-                            finish(.failure(K9SocketError.closedBeforeResponse))
-                            return
+                            closed = true
+                            break
                         }
+                    }
+
+                    for lineData in framer.extractLines() {
+                        guard let header = try? decoder.decode(IpcResponseHeader.self, from: lineData),
+                              header.type == .response,
+                              header.id == requestId
+                        else {
+                            continue
+                        }
+                        do {
+                            let decoded = try decode(lineData, decoder)
+                            finish(.success(decoded))
+                        } catch {
+                            finish(.failure(error))
+                        }
+                        return
+                    }
+
+                    if closed {
+                        finish(.failure(K9SocketError.closedBeforeResponse))
                     }
                 }
 
@@ -279,13 +438,22 @@ public final class K9SocketClient: @unchecked Sendable {
     }
 
     public func ping() async -> K9ServerInfo? {
-        guard let response = try? await send(action: .ping, timeoutSeconds: 1.5), response.ok == true else {
+        guard let response = try? await send(action: .ping, timeoutSeconds: 1.5, decoding: K9ServerInfo.self),
+              response.ok == true
+        else {
             return nil
         }
-        return response.data?.decoded(as: K9ServerInfo.self) ?? K9ServerInfo(version: nil, standalone: nil, executable: nil, actions: nil)
+        return response.data ?? K9ServerInfo(version: nil, standalone: nil, executable: nil, actions: nil)
     }
 
     static func explainingUnknownAction(_ event: IpcEvent) -> IpcEvent {
+        guard event.ok == false, let error = event.error, error.hasPrefix("Unknown action: ") else {
+            return event
+        }
+        return event.replacingError(String(localized: "The K9 server is older than this app and can't do this yet. Restart the K9 server to load the current version."))
+    }
+
+    static func explainingUnknownAction<T: Decodable & Sendable>(_ event: IpcTypedEvent<T>) -> IpcTypedEvent<T> {
         guard event.ok == false, let error = event.error, error.hasPrefix("Unknown action: ") else {
             return event
         }
@@ -433,7 +601,7 @@ public final class K9SocketClient: @unchecked Sendable {
     private func connectStream() {
         guard isSubscribing else { return }
         teardownStreamSource()
-        streamBuffer.removeAll(keepingCapacity: true)
+        streamFramer.reset(keepingCapacity: true)
         streamReceivedShutdown = false
 
         if !FileManager.default.fileExists(atPath: socketPath) {
@@ -469,7 +637,7 @@ public final class K9SocketClient: @unchecked Sendable {
         emit(.connected)
 
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: streamQueue)
-        var chunk = [UInt8](repeating: 0, count: 16384)
+        var chunk = [UInt8](repeating: 0, count: 65536)
         let decoder = JSONDecoder()
 
         source.setCancelHandler {
@@ -478,39 +646,14 @@ public final class K9SocketClient: @unchecked Sendable {
 
         source.setEventHandler { [weak self] in
             guard let self else { return }
+            var closed = false
             while true {
                 let bytesRead = Darwin.read(fd, &chunk, chunk.count)
                 if bytesRead > 0 {
-                    self.streamBuffer.append(chunk, count: bytesRead)
-                    for lineData in Self.extractLines(from: &self.streamBuffer) {
-                        guard let event = try? decoder.decode(IpcEvent.self, from: lineData) else {
-                            continue
-                        }
-                        switch event.type {
-                        case .snapshot:
-                            if let snapshot = event.snapshot {
-                                self.emit(.snapshot(snapshot))
-                            }
-                        case .log:
-                            if let message = event.message {
-                                self.emit(.log(message))
-                            }
-                        case .settingsUpdated:
-                            self.emit(.settingsUpdated)
-                        case .workbenchStream:
-                            if let stream = event.stream {
-                                self.emit(.workbenchStream(stream))
-                            }
-                        case .shutdown:
-                            self.streamReceivedShutdown = true
-                            self.emit(.serverShutdown(event.message ?? String(localized: "K9 server stopped")))
-                        case .response:
-                            break
-                        }
-                    }
+                    self.streamFramer.append(chunk, count: bytesRead)
                 } else if bytesRead == 0 {
-                    self.handleStreamClosed()
-                    return
+                    closed = true
+                    break
                 } else {
                     let err = errno
                     if err == EAGAIN || err == EWOULDBLOCK {
@@ -519,9 +662,57 @@ public final class K9SocketClient: @unchecked Sendable {
                     if err == EINTR {
                         continue
                     }
-                    self.handleStreamClosed()
-                    return
+                    closed = true
+                    break
                 }
+            }
+
+            let lines = self.streamFramer.extractLines()
+            var lastSnapshotIndex: Int?
+            var headers: [IpcEventType?] = []
+            if lines.count > 1 {
+                headers.reserveCapacity(lines.count)
+                for (idx, lineData) in lines.enumerated() {
+                    let header = try? decoder.decode(IpcStreamTypeHeader.self, from: lineData)
+                    headers.append(header?.type)
+                    if header?.type == .snapshot {
+                        lastSnapshotIndex = idx
+                    }
+                }
+            }
+
+            for (idx, lineData) in lines.enumerated() {
+                if let lastSnapshotIndex, headers[idx] == .snapshot, idx != lastSnapshotIndex {
+                    continue
+                }
+                guard let event = try? decoder.decode(IpcEvent.self, from: lineData) else {
+                    continue
+                }
+                switch event.type {
+                case .snapshot:
+                    if let snapshot = event.snapshot {
+                        self.emit(.snapshot(snapshot))
+                    }
+                case .log:
+                    if let message = event.message {
+                        self.emit(.log(message))
+                    }
+                case .settingsUpdated:
+                    self.emit(.settingsUpdated)
+                case .workbenchStream:
+                    if let stream = event.stream {
+                        self.emit(.workbenchStream(stream))
+                    }
+                case .shutdown:
+                    self.streamReceivedShutdown = true
+                    self.emit(.serverShutdown(event.message ?? String(localized: "K9 server stopped")))
+                case .response:
+                    break
+                }
+            }
+
+            if closed {
+                self.handleStreamClosed()
             }
         }
 
@@ -548,7 +739,7 @@ public final class K9SocketClient: @unchecked Sendable {
             streamReadSource = nil
             source.cancel()
         }
-        streamBuffer.removeAll(keepingCapacity: false)
+        streamFramer.reset(keepingCapacity: false)
     }
 
     private func scheduleReconnect() {
@@ -656,18 +847,5 @@ public final class K9SocketClient: @unchecked Sendable {
         if flags >= 0 {
             _ = Darwin.fcntl(fd, F_SETFL, flags | O_NONBLOCK)
         }
-    }
-
-    private static func extractLines(from buffer: inout Data) -> [Data] {
-        var lines: [Data] = []
-        while let newlineIndex = buffer.firstIndex(of: 0x0A) {
-            let lineRange = buffer.startIndex..<newlineIndex
-            let lineData = buffer.subdata(in: lineRange)
-            buffer.removeSubrange(buffer.startIndex...newlineIndex)
-            if !lineData.isEmpty {
-                lines.append(lineData)
-            }
-        }
-        return lines
     }
 }

@@ -76,9 +76,7 @@ struct K9App: App {
 
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        store.selectTab(.settings)
-                    }
+                    store.selectTab(.settings)
                 }
                 .keyboardShortcut(",", modifiers: [.command])
             }
@@ -132,58 +130,42 @@ struct K9App: App {
                 Divider()
 
                 Button(K9Tab.overview.title) {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        store.selectTab(.overview)
-                    }
+                    store.selectTab(.overview)
                 }
                 .keyboardShortcut("1", modifiers: [.command])
 
                 Button("Workbench") {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        store.selectTab(.workbench)
-                    }
+                    store.selectTab(.workbench)
                 }
                 .keyboardShortcut("2", modifiers: [.command])
 
                 Button("Pull Requests") {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        store.selectTab(.prs)
-                    }
+                    store.selectTab(.prs)
                 }
                 .keyboardShortcut("3", modifiers: [.command])
 
                 Button("Issues") {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        store.selectTab(.issues)
-                    }
+                    store.selectTab(.issues)
                 }
                 .keyboardShortcut("4", modifiers: [.command])
 
                 Button("Feature Evaluation") {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        store.selectTab(.evaluations)
-                    }
+                    store.selectTab(.evaluations)
                 }
                 .keyboardShortcut("5", modifiers: [.command])
 
                 Button("Local Branches") {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        store.selectTab(.local)
-                    }
+                    store.selectTab(.local)
                 }
                 .keyboardShortcut("6", modifiers: [.command])
 
                 Button("Live Rex") {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        store.selectTab(.liveRex)
-                    }
+                    store.selectTab(.liveRex)
                 }
                 .keyboardShortcut("8", modifiers: [.command])
 
                 Button("Runtime & Logs") {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        store.selectTab(.runtime)
-                    }
+                    store.selectTab(.runtime)
                 }
                 .keyboardShortcut("9", modifiers: [.command])
 
@@ -191,9 +173,7 @@ struct K9App: App {
 
                 Button("Open Live Rex Terminal") {
                     if store.selectedTab.showsTaskList, store.activeInspectorTask != nil {
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                            store.inspectorTab = .liveRex
-                        }
+                        store.inspectorTab = .liveRex
                     } else if store.selectedTab == .workbench,
                               let task = store.selectedWorkbenchTaskId.flatMap({ store.task(for: $0) })
                     {

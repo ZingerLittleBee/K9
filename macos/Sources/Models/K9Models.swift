@@ -1633,6 +1633,12 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let ciActionRequiredCount: Int
     public let conflictFiles: [String]
     public let relatedPRs: [RelatedPRRecord]
+    public let reviewThreads: [ReviewThreadItem]
+    public let interrogateReport: InterrogateReport?
+    public let decisionBriefing: DecisionBriefing?
+    public let issueBrief: IssueBrief?
+    public let commentSlopReport: CommentSlopReport?
+    public let followupMessages: [FollowupMessage]
     public let updatedAtDate: Date?
     public let latestCommentAtDate: Date?
     public let githubSyncedAtDate: Date?
@@ -1882,7 +1888,16 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         updatedAt = try container.decode(String.self, forKey: .updatedAt)
         startedAt = try container.decodeIfPresent(String.self, forKey: .startedAt)
         finishedAt = try container.decodeIfPresent(String.self, forKey: .finishedAt)
-        let needsJsonDecode = fixesJson != nil || ciChecksJson != nil || conflictFilesJson != nil || relatedPrsJson != nil
+        let needsJsonDecode = fixesJson != nil
+            || ciChecksJson != nil
+            || conflictFilesJson != nil
+            || relatedPrsJson != nil
+            || reviewThreadsJson != nil
+            || interrogateReportJson != nil
+            || decisionBriefJson != nil
+            || issueBriefJson != nil
+            || commentSlopJson != nil
+            || followupMessagesJson != nil
         let jsonDecoder = needsJsonDecode ? JSONDecoder() : nil
         if let jsonDecoder, let fixesJson, let data = fixesJson.data(using: .utf8),
            let list = try? jsonDecoder.decode([String].self, from: data) {
@@ -1921,6 +1936,39 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             relatedPRs = wrapped.compactMap(\.value)
         } else {
             relatedPRs = []
+        }
+        if let jsonDecoder, let reviewThreadsJson, let data = reviewThreadsJson.data(using: .utf8),
+           let list = try? jsonDecoder.decode([ReviewThreadItem].self, from: data) {
+            reviewThreads = list
+        } else {
+            reviewThreads = []
+        }
+        if let jsonDecoder, let interrogateReportJson, let data = interrogateReportJson.data(using: .utf8) {
+            interrogateReport = try? jsonDecoder.decode(InterrogateReport.self, from: data)
+        } else {
+            interrogateReport = nil
+        }
+        if let jsonDecoder, let decisionBriefJson, let data = decisionBriefJson.data(using: .utf8) {
+            decisionBriefing = try? jsonDecoder.decode(DecisionBriefing.self, from: data)
+        } else {
+            decisionBriefing = nil
+        }
+        if let jsonDecoder, let issueBriefJson, let data = issueBriefJson.data(using: .utf8),
+           let brief = try? jsonDecoder.decode(IssueBrief.self, from: data), !brief.isEmpty {
+            issueBrief = brief
+        } else {
+            issueBrief = nil
+        }
+        if let jsonDecoder, let commentSlopJson, let data = commentSlopJson.data(using: .utf8) {
+            commentSlopReport = try? jsonDecoder.decode(CommentSlopReport.self, from: data)
+        } else {
+            commentSlopReport = nil
+        }
+        if let jsonDecoder, let followupMessagesJson, let data = followupMessagesJson.data(using: .utf8),
+           let list = try? jsonDecoder.decode([FollowupMessage].self, from: data) {
+            followupMessages = list
+        } else {
+            followupMessages = []
         }
         updatedAtDate = K9Formatter.parseISO(updatedAt)
         latestCommentAtDate = K9Formatter.parseISO(latestCommentAt)
@@ -2037,11 +2085,6 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             && status != .stalled
     }
 
-    public var reviewThreads: [ReviewThreadItem] {
-        guard let reviewThreadsJson, let data = reviewThreadsJson.data(using: .utf8) else { return [] }
-        return (try? JSONDecoder().decode([ReviewThreadItem].self, from: data)) ?? []
-    }
-
     public var blockerTierEnum: BlockerTier? {
         blockerTier.flatMap(BlockerTier.init(rawValue:))
     }
@@ -2052,16 +2095,6 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
 
     public var verifierVerdictEnum: VerifierVerdict? {
         verifierVerdict.flatMap(VerifierVerdict.init(rawValue:))
-    }
-
-    public var interrogateReport: InterrogateReport? {
-        guard let interrogateReportJson, let data = interrogateReportJson.data(using: .utf8) else { return nil }
-        return try? JSONDecoder().decode(InterrogateReport.self, from: data)
-    }
-
-    public var decisionBriefing: DecisionBriefing? {
-        guard let decisionBriefJson, let data = decisionBriefJson.data(using: .utf8) else { return nil }
-        return try? JSONDecoder().decode(DecisionBriefing.self, from: data)
     }
 
     public var pendingDecisionAfterRun: String? {
@@ -2090,18 +2123,6 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         return text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : text
     }
 
-    public var issueBrief: IssueBrief? {
-        guard let issueBriefJson, let data = issueBriefJson.data(using: .utf8),
-              let brief = try? JSONDecoder().decode(IssueBrief.self, from: data), !brief.isEmpty
-        else { return nil }
-        return brief
-    }
-
-    public var commentSlopReport: CommentSlopReport? {
-        guard let commentSlopJson, let data = commentSlopJson.data(using: .utf8) else { return nil }
-        return try? JSONDecoder().decode(CommentSlopReport.self, from: data)
-    }
-
     public var showsQualityGates: Bool {
         (isPR || isLocal) && status != .archived
     }
@@ -2118,11 +2139,6 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             return .reviewFindings
         }
         return nil
-    }
-
-    public var followupMessages: [FollowupMessage] {
-        guard let followupMessagesJson, let data = followupMessagesJson.data(using: .utf8) else { return [] }
-        return (try? JSONDecoder().decode([FollowupMessage].self, from: data)) ?? []
     }
 
     public var isIOSRepo: Bool { repoPlatform == "ios" }
@@ -5231,6 +5247,47 @@ public struct IpcEvent: Decodable, Sendable {
     }
 }
 
+public struct IpcTypedEvent<T: Decodable & Sendable>: Decodable, Sendable {
+    public let type: IpcEventType
+    public let id: String?
+    public let ok: Bool?
+    public let error: String?
+    public let data: T?
+    public let snapshot: ServerSnapshot?
+
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case id
+        case ok
+        case error
+        case data
+        case snapshot
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        type = try container.decode(IpcEventType.self, forKey: .type)
+        id = try container.decodeIfPresent(String.self, forKey: .id)
+        ok = try container.decodeIfPresent(Bool.self, forKey: .ok)
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+        data = try? container.decodeIfPresent(T.self, forKey: .data)
+        snapshot = try? container.decodeIfPresent(ServerSnapshot.self, forKey: .snapshot)
+    }
+
+    private init(type: IpcEventType, id: String?, ok: Bool?, error: String?, data: T?, snapshot: ServerSnapshot?) {
+        self.type = type
+        self.id = id
+        self.ok = ok
+        self.error = error
+        self.data = data
+        self.snapshot = snapshot
+    }
+
+    func replacingError(_ error: String) -> IpcTypedEvent<T> {
+        IpcTypedEvent(type: type, id: id, ok: ok, error: error, data: data, snapshot: snapshot)
+    }
+}
+
 public struct K9NavigationLocation: Hashable, Sendable {
     public let tab: K9Tab
     public let taskId: String?
@@ -5635,27 +5692,107 @@ public struct K9OverviewItem: Identifiable, Hashable, Sendable {
 }
 
 public enum K9Formatter {
-    private static let isoWithFraction: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
+    private static func daysFromCivil(year y0: Int, month m: Int, day d: Int) -> Int64 {
+        let y = Int64(m <= 2 ? y0 - 1 : y0)
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let mp = Int64(m > 2 ? m - 3 : m + 9)
+        let doy = (153 * mp + 2) / 5 + Int64(d) - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146097 + doe - 719468
+    }
 
-    private static let isoStandard: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter
-    }()
+    private static func parseISOFast(_ value: String) -> Date? {
+        var copy = value
+        return copy.withUTF8 { bytes in
+            let count = bytes.count
+            guard count >= 20 else { return nil }
+            func digit(_ index: Int) -> Int? {
+                let b = bytes[index]
+                guard b >= 0x30 && b <= 0x39 else { return nil }
+                return Int(b - 0x30)
+            }
+            func twoDigits(_ index: Int) -> Int? {
+                guard let a = digit(index), let b = digit(index + 1) else { return nil }
+                return a * 10 + b
+            }
+            guard let y0 = digit(0), let y1 = digit(1), let y2 = digit(2), let y3 = digit(3),
+                  bytes[4] == 0x2D,
+                  let month = twoDigits(5),
+                  bytes[7] == 0x2D,
+                  let day = twoDigits(8),
+                  (bytes[10] == 0x54 || bytes[10] == 0x74 || bytes[10] == 0x20),
+                  let hour = twoDigits(11),
+                  bytes[13] == 0x3A,
+                  let minute = twoDigits(14),
+                  bytes[16] == 0x3A,
+                  let second = twoDigits(17)
+            else { return nil }
+            let year = y0 * 1000 + y1 * 100 + y2 * 10 + y3
+            guard month >= 1, month <= 12,
+                  day >= 1, day <= 31,
+                  hour >= 0, hour <= 23,
+                  minute >= 0, minute <= 59,
+                  second >= 0, second <= 60
+            else { return nil }
 
-    private static let shortTimeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
-        return formatter
-    }()
+            var idx = 19
+            var fractionalSeconds: Double = 0
+            if idx < count && (bytes[idx] == 0x2E || bytes[idx] == 0x2C) {
+                idx += 1
+                let fracStart = idx
+                var scale: Double = 0.1
+                while idx < count, let d = digit(idx) {
+                    if idx - fracStart < 9 {
+                        fractionalSeconds += Double(d) * scale
+                        scale *= 0.1
+                    }
+                    idx += 1
+                }
+                guard idx > fracStart else { return nil }
+            }
+
+            guard idx < count else { return nil }
+            let tzByte = bytes[idx]
+            let tzOffsetSeconds: Int64
+            if tzByte == 0x5A || tzByte == 0x7A {
+                guard idx + 1 == count else { return nil }
+                tzOffsetSeconds = 0
+            } else if tzByte == 0x2B || tzByte == 0x2D {
+                let sign: Int64 = tzByte == 0x2B ? 1 : -1
+                idx += 1
+                guard idx + 2 <= count, let tzHour = twoDigits(idx), tzHour <= 23 else { return nil }
+                idx += 2
+                let tzMinute: Int
+                if idx == count {
+                    tzMinute = 0
+                } else if bytes[idx] == 0x3A {
+                    guard idx + 3 == count, let m = twoDigits(idx + 1), m <= 59 else { return nil }
+                    tzMinute = m
+                } else {
+                    guard idx + 2 == count, let m = twoDigits(idx), m <= 59 else { return nil }
+                    tzMinute = m
+                }
+                tzOffsetSeconds = sign * Int64(tzHour * 3600 + tzMinute * 60)
+            } else {
+                return nil
+            }
+
+            let days = daysFromCivil(year: year, month: month, day: day)
+            let epochSeconds = days * 86400 + Int64(hour * 3600 + minute * 60 + second) - tzOffsetSeconds
+            return Date(timeIntervalSince1970: Double(epochSeconds) + fractionalSeconds)
+        }
+    }
 
     public static func parseISO(_ value: String?) -> Date? {
         guard let value, !value.isEmpty else { return nil }
-        return isoWithFraction.date(from: value) ?? isoStandard.date(from: value)
+        if let fast = parseISOFast(value) {
+            return fast
+        }
+        if let parsed = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value) {
+            return parsed
+        }
+        return try? Date.ISO8601FormatStyle().parse(value)
     }
 
     public static func formatAge(_ date: Date?, relativeTo now: Date = Date()) -> String {
@@ -5682,7 +5819,8 @@ public enum K9Formatter {
 
     public static func formatShortTime(_ iso: String?) -> String {
         guard let date = parseISO(iso) else { return "-" }
-        return shortTimeFormatter.string(from: date)
+        let parts = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
+        return String(format: "%02d:%02d:%02d", parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0)
     }
 
     public static func usd(_ value: Double) -> String {

@@ -3,6 +3,70 @@ import Foundation
 import Observation
 import os
 
+private final class K9SnapshotCoalescer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var latestSnapshot: ServerSnapshot?
+    private var isScheduled = false
+
+    func submit(_ snapshot: ServerSnapshot, deliver: @escaping @MainActor @Sendable (ServerSnapshot) -> Void) {
+        lock.lock()
+        latestSnapshot = snapshot
+        let shouldSchedule = !isScheduled
+        if shouldSchedule {
+            isScheduled = true
+        }
+        lock.unlock()
+        guard shouldSchedule else { return }
+        Task { @MainActor in
+            while let next = self.takeNext() {
+                deliver(next)
+            }
+        }
+    }
+
+    private func takeNext() -> ServerSnapshot? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let next = latestSnapshot {
+            latestSnapshot = nil
+            return next
+        }
+        isScheduled = false
+        return nil
+    }
+
+    func clear() {
+        lock.lock()
+        latestSnapshot = nil
+        lock.unlock()
+    }
+}
+
+private struct WorkbenchSessionEnvelope: Decodable, Sendable {
+    let session: WorkbenchSession?
+}
+
+private struct TaskConversationEnvelope: Decodable, Sendable {
+    let messages: [FollowupMessage]?
+}
+
+private struct DecisionLogEnvelope: Decodable, Sendable {
+    let entries: [DecisionLogEntry]?
+}
+
+private struct TaskApiUsageEnvelope: Decodable, Sendable {
+    let usage: TaskApiUsage?
+}
+
+private struct ReflectReportEnvelope: Decodable, Sendable {
+    let report: ReflectReport?
+}
+
+private struct TaskPatchEnvelope: Decodable, Sendable {
+    let task: TaskRecord?
+    let refreshed: Bool?
+}
+
 @Observable
 @MainActor
 public final class K9Store {
@@ -25,8 +89,12 @@ public final class K9Store {
     public private(set) var simulators: [SimulatorLease] = []
     public private(set) var simulatorLimit: Int?
     public private(set) var simulatorLeaseByUdid: [String: SimulatorLease] = [:]
+    public private(set) var busySimulatorCount: Int = 0
+    public private(set) var bootedSimulatorCount: Int = 0
     public private(set) var previews: [WebPreview] = []
+    public private(set) var scopedPreviews: [WebPreview] = []
     public private(set) var rexSessions: [RexSessionInfo] = []
+    public private(set) var openRunsByTaskId: [String: [OpenRun]] = [:]
     public private(set) var autonomyConfig: AutonomyConfig = .default
     public private(set) var isProjectAware: Bool = false
     public private(set) var projects: [ProjectSummary] = []
@@ -36,6 +104,29 @@ public final class K9Store {
     public private(set) var drafts: [DraftRecord] = []
     public private(set) var allTasks: [TaskRecord] = []
     public private(set) var allDrafts: [DraftRecord] = []
+    public private(set) var tasksById: [String: TaskRecord] = [:]
+    private var scopedTasksById: [String: TaskRecord] = [:]
+    private var workbenchSessionsById: [String: WorkbenchSessionSummary] = [:]
+    public private(set) var overviewItems: [K9OverviewItem] = []
+    public private(set) var waitingOnYouCount: Int = 0
+    public private(set) var filteredPRTasks: [TaskRecord] = []
+    public private(set) var filteredIssueTasks: [TaskRecord] = []
+    public private(set) var filteredEvaluationTasks: [TaskRecord] = []
+    public private(set) var filteredLocalTasks: [TaskRecord] = []
+    public private(set) var visibleWorkbenchSessions: [WorkbenchSessionSummary] = []
+    private var activeWorkbenchSessionCount: Int = 0
+    private var archivedWorkbenchSessionCount: Int = 0
+    public private(set) var runningCount: Int = 0
+    public private(set) var allAwaitingInputCount: Int = 0
+    public private(set) var awaitingInputCount: Int = 0
+    public private(set) var hasUnreadPRComments: Bool = false
+    public private(set) var hasUnreadIssueComments: Bool = false
+    public private(set) var prOnHoldCount: Int = 0
+    public private(set) var issueOnHoldCount: Int = 0
+    public private(set) var localOnHoldCount: Int = 0
+    public private(set) var hasOpenPRTasksInScope: Bool = false
+    public private(set) var hasOpenIssueTasksInScope: Bool = false
+    private var k9RexWindowCount: Int = 0
     public private(set) var projectScopeId: String?
     public private(set) var repoFilterKey: String?
     public private(set) var hasMultipleRepos = false
@@ -50,9 +141,11 @@ public final class K9Store {
     public var selectedTab: K9Tab = .overview {
         didSet {
             if oldValue != selectedTab {
-                ensureValidSelection()
-                revealSelectedOverviewTask()
-                noteNavigationChange()
+                performNavigationTransaction {
+                    ensureValidSelection()
+                    revealSelectedOverviewTask()
+                    noteNavigationChange()
+                }
                 if selectedTab.showsTaskList || selectedTab == .workbench {
                     refreshVisibleTaskArtifactsIfNeeded()
                 }
@@ -65,6 +158,7 @@ public final class K9Store {
     public var filterMode: K9FilterMode = .active {
         didSet {
             if oldValue != filterMode {
+                recomputeFilteredLists()
                 adjustSelectionQuietly { ensureValidSelection() }
             }
         }
@@ -72,6 +166,8 @@ public final class K9Store {
     public var searchQuery: String = "" {
         didSet {
             if oldValue != searchQuery {
+                recomputeFilteredLists()
+                recomputeOverviewItems()
                 adjustSelectionQuietly { ensureValidSelection() }
             }
         }
@@ -79,7 +175,9 @@ public final class K9Store {
     public var selectedTaskId: String? {
         didSet {
             if oldValue != selectedTaskId {
-                userOpenedTaskId = nil
+                if !isSettingUserOpenedTask && userOpenedTaskId != nil {
+                    userOpenedTaskId = nil
+                }
                 revealSelectedOverviewTask()
                 handleSelectedTaskChanged()
                 noteNavigationChange()
@@ -94,12 +192,12 @@ public final class K9Store {
             UserDefaults.standard.set(collapsedOverviewGroups.map(\.rawValue).sorted(), forKey: Self.collapsedOverviewGroupsDefaultsKey)
         }
     }
-    private var turnAdvanceTaskId: String?
-    private var turnAdvanceOrder: [String] = []
-    private var turnAdvanceItem: K9OverviewItem?
-    private var turnAdvancePrecedingId: String?
+    @ObservationIgnored private var turnAdvanceTaskId: String?
+    @ObservationIgnored private var turnAdvanceOrder: [String] = []
+    @ObservationIgnored private var turnAdvanceItem: K9OverviewItem?
+    @ObservationIgnored private var turnAdvancePrecedingId: String?
     public private(set) var turnHandoff: K9TurnHandoff?
-    private var handledRowExpiry: Task<Void, Never>?
+    @ObservationIgnored private var handledRowExpiry: Task<Void, Never>?
     public private(set) var userOpenedTaskId: String?
     public var noticeMessage: String?
     public var outdatedServer: K9OutdatedServer?
@@ -119,9 +217,12 @@ public final class K9Store {
     }
     public private(set) var navigationBackStack: [K9NavigationLocation] = []
     public private(set) var navigationForwardStack: [K9NavigationLocation] = []
-    private var committedNavigationLocation: K9NavigationLocation?
-    private var isNavigationCommitScheduled = false
-    private var isAdjustingSelectionQuietly = false
+    @ObservationIgnored private var committedNavigationLocation: K9NavigationLocation?
+    @ObservationIgnored private var isInNavigationTransaction = false
+    @ObservationIgnored private var hasPendingNavigationCommit = false
+    @ObservationIgnored private var isAdjustingSelectionQuietly = false
+    @ObservationIgnored private var isSettingUserOpenedTask = false
+    @ObservationIgnored private var suppressArchivedSessionAutoSelect = false
     private static let navigationHistoryLimit = 50
     public var activeSimulatorUdid: String? = nil
     public var activePreviewTaskId: String? = nil
@@ -167,7 +268,7 @@ public final class K9Store {
         didSet {
             guard oldValue != selectedWorkbenchTaskId else { return }
             if let selectedWorkbenchTaskId {
-                reloadArtifacts(for: selectedWorkbenchTaskId)
+                reloadArtifacts(for: selectedWorkbenchTaskId, force: false)
             } else if selectedTab == .workbench, let selectedWorkbenchSessionId {
                 unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
             }
@@ -177,7 +278,10 @@ public final class K9Store {
     public var showsArchivedWorkbenchSessions = false {
         didSet {
             if oldValue != showsArchivedWorkbenchSessions {
-                selectedWorkbenchSessionId = visibleWorkbenchSessions.first?.id
+                recomputeVisibleWorkbenchSessions()
+                if !suppressArchivedSessionAutoSelect {
+                    selectedWorkbenchSessionId = visibleWorkbenchSessions.first?.id
+                }
             }
         }
     }
@@ -189,8 +293,8 @@ public final class K9Store {
     public private(set) var queuedWorkbenchMessages: [String: WorkbenchOutgoing] = [:]
     public private(set) var pendingWorkbenchMessage: String?
     public private(set) var pendingWorkbenchImages: [WorkbenchMessageImage] = []
-    private var workbenchLoadedRevisions: [String: String] = [:]
-    private var workbenchLoadingIds: Set<String> = []
+    @ObservationIgnored private var workbenchLoadedRevisions: [String: String] = [:]
+    @ObservationIgnored private var workbenchLoadingIds: Set<String> = []
     public private(set) var resolvingWorkbenchActionIds: Set<String> = []
     public private(set) var fixingCITaskId: String?
     public private(set) var approvingCIWorkflowsTaskId: String?
@@ -208,7 +312,7 @@ public final class K9Store {
     public var decisionLogByTaskId: [String: [DecisionLogEntry]] = [:]
     public var taskApiUsageByTaskId: [String: TaskApiUsage] = [:]
     public private(set) var taskCommentsByTaskId: [String: TaskCommentsResponse] = [:]
-    private var commentsReadRequests: [String: String] = [:]
+    @ObservationIgnored private var commentsReadRequests: [String: String] = [:]
     public private(set) var refreshingTaskIds: Set<String> = []
     public var taskConversationByTaskId: [String: [FollowupMessage]] = [:]
     public var rexConversationsByTaskId: [String: TaskRexConversationsResponse] = [:]
@@ -247,6 +351,9 @@ public final class K9Store {
     public let client: K9SocketClient
     public let terminalManager = K9TerminalManager()
 
+    @ObservationIgnored internal var tasksVersion: Int = 0
+    @ObservationIgnored internal var rexSessionsVersion: Int = 0
+    @ObservationIgnored private let snapshotCoalescer = K9SnapshotCoalescer()
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var didRestartOutdatedServer = false
     @ObservationIgnored private var restartedForOutdatedServer = false
@@ -254,10 +361,25 @@ public final class K9Store {
     @ObservationIgnored private var needsSettingsReload = false
     @ObservationIgnored private var isRefreshingSettings = false
     @ObservationIgnored private var settingsLoadTask: Task<Void, Never>?
+    @ObservationIgnored private var lastSettingsLoadedAt: Date?
+    @ObservationIgnored private var lastSettingsProbedGitHub = false
     @ObservationIgnored private var lastLoadedSignatureByTaskId: [String: String] = [:]
     @ObservationIgnored private var artifactReloadGenerationByTaskId: [String: Int] = [:]
     @ObservationIgnored private var diffSummaryByTaskId: [String: WorktreeDiffSummary] = [:]
     @ObservationIgnored private var diffLoadingSignatures: Set<String> = []
+    @ObservationIgnored private var worktreeDiffDebounceTask: Task<Void, Never>?
+    @ObservationIgnored private var refreshTaskDebounceTask: Task<Void, Never>?
+    @ObservationIgnored private var lastTaskRefreshAttemptByTaskId: [String: Date] = [:]
+    @ObservationIgnored private var artifactPrefetchTask: Task<Void, Never>?
+    @ObservationIgnored private var didPrefetchInitialArtifacts = false
+    @ObservationIgnored private var didPrefetchWorkbenchSessions = false
+    @ObservationIgnored private var conversationLoadedKeyByTaskId: [String: String] = [:]
+    @ObservationIgnored private var inFlightConversationTaskIds: Set<String> = []
+    @ObservationIgnored private var apiUsageLoadedKeyByTaskId: [String: String] = [:]
+    @ObservationIgnored private var inFlightApiUsageTaskIds: Set<String> = []
+    @ObservationIgnored private var commentsLoadedKeyByTaskId: [String: String] = [:]
+    @ObservationIgnored private var inFlightCommentsTaskIds: Set<String> = []
+    @ObservationIgnored private var openRunsList: [OpenRun] = []
     @ObservationIgnored private var followupDraftPersistTask: Task<Void, Never>?
     @ObservationIgnored private var didRestoreScope = false
 
@@ -419,8 +541,6 @@ public final class K9Store {
     public var scopeHasWebRepo: Bool { scopeHasRepo(where: \.isWeb) }
     public var scopeHasGitHubRepo: Bool { !isProjectAware || scopeHasRepo(where: \.githubSync) }
     public var anyRepoHasGitHubSync: Bool { !isProjectAware || allRepos.contains(where: \.githubSync) }
-    public var hasOpenPRTasksInScope: Bool { tasks.contains { $0.kind == .pr && $0.status != .archived } }
-    public var hasOpenIssueTasksInScope: Bool { tasks.contains { $0.isIssue && $0.status != .archived } }
 
     public func isTabVisible(_ tab: K9Tab) -> Bool {
         switch tab {
@@ -438,12 +558,6 @@ public final class K9Store {
             return allRepos.first { $0.key == repoFilterKey }.map(matches) ?? false
         }
         return scopeRepos.contains(where: matches)
-    }
-
-    public var scopedPreviews: [WebPreview] {
-        previews.filter { preview in
-            task(for: preview.taskId).map { isInScope($0) && $0.status != .archived } ?? false
-        }
     }
 
     public func preview(forTaskId taskId: String) -> WebPreview? {
@@ -499,48 +613,82 @@ public final class K9Store {
         return scopeRepos.count == 1 ? scopeRepos[0].key : nil
     }
 
-    public var filteredPRTasks: [TaskRecord] {
+    private func recomputeFilteredLists() {
         let query = normalizedSearchQuery
-        let matching = tasks
-            .filter { task in
-                task.kind == .pr
-                    && filterMode.matches(task)
-                    && matchesSearch(task, query: query)
+        var prs: [TaskRecord] = []
+        var issues: [TaskRecord] = []
+        var evals: [TaskRecord] = []
+        var locals: [TaskRecord] = []
+        for task in tasks {
+            guard filterMode.matches(task), matchesSearch(task, query: query) else { continue }
+            switch task.kind {
+            case .pr:
+                prs.append(task)
+            case .issueBug, .issueFeature, .issueQuestion:
+                issues.append(task)
+            case .featureEval:
+                evals.append(task)
+            case .local:
+                locals.append(task)
             }
-        return sortedForFilterMode(matching, by: Self.newestFirstOrder)
+        }
+        let sortedPRs = sortedForFilterMode(prs, by: Self.newestFirstOrder)
+        let sortedIssues = sortedForFilterMode(issues, by: Self.newestFirstOrder)
+        let sortedEvals = sortedForFilterMode(evals, by: Self.stableEvaluationOrder)
+        let sortedLocals = sortedForFilterMode(locals, by: Self.stableTaskOrder)
+        if filteredPRTasks != sortedPRs {
+            filteredPRTasks = sortedPRs
+        }
+        if filteredIssueTasks != sortedIssues {
+            filteredIssueTasks = sortedIssues
+        }
+        if filteredEvaluationTasks != sortedEvals {
+            filteredEvaluationTasks = sortedEvals
+        }
+        if filteredLocalTasks != sortedLocals {
+            filteredLocalTasks = sortedLocals
+        }
     }
 
-    public var filteredIssueTasks: [TaskRecord] {
-        let query = normalizedSearchQuery
-        let matching = tasks
-            .filter { task in
-                task.isIssue
-                    && filterMode.matches(task)
-                    && matchesSearch(task, query: query)
-            }
-        return sortedForFilterMode(matching, by: Self.newestFirstOrder)
+    private func recomputeOverviewItems() {
+        let next = buildOverviewItems(applyingSearch: true)
+        if overviewItems != next {
+            overviewItems = next
+        }
     }
 
-    public var filteredEvaluationTasks: [TaskRecord] {
-        let query = normalizedSearchQuery
-        let matching = tasks
-            .filter { task in
-                task.isFeatureEval
-                    && filterMode.matches(task)
-                    && matchesSearch(task, query: query)
+    private func recomputeVisibleWorkbenchSessions() {
+        var visible: [WorkbenchSessionSummary] = []
+        var activeCount = 0
+        var archivedCount = 0
+        for session in workbench.sessions where isWorkbenchSessionInScope(session) {
+            if session.isArchived {
+                archivedCount += 1
+            } else {
+                activeCount += 1
             }
-        return sortedForFilterMode(matching, by: Self.stableEvaluationOrder)
+            if session.isArchived == showsArchivedWorkbenchSessions {
+                visible.append(session)
+            }
+        }
+        if visibleWorkbenchSessions != visible {
+            visibleWorkbenchSessions = visible
+        }
+        if activeWorkbenchSessionCount != activeCount {
+            activeWorkbenchSessionCount = activeCount
+        }
+        if archivedWorkbenchSessionCount != archivedCount {
+            archivedWorkbenchSessionCount = archivedCount
+        }
     }
 
-    public var filteredLocalTasks: [TaskRecord] {
-        let query = normalizedSearchQuery
-        let matching = tasks
-            .filter { task in
-                task.isLocal
-                    && filterMode.matches(task)
-                    && matchesSearch(task, query: query)
-            }
-        return sortedForFilterMode(matching, by: Self.stableTaskOrder)
+    private func recomputeScopedPreviews() {
+        let next = previews.filter { preview in
+            task(for: preview.taskId).map { isInScope($0) && $0.status != .archived } ?? false
+        }
+        if scopedPreviews != next {
+            scopedPreviews = next
+        }
     }
 
     private func sortedForFilterMode(
@@ -573,12 +721,8 @@ public final class K9Store {
         }
     }
 
-    public var visibleWorkbenchSessions: [WorkbenchSessionSummary] {
-        workbench.sessions.filter { $0.isArchived == showsArchivedWorkbenchSessions && isWorkbenchSessionInScope($0) }
-    }
-
     public func workbenchSessionCount(archived: Bool) -> Int {
-        workbench.sessions.filter { $0.isArchived == archived && isWorkbenchSessionInScope($0) }.count
+        archived ? archivedWorkbenchSessionCount : activeWorkbenchSessionCount
     }
 
     public func isWorkbenchSessionInScope(_ session: WorkbenchSessionSummary) -> Bool {
@@ -597,7 +741,7 @@ public final class K9Store {
 
     public var selectedWorkbenchSession: WorkbenchSessionSummary? {
         guard let selectedWorkbenchSessionId else { return nil }
-        return workbench.sessions.first { $0.id == selectedWorkbenchSessionId }
+        return workbenchSessionsById[selectedWorkbenchSessionId]
     }
 
     public var selectedWorkbenchMessages: [WorkbenchMessage]? {
@@ -662,14 +806,6 @@ public final class K9Store {
             return lhs.number > rhs.number
         }
         return lhs.id < rhs.id
-    }
-
-    public var overviewItems: [K9OverviewItem] {
-        buildOverviewItems(applyingSearch: true)
-    }
-
-    public var waitingOnYouCount: Int {
-        buildOverviewItems(applyingSearch: false).filter { $0.group.owner == .you }.count
     }
 
     public func turnGroup(for task: TaskRecord) -> K9TurnGroup? {
@@ -811,49 +947,9 @@ public final class K9Store {
         task(for: taskId)?.displayNumber ?? taskId
     }
 
-    public var hasUnreadPRComments: Bool {
-        tasks.contains { $0.kind == .pr && $0.hasUnreadComments }
-    }
-
-    public var hasUnreadIssueComments: Bool {
-        tasks.contains { $0.isIssue && $0.hasUnreadComments }
-    }
-
-    public var prOnHoldCount: Int {
-        tasks.filter { $0.kind == .pr && $0.status == .onHold }.count
-    }
-
-    public var issueOnHoldCount: Int {
-        tasks.filter { $0.isIssue && $0.status == .onHold }.count
-    }
-
-    public var localOnHoldCount: Int {
-        tasks.filter { $0.isLocal && $0.status == .onHold }.count
-    }
-
-    public var runningCount: Int {
-        allTasks.filter { $0.status == .running || $0.status == .awaitingInput }.count
-    }
-
-    public var allAwaitingInputCount: Int {
-        allTasks.filter { $0.status == .awaitingInput }.count
-    }
-
-    public var awaitingInputCount: Int {
-        tasks.filter { $0.status == .awaitingInput }.count
-    }
-
-    public var busySimulatorCount: Int {
-        simulators.filter(\.isBusy).count
-    }
-
-    public var bootedSimulatorCount: Int {
-        simulators.filter { $0.booted == true }.count
-    }
-
     public var selectedTask: TaskRecord? {
         guard let selectedTaskId else { return nil }
-        return tasks.first { $0.id == selectedTaskId }
+        return scopedTasksById[selectedTaskId]
     }
 
     public var activeInspectorTask: TaskRecord? {
@@ -866,7 +962,7 @@ public final class K9Store {
     }
 
     public func task(for id: String) -> TaskRecord? {
-        allTasks.first { $0.id == id }
+        tasksById[id]
     }
 
     public func drafts(for taskId: String) -> [DraftRecord] {
@@ -879,7 +975,7 @@ public final class K9Store {
 
     public func simulator(for udid: String?) -> SimulatorLease? {
         guard let udid, !udid.isEmpty else { return nil }
-        return simulators.first { $0.udid == udid }
+        return simulatorLeaseByUdid[udid]
     }
 
     public func followupMessages(for task: TaskRecord) -> [FollowupMessage] {
@@ -902,22 +998,44 @@ public final class K9Store {
         return merged
     }
 
+    private func conversationCacheKey(for taskId: String) -> String? {
+        guard let task = task(for: taskId) else { return nil }
+        if task.status.isRunningLike || !(openRunsByTaskId[taskId]?.isEmpty ?? true) {
+            return nil
+        }
+        return "\(task.updatedAt)|\(task.status.rawValue)|\(task.followupMessages.count)"
+    }
+
     public func fetchTaskConversation(for taskId: String) async {
         guard connectionState.isConnected else { return }
+        let cacheKey = conversationCacheKey(for: taskId)
+        if let cacheKey,
+           taskConversationByTaskId[taskId] != nil,
+           conversationLoadedKeyByTaskId[taskId] == cacheKey
+        {
+            return
+        }
+        guard !inFlightConversationTaskIds.contains(taskId) else { return }
+        inFlightConversationTaskIds.insert(taskId)
+        defer { inFlightConversationTaskIds.remove(taskId) }
         var messages: [FollowupMessage]?
         do {
             let response = try await client.send(
                 action: .getTaskConversation,
                 payload: ["task_id": .string(taskId)],
-                timeoutSeconds: 15.0
+                timeoutSeconds: 15.0,
+                decoding: TaskConversationEnvelope.self
             )
             if response.ok == true {
-                messages = response.data?["messages"]?.decoded(as: [FollowupMessage].self)
+                messages = response.data?.messages
             }
         } catch {}
         if let messages {
             if taskConversationByTaskId[taskId] != messages {
                 taskConversationByTaskId[taskId] = messages
+            }
+            if let cacheKey {
+                conversationLoadedKeyByTaskId[taskId] = cacheKey
             }
         } else if taskConversationByTaskId[taskId] == nil {
             taskConversationByTaskId[taskId] = []
@@ -935,11 +1053,10 @@ public final class K9Store {
             let response = try await client.send(
                 action: .getTaskRexConversations,
                 payload: ["task_id": .string(taskId)],
-                timeoutSeconds: 15.0
+                timeoutSeconds: 15.0,
+                decoding: TaskRexConversationsResponse.self
             )
-            if response.ok == true,
-               let decoded = response.data?.decoded(as: TaskRexConversationsResponse.self)
-            {
+            if response.ok == true, let decoded = response.data {
                 if rexConversationsByTaskId[taskId] != decoded {
                     rexConversationsByTaskId[taskId] = decoded
                 }
@@ -955,10 +1072,11 @@ public final class K9Store {
             let response = try await client.send(
                 action: .getFollowupTranscript,
                 payload: ["task_id": .string(taskId), "message_id": .string(messageId)],
-                timeoutSeconds: 15.0
+                timeoutSeconds: 15.0,
+                decoding: FollowupTranscript.self
             )
             if response.ok == true,
-               let transcript = response.data?.decoded(as: FollowupTranscript.self),
+               let transcript = response.data,
                followupTranscriptsByMessageId[messageId] != transcript
             {
                 followupTranscriptsByMessageId[messageId] = transcript
@@ -985,9 +1103,22 @@ public final class K9Store {
                     self.errorMessage = error.localizedDescription
                 }
             }
+            let coalescer = self.snapshotCoalescer
             self.client.startSubscription { [weak self] event in
-                Task { @MainActor [weak self] in
-                    self?.handleStreamEvent(event)
+                switch event {
+                case .snapshot(let incoming):
+                    coalescer.submit(incoming) { [weak self] latest in
+                        self?.handleStreamEvent(.snapshot(latest))
+                    }
+                case .serverShutdown, .serverStopped, .disconnected:
+                    coalescer.clear()
+                    Task { @MainActor [weak self] in
+                        self?.handleStreamEvent(event)
+                    }
+                default:
+                    Task { @MainActor [weak self] in
+                        self?.handleStreamEvent(event)
+                    }
                 }
             }
         }
@@ -1067,42 +1198,60 @@ public final class K9Store {
     }
 
     public var liveRexTabCount: Int {
-        let k9Windows = rexSessions
-            .filter { $0.label == "k9" }
-            .reduce(0) { $0 + $1.windowList.count }
-        return k9Windows + terminalManager.localTabs.count
+        k9RexWindowCount + terminalManager.localTabs.count
     }
 
     public func stop() {
+        snapshotCoalescer.clear()
+        refreshTaskDebounceTask?.cancel()
+        refreshTaskDebounceTask = nil
+        worktreeDiffDebounceTask?.cancel()
+        worktreeDiffDebounceTask = nil
+        artifactPrefetchTask?.cancel()
+        artifactPrefetchTask = nil
         terminalManager.shutdownAll()
         client.stopSubscription()
         hasStarted = false
     }
 
     public func selectTab(_ tab: K9Tab) {
-        selectedTab = tab
+        performNavigationTransaction {
+            selectedTab = tab
+        }
     }
 
     public func selectTask(_ taskId: String?) {
-        selectedTaskId = taskId
-        userOpenedTaskId = taskId
+        performNavigationTransaction {
+            isSettingUserOpenedTask = true
+            defer { isSettingUserOpenedTask = false }
+            selectedTaskId = taskId
+            if userOpenedTaskId != taskId {
+                userOpenedTaskId = taskId
+            }
+        }
     }
 
     public func selectOverviewItem(_ item: K9OverviewItem) {
-        applyOverviewSelection(item)
-        if selectedTaskId == item.task.id {
-            userOpenedTaskId = item.task.id
+        performNavigationTransaction {
+            isSettingUserOpenedTask = true
+            defer { isSettingUserOpenedTask = false }
+            applyOverviewSelection(item)
+            if selectedTaskId == item.task.id, userOpenedTaskId != item.task.id {
+                userOpenedTaskId = item.task.id
+            }
         }
     }
 
     public func selectOverviewOwner(_ owner: K9TurnOwner) {
         guard owner != overviewOwner else { return }
-        overviewOwner = owner
-        let items = overviewItems.filter { $0.group.owner == owner }
-        if let first = visibleOverviewItems(items).first {
-            applyOverviewSelection(first)
-        } else {
-            selectedTaskId = nil
+        performNavigationTransaction {
+            overviewOwner = owner
+            let items = overviewItems.filter { $0.group.owner == owner }
+            if let first = visibleOverviewItems(items).first {
+                applyOverviewSelection(first)
+            } else {
+                selectedTaskId = nil
+            }
         }
     }
 
@@ -1146,38 +1295,45 @@ public final class K9Store {
         repoFilterKey = nil
         storeScopeId(id)
         recomputeScopedLists()
+        recomputeVisibleWorkbenchSessions()
+        recomputeScopedPreviews()
         clearWorkbenchSelectionIfOutOfScope()
         closeStaleSidePanels()
     }
 
     public func setProjectScope(_ id: String?) {
         guard id != projectScopeId else { return }
-        applyScope(id)
-        ensureValidSelection()
-        noteNavigationChange()
+        performNavigationTransaction {
+            applyScope(id)
+            ensureValidSelection()
+            noteNavigationChange()
+        }
     }
 
     public func setRepoFilter(_ key: String?) {
         guard key != repoFilterKey else { return }
         repoFilterKey = key
         recomputeScopedLists()
+        recomputeScopedPreviews()
         closeStaleSidePanels()
         adjustSelectionQuietly { ensureValidSelection() }
     }
 
     private func clearWorkbenchSelectionIfOutOfScope() {
         guard let id = selectedWorkbenchSessionId,
-              let session = workbench.sessions.first(where: { $0.id == id }),
+              let session = workbenchSessionsById[id],
               !isWorkbenchSessionInScope(session) else { return }
         selectedWorkbenchSessionId = nil
     }
 
     public func showTasks(forRepoKey key: String) {
         guard let repo = allRepos.first(where: { $0.key == key }) else { return }
-        setProjectScope(showsProjectSwitcher ? repo.projectId : nil)
-        setRepoFilter(scopeRepos.count > 1 ? key : nil)
-        filterMode = .active
-        selectedTab = repo.githubSync ? .prs : .local
+        performNavigationTransaction {
+            setProjectScope(showsProjectSwitcher ? repo.projectId : nil)
+            setRepoFilter(scopeRepos.count > 1 ? key : nil)
+            filterMode = .active
+            selectedTab = repo.githubSync ? .prs : .local
+        }
     }
 
     public func toggleSidebar() {
@@ -1257,17 +1413,32 @@ public final class K9Store {
         )
     }
 
-    private func noteNavigationChange() {
-        guard !isAdjustingSelectionQuietly, !isNavigationCommitScheduled else { return }
-        isNavigationCommitScheduled = true
-        Task { @MainActor [weak self] in
-            self?.flushNavigationCommit()
+    private func performNavigationTransaction(_ body: () -> Void) {
+        let wasInTransaction = isInNavigationTransaction
+        isInNavigationTransaction = true
+        body()
+        isInNavigationTransaction = wasInTransaction
+        if !wasInTransaction, hasPendingNavigationCommit {
+            commitNavigationNow()
         }
     }
 
+    private func noteNavigationChange() {
+        guard !isAdjustingSelectionQuietly else { return }
+        if isInNavigationTransaction {
+            hasPendingNavigationCommit = true
+            return
+        }
+        commitNavigationNow()
+    }
+
     private func flushNavigationCommit() {
-        guard isNavigationCommitScheduled else { return }
-        isNavigationCommitScheduled = false
+        guard hasPendingNavigationCommit else { return }
+        commitNavigationNow()
+    }
+
+    private func commitNavigationNow() {
+        hasPendingNavigationCommit = false
         let current = currentNavigationLocation
         defer { committedNavigationLocation = current }
         guard let previous = committedNavigationLocation, previous != current else { return }
@@ -1275,7 +1446,9 @@ public final class K9Store {
         if navigationBackStack.count > Self.navigationHistoryLimit {
             navigationBackStack.removeFirst(navigationBackStack.count - Self.navigationHistoryLimit)
         }
-        navigationForwardStack.removeAll()
+        if !navigationForwardStack.isEmpty {
+            navigationForwardStack.removeAll()
+        }
     }
 
     private func adjustSelectionQuietly(_ body: () -> Void) {
@@ -1283,7 +1456,7 @@ public final class K9Store {
         isAdjustingSelectionQuietly = true
         body()
         isAdjustingSelectionQuietly = wasQuiet
-        if !wasQuiet, !isNavigationCommitScheduled {
+        if !wasQuiet, !hasPendingNavigationCommit {
             committedNavigationLocation = currentNavigationLocation
         }
     }
@@ -1298,14 +1471,19 @@ public final class K9Store {
             selectedTab = location.tab
             switch location.tab {
             case .workbench:
-                let session = location.workbenchSessionId.flatMap { id in
-                    workbench.sessions.first { $0.id == id }
+                let session = location.workbenchSessionId.flatMap { workbenchSessionsById[$0] }
+                let targetArchived = session?.isArchived ?? false
+                if showsArchivedWorkbenchSessions != targetArchived {
+                    suppressArchivedSessionAutoSelect = true
+                    showsArchivedWorkbenchSessions = targetArchived
+                    suppressArchivedSessionAutoSelect = false
                 }
-                showsArchivedWorkbenchSessions = session?.isArchived ?? false
                 selectedWorkbenchSessionId = location.workbenchSessionId
                 selectedWorkbenchTaskId = location.workbenchTaskId
             case .overview, .prs, .issues, .evaluations, .local:
+                isSettingUserOpenedTask = true
                 selectedTaskId = location.taskId
+                isSettingUserOpenedTask = false
             case .liveRex, .runtime, .settings:
                 break
             }
@@ -1314,7 +1492,11 @@ public final class K9Store {
             }
         }
         if location.tab.showsTaskList, let taskId = selectedTaskId, location.taskId == taskId {
-            userOpenedTaskId = taskId
+            if userOpenedTaskId != taskId {
+                userOpenedTaskId = taskId
+            }
+        } else if userOpenedTaskId != nil {
+            userOpenedTaskId = nil
         }
         if keepsUnread, let sessionId = location.workbenchSessionId, selectedWorkbenchTaskId != nil {
             unreadWorkbenchSessionIds.insert(sessionId)
@@ -1326,10 +1508,10 @@ public final class K9Store {
             if let id = location.projectScopeId, !(showsProjectSwitcher && projects.contains(where: { $0.id == id })) {
                 return false
             }
-            if let taskId = location.taskId, !allTasks.contains(where: { $0.id == taskId }) {
+            if let taskId = location.taskId, tasksById[taskId] == nil {
                 return false
             }
-            if let sessionId = location.workbenchSessionId, !workbench.sessions.contains(where: { $0.id == sessionId }) {
+            if let sessionId = location.workbenchSessionId, workbenchSessionsById[sessionId] == nil {
                 return false
             }
             return true
@@ -1344,7 +1526,7 @@ public final class K9Store {
                 return false
             }
             guard let sessionId = location.workbenchSessionId else { return true }
-            return workbench.sessions.contains { $0.id == sessionId }
+            return workbenchSessionsById[sessionId] != nil
         case .overview:
             guard let taskId = location.taskId else { return true }
             return overviewItems.contains { $0.task.id == taskId }
@@ -1422,38 +1604,45 @@ public final class K9Store {
     }
 
     public func jumpToTaskDetail(_ task: TaskRecord) {
-        if selectedTab == .liveRex && inspectorTab == .liveRex {
-            inspectorTab = .overview
-        }
-        if !isInScope(task) {
-            if projectScopeId != nil, task.repoConfigured, task.projectId != projectScopeId {
-                applyScope(task.projectId)
+        performNavigationTransaction {
+            if selectedTab == .liveRex && inspectorTab == .liveRex {
+                inspectorTab = .overview
             }
-            if repoFilterKey != nil {
-                repoFilterKey = nil
-                recomputeScopedLists()
+            if !isInScope(task) {
+                if projectScopeId != nil, task.repoConfigured, task.projectId != projectScopeId {
+                    applyScope(task.projectId)
+                }
+                if repoFilterKey != nil {
+                    repoFilterKey = nil
+                    recomputeScopedLists()
+                    recomputeScopedPreviews()
+                }
             }
-        }
-        if task.isLocal {
-            selectedTab = .local
-        } else if task.isPR {
-            selectedTab = .prs
-        } else if task.isFeatureEval {
-            selectedTab = .evaluations
-        } else {
-            selectedTab = .issues
-        }
-        if !filterMode.matches(task) {
-            if task.status == .archived {
-                filterMode = .archived
-            } else if task.status == .onHold {
-                filterMode = .onHold
+            if task.isLocal {
+                selectedTab = .local
+            } else if task.isPR {
+                selectedTab = .prs
+            } else if task.isFeatureEval {
+                selectedTab = .evaluations
             } else {
-                filterMode = .active
+                selectedTab = .issues
+            }
+            if !filterMode.matches(task) {
+                if task.status == .archived {
+                    filterMode = .archived
+                } else if task.status == .onHold {
+                    filterMode = .onHold
+                } else {
+                    filterMode = .active
+                }
+            }
+            isSettingUserOpenedTask = true
+            selectedTaskId = task.id
+            isSettingUserOpenedTask = false
+            if userOpenedTaskId != task.id {
+                userOpenedTaskId = task.id
             }
         }
-        selectedTaskId = task.id
-        userOpenedTaskId = task.id
     }
 
     public func refreshSnapshot() async {
@@ -1653,7 +1842,7 @@ public final class K9Store {
     }
 
     public func openRuns(for taskId: String) -> [OpenRun] {
-        snapshot?.openRuns.filter { $0.taskId == taskId } ?? []
+        openRunsByTaskId[taskId] ?? []
     }
 
     public func activeResolveConflictsRun(for taskId: String) -> OpenRun? {
@@ -1662,35 +1851,47 @@ public final class K9Store {
 
     public func artifacts(for taskId: String) -> TaskArtifacts {
         if let cached = artifactsByTaskId[taskId] {
-            if let task = task(for: taskId) {
-                scheduleWorktreeDiffLoadIfNeeded(for: task)
-            }
             return cached
         }
-        let taskRecord = task(for: taskId)
-        let loaded = Self.loadArtifactsFromDisk(
+        let runDir = client.runsDirectoryURL.appendingPathComponent(taskId, isDirectory: true)
+        return TaskArtifacts(
             taskId: taskId,
-            task: taskRecord,
-            runsDirectoryURL: client.runsDirectoryURL,
-            existingRunResult: nil,
-            diffSummary: diffSummaryByTaskId[taskId]
+            runDirectoryURL: runDir,
+            runResult: nil,
+            screenshots: [],
+            reportURL: nil,
+            diffSummary: diffSummaryByTaskId[taskId],
+            decisionCard: nil
         )
-        artifactsByTaskId[taskId] = loaded
-        if let taskRecord {
-            scheduleWorktreeDiffLoadIfNeeded(for: taskRecord)
-        }
-        return loaded
     }
 
     public func reloadArtifacts(for taskId: String) {
+        reloadArtifacts(for: taskId, force: true)
+    }
+
+    private func reloadArtifacts(for taskId: String, force: Bool, scheduleDiff: Bool = true) {
         let taskRecord = task(for: taskId)
         let runsDir = client.runsDirectoryURL
-        let existingRunResult = artifactsByTaskId[taskId]?.runResult
+        let existingCached = artifactsByTaskId[taskId]
+        let existingRunResult = existingCached?.runResult
+        let lastSig = lastLoadedSignatureByTaskId[taskId]
         let diffSummary = diffSummaryByTaskId[taskId]
         let generation = (artifactReloadGenerationByTaskId[taskId] ?? 0) + 1
         artifactReloadGenerationByTaskId[taskId] = generation
 
-        Task.detached(priority: .userInitiated) { [weak self] in
+        Task.detached(priority: scheduleDiff ? .userInitiated : .utility) { [weak self] in
+            let sig = taskRecord.map { Self.artifactSignature(for: $0, runsDirectoryURL: runsDir) }
+            if !force, existingCached != nil, let sig, lastSig == sig {
+                if scheduleDiff {
+                    await MainActor.run { [weak self] in
+                        guard let self, self.artifactReloadGenerationByTaskId[taskId] == generation else { return }
+                        if let resolvedTask = self.task(for: taskId) ?? taskRecord {
+                            self.scheduleWorktreeDiffLoadIfNeeded(for: resolvedTask)
+                        }
+                    }
+                }
+                return
+            }
             let loaded = Self.loadArtifactsFromDisk(
                 taskId: taskId,
                 task: taskRecord,
@@ -1698,7 +1899,6 @@ public final class K9Store {
                 existingRunResult: existingRunResult,
                 diffSummary: diffSummary
             )
-            let sig = taskRecord.map { Self.artifactSignature(for: $0, runsDirectoryURL: runsDir) }
             await MainActor.run { [weak self] in
                 guard let self, self.artifactReloadGenerationByTaskId[taskId] == generation else { return }
                 if self.artifactsByTaskId[taskId] != loaded {
@@ -1707,7 +1907,7 @@ public final class K9Store {
                 if let sig {
                     self.lastLoadedSignatureByTaskId[taskId] = sig
                 }
-                if let resolvedTask = self.task(for: taskId) ?? taskRecord {
+                if scheduleDiff, let resolvedTask = self.task(for: taskId) ?? taskRecord {
                     self.scheduleWorktreeDiffLoadIfNeeded(for: resolvedTask)
                 }
             }
@@ -2170,10 +2370,12 @@ public final class K9Store {
                     applySnapshot(updated)
                 }
                 noticeMessage = String(localized: "Regenerated draft #\(draftIdText)")
+                apiUsageLoadedKeyByTaskId.removeValue(forKey: draft.taskId)
                 await fetchTaskApiUsage(for: draft.taskId)
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Action \(IpcAction.regenerateDraft.rawValue) failed")
+                apiUsageLoadedKeyByTaskId.removeValue(forKey: draft.taskId)
                 await fetchTaskApiUsage(for: draft.taskId)
                 return false
             }
@@ -2206,6 +2408,7 @@ public final class K9Store {
                     applySnapshot(updated)
                 }
                 reloadArtifacts(for: task.id)
+                apiUsageLoadedKeyByTaskId.removeValue(forKey: task.id)
                 await fetchTaskApiUsage(for: task.id)
                 noticeMessage = String(localized: "Refreshed summary for \(task.displayNumber)")
                 return true
@@ -2728,6 +2931,7 @@ public final class K9Store {
                 if let messages = response.data?["messages"]?.decoded(as: [FollowupMessage].self) {
                     taskConversationByTaskId[task.id] = messages
                 }
+                conversationLoadedKeyByTaskId.removeValue(forKey: task.id)
                 if let updated = response.snapshot {
                     applySnapshot(updated)
                 }
@@ -2947,22 +3151,32 @@ public final class K9Store {
     }
 
     public func startWorkbenchConversation() {
-        selectedTab = .workbench
-        showsArchivedWorkbenchSessions = false
-        selectedWorkbenchSessionId = nil
-        selectedWorkbenchTaskId = nil
-        renamingWorkbenchSessionId = nil
+        performNavigationTransaction {
+            selectedTab = .workbench
+            if showsArchivedWorkbenchSessions {
+                suppressArchivedSessionAutoSelect = true
+                showsArchivedWorkbenchSessions = false
+                suppressArchivedSessionAutoSelect = false
+            }
+            selectedWorkbenchSessionId = nil
+            selectedWorkbenchTaskId = nil
+            renamingWorkbenchSessionId = nil
+        }
     }
 
     public func selectWorkbenchSession(_ session: WorkbenchSessionSummary) {
-        selectedTab = .workbench
-        if showsArchivedWorkbenchSessions != session.isArchived {
-            showsArchivedWorkbenchSessions = session.isArchived
-        }
-        selectedWorkbenchSessionId = session.id
-        selectedWorkbenchTaskId = nil
-        if renamingWorkbenchSessionId != session.id {
-            renamingWorkbenchSessionId = nil
+        performNavigationTransaction {
+            selectedTab = .workbench
+            if showsArchivedWorkbenchSessions != session.isArchived {
+                suppressArchivedSessionAutoSelect = true
+                showsArchivedWorkbenchSessions = session.isArchived
+                suppressArchivedSessionAutoSelect = false
+            }
+            selectedWorkbenchSessionId = session.id
+            selectedWorkbenchTaskId = nil
+            if renamingWorkbenchSessionId != session.id {
+                renamingWorkbenchSessionId = nil
+            }
         }
     }
 
@@ -3035,17 +3249,40 @@ public final class K9Store {
         Task { await fetchWorkbenchSession(session.id, revision: revision) }
     }
 
-    private func fetchWorkbenchSession(_ sessionId: String, revision: String) async {
+    private func prefetchRecentWorkbenchSessionsIfNeeded() {
+        guard !didPrefetchWorkbenchSessions, connectionState.isConnected else { return }
+        let candidates = workbench.sessions
+            .filter { !$0.isArchived && isWorkbenchSessionInScope($0) }
+            .prefix(5)
+        guard !candidates.isEmpty else { return }
+        didPrefetchWorkbenchSessions = true
+        let pairs = candidates.map { ($0.id, $0.revision) }
+        Task(priority: .utility) { [weak self] in
+            for (sessionId, revision) in pairs {
+                guard let self, self.connectionState.isConnected else { return }
+                guard self.workbenchLoadedRevisions[sessionId] != revision,
+                      !self.workbenchLoadingIds.contains(sessionId)
+                else { continue }
+                self.workbenchLoadingIds.insert(sessionId)
+                await self.fetchWorkbenchSession(sessionId, revision: revision, triggerSelectedReload: false)
+            }
+        }
+    }
+
+    private func fetchWorkbenchSession(_ sessionId: String, revision: String, triggerSelectedReload: Bool = true) async {
         do {
             let response = try await client.send(
                 action: .workbenchGetSession,
                 payload: ["session_id": .string(sessionId)],
-                timeoutSeconds: 10.0
+                timeoutSeconds: 10.0,
+                decoding: WorkbenchSessionEnvelope.self
             )
-            if response.ok == true, let session = response.data?["session"]?.decoded(as: WorkbenchSession.self) {
-                workbenchMessagesBySessionId[sessionId] = session.messages
+            if response.ok == true, let session = response.data?.session {
+                if workbenchMessagesBySessionId[sessionId] != session.messages {
+                    workbenchMessagesBySessionId[sessionId] = session.messages
+                }
                 if let live = workbenchStreamsBySessionId[sessionId] {
-                    let isBusy = workbench.sessions.first(where: { $0.id == sessionId })?.busy == true
+                    let isBusy = workbenchSessionsById[sessionId]?.busy == true
                     if let awaitingId = live.awaitingMessageId,
                        session.messages.contains(where: { $0.id == awaitingId }) {
                         workbenchStreamsBySessionId.removeValue(forKey: sessionId)
@@ -3057,7 +3294,9 @@ public final class K9Store {
         } catch {}
         workbenchLoadedRevisions[sessionId] = revision
         workbenchLoadingIds.remove(sessionId)
-        loadSelectedWorkbenchSessionIfNeeded()
+        if triggerSelectedReload {
+            loadSelectedWorkbenchSessionIfNeeded()
+        }
     }
 
     public func cycleProvider() async {
@@ -3554,32 +3793,52 @@ public final class K9Store {
             let response = try await client.send(
                 action: .getDecisionLog,
                 payload: ["task_id": .string(taskId)],
-                timeoutSeconds: 15.0
+                timeoutSeconds: 15.0,
+                decoding: DecisionLogEnvelope.self
             )
-            if response.ok == true,
-               let entries = response.data?["entries"]?.decoded(as: [DecisionLogEntry].self)
-            {
-                decisionLogByTaskId[taskId] = entries
+            if response.ok == true, let entries = response.data?.entries {
+                if decisionLogByTaskId[taskId] != entries {
+                    decisionLogByTaskId[taskId] = entries
+                }
             }
         } catch {}
+    }
+
+    private func commentsCacheKey(for taskId: String) -> String? {
+        guard let task = task(for: taskId) else { return nil }
+        return "\(task.latestCommentAt ?? "")|\(task.unreadCommentCount)|\(task.commentsReadAt ?? "")|\(task.githubSyncedAt ?? "")"
     }
 
     @discardableResult
     public func fetchTaskComments(for taskId: String) async -> Bool {
         guard connectionState.isConnected else { return false }
+        let cacheKey = commentsCacheKey(for: taskId)
+        if let cacheKey,
+           taskCommentsByTaskId[taskId] != nil,
+           commentsLoadedKeyByTaskId[taskId] == cacheKey
+        {
+            return true
+        }
+        guard !inFlightCommentsTaskIds.contains(taskId) else {
+            return taskCommentsByTaskId[taskId] != nil
+        }
+        inFlightCommentsTaskIds.insert(taskId)
+        defer { inFlightCommentsTaskIds.remove(taskId) }
         do {
             let response = try await client.send(
                 action: .getTaskComments,
                 payload: ["task_id": .string(taskId)],
-                timeoutSeconds: 15.0
+                timeoutSeconds: 15.0,
+                decoding: TaskCommentsResponse.self
             )
-            guard response.ok == true,
-                  let comments = response.data?.decoded(as: TaskCommentsResponse.self)
-            else {
+            guard response.ok == true, let comments = response.data else {
                 return false
             }
             if taskCommentsByTaskId[taskId] != comments {
                 taskCommentsByTaskId[taskId] = comments
+            }
+            if let cacheKey {
+                commentsLoadedKeyByTaskId[taskId] = cacheKey
             }
             return true
         } catch {
@@ -3590,6 +3849,7 @@ public final class K9Store {
     public func markAllCommentsRead(_ task: TaskRecord) async {
         await markCommentsRead(task, through: task.latestCommentAt)
         if taskCommentsByTaskId[task.id] != nil {
+            commentsLoadedKeyByTaskId.removeValue(forKey: task.id)
             _ = await fetchTaskComments(for: task.id)
         }
     }
@@ -3600,6 +3860,21 @@ public final class K9Store {
               let task = task(for: taskId),
               task.hasGitHubItem,
               task.status != .archived else { return }
+        let now = Date()
+        if !force {
+            if let lastAttempt = lastTaskRefreshAttemptByTaskId[taskId],
+               now.timeIntervalSince(lastAttempt) < 60.0
+            {
+                return
+            }
+            if let syncedAt = task.githubSyncedAtDate,
+               now.timeIntervalSince(syncedAt) < 60.0
+            {
+                lastTaskRefreshAttemptByTaskId[taskId] = now
+                return
+            }
+        }
+        lastTaskRefreshAttemptByTaskId[taskId] = now
         refreshingTaskIds.insert(taskId)
         defer { refreshingTaskIds.remove(taskId) }
         var payload: [String: JSONValue] = ["task_id": .string(taskId)]
@@ -3610,10 +3885,15 @@ public final class K9Store {
             let response = try await client.send(
                 action: .refreshTask,
                 payload: payload,
-                timeoutSeconds: 60.0
+                timeoutSeconds: 60.0,
+                decoding: TaskPatchEnvelope.self
             )
-            if response.ok == true, let updated = response.snapshot {
-                applySnapshot(updated)
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                } else if let updatedTask = response.data?.task {
+                    patchTask(updatedTask)
+                }
             }
         } catch {}
     }
@@ -3636,27 +3916,53 @@ public final class K9Store {
             let response = try await client.send(
                 action: .setCommentsRead,
                 payload: payload,
-                timeoutSeconds: 15.0
+                timeoutSeconds: 15.0,
+                decoding: TaskPatchEnvelope.self
             )
-            if response.ok == true, let updated = response.snapshot {
-                applySnapshot(updated)
+            if response.ok == true {
+                if let updated = response.snapshot {
+                    applySnapshot(updated)
+                } else if let updatedTask = response.data?.task {
+                    patchTask(updatedTask)
+                }
             }
         } catch {}
     }
 
+    private func apiUsageCacheKey(for taskId: String) -> String? {
+        guard let task = task(for: taskId) else { return nil }
+        if task.status.isRunningLike || !(openRunsByTaskId[taskId]?.isEmpty ?? true) {
+            return nil
+        }
+        return "\(task.updatedAt)|\(task.status.rawValue)|\(task.issueBriefJson?.count ?? 0)"
+    }
+
     public func fetchTaskApiUsage(for taskId: String) async {
         guard connectionState.isConnected else { return }
+        let cacheKey = apiUsageCacheKey(for: taskId)
+        if let cacheKey,
+           taskApiUsageByTaskId[taskId] != nil,
+           apiUsageLoadedKeyByTaskId[taskId] == cacheKey
+        {
+            return
+        }
+        guard !inFlightApiUsageTaskIds.contains(taskId) else { return }
+        inFlightApiUsageTaskIds.insert(taskId)
+        defer { inFlightApiUsageTaskIds.remove(taskId) }
         do {
             let response = try await client.send(
                 action: .getTaskApiUsage,
                 payload: ["task_id": .string(taskId)],
-                timeoutSeconds: 15.0
+                timeoutSeconds: 15.0,
+                decoding: TaskApiUsageEnvelope.self
             )
-            if response.ok == true,
-               let usage = response.data?["usage"]?.decoded(as: TaskApiUsage.self),
-               taskApiUsageByTaskId[taskId] != usage
-            {
-                taskApiUsageByTaskId[taskId] = usage
+            if response.ok == true, let usage = response.data?.usage {
+                if taskApiUsageByTaskId[taskId] != usage {
+                    taskApiUsageByTaskId[taskId] = usage
+                }
+                if let cacheKey {
+                    apiUsageLoadedKeyByTaskId[taskId] = cacheKey
+                }
             }
         } catch {}
     }
@@ -3842,11 +4148,10 @@ public final class K9Store {
             let response = try await client.send(
                 action: .getReflectLessons,
                 payload: [:],
-                timeoutSeconds: 20.0
+                timeoutSeconds: 20.0,
+                decoding: ReflectReportEnvelope.self
             )
-            if response.ok == true,
-               let report = response.data?["report"]?.decoded(as: ReflectReport.self)
-            {
+            if response.ok == true, let report = response.data?.report {
                 reflectReport = report
             }
         } catch {}
@@ -3865,11 +4170,10 @@ public final class K9Store {
             let response = try await client.send(
                 action: .runReflect,
                 payload: [:],
-                timeoutSeconds: 60.0
+                timeoutSeconds: 60.0,
+                decoding: ReflectReportEnvelope.self
             )
-            if response.ok == true,
-               let report = response.data?["report"]?.decoded(as: ReflectReport.self)
-            {
+            if response.ok == true, let report = response.data?.report {
                 reflectReport = report
                 noticeMessage = String(localized: "Distilled \(String(report.summary.totalLessons)) lessons from \(String(report.tasksAnalyzed)) tasks")
                 return true
@@ -4001,6 +4305,16 @@ public final class K9Store {
 
     public func loadSettings(force: Bool = false) async {
         guard connectionState.isConnected else { return }
+        let wantsGitHubProbe = selectedTab == .settings
+        if !force,
+           settings != nil,
+           settingsLoadError == nil,
+           let lastLoaded = lastSettingsLoadedAt,
+           Date().timeIntervalSince(lastLoaded) < 15.0,
+           (!wantsGitHubProbe || lastSettingsProbedGitHub)
+        {
+            return
+        }
         if isLoadingSettings || isRefreshingSettings {
             needsSettingsReload = true
             return
@@ -4021,24 +4335,25 @@ public final class K9Store {
         while connectionState.isConnected {
             needsSettingsReload = false
             let generation = settingsMutationGeneration
+            let probeGitHub = selectedTab == .settings
             do {
-                let response = try await client.send(
+                let response = try await client.sendStrict(
                     action: .settingsGet,
-                    payload: ["probe_github": .bool(selectedTab == .settings)],
-                    timeoutSeconds: 20.0
+                    payload: ["probe_github": .bool(probeGitHub)],
+                    timeoutSeconds: 20.0,
+                    decoding: SettingsPayload.self
                 )
                 if generation == settingsMutationGeneration {
-                    if response.ok == true {
-                        let decoded = try await Self.decodeSettingsPayloadOffMain(response.data)
-                        if generation == settingsMutationGeneration {
-                            if settings != decoded {
-                                settings = decoded
-                            }
-                            if settingsLoadError != nil {
-                                settingsLoadError = nil
-                            }
-                            evaluateSetupGuideAutoPresentation(decoded)
+                    if response.ok, let decoded = response.data {
+                        if settings != decoded {
+                            settings = decoded
                         }
+                        if settingsLoadError != nil {
+                            settingsLoadError = nil
+                        }
+                        lastSettingsLoadedAt = Date()
+                        lastSettingsProbedGitHub = probeGitHub
+                        evaluateSetupGuideAutoPresentation(decoded)
                     } else {
                         let message = response.error ?? String(localized: "Failed to load settings")
                         if settingsLoadError != message {
@@ -4304,8 +4619,10 @@ public final class K9Store {
                 if settingsLoadError != nil {
                     settingsLoadError = nil
                 }
+                lastSettingsLoadedAt = Date()
             } else {
-                await loadSettings()
+                lastSettingsLoadedAt = nil
+                await loadSettings(force: true)
             }
             return true
         } catch {
@@ -4566,6 +4883,7 @@ public final class K9Store {
         case .connected:
             connectionState = .connected
             errorMessage = nil
+            lastSettingsLoadedAt = nil
             noticeMessage = String(localized: "Connected to K9 server")
             triggerSettingsLoad()
             Task { [weak self] in await self?.checkServerCompatibility() }
@@ -4581,6 +4899,7 @@ public final class K9Store {
                 triggerSettingsLoad()
             }
         case .settingsUpdated:
+            lastSettingsLoadedAt = nil
             triggerSettingsLoad()
         case .workbenchStream(let stream):
             applyWorkbenchStream(stream)
@@ -4592,18 +4911,71 @@ public final class K9Store {
         case .serverShutdown(let reason):
             connectionState = .serverStopped
             outdatedServer = nil
+            lastSettingsLoadedAt = nil
+            didPrefetchWorkbenchSessions = false
+            didPrefetchInitialArtifacts = false
             workbenchStreamsBySessionId.removeAll()
+            terminalManager.forceTearDownAllRexSessions()
             noticeMessage = reason
         case .serverStopped:
             connectionState = .serverStopped
             outdatedServer = nil
+            lastSettingsLoadedAt = nil
+            didPrefetchWorkbenchSessions = false
+            didPrefetchInitialArtifacts = false
             workbenchStreamsBySessionId.removeAll()
+            terminalManager.forceTearDownAllRexSessions()
         case .disconnected(let reason):
             if connectionState != .serverStopped {
                 connectionState = .disconnected
+                lastSettingsLoadedAt = nil
                 workbenchStreamsBySessionId.removeAll()
                 noticeMessage = reason
             }
+        }
+    }
+
+    private func rebuildGlobalTaskIndexes(for newTasks: [TaskRecord]) {
+        var byId: [String: TaskRecord] = [:]
+        byId.reserveCapacity(newTasks.count)
+        var running = 0
+        var awaiting = 0
+        for task in newTasks {
+            byId[task.id] = task
+            if task.status == .running || task.status == .awaitingInput {
+                running += 1
+            }
+            if task.status == .awaitingInput {
+                awaiting += 1
+            }
+        }
+        tasksById = byId
+        if runningCount != running {
+            runningCount = running
+        }
+        if allAwaitingInputCount != awaiting {
+            allAwaitingInputCount = awaiting
+        }
+    }
+
+    private func patchTask(_ rawTask: TaskRecord) {
+        let stamped = isProjectAware ? rawTask.stamped(repo: repo(for: rawTask)) : rawTask
+        if tasksById[stamped.id] == stamped {
+            return
+        }
+        var updatedAll = allTasks
+        if let idx = updatedAll.firstIndex(where: { $0.id == stamped.id }) {
+            updatedAll[idx] = stamped
+        } else {
+            updatedAll.append(stamped)
+        }
+        allTasks = updatedAll
+        tasksVersion += 1
+        rebuildGlobalTaskIndexes(for: updatedAll)
+        recomputeScopedLists()
+        recomputeScopedPreviews()
+        if stamped.id == selectedTaskId || stamped.id == selectedWorkbenchTaskId {
+            refreshVisibleTaskArtifactsIfNeeded()
         }
     }
 
@@ -4613,7 +4985,8 @@ public final class K9Store {
         let wasChannelReady = setupCenter.apiChannelReady
         setupCenter.observe(incoming)
         if settings != nil, wasChannelReady != setupCenter.apiChannelReady {
-            Task { [weak self] in await self?.loadSettings() }
+            lastSettingsLoadedAt = nil
+            Task { [weak self] in await self?.loadSettings(force: true) }
         }
         if reflectReport != nil, let previous = snapshot, previous.autonomy.commentGate != incoming.autonomy.commentGate {
             Task { [weak self] in await self?.loadReflectLessons() }
@@ -4624,7 +4997,7 @@ public final class K9Store {
         syncSnapshotSlices(from: incoming)
         let newlyMergedLocally = incoming.tasks.contains { incomingTask in
             incomingTask.isMergedLocally
-                && allTasks.first(where: { $0.id == incomingTask.id })?.isMergedLocally != true
+                && tasksById[incomingTask.id]?.isMergedLocally != true
         }
         if newlyMergedLocally {
             diffLoadingSignatures.removeAll()
@@ -4632,12 +5005,16 @@ public final class K9Store {
         }
         if allTasks != incoming.tasks {
             allTasks = incoming.tasks
+            tasksVersion += 1
+            rebuildGlobalTaskIndexes(for: incoming.tasks)
         }
         if allDrafts != incoming.drafts {
             allDrafts = incoming.drafts
         }
         validateScope(against: incoming)
         recomputeScopedLists()
+        recomputeVisibleWorkbenchSessions()
+        recomputeScopedPreviews()
         closeStaleSidePanels()
         flushWorkbenchQueue(finishedWorkbenchTurns)
         if liveLogs.isEmpty {
@@ -4652,6 +5029,11 @@ public final class K9Store {
         }
         adjustSelectionQuietly { ensureValidSelection() }
         loadSelectedWorkbenchSessionIfNeeded()
+        prefetchRecentWorkbenchSessionsIfNeeded()
+        if !didPrefetchInitialArtifacts && !overviewItems.isEmpty {
+            didPrefetchInitialArtifacts = true
+            prefetchArtifacts(for: overviewItems.prefix(3).map(\.task.id))
+        }
         reconcileWorkbenchStreams(against: incoming)
         if selectedTab.showsTaskList || selectedTab == .workbench {
             refreshVisibleTaskArtifactsIfNeeded()
@@ -4759,6 +5141,14 @@ public final class K9Store {
                 incoming.simulators.map { ($0.udid, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
+            let busy = incoming.simulators.reduce(0) { $0 + ($1.isBusy ? 1 : 0) }
+            let booted = incoming.simulators.reduce(0) { $0 + ($1.booted == true ? 1 : 0) }
+            if busySimulatorCount != busy {
+                busySimulatorCount = busy
+            }
+            if bootedSimulatorCount != booted {
+                bootedSimulatorCount = booted
+            }
         }
         if simulatorLimit != incoming.simulatorLimit {
             simulatorLimit = incoming.simulatorLimit
@@ -4768,6 +5158,21 @@ public final class K9Store {
         }
         if rexSessions != incoming.rexSessions {
             rexSessions = incoming.rexSessions
+            rexSessionsVersion += 1
+            let k9Windows = incoming.rexSessions
+                .filter { $0.label == "k9" }
+                .reduce(0) { $0 + $1.windowList.count }
+            if k9RexWindowCount != k9Windows {
+                k9RexWindowCount = k9Windows
+            }
+        }
+        if openRunsList != incoming.openRuns {
+            openRunsList = incoming.openRuns
+            var groupedRuns: [String: [OpenRun]] = [:]
+            for run in incoming.openRuns {
+                groupedRuns[run.taskId, default: []].append(run)
+            }
+            openRunsByTaskId = groupedRuns
         }
         if autonomyConfig != incoming.autonomy {
             autonomyConfig = incoming.autonomy
@@ -4786,6 +5191,10 @@ public final class K9Store {
         }
         if workbench != incoming.workbench {
             workbench = incoming.workbench
+            workbenchSessionsById = Dictionary(
+                incoming.workbench.sessions.map { ($0.id, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
         }
     }
 
@@ -4793,44 +5202,47 @@ public final class K9Store {
         let workbenchTask = selectedTab == .workbench ? selectedWorkbenchTaskId.flatMap(task(for:)) : nil
         let targets = [selectedTask, workbenchTask].compactMap { $0 }
         guard !targets.isEmpty else { return }
-        let runsDir = client.runsDirectoryURL
         for task in targets {
-            let lastSig = lastLoadedSignatureByTaskId[task.id]
-            let hasCached = artifactsByTaskId[task.id] != nil
-            Task.detached(priority: .utility) { [weak self] in
-                let sig = Self.artifactSignature(for: task, runsDirectoryURL: runsDir)
-                guard !hasCached || lastSig != sig else { return }
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    if self.lastLoadedSignatureByTaskId[task.id] != sig || self.artifactsByTaskId[task.id] == nil {
-                        self.reloadArtifacts(for: task.id)
-                    }
-                }
-            }
+            reloadArtifacts(for: task.id, force: false)
         }
     }
 
     private func recomputeScopedLists() {
         let multiple = allRepos.count > 1
-        if hasMultipleRepos != multiple {
+        let multipleChanged = hasMultipleRepos != multiple
+        if multipleChanged {
             hasMultipleRepos = multiple
         }
         let unscoped = projectScopeId == nil && repoFilterKey == nil
         let scopedTasks = unscoped ? allTasks : allTasks.filter(isInScope)
+        var tasksChanged = false
         if tasks != scopedTasks {
             tasks = scopedTasks
+            scopedTasksById = unscoped
+                ? tasksById
+                : Dictionary(scopedTasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             rebuildTaskIndexes(for: scopedTasks)
+            tasksChanged = true
+        } else if unscoped && scopedTasksById.count != tasksById.count {
+            scopedTasksById = tasksById
         }
         let scopedDrafts: [DraftRecord]
         if unscoped {
             scopedDrafts = allDrafts
         } else {
-            let visibleIds = Set(scopedTasks.map(\.id))
-            scopedDrafts = allDrafts.filter { visibleIds.contains($0.taskId) }
+            scopedDrafts = allDrafts.filter { scopedTasksById[$0.taskId] != nil }
         }
+        var draftsChanged = false
         if drafts != scopedDrafts {
             drafts = scopedDrafts
             rebuildDraftIndexes(for: scopedDrafts)
+            draftsChanged = true
+        }
+        if tasksChanged || multipleChanged {
+            recomputeFilteredLists()
+        }
+        if tasksChanged || draftsChanged || multipleChanged {
+            recomputeOverviewItems()
         }
     }
 
@@ -4923,9 +5335,61 @@ public final class K9Store {
     }
 
     private func handleSelectedTaskChanged() {
-        if let taskId = selectedTaskId {
-            reloadArtifacts(for: taskId)
-            Task { [weak self] in await self?.refreshTaskFromGitHub(taskId) }
+        refreshTaskDebounceTask?.cancel()
+        refreshTaskDebounceTask = nil
+        artifactPrefetchTask?.cancel()
+        artifactPrefetchTask = nil
+        worktreeDiffDebounceTask?.cancel()
+        worktreeDiffDebounceTask = nil
+
+        guard let taskId = selectedTaskId else { return }
+        reloadArtifacts(for: taskId, force: false)
+
+        refreshTaskDebounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let self, self.selectedTaskId == taskId else { return }
+            await self.refreshTaskFromGitHub(taskId)
+        }
+
+        artifactPrefetchTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled, let self, self.selectedTaskId == taskId else { return }
+            self.prefetchAdjacentArtifacts(around: taskId)
+        }
+    }
+
+    private func currentVisibleTaskIds() -> [String] {
+        switch selectedTab {
+        case .overview:
+            return visibleOverviewItems(overviewItems).map(\.task.id)
+        case .prs:
+            return filteredPRTasks.map(\.id)
+        case .issues:
+            return filteredIssueTasks.map(\.id)
+        case .evaluations:
+            return filteredEvaluationTasks.map(\.id)
+        case .local:
+            return filteredLocalTasks.map(\.id)
+        case .workbench, .liveRex, .runtime, .settings:
+            return []
+        }
+    }
+
+    private func prefetchAdjacentArtifacts(around taskId: String) {
+        let ids = currentVisibleTaskIds()
+        guard let index = ids.firstIndex(of: taskId) else { return }
+        let lower = max(0, index - 2)
+        let upper = min(ids.count - 1, index + 2)
+        var neighbors: [String] = []
+        for idx in lower...upper where idx != index {
+            neighbors.append(ids[idx])
+        }
+        prefetchArtifacts(for: neighbors)
+    }
+
+    private func prefetchArtifacts(for taskIds: [String]) {
+        for taskId in taskIds where artifactsByTaskId[taskId] == nil {
+            reloadArtifacts(for: taskId, force: false, scheduleDiff: false)
         }
     }
 
@@ -5077,34 +5541,44 @@ public final class K9Store {
         if diffLoadingSignatures.contains(sig) {
             return
         }
-        diffLoadingSignatures.insert(sig)
 
         let taskId = task.id
         let headSha = task.headSha
-        Task.detached(priority: .utility) { [weak self] in
-            guard FileManager.default.fileExists(atPath: worktreePath) else { return }
-            let summary = Self.computeWorktreeDiffSummary(
-                worktreePath: worktreePath,
-                headSha: headSha,
-                baseBranch: baseBranch,
-                isPR: isPR,
-                repoGitHubSync: repoGitHubSync
-            )
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                if let summary {
-                    self.diffSummaryByTaskId[taskId] = summary
-                    if let existing = self.artifactsByTaskId[taskId] {
-                        let updatedCard = Self.resolveDecisionCard(
-                            task: self.task(for: taskId),
-                            runResult: existing.runResult,
-                            screenshots: existing.screenshots,
-                            diffSummary: summary
-                        )
-                        self.artifactsByTaskId[taskId] = existing.replacing(
-                            diffSummary: summary,
-                            decisionCard: updatedCard
-                        )
+        worktreeDiffDebounceTask?.cancel()
+        worktreeDiffDebounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, let self else { return }
+            guard self.selectedTaskId == taskId || self.selectedWorkbenchTaskId == taskId else { return }
+            guard !self.diffLoadingSignatures.contains(sig) else { return }
+            self.diffLoadingSignatures.insert(sig)
+            Task.detached(priority: .utility) { [weak self] in
+                guard FileManager.default.fileExists(atPath: worktreePath) else { return }
+                let summary = Self.computeWorktreeDiffSummary(
+                    worktreePath: worktreePath,
+                    headSha: headSha,
+                    baseBranch: baseBranch,
+                    isPR: isPR,
+                    repoGitHubSync: repoGitHubSync
+                )
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    if let summary, self.diffSummaryByTaskId[taskId] != summary {
+                        self.diffSummaryByTaskId[taskId] = summary
+                        if let existing = self.artifactsByTaskId[taskId] {
+                            let updatedCard = Self.resolveDecisionCard(
+                                task: self.task(for: taskId),
+                                runResult: existing.runResult,
+                                screenshots: existing.screenshots,
+                                diffSummary: summary
+                            )
+                            let updated = existing.replacing(
+                                diffSummary: summary,
+                                decisionCard: updatedCard
+                            )
+                            if existing != updated {
+                                self.artifactsByTaskId[taskId] = updated
+                            }
+                        }
                     }
                 }
             }
@@ -5525,17 +5999,38 @@ public final class K9Store {
         var issueCounts: [K9FilterMode: Int] = [:]
         var evalCounts: [K9FilterMode: Int] = [:]
         var localCounts: [K9FilterMode: Int] = [:]
+        var waiting = 0
+        var awaiting = 0
+        var unreadPR = false
+        var unreadIssue = false
+        var prHold = 0
+        var issueHold = 0
+        var localHold = 0
+        var openPR = false
+        var openIssue = false
 
         for task in newTasks {
+            if let group = K9TurnGroup.of(task), group.owner == .you {
+                waiting += 1
+            }
+            if task.status == .awaitingInput {
+                awaiting += 1
+            }
             if !task.isPR, let prNumber = task.linkedPrNumber {
                 linked["\(task.repoKey ?? "")#\(prNumber)", default: []].append(task)
             }
             switch task.kind {
             case .pr:
+                if task.hasUnreadComments { unreadPR = true }
+                if task.status == .onHold { prHold += 1 }
+                if task.status != .archived { openPR = true }
                 for mode in K9FilterMode.allCases where mode.matches(task) {
                     prCounts[mode, default: 0] += 1
                 }
             case .issueBug, .issueFeature, .issueQuestion:
+                if task.hasUnreadComments { unreadIssue = true }
+                if task.status == .onHold { issueHold += 1 }
+                if task.status != .archived { openIssue = true }
                 for mode in K9FilterMode.allCases where mode.matches(task) {
                     issueCounts[mode, default: 0] += 1
                 }
@@ -5544,6 +6039,7 @@ public final class K9Store {
                     evalCounts[mode, default: 0] += 1
                 }
             case .local:
+                if task.status == .onHold { localHold += 1 }
                 for mode in K9FilterMode.allCases where mode.matches(task) {
                     localCounts[mode, default: 0] += 1
                 }
@@ -5553,11 +6049,48 @@ public final class K9Store {
             linked[prKey]?.sort { $0.number < $1.number }
         }
 
-        linkedIssuesByPrKey = linked
-        prFilterCounts = prCounts
-        issueFilterCounts = issueCounts
-        evaluationFilterCounts = evalCounts
-        localFilterCounts = localCounts
+        if linkedIssuesByPrKey != linked {
+            linkedIssuesByPrKey = linked
+        }
+        if prFilterCounts != prCounts {
+            prFilterCounts = prCounts
+        }
+        if issueFilterCounts != issueCounts {
+            issueFilterCounts = issueCounts
+        }
+        if evaluationFilterCounts != evalCounts {
+            evaluationFilterCounts = evalCounts
+        }
+        if localFilterCounts != localCounts {
+            localFilterCounts = localCounts
+        }
+        if waitingOnYouCount != waiting {
+            waitingOnYouCount = waiting
+        }
+        if awaitingInputCount != awaiting {
+            awaitingInputCount = awaiting
+        }
+        if hasUnreadPRComments != unreadPR {
+            hasUnreadPRComments = unreadPR
+        }
+        if hasUnreadIssueComments != unreadIssue {
+            hasUnreadIssueComments = unreadIssue
+        }
+        if prOnHoldCount != prHold {
+            prOnHoldCount = prHold
+        }
+        if issueOnHoldCount != issueHold {
+            issueOnHoldCount = issueHold
+        }
+        if localOnHoldCount != localHold {
+            localOnHoldCount = localHold
+        }
+        if hasOpenPRTasksInScope != openPR {
+            hasOpenPRTasksInScope = openPR
+        }
+        if hasOpenIssueTasksInScope != openIssue {
+            hasOpenIssueTasksInScope = openIssue
+        }
     }
 
     private func rebuildDraftIndexes(for newDrafts: [DraftRecord]) {
@@ -5565,7 +6098,9 @@ public final class K9Store {
         for draft in newDrafts {
             counts[draft.taskId, default: 0] += 1
         }
-        draftCountByTaskId = counts
+        if draftCountByTaskId != counts {
+            draftCountByTaskId = counts
+        }
     }
 
     private var normalizedSearchQuery: String {

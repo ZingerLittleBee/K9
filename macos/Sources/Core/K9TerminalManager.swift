@@ -672,6 +672,15 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
 @MainActor
 public final class K9TerminalManager {
     private static let lastRexThemeDefaultsKey = "k9.terminal.lastRexTheme"
+    private static let maxKeptAliveRexSessions = 4
+    private static let idleTeardownSeconds: TimeInterval = 60
+
+    private struct DescriptorsCacheKey: Equatable {
+        let storeId: ObjectIdentifier
+        let tasksVersion: Int
+        let rexSessionsVersion: Int
+        let localTabsVersion: Int
+    }
 
     public var activeTabId: String?
     public var isRailCollapsed: Bool = false
@@ -690,17 +699,26 @@ public final class K9TerminalManager {
         }
     }
     public private(set) var lastRexTheme: RexTerminalTheme?
-    public private(set) var localTabs: [K9TerminalDescriptor] = []
+    public private(set) var localTabs: [K9TerminalDescriptor] = [] {
+        didSet {
+            localTabsVersion += 1
+        }
+    }
     public private(set) var sessionsById: [String: K9TerminalSession] = [:]
     public var isCreatingTab: Bool = false
 
     @ObservationIgnored private let rexControl = RexControlClient()
     @ObservationIgnored private var appAppearanceObservation: NSKeyValueObservation?
     @ObservationIgnored private var prefersDarkColors = false
-    private var isLiveRexTabVisible: Bool = false
-    private var inspectorVisibleTabId: String?
-    private var inspectorVisibilityOwner: UUID?
-    private var localCounter: Int = 0
+    @ObservationIgnored private var isLiveRexTabVisible: Bool = false
+    @ObservationIgnored private var inspectorVisibleTabId: String?
+    @ObservationIgnored private var inspectorVisibilityOwner: UUID?
+    @ObservationIgnored private var localCounter: Int = 0
+    @ObservationIgnored private var rexSessionLRU: [String] = []
+    @ObservationIgnored private var idleTeardownTask: Task<Void, Never>?
+    @ObservationIgnored private var localTabsVersion: Int = 0
+    @ObservationIgnored private var cachedDescriptorsKey: DescriptorsCacheKey?
+    @ObservationIgnored private var cachedDescriptors: [K9TerminalDescriptor] = []
 
     public init() {
         self.appearance = K9TerminalAppearance.load()
@@ -718,10 +736,18 @@ public final class K9TerminalManager {
 
     public func setLiveRexTabVisible(_ visible: Bool) {
         isLiveRexTabVisible = visible
-        if !isAnyRexSurfaceVisible {
-            tearDownRexSessions()
-        } else if visible, !K9DemoMode.isEnabled {
-            rexControl.allowAutostart()
+        if visible {
+            cancelIdleTeardown()
+            if !K9DemoMode.isEnabled {
+                rexControl.allowAutostart()
+            }
+            if let activeTabId, sessionsById[activeTabId]?.kind.isRex == true {
+                touchRexSession(activeTabId)
+            }
+            evictExcessRexSessions()
+        } else if !isAnyRexSurfaceVisible {
+            evictExcessRexSessions()
+            scheduleIdleTeardownIfNeeded()
         }
         updateSurfaceVisibility()
         if visible {
@@ -732,10 +758,18 @@ public final class K9TerminalManager {
     public func setInspectorVisibleTab(_ tabId: String?, owner: UUID) {
         inspectorVisibleTabId = tabId
         inspectorVisibilityOwner = tabId != nil ? owner : nil
-        if !isAnyRexSurfaceVisible {
-            tearDownRexSessions()
-        } else if tabId != nil, !K9DemoMode.isEnabled {
-            rexControl.allowAutostart()
+        if let tabId {
+            cancelIdleTeardown()
+            if !K9DemoMode.isEnabled {
+                rexControl.allowAutostart()
+            }
+            if sessionsById[tabId]?.kind.isRex == true {
+                touchRexSession(tabId)
+            }
+            evictExcessRexSessions()
+        } else if !isAnyRexSurfaceVisible {
+            evictExcessRexSessions()
+            scheduleIdleTeardownIfNeeded()
         }
         updateSurfaceVisibility()
         if let tabId {
@@ -748,16 +782,51 @@ public final class K9TerminalManager {
         inspectorVisibleTabId = nil
         inspectorVisibilityOwner = nil
         if !isAnyRexSurfaceVisible {
-            tearDownRexSessions()
+            evictExcessRexSessions()
+            scheduleIdleTeardownIfNeeded()
         }
         updateSurfaceVisibility()
     }
 
     public func descriptors(from store: K9Store) -> [K9TerminalDescriptor] {
-        var result: [K9TerminalDescriptor] = []
         let tasks = store.allTasks
+        let rexSessions = store.rexSessions
+        let currentLocalTabs = localTabs
+        let key = DescriptorsCacheKey(
+            storeId: ObjectIdentifier(store),
+            tasksVersion: store.tasksVersion,
+            rexSessionsVersion: store.rexSessionsVersion,
+            localTabsVersion: localTabsVersion
+        )
+        if cachedDescriptorsKey == key {
+            return cachedDescriptors
+        }
 
-        let sortedSessions = store.rexSessions.sorted { lhs, rhs in
+        var taskByWindowId: [String: TaskRecord] = [:]
+        var taskBySessionWindow: [String: TaskRecord] = [:]
+        var taskByLabel: [String: TaskRecord] = [:]
+        taskByWindowId.reserveCapacity(tasks.count)
+        taskByLabel.reserveCapacity(tasks.count)
+        for task in tasks {
+            if let wid = task.rexWindowId, !wid.isEmpty {
+                if taskByWindowId[wid] == nil {
+                    taskByWindowId[wid] = task
+                }
+                if let sid = task.rexSessionId, !sid.isEmpty {
+                    let composite = "\(sid)|\(wid)"
+                    if taskBySessionWindow[composite] == nil {
+                        taskBySessionWindow[composite] = task
+                    }
+                }
+            }
+            let label = task.rexDisplayTabLabel
+            if taskByLabel[label] == nil {
+                taskByLabel[label] = task
+            }
+        }
+
+        var result: [K9TerminalDescriptor] = []
+        let sortedSessions = rexSessions.sorted { lhs, rhs in
             if lhs.label == "k9" && rhs.label != "k9" { return true }
             if lhs.label != "k9" && rhs.label == "k9" { return false }
             return lhs.label.localizedCaseInsensitiveCompare(rhs.label) == .orderedAscending
@@ -769,15 +838,12 @@ public final class K9TerminalManager {
                 let matchedTask = matchTask(
                     session: session,
                     window: window,
-                    tasks: tasks
+                    taskByWindowId: taskByWindowId,
+                    taskBySessionWindow: taskBySessionWindow,
+                    taskByLabel: taskByLabel
                 )
                 let title = window.label.isEmpty ? session.label : window.label
-                let subtitle: String = {
-                    if let task = matchedTask {
-                        return task.title
-                    }
-                    return session.label
-                }()
+                let subtitle = matchedTask?.title ?? session.label
                 let kind = K9TerminalTabKind.rex(
                     sessionId: session.sessionId,
                     sessionLabel: session.label,
@@ -797,7 +863,9 @@ public final class K9TerminalManager {
             }
         }
 
-        result.append(contentsOf: localTabs)
+        result.append(contentsOf: currentLocalTabs)
+        cachedDescriptorsKey = key
+        cachedDescriptors = result
         return result
     }
 
@@ -808,6 +876,7 @@ public final class K9TerminalManager {
         for (id, session) in sessionsById where !validIds.contains(id) {
             session.cleanup()
             sessionsById.removeValue(forKey: id)
+            rexSessionLRU.removeAll { $0 == id }
             if inspectorVisibleTabId == id {
                 inspectorVisibleTabId = nil
                 inspectorVisibilityOwner = nil
@@ -837,6 +906,9 @@ public final class K9TerminalManager {
     @discardableResult
     public func ensureSession(for descriptor: K9TerminalDescriptor) -> K9TerminalSession {
         if let existing = sessionsById[descriptor.id] {
+            if descriptor.kind.isRex {
+                touchRexSession(descriptor.id)
+            }
             return existing
         }
         let tabId = descriptor.id
@@ -859,6 +931,10 @@ public final class K9TerminalManager {
             onLocalExit: localExitHandler
         )
         sessionsById[descriptor.id] = session
+        if descriptor.kind.isRex {
+            touchRexSession(descriptor.id)
+            evictExcessRexSessions()
+        }
         return session
     }
 
@@ -1005,6 +1081,7 @@ public final class K9TerminalManager {
             if let session = sessionsById.removeValue(forKey: descriptor.id) {
                 session.cleanup()
             }
+            rexSessionLRU.removeAll { $0 == descriptor.id }
             if activeTabId == descriptor.id {
                 activeTabId = nil
             }
@@ -1030,16 +1107,24 @@ public final class K9TerminalManager {
         appearance = .rexDefaults()
     }
 
+    public func forceTearDownAllRexSessions() {
+        cancelIdleTeardown()
+        tearDownRexSessions()
+    }
+
     public func shutdownAll() {
+        cancelIdleTeardown()
         for session in sessionsById.values {
             session.cleanup()
         }
         sessionsById.removeAll()
+        rexSessionLRU.removeAll()
         localTabs.removeAll()
         activeTabId = nil
     }
 
     public func shutdownForTermination(timeout: TimeInterval) {
+        cancelIdleTeardown()
         let group = DispatchGroup()
         for session in sessionsById.values {
             session.closeForTermination(group: group)
@@ -1094,11 +1179,69 @@ public final class K9TerminalManager {
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     }
 
+    private func touchRexSession(_ id: String) {
+        rexSessionLRU.removeAll { $0 == id }
+        rexSessionLRU.append(id)
+    }
+
+    private func isRexSessionCurrentlyVisible(_ id: String) -> Bool {
+        (isLiveRexTabVisible && id == activeTabId) || (!isLiveRexTabVisible && id == inspectorVisibleTabId)
+    }
+
+    private func evictExcessRexSessions() {
+        var rexCount = sessionsById.values.reduce(0) { $0 + ($1.kind.isRex ? 1 : 0) }
+        guard rexCount > Self.maxKeptAliveRexSessions else { return }
+        var index = 0
+        while rexCount > Self.maxKeptAliveRexSessions && index < rexSessionLRU.count {
+            let candidateId = rexSessionLRU[index]
+            guard let session = sessionsById[candidateId], session.kind.isRex else {
+                rexSessionLRU.remove(at: index)
+                continue
+            }
+            if isRexSessionCurrentlyVisible(candidateId) {
+                index += 1
+                continue
+            }
+            session.cleanup()
+            sessionsById.removeValue(forKey: candidateId)
+            rexSessionLRU.remove(at: index)
+            rexCount -= 1
+        }
+        if rexCount > Self.maxKeptAliveRexSessions {
+            for (id, session) in sessionsById where session.kind.isRex && !isRexSessionCurrentlyVisible(id) {
+                session.cleanup()
+                sessionsById.removeValue(forKey: id)
+                rexSessionLRU.removeAll { $0 == id }
+                rexCount -= 1
+                if rexCount <= Self.maxKeptAliveRexSessions {
+                    break
+                }
+            }
+        }
+    }
+
+    private func cancelIdleTeardown() {
+        idleTeardownTask?.cancel()
+        idleTeardownTask = nil
+    }
+
+    private func scheduleIdleTeardownIfNeeded() {
+        cancelIdleTeardown()
+        guard !isAnyRexSurfaceVisible else { return }
+        idleTeardownTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.idleTeardownSeconds))
+            guard !Task.isCancelled, let self, !self.isAnyRexSurfaceVisible else { return }
+            self.idleTeardownTask = nil
+            self.tearDownRexSessions()
+        }
+    }
+
     private func tearDownRexSessions() {
         for (id, session) in sessionsById where session.kind.isRex {
             session.cleanup()
             sessionsById.removeValue(forKey: id)
         }
+        rexSessionLRU.removeAll()
     }
 
     private func updateSurfaceVisibility() {
@@ -1112,20 +1255,16 @@ public final class K9TerminalManager {
     private func matchTask(
         session: RexSessionInfo,
         window: RexWindowInfo,
-        tasks: [TaskRecord]
+        taskByWindowId: [String: TaskRecord],
+        taskBySessionWindow: [String: TaskRecord],
+        taskByLabel: [String: TaskRecord]
     ) -> TaskRecord? {
-        if let direct = tasks.first(where: {
-            $0.rexWindowId == window.windowId
-                || ($0.rexSessionId == session.sessionId && $0.rexWindowId == window.windowId)
-        }) {
+        if let direct = taskBySessionWindow["\(session.sessionId)|\(window.windowId)"] ?? taskByWindowId[window.windowId] {
             return direct
         }
         let normalized = window.label
             .replacingOccurrences(of: "⚠", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if let byLabel = tasks.first(where: { $0.rexDisplayTabLabel == normalized }) {
-            return byLabel
-        }
-        return nil
+        return taskByLabel[normalized]
     }
 }

@@ -106,15 +106,27 @@ extension NSScroller {
 }
 
 extension NSScrollView {
+    private static let k9SuppressTileKey = UnsafeRawPointer(bitPattern: 0x4B395449)!
+
     @objc dynamic func k9_tile() {
-        if scrollerStyle != .overlay {
-            scrollerStyle = .overlay
+        if objc_getAssociatedObject(self, Self.k9SuppressTileKey) != nil {
+            return
         }
-        if hasVerticalScroller, !(verticalScroller is K9Scroller) {
-            verticalScroller = K9Scroller()
-        }
-        if hasHorizontalScroller, !(horizontalScroller is K9Scroller) {
-            horizontalScroller = K9Scroller()
+        let needsStyle = scrollerStyle != .overlay
+        let needsVertical = hasVerticalScroller && !(verticalScroller is K9Scroller)
+        let needsHorizontal = hasHorizontalScroller && !(horizontalScroller is K9Scroller)
+        if needsStyle || needsVertical || needsHorizontal {
+            objc_setAssociatedObject(self, Self.k9SuppressTileKey, NSNumber(value: true), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            if needsStyle {
+                scrollerStyle = .overlay
+            }
+            if needsVertical {
+                verticalScroller = K9Scroller()
+            }
+            if needsHorizontal {
+                horizontalScroller = K9Scroller()
+            }
+            objc_setAssociatedObject(self, Self.k9SuppressTileKey, nil, .OBJC_ASSOCIATION_ASSIGN)
         }
         k9_tile()
     }
