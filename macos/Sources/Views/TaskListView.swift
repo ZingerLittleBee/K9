@@ -14,23 +14,26 @@ struct TaskListView: View {
     @Namespace private var filterPillNamespace
     @FocusState private var isSearchFocused: Bool
     @State private var arrowKeyMonitor: Any?
-    @State private var clickedTaskId: String?
+    @State private var lastClickedTaskId: String?
 
     private var isWindowKey: Bool {
         controlActiveState == .key || controlActiveState == .active
     }
 
     var body: some View {
+        let overviewItems = store.selectedTab == .overview ? store.overviewItems : []
         VStack(spacing: 0) {
-            listHeader
+            listHeader(overviewItems: overviewItems)
             Rectangle()
                 .fill(K9Surface.columnSeam(colorScheme))
                 .frame(height: 0.5)
-            listBody
+            listBody(overviewItems: overviewItems)
         }
         .background(K9Surface.listBackground(colorScheme))
         .onChange(of: store.searchFocusRequestId) {
-            isSearchFocused = true
+            if store.selectedTab.showsTaskList {
+                isSearchFocused = true
+            }
         }
         .onAppear {
             installArrowKeyMonitor()
@@ -40,7 +43,7 @@ struct TaskListView: View {
         }
     }
 
-    private var listHeader: some View {
+    private func listHeader(overviewItems: [K9OverviewItem]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 6) {
                 Image(systemName: "magnifyingglass")
@@ -78,13 +81,13 @@ struct TaskListView: View {
             )
 
             if store.selectedTab == .overview {
-                let items = store.overviewItems
+                let counts = overviewOwnerCounts(overviewItems)
                 HStack(spacing: 3) {
                     ForEach(K9TurnOwner.allCases, id: \.self) { owner in
                         FilterPillView(
                             title: owner.title,
                             isActive: store.overviewOwner == owner,
-                            count: items.filter { $0.group.owner == owner }.count,
+                            count: counts[owner, default: 0],
                             namespace: filterPillNamespace,
                             colorScheme: colorScheme,
                             onSelect: {
@@ -138,13 +141,18 @@ struct TaskListView: View {
     }
 
     @ViewBuilder
-    private var listBody: some View {
+    private func listBody(overviewItems: [K9OverviewItem]) -> some View {
         let selectedTaskId = store.selectedTaskId
         let windowKey = isWindowKey
         let scheme = colorScheme
 
         if store.selectedTab == .overview {
-            overviewList(selectedTaskId: selectedTaskId, windowKey: windowKey, scheme: scheme)
+            overviewList(
+                overviewItems: overviewItems,
+                selectedTaskId: selectedTaskId,
+                windowKey: windowKey,
+                scheme: scheme
+            )
         } else {
             let tasks = currentTasks
             if tasks.isEmpty {
@@ -164,21 +172,16 @@ struct TaskListView: View {
                     ScrollView {
                         LazyVStack(spacing: 3) {
                             ForEach(tasks) { task in
-                                TaskRowView(
+                                TaskRowContainer(
+                                    store: store,
                                     task: task,
                                     isSelected: selectedTaskId == task.id,
                                     isWindowKey: windowKey,
-                                    pendingDraftCount: store.pendingDraftCount(for: task.id),
-                                    linkedIssues: task.isPR ? store.linkedIssues(for: task) : [],
-                                    hasAheadCommits: store.artifactsByTaskId[task.id]?.diffSummary?.hasAheadCommits == true,
-                                    hasActiveConflictRun: store.activeResolveConflictsRun(for: task.id) != nil,
-                                    repoTag: store.repoTag(for: task),
                                     colorScheme: scheme,
-                                    store: store,
                                     onRequestForceApproveEvaluation: onRequestForceApproveEvaluation,
                                     onSelect: {
                                         isSearchFocused = false
-                                        clickedTaskId = task.id
+                                        lastClickedTaskId = task.id
                                         store.selectTask(task.id)
                                         onOpenDetail?()
                                     }
@@ -190,12 +193,11 @@ struct TaskListView: View {
                         .padding(6)
                     }
                     .onChange(of: store.selectedTaskId) { _, newId in
-                        let anchor = scrollAnchor(clicked: clickedTaskId == newId)
-                        clickedTaskId = nil
-                        if let newId {
-                            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                proxy.scrollTo(newId, anchor: anchor)
-                            }
+                        let wasClicked = lastClickedTaskId != nil && lastClickedTaskId == newId
+                        lastClickedTaskId = nil
+                        guard let newId, !wasClicked else { return }
+                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                            proxy.scrollTo(newId, anchor: .center)
                         }
                     }
                 }
@@ -204,11 +206,16 @@ struct TaskListView: View {
     }
 
     @ViewBuilder
-    private func overviewList(selectedTaskId: String?, windowKey: Bool, scheme: ColorScheme) -> some View {
+    private func overviewList(
+        overviewItems: [K9OverviewItem],
+        selectedTaskId: String?,
+        windowKey: Bool,
+        scheme: ColorScheme
+    ) -> some View {
         let owner = store.overviewOwner
         let handledRow = store.turnHandoff.flatMap { $0.showsHandledRow && $0.handled.group.owner == owner ? $0 : nil }
         let handledId = handledRow?.handled.id
-        let items = Self.inserting(handledRow, into: store.overviewItems.filter { $0.group.owner == owner })
+        let items = Self.inserting(handledRow, into: overviewItems.filter { $0.group.owner == owner })
         if items.isEmpty {
             if store.searchQuery.isEmpty {
                 switch owner {
@@ -286,20 +293,23 @@ struct TaskListView: View {
                     .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: handledId)
                 }
                 .onChange(of: store.selectedTaskId) { _, newId in
-                    let anchor = scrollAnchor(clicked: clickedTaskId == newId)
-                    clickedTaskId = nil
-                    if let newId {
-                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                            proxy.scrollTo(newId, anchor: anchor)
-                        }
+                    let wasClicked = lastClickedTaskId != nil && lastClickedTaskId == newId
+                    lastClickedTaskId = nil
+                    guard let newId, !wasClicked else { return }
+                    withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                        proxy.scrollTo(newId, anchor: .center)
                     }
                 }
             }
         }
     }
 
-    private func scrollAnchor(clicked: Bool) -> UnitPoint? {
-        clicked ? nil : .center
+    private func overviewOwnerCounts(_ items: [K9OverviewItem]) -> [K9TurnOwner: Int] {
+        var counts: [K9TurnOwner: Int] = [:]
+        for item in items {
+            counts[item.group.owner, default: 0] += 1
+        }
+        return counts
     }
 
     private static func inserting(_ handoff: K9TurnHandoff?, into items: [K9OverviewItem]) -> [K9OverviewItem] {
@@ -321,10 +331,12 @@ struct TaskListView: View {
 
     private func overviewSections(_ items: [K9OverviewItem]) -> [(group: K9TurnGroup, items: [K9OverviewItem])] {
         var result: [(group: K9TurnGroup, items: [K9OverviewItem])] = []
+        var indexByGroup: [K9TurnGroup: Int] = [:]
         for item in items {
-            if let index = result.firstIndex(where: { $0.group == item.group }) {
+            if let index = indexByGroup[item.group] {
                 result[index].items.append(item)
             } else {
+                indexByGroup[item.group] = result.count
                 result.append((item.group, [item]))
             }
         }
@@ -347,7 +359,7 @@ struct TaskListView: View {
             colorScheme: scheme,
             onSelect: {
                 isSearchFocused = false
-                clickedTaskId = item.task.id
+                lastClickedTaskId = item.task.id
                 store.selectOverviewItem(item)
                 onOpenDetail?()
             }
@@ -621,6 +633,41 @@ private struct OverviewSectionHeader: View {
 
     private var iconSide: CGFloat {
         K9TextScale.shared.scaled(16)
+    }
+}
+
+private struct TaskRowContainer: View, Equatable {
+    let store: K9Store
+    let task: TaskRecord
+    let isSelected: Bool
+    let isWindowKey: Bool
+    let colorScheme: ColorScheme
+    let onRequestForceApproveEvaluation: (ForceApproveEvaluationContext) -> Void
+    let onSelect: () -> Void
+
+    static func == (lhs: TaskRowContainer, rhs: TaskRowContainer) -> Bool {
+        lhs.task == rhs.task
+            && lhs.isSelected == rhs.isSelected
+            && lhs.isWindowKey == rhs.isWindowKey
+            && lhs.colorScheme == rhs.colorScheme
+    }
+
+    var body: some View {
+        TaskRowView(
+            task: task,
+            isSelected: isSelected,
+            isWindowKey: isWindowKey,
+            pendingDraftCount: store.pendingDraftCount(for: task.id),
+            linkedIssues: task.isPR ? store.linkedIssues(for: task) : [],
+            hasAheadCommits: store.artifactsByTaskId[task.id]?.diffSummary?.hasAheadCommits == true,
+            hasActiveConflictRun: store.activeResolveConflictsRun(for: task.id) != nil,
+            repoTag: store.repoTag(for: task),
+            colorScheme: colorScheme,
+            store: store,
+            onRequestForceApproveEvaluation: onRequestForceApproveEvaluation,
+            onSelect: onSelect
+        )
+        .equatable()
     }
 }
 
@@ -1587,12 +1634,23 @@ private struct OverviewRowView: View, Equatable {
         return parts.joined(separator: ", ")
     }
 
+    private static let conventionalTitleRegex = try? NSRegularExpression(
+        pattern: #"^([a-z]+)(?:\(([^)]+)\))?!?:\s*(.+)$"#
+    )
+
     static func splitTitle(_ title: String) -> (scope: String?, text: String) {
-        guard let match = title.firstMatch(of: /^([a-z]+)(?:\(([^)]+)\))?!?:\s*(.+)$/) else {
+        guard title.contains(":"), let regex = conventionalTitleRegex else {
             return (nil, title)
         }
-        let scope = match.output.2.map(String.init) ?? String(match.output.1)
-        return (scope, String(match.output.3))
+        let fullRange = NSRange(title.startIndex..<title.endIndex, in: title)
+        guard let match = regex.firstMatch(in: title, range: fullRange),
+              let textRange = Range(match.range(at: 3), in: title)
+        else {
+            return (nil, title)
+        }
+        let scopeRange = Range(match.range(at: 2), in: title) ?? Range(match.range(at: 1), in: title)
+        let scope = scopeRange.map { String(title[$0]) }
+        return (scope, String(title[textRange]))
     }
 
     private static func firstLine(_ text: String?) -> String? {
