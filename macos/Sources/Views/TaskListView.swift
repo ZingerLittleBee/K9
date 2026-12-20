@@ -1416,6 +1416,9 @@ private struct OverviewRowView: View, Equatable {
                             badges(isEmphasized: isEmphasized, tertiary: tertiary)
                         }
                     }
+                    if item.task.isRunningInRex, handledOutcome == nil {
+                        progressBar(isEmphasized: isEmphasized)
+                    }
                 }
             }
             .padding(.horizontal, 10)
@@ -1442,6 +1445,25 @@ private struct OverviewRowView: View, Equatable {
         .accessibilityLabel(
             handledOutcome.map { "\(title.text), \($0)" } ?? accessibilityText(title: title.text, scope: title.scope)
         )
+    }
+
+    private func progressBar(isEmphasized: Bool) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(isEmphasized ? Color.white.opacity(0.24) : Color.primary.opacity(0.08))
+                Capsule()
+                    .fill(
+                        isEmphasized
+                            ? Color.white
+                            : (item.task.status == .awaitingInput ? K9Hue.amber.symbolColor : Color.accentColor)
+                    )
+                    .frame(width: max(6, geo.size.width * CGFloat(item.task.clampedProgress) / 100.0))
+            }
+        }
+        .frame(height: 3.5)
+        .padding(.top, 3)
+        .accessibilityHidden(true)
     }
 
     private func handledTag(_ outcome: String) -> some View {
