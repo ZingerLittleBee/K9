@@ -607,6 +607,7 @@ async function getAgyIndex(minAt = 0): Promise<IndexedTranscriptFile[]> {
     return agyIndexPending;
   }
   agyIndexPending = (async () => {
+    const startedAt = Date.now();
     const ids = await safeReaddirAsync(AGY_BRAIN_DIR);
     const entries = (
       await mapBatched(ids, IO_BATCH_SIZE, async (id): Promise<IndexedTranscriptFile | null> => {
@@ -616,7 +617,7 @@ async function getAgyIndex(minAt = 0): Promise<IndexedTranscriptFile[]> {
       })
     ).filter((item): item is IndexedTranscriptFile => item !== null);
     entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    agyIndexCache = { at: Date.now(), entries };
+    agyIndexCache = { at: startedAt, entries };
     return entries;
   })().finally(() => {
     agyIndexPending = null;
@@ -633,6 +634,7 @@ async function getClaudeIndex(minAt = 0): Promise<IndexedTranscriptFile[]> {
     return claudeIndexPending;
   }
   claudeIndexPending = (async () => {
+    const startedAt = Date.now();
     const dirNames = await safeReaddirAsync(CLAUDE_PROJECTS_DIR);
     const filePaths: string[] = [];
     await mapBatched(dirNames, IO_BATCH_SIZE, async (dirName) => {
@@ -651,7 +653,7 @@ async function getClaudeIndex(minAt = 0): Promise<IndexedTranscriptFile[]> {
       })
     ).filter((item): item is IndexedTranscriptFile => item !== null);
     entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    claudeIndexCache = { at: Date.now(), entries };
+    claudeIndexCache = { at: startedAt, entries };
     return entries;
   })().finally(() => {
     claudeIndexPending = null;
