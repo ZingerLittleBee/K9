@@ -150,7 +150,6 @@ struct DecisionBriefingCardView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var isExpanded: Bool
     @State private var showsFullChange = false
-    @State private var changeIsTruncated = false
     @State private var showsFiles = false
     @State private var showsVerified = false
     @State private var showsFixes = false
@@ -253,6 +252,13 @@ struct DecisionBriefingCardView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
         }
+        .onChange(of: briefing) { _, _ in
+            isExpanded = defaultExpanded
+            showsFullChange = false
+            showsFiles = false
+            showsVerified = false
+            showsFixes = false
+        }
     }
 
     private var notAnalyzedNote: some View {
@@ -269,32 +275,16 @@ struct DecisionBriefingCardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var isLongChange: Bool {
+        briefing.whatChanged.count > 220
+            || briefing.whatChanged.split(separator: "\n", omittingEmptySubsequences: false).count > 3
+    }
+
     private var changeParagraph: some View {
         VStack(alignment: .leading, spacing: 4) {
             paragraph(briefing.whatChanged)
-                .lineLimit(showsFullChange ? nil : 3)
-                .background(
-                    GeometryReader { clamped in
-                        paragraph(briefing.whatChanged)
-                            .frame(width: clamped.size.width, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .hidden()
-                            .background(
-                                GeometryReader { full in
-                                    Color.clear.preference(
-                                        key: BriefTruncationKey.self,
-                                        value: full.size.height > clamped.size.height + 1
-                                    )
-                                }
-                            )
-                    }
-                )
-                .onPreferenceChange(BriefTruncationKey.self) { truncated in
-                    if !showsFullChange {
-                        changeIsTruncated = truncated
-                    }
-                }
-            if changeIsTruncated || showsFullChange {
+                .lineLimit(showsFullChange || !isLongChange ? nil : 3)
+            if isLongChange {
                 Button(showsFullChange ? String(localized: "Show less") : String(localized: "Show all")) {
                     withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                         showsFullChange.toggle()
@@ -494,14 +484,6 @@ struct DecisionBriefingCardView: View {
         case "low": return String(localized: "Low Risk")
         default: return risk.capitalized
         }
-    }
-}
-
-private struct BriefTruncationKey: PreferenceKey {
-    static let defaultValue = false
-
-    static func reduce(value: inout Bool, nextValue: () -> Bool) {
-        value = value || nextValue()
     }
 }
 
@@ -707,7 +689,7 @@ struct ReviewThreadsCardView: View {
                         .foregroundStyle(K9TextColor.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    VStack(alignment: .leading, spacing: 8) {
+                    LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(unresolvedThreads) { thread in
                             threadRow(thread)
                         }
@@ -993,6 +975,12 @@ struct QualityGatesCardView: View {
                 Divider().padding(.leading, 38)
                 interrogateRow
             }
+        }
+        .onChange(of: task.id) { _, _ in
+            isSlopExpanded = false
+            isVerifierExpanded = false
+            isInterrogateExpanded = false
+            hoveredGateId = nil
         }
     }
 
@@ -1526,7 +1514,7 @@ struct DecisionTrailCardView: View {
                         .foregroundStyle(K9TextColor.secondary)
                         .padding(12)
                 } else {
-                    VStack(alignment: .leading, spacing: 6) {
+                    LazyVStack(alignment: .leading, spacing: 6) {
                         ForEach(entries.reversed()) { entry in
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(alignment: .center, spacing: 6) {
@@ -1567,6 +1555,9 @@ struct DecisionTrailCardView: View {
                     .padding(12)
                 }
             }
+        }
+        .onChange(of: taskId) { _, _ in
+            isExpanded = false
         }
     }
 }
@@ -1987,8 +1978,6 @@ struct FollowupMessageBubbleView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isExpanded = false
-    @State private var fullTextHeight: CGFloat = 0
-    @State private var collapsedTextHeight: CGFloat = 0
     @State private var isHovered = false
     @State private var copiedFeedback = false
     @State private var lightboxItem: K9ImageLightboxItem?
@@ -2005,7 +1994,8 @@ struct FollowupMessageBubbleView: View {
     }
 
     private var isLongContent: Bool {
-        fullTextHeight > collapsedTextHeight + 1
+        message.content.count > 900
+            || message.content.split(separator: "\n", omittingEmptySubsequences: false).count > Self.collapsedLineLimit
     }
 
     private func userBodyText(lineLimit: Int?) -> some View {
@@ -2042,6 +2032,9 @@ struct FollowupMessageBubbleView: View {
                     }
                 Spacer(minLength: compact ? 12 : 28)
             }
+        }
+        .onChange(of: message.id) { _, _ in
+            isExpanded = false
         }
         .sheet(item: $lightboxItem) { item in
             K9ImageLightboxSheet(urls: item.urls, initialIndex: item.initialIndex, title: item.title)
@@ -2141,27 +2134,9 @@ struct FollowupMessageBubbleView: View {
 
     private var userBubble: some View {
         VStack(alignment: .leading, spacing: 6) {
-            userBodyText(lineLimit: isExpanded ? nil : Self.collapsedLineLimit)
+            userBodyText(lineLimit: isExpanded || !isLongContent ? nil : Self.collapsedLineLimit)
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
-                .background(alignment: .topLeading) {
-                    ZStack(alignment: .topLeading) {
-                        userBodyText(lineLimit: nil)
-                            .onGeometryChange(for: CGFloat.self) { proxy in
-                                proxy.size.height
-                            } action: { height in
-                                fullTextHeight = height
-                            }
-                        userBodyText(lineLimit: Self.collapsedLineLimit)
-                            .onGeometryChange(for: CGFloat.self) { proxy in
-                                proxy.size.height
-                            } action: { height in
-                                collapsedTextHeight = height
-                            }
-                    }
-                    .hidden()
-                    .accessibilityHidden(true)
-                }
 
             if isLongContent {
                 Button {
@@ -2275,6 +2250,7 @@ struct FollowupMessageBubbleView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
                         K9MarkdownBody(markdown: message.content)
+                            .equatable()
                     }
                 }
 
@@ -2546,7 +2522,7 @@ struct FollowupConversationPane: View {
     }
 
     private var availableEngines: [String] {
-        let configured = store.snapshot?.availableEngines ?? []
+        let configured = store.availableEngines
         return configured.isEmpty ? ["agy", "claude", "codex"] : configured
     }
 
@@ -2662,7 +2638,7 @@ struct FollowupConversationPane: View {
                     isDisabled: !store.connectionState.isConnected,
                     selectedEngine: engineBinding,
                     availableEngines: availableEngines,
-                    defaultEngine: store.snapshot?.activeEngine,
+                    defaultEngine: store.activeEngine,
                     openInRex: openInRexBinding,
                     controller: composerController,
                     onSubmit: {

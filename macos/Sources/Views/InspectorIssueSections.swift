@@ -3,6 +3,7 @@ import SwiftUI
 
 struct IssueOverviewCardView: View {
     let task: TaskRecord
+    let defaultExpanded: Bool
     let reduceMotion: Bool
     @Environment(\.colorScheme) private var colorScheme
     @State private var isExpanded: Bool
@@ -10,6 +11,7 @@ struct IssueOverviewCardView: View {
 
     init(task: TaskRecord, defaultExpanded: Bool, reduceMotion: Bool = false) {
         self.task = task
+        self.defaultExpanded = defaultExpanded
         self.reduceMotion = reduceMotion
         _isExpanded = State(initialValue: defaultExpanded)
     }
@@ -61,6 +63,10 @@ struct IssueOverviewCardView: View {
             .padding(14)
             .frame(maxWidth: 760, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onChange(of: task.id) { _, _ in
+            isExpanded = defaultExpanded
+            showsOriginal = false
         }
     }
 
@@ -212,6 +218,22 @@ enum K9MarkdownTableAlignment: Hashable {
     }
 }
 
+private final class K9ParsedMarkdownBox: NSObject {
+    let blocks: [K9MarkdownBlock]
+
+    init(_ blocks: [K9MarkdownBlock]) {
+        self.blocks = blocks
+    }
+}
+
+private final class K9InlineMarkdownBox: NSObject {
+    let attributed: AttributedString
+
+    init(_ attributed: AttributedString) {
+        self.attributed = attributed
+    }
+}
+
 enum K9MarkdownBlock: Hashable {
     case heading(level: Int, text: String)
     case paragraph(String)
@@ -221,16 +243,69 @@ enum K9MarkdownBlock: Hashable {
     case table(headers: [String], alignments: [K9MarkdownTableAlignment], rows: [[String]])
     case rule
 
+    private static let blocksCache: NSCache<NSString, K9ParsedMarkdownBox> = {
+        let cache = NSCache<NSString, K9ParsedMarkdownBox>()
+        cache.countLimit = 256
+        return cache
+    }()
+
+    private static let inlineCache: NSCache<NSString, K9InlineMarkdownBox> = {
+        let cache = NSCache<NSString, K9InlineMarkdownBox>()
+        cache.countLimit = 1024
+        return cache
+    }()
+
+    private static let htmlCommentRegex = try? NSRegularExpression(pattern: "<!--[\\s\\S]*?-->")
+    private static let htmlImgRegex = try? NSRegularExpression(pattern: "<img[^>]*?src=[\"']([^\"']+)[\"'][^>]*>", options: [.caseInsensitive])
+    private static let emptyAltImageRegex = try? NSRegularExpression(pattern: "!\\[\\]\\(([^)\\s]+)[^)]*\\)")
+    private static let namedImageRegex = try? NSRegularExpression(pattern: "!\\[([^\\]]+)\\]\\(([^)\\s]+)[^)]*\\)")
+    private static let headingRegex = try? NSRegularExpression(pattern: "^(#{1,6})\\s+(.+?)\\s*#*$")
+    private static let ruleRegex = try? NSRegularExpression(pattern: "^((?:-\\s*){3,}|(?:\\*\\s*){3,}|(?:_\\s*){3,})$")
+    private static let listItemRegex = try? NSRegularExpression(pattern: "^(\\s*)([-*+]|\\d+[.)])\\s+(.*)$")
+    private static let taskItemRegex = try? NSRegularExpression(pattern: "^\\[([ xX])\\]\\s+(.*)$")
+    private static let quoteRegex = try? NSRegularExpression(pattern: "^>\\s?(.*)$")
+    private static let tableDelimiterRegex = try? NSRegularExpression(pattern: "^:?-{1,}:?$")
+
+    private static let inlineMarkdownTriggers = CharacterSet(charactersIn: "*_`~[\\<")
+    private static let inlineOptions = AttributedString.MarkdownParsingOptions(
+        interpretedSyntax: .inlineOnlyPreservingWhitespace,
+        failurePolicy: .returnPartiallyParsedIfPossible
+    )
+
+    private static func replacing(_ regex: NSRegularExpression?, in text: String, template: String) -> String {
+        guard let regex else { return text }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.stringByReplacingMatches(in: text, range: range, withTemplate: template)
+    }
+
+    private static func firstMatch(_ regex: NSRegularExpression?, in text: String) -> NSTextCheckingResult? {
+        guard let regex else { return nil }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.firstMatch(in: text, range: range)
+    }
+
+    private static func capture(_ match: NSTextCheckingResult, at index: Int, in text: String) -> Substring? {
+        guard let range = Range(match.range(at: index), in: text) else { return nil }
+        return text[range]
+    }
+
     static func parse(_ source: String) -> [K9MarkdownBlock] {
-        var text = source.replacingOccurrences(of: "\r\n", with: "\n")
-        text = text.replacingOccurrences(of: "<!--[\\s\\S]*?-->", with: "", options: .regularExpression)
-        text = text.replacingOccurrences(
-            of: "<img[^>]*?src=[\"']([^\"']+)[\"'][^>]*>",
-            with: "![]($1)",
-            options: [.regularExpression, .caseInsensitive]
-        )
-        text = text.replacingOccurrences(of: "!\\[\\]\\(([^)\\s]+)[^)]*\\)", with: "[image]($1)", options: .regularExpression)
-        text = text.replacingOccurrences(of: "!\\[([^\\]]+)\\]\\(([^)\\s]+)[^)]*\\)", with: "[$1]($2)", options: .regularExpression)
+        let cacheKey = source as NSString
+        if let cached = blocksCache.object(forKey: cacheKey) {
+            return cached.blocks
+        }
+
+        var text = source.contains("\r\n") ? source.replacingOccurrences(of: "\r\n", with: "\n") : source
+        if text.contains("<!--") {
+            text = replacing(htmlCommentRegex, in: text, template: "")
+        }
+        if text.range(of: "<img", options: .caseInsensitive) != nil {
+            text = replacing(htmlImgRegex, in: text, template: "![]($1)")
+        }
+        if text.contains("![") {
+            text = replacing(emptyAltImageRegex, in: text, template: "[image]($1)")
+            text = replacing(namedImageRegex, in: text, template: "[$1]($2)")
+        }
 
         var blocks: [K9MarkdownBlock] = []
         var paragraph: [String] = []
@@ -284,6 +359,7 @@ enum K9MarkdownBlock: Hashable {
                 continue
             }
             if index + 1 < lines.count,
+               trimmed.contains("|"),
                let table = parseTable(lines: lines, startIndex: index)
             {
                 flush()
@@ -291,36 +367,53 @@ enum K9MarkdownBlock: Hashable {
                 index = table.nextIndex
                 continue
             }
-            if let match = trimmed.firstMatch(of: /^(#{1,6})\s+(.+?)\s*#*$/) {
+            if trimmed.hasPrefix("#"),
+               let match = firstMatch(headingRegex, in: trimmed),
+               let hashes = capture(match, at: 1, in: trimmed),
+               let headingText = capture(match, at: 2, in: trimmed)
+            {
                 flush()
-                blocks.append(.heading(level: match.1.count, text: String(match.2)))
+                blocks.append(.heading(level: hashes.count, text: String(headingText)))
                 index += 1
                 continue
             }
-            if trimmed.wholeMatch(of: /(-\s*){3,}|(\*\s*){3,}|(_\s*){3,}/) != nil {
+            if (trimmed.hasPrefix("-") || trimmed.hasPrefix("*") || trimmed.hasPrefix("_")),
+               firstMatch(ruleRegex, in: trimmed) != nil
+            {
                 flush()
                 blocks.append(.rule)
                 index += 1
                 continue
             }
-            if let match = rawLine.firstMatch(of: /^(\s*)([-*+]|\d+[.)])\s+(.*)$/) {
+            if let match = firstMatch(listItemRegex, in: rawLine),
+               let indentRaw = capture(match, at: 1, in: rawLine),
+               let markerRaw = capture(match, at: 2, in: rawLine),
+               let contentRaw = capture(match, at: 3, in: rawLine)
+            {
                 flush()
-                let indent = min(4, match.1.reduce(0) { $0 + ($1 == "\t" ? 2 : 1) } / 2)
-                var marker = match.2.first?.isNumber == true ? String(match.2) : "•"
-                var content = String(match.3)
-                if let task = content.firstMatch(of: /^\[([ xX])\]\s+(.*)$/) {
-                    marker = task.1 == " " ? "☐" : "☑"
-                    content = String(task.2)
+                let indent = min(4, indentRaw.reduce(0) { $0 + ($1 == "\t" ? 2 : 1) } / 2)
+                var marker = markerRaw.first?.isNumber == true ? String(markerRaw) : "•"
+                var content = String(contentRaw)
+                if content.hasPrefix("["),
+                   let task = firstMatch(taskItemRegex, in: content),
+                   let check = capture(task, at: 1, in: content),
+                   let rest = capture(task, at: 2, in: content)
+                {
+                    marker = check == " " ? "☐" : "☑"
+                    content = String(rest)
                 }
                 blocks.append(.listItem(marker: marker, indent: indent, text: content))
                 index += 1
                 continue
             }
-            if let match = trimmed.firstMatch(of: /^>\s?(.*)$/) {
+            if trimmed.hasPrefix(">"),
+               let match = firstMatch(quoteRegex, in: trimmed),
+               let quoted = capture(match, at: 1, in: trimmed)
+            {
                 if !paragraph.isEmpty {
                     flush()
                 }
-                quote.append(String(match.1))
+                quote.append(String(quoted))
                 index += 1
                 continue
             }
@@ -334,6 +427,7 @@ enum K9MarkdownBlock: Hashable {
             blocks.append(.code(language: codeLanguage, text: codeLines.joined(separator: "\n")))
         }
         flush()
+        blocksCache.setObject(K9ParsedMarkdownBox(blocks), forKey: cacheKey)
         return blocks
     }
 
@@ -403,7 +497,7 @@ enum K9MarkdownBlock: Hashable {
         var alignments: [K9MarkdownTableAlignment] = []
         for cell in delimiterCells {
             let clean = cell.trimmingCharacters(in: .whitespaces)
-            guard clean.wholeMatch(of: /^:?-{1,}:?$/) != nil else { return nil }
+            guard firstMatch(tableDelimiterRegex, in: clean) != nil else { return nil }
             let startsColon = clean.hasPrefix(":")
             let endsColon = clean.hasSuffix(":")
             if startsColon && endsColon {
@@ -438,23 +532,33 @@ enum K9MarkdownBlock: Hashable {
     }
 
     static func inline(_ text: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(
-            interpretedSyntax: .inlineOnlyPreservingWhitespace,
-            failurePolicy: .returnPartiallyParsedIfPossible
-        )
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        guard text.rangeOfCharacter(from: inlineMarkdownTriggers) != nil || text.contains("://") else {
+            return AttributedString(text)
+        }
+        let cacheKey = text as NSString
+        if let cached = inlineCache.object(forKey: cacheKey) {
+            return cached.attributed
+        }
+        let parsed = (try? AttributedString(markdown: text, options: inlineOptions)) ?? AttributedString(text)
+        inlineCache.setObject(K9InlineMarkdownBox(parsed), forKey: cacheKey)
+        return parsed
     }
 }
 
-struct K9MarkdownBody: View {
-    private let blocks: [K9MarkdownBlock]
+struct K9MarkdownBody: View, Equatable {
+    let markdown: String
     @Environment(\.colorScheme) private var colorScheme
 
     init(markdown: String) {
-        blocks = K9MarkdownBlock.parse(markdown)
+        self.markdown = markdown
+    }
+
+    static func == (lhs: K9MarkdownBody, rhs: K9MarkdownBody) -> Bool {
+        lhs.markdown == rhs.markdown
     }
 
     var body: some View {
+        let blocks = K9MarkdownBlock.parse(markdown)
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 blockView(block)

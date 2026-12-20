@@ -74,6 +74,9 @@ struct FollowupRunActivityView: View {
                         .padding(.bottom, 2)
                 }
             }
+            .onChange(of: message.id) { _, _ in
+                isOpen = false
+            }
         }
     }
 
@@ -165,7 +168,7 @@ struct TranscriptRowsView: View {
     @State private var expanded: Set<String> = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 3 : 4) {
+        LazyVStack(alignment: .leading, spacing: compact ? 3 : 4) {
             ForEach(TranscriptItem.items(from: rows)) { item in
                 switch item {
                 case .row(let row):
@@ -178,7 +181,7 @@ struct TranscriptRowsView: View {
                         toggle: { toggle(id) }
                     )
                     if expanded.contains(id) {
-                        VStack(alignment: .leading, spacing: compact ? 3 : 4) {
+                        LazyVStack(alignment: .leading, spacing: compact ? 3 : 4) {
                             ForEach(tools) { tool in
                                 toolRow(tool)
                             }
@@ -196,6 +199,7 @@ struct TranscriptRowsView: View {
         switch row.type {
         case .text:
             K9MarkdownBody(markdown: row.text)
+                .equatable()
                 .padding(.vertical, 2)
         case .user:
             HStack(alignment: .firstTextBaseline, spacing: 6) {

@@ -112,12 +112,23 @@ struct ScreenshotGalleryModel {
     let phaseGroups: [ScreenshotGalleryGroup]
     let symbolName: String
 
-    init(task: TaskRecord, screenshots: [TaskScreenshot], pairs: [TaskScreenshotPair], simulatorName: String?) {
+    init(
+        task: TaskRecord,
+        screenshots: [TaskScreenshot],
+        pairs: [TaskScreenshotPair],
+        simulatorName: String?,
+        pixelSizesByPath: [String: CGSize] = [:]
+    ) {
         let entries = screenshots.enumerated().map { offset, shot in
             ScreenshotGalleryEntry(
                 index: offset,
                 shot: shot,
-                layout: K9ScreenshotLayout(task: task, simulatorName: simulatorName, url: shot.url)
+                layout: K9ScreenshotLayout(
+                    task: task,
+                    simulatorName: simulatorName,
+                    url: shot.url,
+                    imageSize: pixelSizesByPath[shot.path]
+                )
             )
         }
         var indexById: [String: Int] = [:]
@@ -328,7 +339,11 @@ struct ScreenshotFramedImage: View {
 
     var body: some View {
         ScreenshotFrameContainer(metrics: metrics, imageSize: imageSize, ringColor: ringColor, showsShadow: showsShadow) {
-            K9AsyncThumbnailImage(url: url, contentMode: .fill)
+            K9AsyncThumbnailImage(
+                url: url,
+                contentMode: .fill,
+                maxPixelSize: max(64, max(imageSize.width, imageSize.height) * 2)
+            )
         }
     }
 }
@@ -630,13 +645,19 @@ struct ScreenshotGallerySection: View {
     @K9StoredExpansion("k9.inspector.screenshotsExpanded") private var isExpanded = true
     @State private var showsAll = false
     @State private var showsTrailingFade = false
+    @State private var pixelSizesByPath: [String: CGSize] = [:]
+
+    private var dimensionLoadKey: String {
+        "\(task.id)|\(artifacts.screenshots.count)|\(artifacts.screenshots.first?.path ?? "")|\(artifacts.screenshots.last?.path ?? "")"
+    }
 
     var body: some View {
         let model = ScreenshotGalleryModel(
             task: task,
             screenshots: artifacts.screenshots,
             pairs: artifacts.screenshotPairs,
-            simulatorName: simulatorName
+            simulatorName: simulatorName,
+            pixelSizesByPath: pixelSizesByPath
         )
         let draftPaths = store.followupDraftScreenshotPaths(for: task.id)
         let draftEntries = draftPaths.compactMap { model.entry(forPath: $0) }
@@ -661,6 +682,33 @@ struct ScreenshotGallerySection: View {
                 }
             }
             .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: draftEntries.isEmpty)
+        }
+        .onChange(of: task.id) { _, _ in
+            showsAll = false
+            showsTrailingFade = false
+        }
+        .task(id: dimensionLoadKey) {
+            let missing = artifacts.screenshots.filter {
+                pixelSizesByPath[$0.path] == nil && K9ImageCache.shared.cachedPixelSize(for: $0.url) == nil
+            }
+            guard !missing.isEmpty else { return }
+            let urls = missing.map { ($0.path, $0.url) }
+            let loaded = await Task.detached(priority: .userInitiated) {
+                var result: [String: CGSize] = [:]
+                for (path, url) in urls {
+                    if Task.isCancelled { break }
+                    if let size = K9ImageCache.shared.pixelSize(for: url) {
+                        result[path] = size
+                    }
+                }
+                return result
+            }.value
+            guard !Task.isCancelled, !loaded.isEmpty else { return }
+            var merged = pixelSizesByPath
+            for (path, size) in loaded {
+                merged[path] = size
+            }
+            pixelSizesByPath = merged
         }
     }
 
@@ -713,12 +761,15 @@ struct ScreenshotGallerySection: View {
         let showsPairs = !showsAll && !model.pairs.isEmpty
         let groups = model.pairs.isEmpty || showsAll ? model.phaseGroups : model.unpairedGroups
         let hidesOnlyHeader = model.pairs.isEmpty && groups.count == 1 && groups.first?.phase == nil
+        let fadeColor = colorScheme == .dark
+            ? Color(red: 32 / 255, green: 32 / 255, blue: 33 / 255)
+            : Color(red: 248 / 255, green: 248 / 255, blue: 250 / 255)
         return ScrollView(.horizontal, showsIndicators: true) {
-            HStack(alignment: .top, spacing: 22) {
+            LazyHStack(alignment: .top, spacing: 22) {
                 if showsPairs {
                     VStack(alignment: .leading, spacing: 8) {
                         ScreenshotGalleryGroupHeader(title: String(localized: "Before / After Compare"), count: model.pairs.count)
-                        HStack(alignment: .top, spacing: 14) {
+                        LazyHStack(alignment: .top, spacing: 14) {
                             ForEach(model.pairs) { pair in
                                 ScreenshotGalleryPairCard(
                                     pair: pair,
@@ -737,7 +788,7 @@ struct ScreenshotGallerySection: View {
                         if !hidesOnlyHeader {
                             ScreenshotGalleryGroupHeader(title: group.title, count: group.entries.count)
                         }
-                        HStack(alignment: .top, spacing: 14) {
+                        LazyHStack(alignment: .top, spacing: 14) {
                             ForEach(group.entries) { entry in
                                 let isInDraft = draftPaths.contains(entry.shot.path)
                                 ScreenshotGallerySingleCard(
@@ -762,11 +813,11 @@ struct ScreenshotGallerySection: View {
         } action: { _, overflows in
             showsTrailingFade = overflows
         }
-        .mask {
-            HStack(spacing: 0) {
-                Rectangle()
-                LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: showsTrailingFade ? 56 : 0)
+        .overlay(alignment: .trailing) {
+            if showsTrailingFade {
+                LinearGradient(colors: [fadeColor.opacity(0), fadeColor], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 56)
+                    .allowsHitTesting(false)
             }
         }
     }

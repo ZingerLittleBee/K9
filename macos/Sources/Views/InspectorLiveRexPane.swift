@@ -71,6 +71,21 @@ struct InspectorLiveRexPane: View {
             terminalBody
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: task.id) { _, newTaskId in
+            requestGeneration += 1
+            isAttaching = false
+            isSwitching = false
+            attachError = nil
+            attachedRunId = store.rexConversations(for: newTaskId)?.currentRexRunId
+            if let existing = manager.descriptor(forTaskId: newTaskId, in: store),
+               manager.sessionsById[existing.id] != nil
+            {
+                boundDescriptor = existing
+                manager.setInspectorVisibleTab(existing.id, owner: ownerId)
+            } else {
+                boundDescriptor = nil
+            }
+        }
         .task(id: task.id) {
             await loadAndAttachDefault()
         }
@@ -492,6 +507,14 @@ struct InspectorLiveRexPane: View {
 
     private func loadAndAttachDefault() async {
         attachError = nil
+        if boundDescriptor == nil,
+           let existing = manager.descriptor(forTaskId: task.id, in: store),
+           manager.sessionsById[existing.id] != nil
+        {
+            boundDescriptor = existing
+            attachedRunId = store.rexConversations(for: task.id)?.currentRexRunId
+            manager.setInspectorVisibleTab(existing.id, owner: ownerId)
+        }
         let response = await store.fetchTaskRexConversations(for: task.id)
         guard !Task.isCancelled else { return }
         if K9DemoMode.isEnabled {
@@ -503,6 +526,15 @@ struct InspectorLiveRexPane: View {
             boundDescriptor = nil
             attachedRunId = nil
             manager.clearInspectorVisibleTab(owner: ownerId)
+            return
+        }
+        if let boundDescriptor,
+           let session = manager.sessionsById[boundDescriptor.id],
+           !session.hasExited,
+           manager.descriptor(forTaskId: task.id, in: store)?.id == boundDescriptor.id
+        {
+            attachedRunId = response?.currentRexRunId ?? attachedRunId
+            manager.setInspectorVisibleTab(boundDescriptor.id, owner: ownerId)
             return
         }
         await attach(runId: nil, preferPrimary: true, isExplicitSwitch: false)

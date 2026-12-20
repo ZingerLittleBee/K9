@@ -26,8 +26,17 @@ struct InspectorView: View {
     @State private var staleDecisionCardExpandedByTaskId: [String: Bool] = [:]
     @K9StoredExpansion("k9.inspector.decisionCardExpanded") private var isDecisionCardExpanded = true
     @State private var issueGuidanceByTaskId: [String: String] = [:]
-    @State private var hoveredTab: InspectorTab?
+    @State private var fsFlagsByTaskId: [String: TaskFSFlags] = [:]
     @Namespace private var tabNamespace
+
+    private static let overviewTopAnchorId = "k9-inspector-overview-top"
+
+    private struct TaskFSFlags: Equatable {
+        let worktreePath: String?
+        let reportPath: String?
+        let worktreeExists: Bool
+        let reportExists: Bool
+    }
 
     var body: some View {
         Group {
@@ -91,7 +100,6 @@ struct InspectorView: View {
                     conflictState: conflictState,
                     hasWorktree: hasWorktree
                 )
-                .id(task.id)
             case .agent:
                 FollowupConversationPane(
                     store: store,
@@ -100,13 +108,11 @@ struct InspectorView: View {
                         openScreenshot(filename, task: task, artifacts: artifacts)
                     }
                 )
-                .id(task.id)
             case .liveRex:
                 InspectorLiveRexPane(
                     store: store,
                     task: task
                 )
-                .id(task.id)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -122,6 +128,28 @@ struct InspectorView: View {
                     includesPrimary: !(tab == .overview && turn != nil)
                 )
             }
+        }
+        .task(id: "\(task.id)|\(task.worktreePath ?? "")|\(task.reportPath ?? "")") {
+            let worktreePath = nonEmpty(task.worktreePath)
+            let reportPath = nonEmpty(task.reportPath)
+            if let cached = fsFlagsByTaskId[task.id],
+               cached.worktreePath == worktreePath,
+               cached.reportPath == reportPath
+            {
+                return
+            }
+            let probed = await Task.detached(priority: .utility) {
+                let wt = worktreePath.map { FileManager.default.fileExists(atPath: $0) } ?? false
+                let rep = reportPath.map { FileManager.default.fileExists(atPath: $0) } ?? false
+                return (wt, rep)
+            }.value
+            guard !Task.isCancelled else { return }
+            fsFlagsByTaskId[task.id] = TaskFSFlags(
+                worktreePath: worktreePath,
+                reportPath: reportPath,
+                worktreeExists: probed.0,
+                reportExists: probed.1
+            )
         }
         .task(id: FollowupConversationPane.conversationRefreshKey(store: store, task: task)) {
             await store.fetchTaskConversation(for: task.id)
@@ -211,51 +239,16 @@ struct InspectorView: View {
         isActive: Bool,
         @ViewBuilder accessory: () -> Accessory
     ) -> some View {
-        let isHovered = hoveredTab == tab
-        return Button {
-            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+        InspectorTabPillView(
+            tab: tab,
+            isActive: isActive,
+            reduceMotion: reduceMotion,
+            namespace: tabNamespace,
+            onSelect: {
                 store.inspectorTab = tab
-            }
-        } label: {
-            HStack(alignment: .center, spacing: 4) {
-                Image(systemName: tab.symbolName)
-                    .font(.k9Icon(10.5, weight: .medium))
-                ZStack {
-                    Text(tab.title)
-                        .font(.k9(.meta, weight: .semibold))
-                        .hidden()
-                    Text(tab.title)
-                        .font(.k9(.meta, weight: isActive ? .semibold : .medium))
-                }
-                accessory()
-            }
-            .frame(minHeight: 18)
-            .foregroundStyle(isActive || isHovered ? Color.primary : K9TextColor.secondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background {
-                ZStack {
-                    Capsule()
-                        .fill(isHovered && !isActive ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
-                    if isActive {
-                        Capsule()
-                            .fill(colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10))
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
-                            )
-                            .matchedGeometryEffect(id: "activeInspectorTab", in: tabNamespace)
-                    }
-                }
-            }
-        }
-        .buttonStyle(K9PressableStyle(pressedScale: 0.96))
-        .accessibilityAddTraits(isActive ? .isSelected : [])
-        .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                hoveredTab = hovering ? tab : (hoveredTab == tab ? nil : hoveredTab)
-            }
-        }
+            },
+            accessory: accessory
+        )
     }
 
     private func allowsAgentChat(_ task: TaskRecord) -> Bool {
@@ -303,21 +296,23 @@ struct InspectorView: View {
         let cardCoversDecision = task.status == .needsDecision
             && turn.map { [.decideAfterRun, .approveRun, .issueDirection].contains($0) } == true
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 15) {
-                heroSection(
-                    task: task,
-                    simulator: simulator,
-                    conflictState: conflictState,
-                    hasAheadCommits: artifacts.diffSummary?.hasAheadCommits == true,
-                    headline: nonEmpty(issueBrief?.headline),
-                    summary: (showDecisionCard || task.status == .tracking || task.status == .archived
-                        || (task.isFeatureEval && (issueBrief != nil || task.decisionBriefing != nil))
-                        || (task.status == .needsDecision && !task.isParkedForDecisionAfterRun)
-                        || (isUnprocessed && issueBrief != nil))
-                        ? nil
-                        : effectiveSummary
-                )
+        return ScrollViewReader { scrollProxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 15) {
+                    heroSection(
+                        task: task,
+                        simulator: simulator,
+                        conflictState: conflictState,
+                        hasAheadCommits: artifacts.diffSummary?.hasAheadCommits == true,
+                        headline: nonEmpty(issueBrief?.headline),
+                        summary: (showDecisionCard || task.status == .tracking || task.status == .archived
+                            || (task.isFeatureEval && (issueBrief != nil || task.decisionBriefing != nil))
+                            || (task.status == .needsDecision && !task.isParkedForDecisionAfterRun)
+                            || (isUnprocessed && issueBrief != nil))
+                            ? nil
+                            : effectiveSummary
+                    )
+                    .id(Self.overviewTopAnchorId)
 
                 if let turn {
                     nextStepCard(
@@ -508,6 +503,10 @@ struct InspectorView: View {
                 .task(id: "\(task.id)|\(task.updatedAt)|\(task.issueBriefJson ?? "")") {
                     await store.fetchTaskApiUsage(for: task.id)
                 }
+            }
+            .onChange(of: task.id) { _, _ in
+                scrollProxy.scrollTo(Self.overviewTopAnchorId, anchor: .top)
+            }
         }
     }
 
@@ -2044,7 +2043,7 @@ struct InspectorView: View {
 
     @ViewBuilder
     private func decisionGuidance(task: TaskRecord, openQuestions: [String]) -> some View {
-        let engineLabel = K9HarnessMark.displayTitle(for: store.snapshot?.activeEngine)
+        let engineLabel = K9HarnessMark.displayTitle(for: store.activeEngine)
         let isActionableIssue = !task.isPR && (task.kind == .issueFeature || task.kind == .issueBug)
         if !openQuestions.isEmpty {
             HStack(alignment: .center, spacing: 5) {
@@ -3464,64 +3463,73 @@ struct InspectorView: View {
             if artifacts.hasReport {
                 return true
             }
-            if let path = nonEmpty(task.reportPath) {
-                return FileManager.default.fileExists(atPath: path)
+            guard let path = nonEmpty(task.reportPath) else {
+                return false
+            }
+            if let cached = fsFlagsByTaskId[task.id], cached.reportPath == path {
+                return cached.reportExists
             }
             return false
         }()
         let canOpenRex = task.canOpenInRex || hasWorktree
         let hasLiveRexTab = task.rexSessionId != nil
+        let showsFullUtilityBar = includesPrimary ? inspectorWidth >= 680 : inspectorWidth >= 460
+        let stacksBottomBar = includesPrimary && inspectorWidth < 460
 
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 6) {
-                bottomUtilityButtons(
-                    task: task,
-                    hasReport: hasReport,
-                    hasWorktree: hasWorktree,
-                    canOpenRex: canOpenRex,
-                    hasLiveRexTab: hasLiveRexTab
-                )
-                Spacer(minLength: 6)
-                if includesPrimary {
-                    bottomPrimaryActions(
+        return Group {
+            if showsFullUtilityBar {
+                HStack(alignment: .center, spacing: 6) {
+                    bottomUtilityButtons(
                         task: task,
-                        artifacts: artifacts,
-                        conflictState: conflictState
+                        hasReport: hasReport,
+                        hasWorktree: hasWorktree,
+                        canOpenRex: canOpenRex,
+                        hasLiveRexTab: hasLiveRexTab
                     )
+                    Spacer(minLength: 6)
+                    if includesPrimary {
+                        bottomPrimaryActions(
+                            task: task,
+                            artifacts: artifacts,
+                            conflictState: conflictState
+                        )
+                    }
                 }
-            }
-            HStack(alignment: .center, spacing: 6) {
-                bottomUtilityMenu(
-                    task: task,
-                    hasReport: hasReport,
-                    hasWorktree: hasWorktree,
-                    canOpenRex: canOpenRex
-                )
-                Spacer(minLength: 6)
-                if includesPrimary {
-                    bottomPrimaryActions(
+            } else if !stacksBottomBar {
+                HStack(alignment: .center, spacing: 6) {
+                    bottomUtilityMenu(
                         task: task,
-                        artifacts: artifacts,
-                        conflictState: conflictState
+                        hasReport: hasReport,
+                        hasWorktree: hasWorktree,
+                        canOpenRex: canOpenRex
                     )
+                    Spacer(minLength: 6)
+                    if includesPrimary {
+                        bottomPrimaryActions(
+                            task: task,
+                            artifacts: artifacts,
+                            conflictState: conflictState
+                        )
+                    }
                 }
-            }
-            K9FlowLayout(spacing: 6, lineSpacing: 6) {
-                bottomUtilityMenu(
-                    task: task,
-                    hasReport: hasReport,
-                    hasWorktree: hasWorktree,
-                    canOpenRex: canOpenRex
-                )
-                if includesPrimary {
-                    bottomPrimaryActions(
+            } else {
+                K9FlowLayout(spacing: 6, lineSpacing: 6) {
+                    bottomUtilityMenu(
                         task: task,
-                        artifacts: artifacts,
-                        conflictState: conflictState
+                        hasReport: hasReport,
+                        hasWorktree: hasWorktree,
+                        canOpenRex: canOpenRex
                     )
+                    if includesPrimary {
+                        bottomPrimaryActions(
+                            task: task,
+                            artifacts: artifacts,
+                            conflictState: conflictState
+                        )
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, horizontalContentPadding)
         .padding(.vertical, 9)
@@ -4452,13 +4460,17 @@ struct InspectorView: View {
     }
 
     private var shortRepoName: String {
-        guard let repo = store.snapshot?.repo, !repo.isEmpty else { return "K9" }
+        let repo = store.repoName
+        guard !repo.isEmpty else { return "K9" }
         return repo.split(separator: "/").last.map(String.init) ?? repo
     }
 
     private func worktreeExists(for task: TaskRecord) -> Bool {
         guard let path = nonEmpty(task.worktreePath) else { return false }
-        return FileManager.default.fileExists(atPath: path)
+        if let cached = fsFlagsByTaskId[task.id], cached.worktreePath == path {
+            return cached.worktreeExists
+        }
+        return task.status != .archived
     }
 
     private func mergedFixes(task: TaskRecord, runResult: RunResult?) -> [String] {
@@ -4805,6 +4817,63 @@ private struct DraftReviewCard: View {
             let ok = await store.regenerateDraft(draft, instruction: instruction)
             if ok {
                 guidanceText = ""
+            }
+        }
+    }
+}
+
+private struct InspectorTabPillView<Accessory: View>: View {
+    let tab: InspectorTab
+    let isActive: Bool
+    let reduceMotion: Bool
+    let namespace: Namespace.ID
+    let onSelect: () -> Void
+    @ViewBuilder let accessory: () -> Accessory
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(alignment: .center, spacing: 4) {
+                Image(systemName: tab.symbolName)
+                    .font(.k9Icon(10.5, weight: .medium))
+                ZStack {
+                    Text(tab.title)
+                        .font(.k9(.meta, weight: .semibold))
+                        .hidden()
+                    Text(tab.title)
+                        .font(.k9(.meta, weight: isActive ? .semibold : .medium))
+                }
+                accessory()
+            }
+            .frame(minHeight: 18)
+            .foregroundStyle(isActive || isHovered ? Color.primary : K9TextColor.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background {
+                ZStack {
+                    Capsule()
+                        .fill(isHovered && !isActive ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
+                        .animation(K9Motion.hoverEase, value: isHovered)
+                    if isActive {
+                        Capsule()
+                            .fill(colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10))
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
+                            )
+                            .matchedGeometryEffect(id: "activeInspectorTab", in: namespace)
+                    }
+                }
+                .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: isActive)
+            }
+        }
+        .buttonStyle(K9PressableStyle(pressedScale: 0.96))
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .onHover { hovering in
+            if isHovered != hovering {
+                isHovered = hovering
             }
         }
     }

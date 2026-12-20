@@ -1171,6 +1171,160 @@ extension EnvironmentValues {
     }
 }
 
+private struct K9AdaptiveTwoColumnLayout: Layout {
+    var alignment: VerticalAlignment
+    var horizontalSpacing: CGFloat
+    var verticalSpacing: CGFloat
+    var prefersUnwrappedLeading: Bool
+    var stackedTrailingLeadingInset: CGFloat = 0
+    var trailingTrailingInset: CGFloat = 0
+    var stackedTrailingBottomInset: CGFloat = 0
+
+    struct Cache {
+        var trailingIdeal: CGSize = .zero
+        var leadingIdeal: CGSize = .zero
+    }
+
+    func makeCache(subviews: Subviews) -> Cache {
+        guard subviews.count == 2 else { return Cache() }
+        return Cache(
+            trailingIdeal: subviews[1].sizeThatFits(.unspecified),
+            leadingIdeal: subviews[0].sizeThatFits(.unspecified)
+        )
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        guard subviews.count == 2 else { return }
+        cache.trailingIdeal = subviews[1].sizeThatFits(.unspecified)
+        cache.leadingIdeal = subviews[0].sizeThatFits(.unspecified)
+    }
+
+    private func hasVisibleTrailing(_ cache: Cache) -> Bool {
+        cache.trailingIdeal.width > 0.5 || cache.trailingIdeal.height > 0.5
+    }
+
+    private func fitsSideBySide(
+        availableWidth: CGFloat,
+        proposalHeight: CGFloat?,
+        leading: LayoutSubview,
+        cache: Cache
+    ) -> (fits: Bool, leadingSize: CGSize) {
+        guard availableWidth.isFinite else {
+            return (true, cache.leadingIdeal)
+        }
+        let trailingWidth = cache.trailingIdeal.width
+        let remaining = availableWidth - trailingWidth - trailingTrailingInset - horizontalSpacing
+        guard remaining > 0 else {
+            return (false, .zero)
+        }
+        if cache.leadingIdeal.width <= remaining + 0.5 {
+            return (true, cache.leadingIdeal)
+        }
+        if prefersUnwrappedLeading {
+            return (false, .zero)
+        }
+        let minSideBySideLeading = min(cache.leadingIdeal.width, 160)
+        guard remaining >= minSideBySideLeading else {
+            return (false, .zero)
+        }
+        let leadingSize = leading.sizeThatFits(ProposedViewSize(width: remaining, height: proposalHeight))
+        if leadingSize.width <= remaining + 0.5 {
+            return (true, leadingSize)
+        }
+        return (false, .zero)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        guard let first = subviews.first else { return .zero }
+        guard subviews.count == 2, hasVisibleTrailing(cache) else {
+            let leadingSize = first.sizeThatFits(proposal)
+            return CGSize(width: proposal.width ?? leadingSize.width, height: leadingSize.height)
+        }
+        let trailing = subviews[1]
+        let availableWidth = proposal.width ?? .infinity
+        let decision = fitsSideBySide(
+            availableWidth: availableWidth,
+            proposalHeight: proposal.height,
+            leading: first,
+            cache: cache
+        )
+        if decision.fits {
+            let width = proposal.width ?? (decision.leadingSize.width + horizontalSpacing + cache.trailingIdeal.width + trailingTrailingInset)
+            let height = max(decision.leadingSize.height, cache.trailingIdeal.height)
+            return CGSize(width: width, height: height)
+        }
+        let stackedLeading = first.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        let stackedTrailingWidth = proposal.width.map { max(0, $0 - stackedTrailingLeadingInset - trailingTrailingInset) }
+        let stackedTrailing = trailing.sizeThatFits(ProposedViewSize(width: stackedTrailingWidth, height: nil))
+        let width = proposal.width ?? max(stackedLeading.width, stackedTrailing.width + stackedTrailingLeadingInset + trailingTrailingInset)
+        let height = stackedLeading.height + verticalSpacing + stackedTrailing.height + stackedTrailingBottomInset
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        guard let first = subviews.first else { return }
+        guard subviews.count == 2, hasVisibleTrailing(cache) else {
+            let leadingSize = first.sizeThatFits(ProposedViewSize(width: bounds.width, height: bounds.height))
+            first.place(
+                at: bounds.origin,
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: bounds.width, height: leadingSize.height)
+            )
+            return
+        }
+        let trailing = subviews[1]
+        let decision = fitsSideBySide(
+            availableWidth: bounds.width,
+            proposalHeight: bounds.height,
+            leading: first,
+            cache: cache
+        )
+        if decision.fits {
+            let trailingSize = cache.trailingIdeal
+            let leadingMaxWidth = max(0, bounds.width - trailingSize.width - trailingTrailingInset - horizontalSpacing)
+            let leadingSize = decision.leadingSize
+            let rowHeight = max(leadingSize.height, trailingSize.height)
+            let leadingY = alignedY(containerY: bounds.minY, containerHeight: rowHeight, itemHeight: leadingSize.height)
+            let trailingY = alignedY(containerY: bounds.minY, containerHeight: rowHeight, itemHeight: trailingSize.height)
+            first.place(
+                at: CGPoint(x: bounds.minX, y: leadingY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: leadingMaxWidth, height: leadingSize.height)
+            )
+            trailing.place(
+                at: CGPoint(x: bounds.maxX - trailingTrailingInset, y: trailingY),
+                anchor: .topTrailing,
+                proposal: ProposedViewSize(width: trailingSize.width, height: trailingSize.height)
+            )
+            return
+        }
+        let stackedLeading = first.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        let stackedTrailingWidth = max(0, bounds.width - stackedTrailingLeadingInset - trailingTrailingInset)
+        let stackedTrailing = trailing.sizeThatFits(ProposedViewSize(width: stackedTrailingWidth, height: nil))
+        first.place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: stackedLeading.height)
+        )
+        trailing.place(
+            at: CGPoint(x: bounds.minX + stackedTrailingLeadingInset, y: bounds.minY + stackedLeading.height + verticalSpacing),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: stackedTrailingWidth, height: stackedTrailing.height)
+        )
+    }
+
+    private func alignedY(containerY: CGFloat, containerHeight: CGFloat, itemHeight: CGFloat) -> CGFloat {
+        switch alignment {
+        case .top:
+            return containerY
+        case .bottom:
+            return containerY + max(0, containerHeight - itemHeight)
+        default:
+            return containerY + max(0, (containerHeight - itemHeight) / 2)
+        }
+    }
+}
+
 struct K9AdaptiveRow<Leading: View, Trailing: View>: View {
     var alignment: VerticalAlignment = .center
     var horizontalSpacing: CGFloat = 10
@@ -1179,16 +1333,16 @@ struct K9AdaptiveRow<Leading: View, Trailing: View>: View {
     @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
+        K9AdaptiveTwoColumnLayout(
+            alignment: alignment,
+            horizontalSpacing: horizontalSpacing,
+            verticalSpacing: verticalSpacing,
+            prefersUnwrappedLeading: false
+        ) {
             HStack(alignment: alignment, spacing: horizontalSpacing) {
                 leading()
-                Spacer(minLength: horizontalSpacing)
-                trailing()
-                    .fixedSize(horizontal: true, vertical: false)
             }
-            VStack(alignment: .leading, spacing: verticalSpacing) {
-                leading()
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: alignment, spacing: horizontalSpacing) {
                 trailing()
             }
         }
@@ -1251,18 +1405,16 @@ struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             Group {
                 if hasTrailing {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .center, spacing: 8) {
-                            titleGroup(fixed: true)
-                            Spacer(minLength: 8)
+                    K9AdaptiveTwoColumnLayout(
+                        alignment: .center,
+                        horizontalSpacing: 8,
+                        verticalSpacing: 8,
+                        prefersUnwrappedLeading: true
+                    ) {
+                        titleGroup(fixed: false)
+                        HStack(alignment: .center, spacing: 6) {
                             headerTrailing()
-                                .fixedSize(horizontal: true, vertical: false)
                         }
-                        VStack(alignment: .leading, spacing: 8) {
-                            titleGroup(fixed: false)
-                            headerTrailing()
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 } else {
                     HStack(alignment: .center, spacing: 8) {
@@ -1339,21 +1491,19 @@ struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             Group {
                 if hasTrailing {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .center, spacing: 8) {
-                            headerToggleButton(fixedTitle: true)
+                    K9AdaptiveTwoColumnLayout(
+                        alignment: .center,
+                        horizontalSpacing: 8,
+                        verticalSpacing: 2,
+                        prefersUnwrappedLeading: true,
+                        stackedTrailingLeadingInset: 32,
+                        trailingTrailingInset: 14,
+                        stackedTrailingBottomInset: 10
+                    ) {
+                        headerToggleButton(fixedTitle: false)
+                        HStack(alignment: .center, spacing: 6) {
                             headerTrailing()
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.trailing, 14)
                         }
-                        VStack(alignment: .leading, spacing: 6) {
-                            headerToggleButton(fixedTitle: false, verticalPadding: 8)
-                            headerTrailing()
-                                .padding(.leading, 32)
-                                .padding(.trailing, 14)
-                                .padding(.bottom, 10)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 } else {
                     headerToggleButton(fixedTitle: false)
@@ -1430,10 +1580,11 @@ final class K9ImageCache: @unchecked Sendable {
     }()
 
     static func cacheKey(for url: URL) -> String {
-        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-        let mtime = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
-        let size = values?.fileSize ?? 0
-        return "\(url.path)|\(mtime)|\(size)"
+        url.path
+    }
+
+    static func thumbnailCacheKey(for url: URL, maxPixelSize: CGFloat) -> String {
+        "\(url.path)|\(Int(ceil(maxPixelSize)))"
     }
 
     func image(forKey key: String) -> NSImage? {
@@ -1452,13 +1603,31 @@ final class K9ImageCache: @unchecked Sendable {
         store(image, forKey: Self.cacheKey(for: url))
     }
 
+    func cachedPixelSize(for url: URL) -> CGSize? {
+        sizeCache.object(forKey: url.path as NSString)?.sizeValue
+    }
+
+    func storePixelSize(_ size: CGSize, for url: URL) {
+        guard size.width > 0, size.height > 0 else { return }
+        sizeCache.setObject(NSValue(size: size), forKey: url.path as NSString)
+    }
+
+    func loadPixelSize(for url: URL) async -> CGSize? {
+        if let cached = cachedPixelSize(for: url) {
+            return cached
+        }
+        return await Task.detached(priority: .userInitiated) { [self] in
+            self.pixelSize(for: url)
+        }.value
+    }
+
     func pixelSize(for url: URL) -> CGSize? {
-        let key = Self.cacheKey(for: url)
-        if let cached = sizeCache.object(forKey: key as NSString) {
+        let key = url.path as NSString
+        if let cached = sizeCache.object(forKey: key) {
             return cached.sizeValue
         }
-        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+        if let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary) as? [CFString: Any],
            var width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
            var height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
            width > 0, height > 0 {
@@ -1467,35 +1636,69 @@ final class K9ImageCache: @unchecked Sendable {
                 swap(&width, &height)
             }
             let size = CGSize(width: width, height: height)
-            sizeCache.setObject(NSValue(size: size), forKey: key as NSString)
+            sizeCache.setObject(NSValue(size: size), forKey: key)
             return size
         }
-        if let cachedImage = image(forKey: key),
+        if let cachedImage = image(forKey: url.path),
            cachedImage.size.width > 0, cachedImage.size.height > 0 {
-            sizeCache.setObject(NSValue(size: cachedImage.size), forKey: key as NSString)
+            sizeCache.setObject(NSValue(size: cachedImage.size), forKey: key)
             return cachedImage.size
         }
         return nil
+    }
+
+    static func decodeDownsampledImage(from url: URL, maxPixelSize: CGFloat) -> (image: NSImage, pixelSize: CGSize?)? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions),
+              CGImageSourceGetCount(source) > 0 else {
+            return nil
+        }
+        var detectedSize: CGSize?
+        var targetMax = max(32, Int(ceil(maxPixelSize)))
+        if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, sourceOptions) as? [CFString: Any],
+           var width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+           var height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+           width > 0, height > 0 {
+            if let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue,
+               (5...8).contains(orientation) {
+                swap(&width, &height)
+            }
+            detectedSize = CGSize(width: width, height: height)
+            targetMax = min(targetMax, max(32, Int(ceil(max(width, height)))))
+        }
+        let thumbOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: targetMax
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) else {
+            return nil
+        }
+        let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        return (image, detectedSize)
     }
 }
 
 struct K9AsyncThumbnailImage: View {
     let url: URL
     var contentMode: ContentMode = .fill
+    var maxPixelSize: CGFloat = 1600
     @State private var loadedImage: NSImage?
     @State private var loadedCacheKey: String?
 
-    init(url: URL, contentMode: ContentMode = .fill) {
+    init(url: URL, contentMode: ContentMode = .fill, maxPixelSize: CGFloat = 1600) {
         self.url = url
         self.contentMode = contentMode
-        let key = K9ImageCache.cacheKey(for: url)
+        self.maxPixelSize = maxPixelSize
+        let key = K9ImageCache.thumbnailCacheKey(for: url, maxPixelSize: maxPixelSize)
         let cached = K9ImageCache.shared.image(forKey: key)
         self._loadedImage = State(initialValue: cached)
         self._loadedCacheKey = State(initialValue: cached == nil ? nil : key)
     }
 
     var body: some View {
-        let currentKey = K9ImageCache.cacheKey(for: url)
+        let currentKey = K9ImageCache.thumbnailCacheKey(for: url, maxPixelSize: maxPixelSize)
         let displayImage: NSImage? = {
             if loadedCacheKey == currentKey, let loadedImage {
                 return loadedImage
@@ -1524,16 +1727,19 @@ struct K9AsyncThumbnailImage: View {
             }
             let targetURL = url
             let targetKey = currentKey
-            let image = await Task.detached(priority: .userInitiated) {
-                NSImage(contentsOf: targetURL)
+            let targetMax = maxPixelSize
+            let decoded = await Task.detached(priority: .userInitiated) {
+                K9ImageCache.decodeDownsampledImage(from: targetURL, maxPixelSize: targetMax)
             }.value
-            if let image {
-                K9ImageCache.shared.store(image, forKey: targetKey)
+            guard !Task.isCancelled else { return }
+            if let decoded {
+                K9ImageCache.shared.store(decoded.image, forKey: targetKey)
+                if let pixelSize = decoded.pixelSize {
+                    K9ImageCache.shared.storePixelSize(pixelSize, for: targetURL)
+                }
             }
-            await MainActor.run {
-                loadedImage = image
-                loadedCacheKey = image == nil ? nil : targetKey
-            }
+            loadedImage = decoded?.image
+            loadedCacheKey = decoded == nil ? nil : targetKey
         }
     }
 }
@@ -1812,7 +2018,7 @@ struct K9ScreenshotLayout: Hashable {
     let imageSize: CGSize?
 
     init(task: TaskRecord, simulatorName: String? = nil, url: URL? = nil, imageSize: CGSize? = nil) {
-        let resolvedSize = imageSize ?? url.flatMap { K9ImageCache.shared.pixelSize(for: $0) }
+        let resolvedSize = imageSize ?? url.flatMap { K9ImageCache.shared.cachedPixelSize(for: $0) }
         self.imageSize = resolvedSize
         self.frame = K9ScreenshotFrame(task: task, simulatorName: simulatorName, imageSize: resolvedSize)
     }

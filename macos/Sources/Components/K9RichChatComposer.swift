@@ -363,17 +363,26 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
         textView.onReceivePasteboard = { coordinator.parent.onReceivePasteboard($0, $1) }
         textView.onDropTargetChange = { coordinator.parent.onDropTargetChange($0) }
         textView.onWidthChange = { coordinator.recalculateHeight() }
-        textView.isEditable = isEditable
-        textView.setAccessibilityLabel(accessibilityLabel)
+        if textView.isEditable != isEditable {
+            textView.isEditable = isEditable
+        }
+        if textView.accessibilityLabel() != accessibilityLabel {
+            textView.setAccessibilityLabel(accessibilityLabel)
+        }
+        var needsHeightRecalc = !coordinator.hasMeasuredInitially
         if textView.font?.pointSize != fontSize {
             textView.font = .systemFont(ofSize: fontSize)
             coordinator.singleLineHeight = Self.singleLineHeight(fontSize: fontSize)
+            needsHeightRecalc = true
         }
         if textView.string != text && !textView.hasMarkedText() {
             textView.string = text
             textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+            needsHeightRecalc = true
         }
-        coordinator.recalculateHeight()
+        if needsHeightRecalc {
+            coordinator.recalculateHeight()
+        }
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -381,6 +390,7 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
         weak var scrollView: NSScrollView?
         weak var textView: NSTextView?
         var singleLineHeight: CGFloat = 0
+        var hasMeasuredInitially: Bool = false
 
         init(parent: K9ComposerTextEditor) {
             self.parent = parent
@@ -423,6 +433,7 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
             guard let textView, let container = textView.textContainer, let layoutManager = textView.layoutManager else {
                 return
             }
+            hasMeasuredInitially = true
             layoutManager.ensureLayout(for: container)
             let usedRect = layoutManager.usedRect(for: container)
             let rawHeight = ceil(usedRect.height + textView.textContainerInset.height * 2)

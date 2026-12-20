@@ -105,6 +105,11 @@ struct TaskCommentsCardView: View {
             cardContent
                 .padding(12)
         }
+        .onChange(of: task.id) { _, _ in
+            showsAll = false
+            loadFailed = false
+            isNewestEntryVisible = false
+        }
         .onScrollVisibilityChange(threshold: 0.5) { visible in
             isCardVisible = visible
         }
@@ -154,11 +159,16 @@ struct TaskCommentsCardView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
-            VStack(alignment: .leading, spacing: 8) {
+            LazyVStack(alignment: .leading, spacing: 8) {
                 ForEach(displayedEntries) { entry in
                     if entry.id == entries.first?.id {
                         entryRow(entry)
-                            .onScrollVisibilityChange(threshold: 0.5) { visible in
+                            .onChange(of: task.id) { _, _ in
+            showsAll = false
+            loadFailed = false
+            isNewestEntryVisible = false
+        }
+        .onScrollVisibilityChange(threshold: 0.5) { visible in
                                 isNewestEntryVisible = visible
                             }
                             .onDisappear {
@@ -245,6 +255,7 @@ struct TaskCommentsCardView: View {
 
             if !entry.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 K9MarkdownBody(markdown: entry.body)
+                    .equatable()
                     .opacity(entry.mine ? 0.72 : 1)
             }
         }
