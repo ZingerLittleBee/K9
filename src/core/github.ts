@@ -347,6 +347,25 @@ function latestCheckEntries(rollup: GitHubStatusCheckEntry[]): GitHubStatusCheck
   return [...latest.values()];
 }
 
+function checkItemState(item: CICheckItem): "failing" | "action_required" | "pending" | "passing" {
+  const status = (item.status || "").trim().toUpperCase();
+  const conclusion = (item.conclusion || "").trim().toUpperCase();
+  if (conclusion && CI_FAIL_STATES.has(conclusion)) {
+    return "failing";
+  }
+  if (CI_ACTION_REQUIRED_STATES.has(status) || CI_ACTION_REQUIRED_STATES.has(conclusion)) {
+    return "action_required";
+  }
+  if (CI_PENDING_STATES.has(status) || !conclusion || CI_PENDING_STATES.has(conclusion)) {
+    return "pending";
+  }
+  return CI_PASS_STATES.has(conclusion) ? "passing" : "failing";
+}
+
+export function hasRunningCheck(checks: CICheckItem[]): boolean {
+  return checks.some((item) => checkItemState(item) === "pending");
+}
+
 export function summarizePRChecks(
   rollup?: GitHubStatusCheckEntry[] | null
 ): { ciStatus: CIStatus; checks: CICheckItem[] } {
@@ -387,21 +406,13 @@ export function summarizePRChecks(
 
     checks.push(item);
 
-    if (item.conclusion && CI_FAIL_STATES.has(item.conclusion)) {
+    const state = checkItemState(item);
+    if (state === "failing") {
       hasFailing = true;
-    } else if (
-      CI_ACTION_REQUIRED_STATES.has(item.status) ||
-      (item.conclusion && CI_ACTION_REQUIRED_STATES.has(item.conclusion))
-    ) {
+    } else if (state === "action_required") {
       hasActionRequired = true;
-    } else if (
-      CI_PENDING_STATES.has(item.status) ||
-      !item.conclusion ||
-      CI_PENDING_STATES.has(item.conclusion)
-    ) {
+    } else if (state === "pending") {
       hasPending = true;
-    } else if (!CI_PASS_STATES.has(item.conclusion)) {
-      hasFailing = true;
     }
   }
 
@@ -1141,6 +1152,13 @@ export async function updatePRBranch(
     const detail = res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
     throw new Error(`gh pr update-branch #${prNumber} failed: ${detail}`);
   }
+}
+
+export function isMergeBlockedByPolicyError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  return /base branch policy prohibits the merge|required status checks? .*(expected|in progress|pending|not been (?:reported|run))/i.test(
+    message
+  );
 }
 
 export function isBranchBehindError(err: unknown): boolean {

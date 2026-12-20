@@ -65,8 +65,10 @@ import {
   getPRFiles,
   getPRMergeInfo,
   getPRPushTarget,
+  hasRunningCheck,
   isBranchBehindError,
   isBranchProtected,
+  isMergeBlockedByPolicyError,
   issueRefIsLocal,
   listIssueLinkedPRs,
   listLinkedPRsByIssue,
@@ -12880,6 +12882,7 @@ export async function mergePRAction(
   let remoteMergeState = task.merge_state_status;
   let currentHeadSha = task.head_sha;
   let currentCiStatus: CIStatus = task.ci_status || "none";
+  let liveChecks: CICheckItem[] = [];
   let livePR: GitHubPR | null = null;
   try {
     livePR = await getPR(config.repo, task.number);
@@ -12900,6 +12903,7 @@ export async function mergePRAction(
     );
     const inGrace = isWithinWorkflowApprovalGrace(taskId, currentHeadSha, liveCi.ciStatus);
     currentCiStatus = inGrace ? "pending" : liveCi.ciStatus;
+    liveChecks = liveCi.checks;
     if (!inGrace) {
       db.updateTaskCI(taskId, liveCi.ciStatus, JSON.stringify(liveCi.checks));
     }
@@ -13171,6 +13175,27 @@ export async function mergePRAction(
     }
   }
 
+  const checksStillRunning = pushedNewCommits || currentCiStatus === "pending" || hasRunningCheck(liveChecks);
+  const armUntilGitHubAllows = (why: string): { task: TaskRecord; armed: boolean } => {
+    const expectedSha = pushedSha || currentHeadSha;
+    autoMergeBranchUpdateAttempts.delete(taskId);
+    const armedTask = db.setTaskAutoMerge(taskId, method, expectedSha, true) || db.getTask(taskId) || task;
+    recordTaskDecision(taskId, {
+      phase: "merge",
+      decision: "armed:required-checks",
+      why: `${why}, so K9 merges once GitHub allows it instead of failing now`,
+      evidence: `head=${shortSha(expectedSha) || "unknown"} mergeState=${remoteMergeState || "UNKNOWN"} ci=${currentCiStatus}`,
+      result: "armed",
+    });
+    refreshTaskDecisionBrief(config, db, taskId);
+    log(`Armed ${armedLabel} for ${taskId} (${method}): ${why}`);
+    return { task: db.getTask(taskId) || armedTask, armed: true };
+  };
+
+  if (skipCI && !pushedNewCommits && remoteMergeState === "BLOCKED" && checksStillRunning) {
+    return armUntilGitHubAllows("GitHub blocks the merge while checks are still running");
+  }
+
   const shouldWaitForCI =
     options.waitForCI !== undefined
       ? options.waitForCI
@@ -13213,6 +13238,9 @@ export async function mergePRAction(
         });
         log(`Armed ${armedLabel} for ${taskId} (${method}) after updating behind branch`);
         return { task: updatedBehind.task, armed: true };
+      }
+      if (skipCI && checksStillRunning && isMergeBlockedByPolicyError(err)) {
+        return armUntilGitHubAllows("The base branch policy refused the merge while checks are still running");
       }
       throw err;
     }
@@ -13452,6 +13480,8 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
     const hasMergeConflict = prHasMergeConflict(latestAfterSync);
     const skipsCI = latestAfterSync.auto_merge_skip_ci === 1;
     const mergeAllowedWithoutCI = skipsCI && MERGE_STATES_WITHOUT_CI.has(mergeStateStatus || "");
+    const waitingOnRunningChecks =
+      skipsCI && !mergeAllowedWithoutCI && ci.ciStatus === "failing" && hasRunningCheck(ci.checks);
     const remoteConflictAlreadyResolvedLocally =
       remoteConflict && (await conflictResolvedLocally(latestAfterSync, ci.ciStatus));
 
@@ -13517,7 +13547,7 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
       continue;
     }
 
-    if (hasMergeConflict || (ci.ciStatus === "failing" && !mergeAllowedWithoutCI)) {
+    if (hasMergeConflict || (ci.ciStatus === "failing" && !mergeAllowedWithoutCI && !waitingOnRunningChecks)) {
       if (isPRAutoFixActiveOrEligible(config, latestAfterSync)) {
         const conflictTarget =
           hasMergeConflict && latestAfterSync.ci_fix_loop_active !== 1
