@@ -1110,6 +1110,7 @@ private struct ContentTabHostView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(isTaskListActive ? 1 : 0)
                 .allowsHitTesting(isTaskListActive)
+                .disabled(!isTaskListActive)
                 .accessibilityHidden(!isTaskListActive)
                 .zIndex(isTaskListActive ? 1 : 0)
             }
@@ -1122,6 +1123,7 @@ private struct ContentTabHostView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(activeTab == .workbench ? 1 : 0)
                 .allowsHitTesting(activeTab == .workbench)
+                .disabled(activeTab != .workbench)
                 .accessibilityHidden(activeTab != .workbench)
                 .zIndex(activeTab == .workbench ? 1 : 0)
             }
@@ -1131,6 +1133,7 @@ private struct ContentTabHostView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .opacity(activeTab == .liveRex ? 1 : 0)
                     .allowsHitTesting(activeTab == .liveRex)
+                    .disabled(activeTab != .liveRex)
                     .accessibilityHidden(activeTab != .liveRex)
                     .zIndex(activeTab == .liveRex ? 1 : 0)
             }
@@ -1140,6 +1143,7 @@ private struct ContentTabHostView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .opacity(activeTab == .runtime ? 1 : 0)
                     .allowsHitTesting(activeTab == .runtime)
+                    .disabled(activeTab != .runtime)
                     .accessibilityHidden(activeTab != .runtime)
                     .zIndex(activeTab == .runtime ? 1 : 0)
             }
@@ -1149,6 +1153,7 @@ private struct ContentTabHostView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .opacity(activeTab == .settings ? 1 : 0)
                     .allowsHitTesting(activeTab == .settings)
+                    .disabled(activeTab != .settings)
                     .accessibilityHidden(activeTab != .settings)
                     .zIndex(activeTab == .settings ? 1 : 0)
             }
@@ -1159,7 +1164,7 @@ private struct ContentTabHostView: View {
             if oldTab != newTab {
                 if !(oldTab.showsTaskList && newTab.showsTaskList),
                    let window = NSApp.keyWindow,
-                   window.firstResponder is NSTextView {
+                   window.firstResponder is NSView {
                     window.makeFirstResponder(nil)
                 }
                 if oldTab == .liveRex && newTab != .liveRex {
