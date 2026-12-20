@@ -14,6 +14,8 @@ struct TaskListView: View {
     @Namespace private var filterPillNamespace
     @FocusState private var isSearchFocused: Bool
     @State private var arrowKeyMonitor: Any?
+    @State private var clickedTaskId: String?
+    @State private var clickedDraftId: Int?
 
     private var isWindowKey: Bool {
         controlActiveState == .key || controlActiveState == .active
@@ -178,6 +180,7 @@ struct TaskListView: View {
                                     onRequestForceApproveEvaluation: onRequestForceApproveEvaluation,
                                     onSelect: {
                                         isSearchFocused = false
+                                        clickedTaskId = task.id
                                         store.selectTask(task.id)
                                         onOpenDetail?()
                                     }
@@ -189,9 +192,11 @@ struct TaskListView: View {
                         .padding(6)
                     }
                     .onChange(of: store.selectedTaskId) { _, newId in
+                        let anchor = scrollAnchor(clicked: clickedTaskId == newId)
+                        clickedTaskId = nil
                         if let newId {
                             withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                proxy.scrollTo(newId, anchor: .center)
+                                proxy.scrollTo(newId, anchor: anchor)
                             }
                         }
                     }
@@ -284,21 +289,29 @@ struct TaskListView: View {
                     .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: handledId)
                 }
                 .onChange(of: store.selectedTaskId) { _, newId in
+                    let anchor = scrollAnchor(clicked: clickedTaskId == newId)
+                    clickedTaskId = nil
                     if let newId {
                         withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                            proxy.scrollTo("task-\(newId)", anchor: .center)
+                            proxy.scrollTo("task-\(newId)", anchor: anchor)
                         }
                     }
                 }
                 .onChange(of: store.selectedDraftId) { _, newId in
+                    let anchor = scrollAnchor(clicked: clickedDraftId == newId)
+                    clickedDraftId = nil
                     if let newId {
                         withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                            proxy.scrollTo("draft-\(newId)", anchor: .center)
+                            proxy.scrollTo("draft-\(newId)", anchor: anchor)
                         }
                     }
                 }
             }
         }
+    }
+
+    private func scrollAnchor(clicked: Bool) -> UnitPoint? {
+        clicked ? nil : .center
     }
 
     private static func inserting(_ handoff: K9TurnHandoff?, into items: [K9OverviewItem]) -> [K9OverviewItem] {
@@ -355,6 +368,12 @@ struct TaskListView: View {
             colorScheme: scheme,
             onSelect: {
                 isSearchFocused = false
+                switch item {
+                case .task(let task, _, _):
+                    clickedTaskId = task.id
+                case .draft(let draft, _):
+                    clickedDraftId = draft.id
+                }
                 store.selectOverviewItem(item)
                 onOpenDetail?()
             }
