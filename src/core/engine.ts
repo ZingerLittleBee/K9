@@ -806,7 +806,7 @@ function mergeScreenOutcomes(
         decision === "close_recommended" || decision === "security_blocked"
           ? unique(deciding.map((result) => result.draft_comment), 1)[0] || ""
           : "",
-      decision_after_run: unique(results.map((result) => result.decision_after_run), 2).join(" "),
+      decision_after_run: unique(results.map((result) => result.decision_after_run), 1)[0] || "",
     },
   };
 }
