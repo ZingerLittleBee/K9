@@ -247,7 +247,7 @@ struct InspectorView: View {
             onSelect: {
                 store.inspectorTab = tab
             },
-            accessory: accessory
+            accessory: accessory()
         )
     }
 
@@ -4828,7 +4828,7 @@ private struct InspectorTabPillView<Accessory: View>: View {
     let reduceMotion: Bool
     let namespace: Namespace.ID
     let onSelect: () -> Void
-    @ViewBuilder let accessory: () -> Accessory
+    let accessory: Accessory
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
@@ -4845,7 +4845,7 @@ private struct InspectorTabPillView<Accessory: View>: View {
                     Text(tab.title)
                         .font(.k9(.meta, weight: isActive ? .semibold : .medium))
                 }
-                accessory()
+                accessory
             }
             .frame(minHeight: 18)
             .foregroundStyle(isActive || isHovered ? Color.primary : K9TextColor.secondary)
