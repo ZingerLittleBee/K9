@@ -1336,59 +1336,42 @@ private struct OverviewRowView: View, Equatable {
     var body: some View {
         let isEmphasized = isSelected && isWindowKey
         let primary: Color = isEmphasized ? .white : .primary
-        let secondary: Color = isEmphasized ? Color.white.opacity(0.82) : K9TextColor.secondary
-        let tertiary: Color = isEmphasized ? Color.white.opacity(0.72) : K9TextColor.tertiary
+        let tertiary: Color = isEmphasized ? Color.white.opacity(0.78) : K9TextColor.tertiary
+        let title = item.task?.kind == .pr ? Self.splitTitle(titleText) : (scope: nil, text: titleText)
 
         Button(action: onSelect) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Text(numberText)
-                        .font(.k9(.meta, design: .monospaced))
-                        .foregroundStyle(tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .layoutPriority(1)
-                    Text(titleText)
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: symbolName)
+                    .font(.k9Icon(13, weight: .medium))
+                    .foregroundStyle(isEmphasized ? Color.white : K9TextColor.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(isEmphasized ? Color.white.opacity(0.18) : K9Surface.subtleFill(colorScheme))
+                    )
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title.text)
                         .font(.k9(.caption, weight: .medium))
                         .foregroundStyle(primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if let author = authorText {
-                        Text(author)
+                    HStack(alignment: .center, spacing: 6) {
+                        Text(metaText(scope: title.scope))
                             .font(.k9(.meta))
                             .foregroundStyle(tertiary)
                             .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(reasonText)
-                        .font(.k9(.meta))
-                        .foregroundStyle(secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if let repoTag {
-                        Text(repoTag)
-                            .font(.k9(.micro))
-                            .foregroundStyle(tertiary)
-                            .lineLimit(1)
-                    }
-                    if pendingReplies > 0 {
-                        Text(pendingReplies == 1 ? String(localized: "1 reply to send") : String(localized: "\(String(pendingReplies)) replies to send"))
-                            .font(.k9(.micro))
-                            .foregroundStyle(tertiary)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 6)
+                        badges(isEmphasized: isEmphasized, tertiary: tertiary)
                     }
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(
                         isSelected
                             ? (isWindowKey ? Color.accentColor : K9Surface.subtleFill(colorScheme))
@@ -1396,7 +1379,7 @@ private struct OverviewRowView: View, Equatable {
                     )
                     .animation(K9Motion.hoverEase, value: isHovered)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -1404,14 +1387,49 @@ private struct OverviewRowView: View, Equatable {
                 isHovered = hovering
             }
         }
+        .accessibilityLabel(accessibilityText(title: title.text, scope: title.scope))
     }
 
-    private var numberText: String {
+    @ViewBuilder
+    private func badges(isEmphasized: Bool, tertiary: Color) -> some View {
+        if let recommendation {
+            Text(recommendation.shortLabel)
+                .font(.k9(.micro, weight: .medium))
+                .foregroundStyle(isEmphasized ? Color.white : K9TextColor.secondary)
+                .padding(.horizontal, 6)
+                .frame(height: 18)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(isEmphasized ? Color.white.opacity(0.18) : K9Surface.subtleFill(colorScheme))
+                )
+                .fixedSize()
+        }
+        if item.task?.ciStatus == .failing {
+            Image(systemName: "xmark.circle.fill")
+                .font(.k9Icon(11, weight: .semibold))
+                .foregroundStyle(isEmphasized ? Color.white : Color(nsColor: .systemRed))
+                .help(String(localized: "CI Failing"))
+        }
+        if pendingReplies > 0 {
+            HStack(spacing: 3) {
+                Image(systemName: "bubble.left")
+                    .font(.k9Icon(10.5, weight: .medium))
+                Text(String(pendingReplies))
+                    .font(.k9(.meta))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(tertiary)
+            .fixedSize()
+            .help(pendingReplies == 1 ? String(localized: "1 reply to send") : String(localized: "\(String(pendingReplies)) replies to send"))
+        }
+    }
+
+    private var symbolName: String {
         switch item {
         case .task(let task, _, _):
-            return task.displayNumber
-        case .draft(let draft, _):
-            return "#\(String(draft.targetNumber))"
+            return task.kind.symbolName
+        case .draft:
+            return "bubble.left"
         }
     }
 
@@ -1424,53 +1442,88 @@ private struct OverviewRowView: View, Equatable {
         }
     }
 
-    private var authorText: String? {
-        guard let author = item.task?.author, !author.isEmpty else { return nil }
-        return author
+    private var recommendation: FeatureEvalRecommendation? {
+        guard case .task(let task, _, _) = item, task.isFeatureEval else { return nil }
+        return task.evalRecommendationEnum
     }
 
     private var pendingReplies: Int {
-        if case .task(_, let group, let draftCount) = item, group != .replies {
+        switch item {
+        case .task(_, _, let draftCount):
             return draftCount
+        case .draft:
+            return 1
         }
-        return 0
     }
 
-    private var reasonText: String {
+    private func metaText(scope: String?) -> String {
+        var parts: [String] = []
+        if let repoTag {
+            parts.append(repoTag)
+        }
         switch item {
         case .draft(let draft, _):
-            return draft.body.replacingOccurrences(of: "\n", with: " ")
-        case .task(let task, let group, let draftCount):
-            return Self.reason(task: task, group: group, draftCount: draftCount)
+            parts.append("#\(String(draft.targetNumber))")
+        case .task(let task, let group, _):
+            if task.isLocal {
+                parts.append(String(localized: "Local Branch"))
+            } else {
+                parts.append(task.displayNumber)
+            }
+            switch group {
+            case .working:
+                if task.progressPercent > 0 {
+                    parts.append("\(String(task.progressPercent))%")
+                }
+                if let step = Self.firstLine(task.progressStep) {
+                    parts.append(step)
+                }
+            case .autoMerge, .ciFix:
+                if let ci = task.ciStatus, ci != .none {
+                    parts.append(ci.shortLabel)
+                }
+            case .failed:
+                if let error = Self.firstLine(task.lastError) {
+                    parts.append(error)
+                }
+            default:
+                if let scope {
+                    parts.insert(scope, at: parts.count - 1)
+                }
+                if !task.isLocal, !task.author.isEmpty {
+                    parts.append(task.author)
+                }
+            }
         }
+        return parts.joined(separator: " · ")
     }
 
-    static func reason(task: TaskRecord, group: K9TurnGroup, draftCount: Int) -> String {
-        func firstLine(_ text: String?) -> String? {
-            guard let text else { return nil }
-            let line = text.split(whereSeparator: \.isNewline).first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
-            return line.isEmpty ? nil : line
+    private func accessibilityText(title: String, scope: String?) -> String {
+        var parts = [title, metaText(scope: scope)]
+        if let recommendation {
+            parts.append(recommendation.shortLabel)
         }
-        switch group {
-        case .decideAfterRun, .approveRun, .issueDirection:
-            return firstLine(task.decisionReason) ?? group.title
-        case .merge:
-            let ci = task.ciStatus.map { $0 == .none ? nil : $0.shortLabel } ?? nil
-            return [group.title, ci].compactMap { $0 }.joined(separator: " · ")
-        case .working:
-            let step = firstLine(task.progressStep)
-            let percent = task.progressPercent > 0 ? "\(String(task.progressPercent))%" : nil
-            return [task.status.displayLabel, percent, step].compactMap { $0 }.joined(separator: " · ")
-        case .failed:
-            return [group.title, firstLine(task.lastError)].compactMap { $0 }.joined(separator: " · ")
-        case .replies:
-            return draftCount == 1 ? String(localized: "1 reply to send") : String(localized: "\(String(draftCount)) replies to send")
-        case .autoMerge:
-            let ci = task.ciStatus.map { $0 == .none ? nil : $0.shortLabel } ?? nil
-            return [group.title, ci].compactMap { $0 }.joined(separator: " · ")
-        case .answer, .device, .openPR, .review, .evaluation, .queued, .ciFix, .waitingForInfo, .tracking:
-            return [group.title, firstLine(task.summary)].compactMap { $0 }.joined(separator: " · ")
+        if item.task?.ciStatus == .failing {
+            parts.append(String(localized: "CI Failing"))
         }
+        if pendingReplies > 0 {
+            parts.append(pendingReplies == 1 ? String(localized: "1 reply to send") : String(localized: "\(String(pendingReplies)) replies to send"))
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    static func splitTitle(_ title: String) -> (scope: String?, text: String) {
+        guard let match = title.firstMatch(of: /^([a-z]+)(?:\(([^)]+)\))?!?:\s*(.+)$/) else {
+            return (nil, title)
+        }
+        let scope = match.output.2.map(String.init) ?? String(match.output.1)
+        return (scope, String(match.output.3))
+    }
+
+    private static func firstLine(_ text: String?) -> String? {
+        guard let text else { return nil }
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
+        return line.isEmpty ? nil : line
     }
 }
 
