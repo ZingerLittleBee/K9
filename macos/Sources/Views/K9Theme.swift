@@ -1578,21 +1578,56 @@ final class K9ImageCache: @unchecked Sendable {
         c.countLimit = 512
         return c
     }()
+    private let lock = NSLock()
+    private var keysByPath: [String: Set<String>] = [:]
+    private var versionByPath: [String: Int] = [:]
 
     static func cacheKey(for url: URL) -> String {
         url.path
     }
 
-    static func thumbnailCacheKey(for url: URL, maxPixelSize: CGFloat) -> String {
-        "\(url.path)|\(Int(ceil(maxPixelSize)))"
+    static func thumbnailCacheKey(for url: URL, maxPixelSize: CGFloat, cacheVersion: String? = nil) -> String {
+        let ver = shared.version(for: url)
+        if let cacheVersion, !cacheVersion.isEmpty {
+            return "\(url.path)|\(Int(ceil(maxPixelSize)))|\(ver)|\(cacheVersion)"
+        }
+        return "\(url.path)|\(Int(ceil(maxPixelSize)))|\(ver)"
+    }
+
+    func version(for url: URL) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return versionByPath[url.path] ?? 0
+    }
+
+    func invalidate(urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        for url in urls {
+            let path = url.path
+            cache.removeObject(forKey: path as NSString)
+            if let keys = keysByPath.removeValue(forKey: path) {
+                for key in keys {
+                    cache.removeObject(forKey: key as NSString)
+                }
+            }
+            sizeCache.removeObject(forKey: path as NSString)
+            versionByPath[path, default: 0] &+= 1
+        }
     }
 
     func image(forKey key: String) -> NSImage? {
         cache.object(forKey: key as NSString)
     }
 
-    func store(_ image: NSImage, forKey key: String) {
+    func store(_ image: NSImage, forKey key: String, path: String? = nil) {
         cache.setObject(image, forKey: key as NSString)
+        if let path {
+            lock.lock()
+            keysByPath[path, default: []].insert(key)
+            lock.unlock()
+        }
     }
 
     func image(for url: URL) -> NSImage? {
@@ -1684,21 +1719,23 @@ struct K9AsyncThumbnailImage: View {
     let url: URL
     var contentMode: ContentMode = .fill
     var maxPixelSize: CGFloat = 1600
+    var cacheVersion: String? = nil
     @State private var loadedImage: NSImage?
     @State private var loadedCacheKey: String?
 
-    init(url: URL, contentMode: ContentMode = .fill, maxPixelSize: CGFloat = 1600) {
+    init(url: URL, contentMode: ContentMode = .fill, maxPixelSize: CGFloat = 1600, cacheVersion: String? = nil) {
         self.url = url
         self.contentMode = contentMode
         self.maxPixelSize = maxPixelSize
-        let key = K9ImageCache.thumbnailCacheKey(for: url, maxPixelSize: maxPixelSize)
+        self.cacheVersion = cacheVersion
+        let key = K9ImageCache.thumbnailCacheKey(for: url, maxPixelSize: maxPixelSize, cacheVersion: cacheVersion)
         let cached = K9ImageCache.shared.image(forKey: key)
         self._loadedImage = State(initialValue: cached)
         self._loadedCacheKey = State(initialValue: cached == nil ? nil : key)
     }
 
     var body: some View {
-        let currentKey = K9ImageCache.thumbnailCacheKey(for: url, maxPixelSize: maxPixelSize)
+        let currentKey = K9ImageCache.thumbnailCacheKey(for: url, maxPixelSize: maxPixelSize, cacheVersion: cacheVersion)
         let displayImage: NSImage? = {
             if loadedCacheKey == currentKey, let loadedImage {
                 return loadedImage
@@ -1733,7 +1770,7 @@ struct K9AsyncThumbnailImage: View {
             }.value
             guard !Task.isCancelled else { return }
             if let decoded {
-                K9ImageCache.shared.store(decoded.image, forKey: targetKey)
+                K9ImageCache.shared.store(decoded.image, forKey: targetKey, path: targetURL.path)
                 if let pixelSize = decoded.pixelSize {
                     K9ImageCache.shared.storePixelSize(pixelSize, for: targetURL)
                 }

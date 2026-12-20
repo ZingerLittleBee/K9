@@ -622,6 +622,7 @@ struct InspectorView: View {
             }
 
             Text(task.title)
+                .id(task.id)
                 .font(.k9(inspectorWidth < 520 ? .title : .largeTitle, weight: .bold))
                 .tracking(-0.3)
                 .textSelection(.enabled)
@@ -629,6 +630,7 @@ struct InspectorView: View {
 
             if let headline {
                 Text(K9MarkdownBlock.inline(headline))
+                    .id(task.id)
                     .font(.k9(.headline, weight: .medium))
                     .lineSpacing(3)
                     .foregroundStyle(.primary)

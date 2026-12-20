@@ -336,13 +336,15 @@ struct ScreenshotFramedImage: View {
     let imageSize: CGSize
     let ringColor: Color
     var showsShadow: Bool = false
+    var cacheVersion: String? = nil
 
     var body: some View {
         ScreenshotFrameContainer(metrics: metrics, imageSize: imageSize, ringColor: ringColor, showsShadow: showsShadow) {
             K9AsyncThumbnailImage(
                 url: url,
                 contentMode: .fill,
-                maxPixelSize: max(64, max(imageSize.width, imageSize.height) * 2)
+                maxPixelSize: max(64, max(imageSize.width, imageSize.height) * 2),
+                cacheVersion: cacheVersion
             )
         }
     }
@@ -436,6 +438,7 @@ private struct ScreenshotGalleryShotColumn: View {
     let imageHeight: CGFloat
     let isInDraft: Bool
     let allowsChat: Bool
+    var cacheVersion: String? = nil
     let onOpen: () -> Void
     let onToggleDraft: () -> Void
 
@@ -466,7 +469,8 @@ private struct ScreenshotGalleryShotColumn: View {
                     url: entry.shot.url,
                     metrics: metrics,
                     imageSize: size,
-                    ringColor: isHovered ? Color.primary.opacity(0.4) : entry.style.ringColor(emphasized: false)
+                    ringColor: isHovered ? Color.primary.opacity(0.4) : entry.style.ringColor(emphasized: false),
+                    cacheVersion: cacheVersion
                 )
                 .offset(y: isHovered && !reduceMotion ? -2 : 0)
             }
@@ -504,6 +508,7 @@ private struct ScreenshotGalleryPairCard: View {
     let imageHeight: CGFloat
     let draftPaths: Set<String>
     let allowsChat: Bool
+    var cacheVersion: String? = nil
     let onOpen: () -> Void
     let onToggleDraft: (ScreenshotGalleryEntry) -> Void
 
@@ -531,6 +536,7 @@ private struct ScreenshotGalleryPairCard: View {
                         imageHeight: imageHeight,
                         isInDraft: draftPaths.contains(entry.shot.path),
                         allowsChat: allowsChat,
+                        cacheVersion: cacheVersion,
                         onOpen: onOpen,
                         onToggleDraft: { onToggleDraft(entry) }
                     )
@@ -548,6 +554,7 @@ private struct ScreenshotGallerySingleCard: View {
     let imageHeight: CGFloat
     let isInDraft: Bool
     let allowsChat: Bool
+    var cacheVersion: String? = nil
     let onOpen: () -> Void
     let onToggleDraft: () -> Void
 
@@ -571,7 +578,8 @@ private struct ScreenshotGallerySingleCard: View {
                     url: entry.shot.url,
                     metrics: metrics,
                     imageSize: size,
-                    ringColor: isHovered ? Color.primary.opacity(0.4) : entry.style.ringColor(emphasized: false)
+                    ringColor: isHovered ? Color.primary.opacity(0.4) : entry.style.ringColor(emphasized: false),
+                    cacheVersion: cacheVersion
                 )
                 .offset(y: isHovered && !reduceMotion ? -2 : 0)
             }
@@ -646,9 +654,10 @@ struct ScreenshotGallerySection: View {
     @State private var showsAll = false
     @State private var showsTrailingFade = false
     @State private var pixelSizesByPath: [String: CGSize] = [:]
+    @State private var lastVersionByTaskId: [String: String] = [:]
 
     private var dimensionLoadKey: String {
-        "\(task.id)|\(artifacts.screenshots.count)|\(artifacts.screenshots.first?.path ?? "")|\(artifacts.screenshots.last?.path ?? "")"
+        "\(task.id)|\(task.updatedAt)|\(artifacts.screenshots.count)|\(artifacts.screenshots.first?.path ?? "")|\(artifacts.screenshots.last?.path ?? "")"
     }
 
     var body: some View {
@@ -675,7 +684,7 @@ struct ScreenshotGallerySection: View {
         } content: {
             VStack(alignment: .leading, spacing: 0) {
                 ScreenshotBaselineNotice(artifacts: artifacts)
-                strip(model: model, draftPaths: Set(draftPaths))
+                strip(model: model, draftPaths: Set(draftPaths), cacheVersion: dimensionLoadKey)
                 if allowsChat && !draftEntries.isEmpty {
                     draftFooter(entries: draftEntries)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -688,14 +697,37 @@ struct ScreenshotGallerySection: View {
             showsTrailingFade = false
         }
         .task(id: dimensionLoadKey) {
-            let missing = artifacts.screenshots.filter {
-                pixelSizesByPath[$0.path] == nil && K9ImageCache.shared.cachedPixelSize(for: $0.url) == nil
+            let currentVersion = dimensionLoadKey
+            var merged = pixelSizesByPath
+            var didMutate = false
+            if let previousVersion = lastVersionByTaskId[task.id], previousVersion != currentVersion {
+                K9ImageCache.shared.invalidate(urls: artifacts.screenshots.map(\.url))
+                for shot in artifacts.screenshots {
+                    if merged.removeValue(forKey: shot.path) != nil {
+                        didMutate = true
+                    }
+                }
             }
-            guard !missing.isEmpty else { return }
-            let urls = missing.map { ($0.path, $0.url) }
+            lastVersionByTaskId[task.id] = currentVersion
+
+            var toProbe: [(String, URL)] = []
+            for shot in artifacts.screenshots {
+                if let cached = K9ImageCache.shared.cachedPixelSize(for: shot.url) {
+                    if merged[shot.path] != cached {
+                        merged[shot.path] = cached
+                        didMutate = true
+                    }
+                } else if merged[shot.path] == nil {
+                    toProbe.append((shot.path, shot.url))
+                }
+            }
+            if didMutate {
+                pixelSizesByPath = merged
+            }
+            guard !toProbe.isEmpty else { return }
             let loaded = await Task.detached(priority: .userInitiated) {
                 var result: [String: CGSize] = [:]
-                for (path, url) in urls {
+                for (path, url) in toProbe {
                     if Task.isCancelled { break }
                     if let size = K9ImageCache.shared.pixelSize(for: url) {
                         result[path] = size
@@ -704,11 +736,11 @@ struct ScreenshotGallerySection: View {
                 return result
             }.value
             guard !Task.isCancelled, !loaded.isEmpty else { return }
-            var merged = pixelSizesByPath
+            var finalSizes = pixelSizesByPath
             for (path, size) in loaded {
-                merged[path] = size
+                finalSizes[path] = size
             }
-            pixelSizesByPath = merged
+            pixelSizesByPath = finalSizes
         }
     }
 
@@ -756,7 +788,7 @@ struct ScreenshotGallerySection: View {
         }
     }
 
-    private func strip(model: ScreenshotGalleryModel, draftPaths: Set<String>) -> some View {
+    private func strip(model: ScreenshotGalleryModel, draftPaths: Set<String>, cacheVersion: String) -> some View {
         let imageHeight = model.cardImageHeight
         let showsPairs = !showsAll && !model.pairs.isEmpty
         let groups = model.pairs.isEmpty || showsAll ? model.phaseGroups : model.unpairedGroups
@@ -776,6 +808,7 @@ struct ScreenshotGallerySection: View {
                                     imageHeight: imageHeight,
                                     draftPaths: draftPaths,
                                     allowsChat: allowsChat,
+                                    cacheVersion: cacheVersion,
                                     onOpen: { open(shotIndex: pair.before.index, compare: true) },
                                     onToggleDraft: { entry in toggleDraft(entry, isInDraft: draftPaths.contains(entry.shot.path)) }
                                 )
@@ -796,6 +829,7 @@ struct ScreenshotGallerySection: View {
                                     imageHeight: imageHeight,
                                     isInDraft: isInDraft,
                                     allowsChat: allowsChat,
+                                    cacheVersion: cacheVersion,
                                     onOpen: { open(shotIndex: entry.index, compare: false) },
                                     onToggleDraft: { toggleDraft(entry, isInDraft: isInDraft) }
                                 )

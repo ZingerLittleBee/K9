@@ -163,12 +163,7 @@ struct TaskCommentsCardView: View {
                 ForEach(displayedEntries) { entry in
                     if entry.id == entries.first?.id {
                         entryRow(entry)
-                            .onChange(of: task.id) { _, _ in
-            showsAll = false
-            loadFailed = false
-            isNewestEntryVisible = false
-        }
-        .onScrollVisibilityChange(threshold: 0.5) { visible in
+                            .onScrollVisibilityChange(threshold: 0.5) { visible in
                                 isNewestEntryVisible = visible
                             }
                             .onDisappear {

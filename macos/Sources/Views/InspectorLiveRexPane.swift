@@ -57,6 +57,10 @@ struct InspectorLiveRexPane: View {
         return conversations.first
     }
 
+    private var isPaneVisible: Bool {
+        store.selectedTab.showsTaskList
+    }
+
     private var activeSession: K9TerminalSession? {
         guard let boundDescriptor else { return nil }
         return manager.sessionsById[boundDescriptor.id]
@@ -71,12 +75,32 @@ struct InspectorLiveRexPane: View {
             terminalBody
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: isPaneVisible) { _, visible in
+            if !visible {
+                requestGeneration += 1
+                isAttaching = false
+                isSwitching = false
+                manager.clearInspectorVisibleTab(owner: ownerId)
+            } else {
+                manager.syncWithStore(store)
+                if let existing = manager.descriptor(forTaskId: task.id, in: store),
+                   manager.sessionsById[existing.id] != nil
+                {
+                    boundDescriptor = existing
+                    manager.setInspectorVisibleTab(existing.id, owner: ownerId)
+                }
+            }
+        }
         .onChange(of: task.id) { _, newTaskId in
             requestGeneration += 1
             isAttaching = false
             isSwitching = false
             attachError = nil
             attachedRunId = store.rexConversations(for: newTaskId)?.currentRexRunId
+            guard isPaneVisible else {
+                boundDescriptor = nil
+                return
+            }
             if let existing = manager.descriptor(forTaskId: newTaskId, in: store),
                manager.sessionsById[existing.id] != nil
             {
@@ -86,7 +110,8 @@ struct InspectorLiveRexPane: View {
                 boundDescriptor = nil
             }
         }
-        .task(id: task.id) {
+        .task(id: isPaneVisible ? task.id : "") {
+            guard isPaneVisible else { return }
             await loadAndAttachDefault()
         }
         .onDisappear {
@@ -94,14 +119,18 @@ struct InspectorLiveRexPane: View {
             manager.clearInspectorVisibleTab(owner: ownerId)
         }
         .onChange(of: store.rexSessions) {
+            guard isPaneVisible else { return }
             handleRexSessionsChanged()
         }
         .onChange(of: task.rexWindowId) {
+            guard isPaneVisible else { return }
             handleTaskRexPointerChanged()
         }
         .onChange(of: task.status) {
+            guard isPaneVisible else { return }
             Task {
                 _ = await store.fetchTaskRexConversations(for: task.id)
+                guard isPaneVisible else { return }
                 if task.isRunningInRex && boundDescriptor == nil && !isAttaching && !isSwitching {
                     await attach(runId: nil, preferPrimary: true, isExplicitSwitch: false)
                 }
@@ -390,8 +419,10 @@ struct InspectorLiveRexPane: View {
         return ZStack {
             if let session = activeSession {
                 LiveRexCanvasBackground(viewState: session.viewState)
-                LiveRexSurfaceContainer(session: session, isActive: true)
-                    .id(session.id)
+                if isPaneVisible {
+                    LiveRexSurfaceContainer(session: session, isActive: true)
+                        .id(session.id)
+                }
                 if isSwitching {
                     ZStack {
                         Color.black.opacity(0.28)
