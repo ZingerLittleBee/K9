@@ -7,10 +7,15 @@ struct LiveRexView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @State private var hoveredTabId: String?
     @State private var otherSessionsExpanded: Bool = false
     @State private var viewWidth: CGFloat = 960
     @State private var isCompactRailPresented: Bool = false
+    @State private var availableWorktreeTaskIds: Set<String> = []
+    @State private var lastSnapshotRefreshAt: Date?
+
+    private var isLiveRexActive: Bool {
+        store.selectedTab == .liveRex
+    }
 
     private var usesCompactRail: Bool {
         viewWidth < 700
@@ -47,9 +52,20 @@ struct LiveRexView: View {
 
     private var worktreeTasks: [TaskRecord] {
         store.allTasks.filter { task in
-            task.status != .archived
-                && (task.worktreePath.map { FileManager.default.fileExists(atPath: $0) } ?? false)
+            task.status != .archived && availableWorktreeTaskIds.contains(task.id)
         }
+    }
+
+    private var worktreeCandidatesKey: Int {
+        guard isLiveRexActive else { return 0 }
+        var hasher = Hasher()
+        for task in store.allTasks where task.status != .archived {
+            if let path = task.worktreePath, !path.isEmpty {
+                hasher.combine(task.id)
+                hasher.combine(path)
+            }
+        }
+        return hasher.finalize()
     }
 
     private var defaultWorkingDirectory: String {
@@ -135,18 +151,16 @@ struct LiveRexView: View {
             }
         }
         .onAppear {
-            manager.setLiveRexTabVisible(true)
-            manager.syncWithStore(store)
-            if k9Descriptors.isEmpty && localDescriptors.isEmpty && !otherRexDescriptors.isEmpty {
-                otherSessionsExpanded = true
-            }
-            manager.activeSession?.focusTerminal()
-            Task { await store.refreshSnapshot() }
+            handleVisibilityChanged(isLiveRexActive)
         }
         .onDisappear {
             manager.setLiveRexTabVisible(false)
         }
+        .onChange(of: store.selectedTab) { _, nextTab in
+            handleVisibilityChanged(nextTab == .liveRex)
+        }
         .onChange(of: store.rexSessions) {
+            guard isLiveRexActive else { return }
             manager.syncWithStore(store)
             if k9Descriptors.isEmpty && localDescriptors.isEmpty && !otherRexDescriptors.isEmpty {
                 otherSessionsExpanded = true
@@ -158,6 +172,55 @@ struct LiveRexView: View {
             {
                 otherSessionsExpanded = true
             }
+        }
+        .task(id: worktreeCandidatesKey) {
+            guard isLiveRexActive else { return }
+            let candidates: [(id: String, path: String)] = store.allTasks.compactMap { task in
+                guard task.status != .archived, let path = task.worktreePath, !path.isEmpty else {
+                    return nil
+                }
+                return (task.id, path)
+            }
+            if candidates.isEmpty {
+                availableWorktreeTaskIds = []
+                return
+            }
+            let existing = await Task.detached(priority: .utility) { () -> Set<String> in
+                let fm = FileManager.default
+                var found: Set<String> = []
+                for candidate in candidates where fm.fileExists(atPath: candidate.path) {
+                    found.insert(candidate.id)
+                }
+                return found
+            }.value
+            guard !Task.isCancelled else { return }
+            if availableWorktreeTaskIds != existing {
+                availableWorktreeTaskIds = existing
+            }
+        }
+    }
+
+    private func handleVisibilityChanged(_ visible: Bool) {
+        manager.setLiveRexTabVisible(visible)
+        guard visible else { return }
+        manager.syncWithStore(store)
+        if k9Descriptors.isEmpty && localDescriptors.isEmpty && !otherRexDescriptors.isEmpty {
+            otherSessionsExpanded = true
+        }
+        manager.activeSession?.focusTerminal()
+        let needsRefresh: Bool = {
+            if store.serverPid == nil {
+                return true
+            }
+            if store.rexSessions.isEmpty {
+                guard let last = lastSnapshotRefreshAt else { return true }
+                return Date().timeIntervalSince(last) >= 30
+            }
+            return false
+        }()
+        if needsRefresh {
+            lastSnapshotRefreshAt = Date()
+            Task { await store.refreshSnapshot() }
         }
     }
 
@@ -368,143 +431,35 @@ struct LiveRexView: View {
 
     private func railRow(_ descriptor: K9TerminalDescriptor) -> some View {
         let isSelected = manager.activeTabId == descriptor.id
-        let isHovered = hoveredTabId == descriptor.id
         let linkedTask = descriptor.matchedTaskId.flatMap { store.task(for: $0) }
-        let isAwaitingInput = linkedTask?.status == .awaitingInput || descriptor.title.hasPrefix("⚠")
-        let isRunning = linkedTask?.isRunningInRex == true
-        let isClosable = descriptor.kind.isLocalShell || descriptor.isK9Session
-        let showsClose = isClosable && isHovered
-
-        let dotColor: Color = {
-            if descriptor.kind.isLocalShell {
-                return K9Hue.cyan.symbolColor
-            }
-            if isAwaitingInput {
-                return K9Hue.amber.symbolColor
-            }
-            if isRunning {
-                return K9Hue.green.symbolColor
-            }
-            return K9TextColor.tertiary
-        }()
-
-        return Button {
-            manager.selectDescriptor(descriptor)
-            if usesCompactRail && isCompactRailPresented {
-                withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                    isCompactRailPresented = false
-                }
-            }
-        } label: {
-            HStack(alignment: .center, spacing: 8) {
-                Circle()
-                    .fill(isSelected ? Color.white : dotColor)
-                    .frame(width: 7, height: 7)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Text(descriptor.title)
-                            .font(.k9(.caption, weight: .semibold))
-                            .foregroundStyle(isSelected ? Color.white : Color.primary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        Spacer(minLength: 4)
-
-                        if let linkedTask {
-                            K9StatusBadge(
-                                text: linkedTask.status.shortLabel,
-                                tone: linkedTask.status.tone,
-                                inverted: isSelected
-                            )
-                        } else if !descriptor.isK9Session {
-                            Text(descriptor.sessionLabel)
-                                .font(.k9(.micro, weight: .medium, design: .monospaced))
-                                .foregroundStyle(isSelected ? Color.white : K9TextColor.secondary)
-                                .lineLimit(1)
-                        }
+        return LiveRexRailRowView(
+            descriptor: descriptor,
+            isSelected: isSelected,
+            linkedTask: linkedTask,
+            onSelect: {
+                manager.selectDescriptor(descriptor)
+                if usesCompactRail && isCompactRailPresented {
+                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                        isCompactRailPresented = false
                     }
-
-                    Text(descriptor.subtitle)
-                        .font(.k9(.meta))
-                        .foregroundStyle(isSelected ? Color.white : K9TextColor.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
                 }
-            }
-            .mask {
-                K9TrailingFadeMask(isActive: showsClose)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? K9Hue.blue.solidFillColor
-                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
+            },
+            onClose: {
+                Task { await manager.closeTab(descriptor, store: store) }
+            },
+            onViewTask: { task in
+                store.jumpToTaskDetail(task)
+            },
+            onOpenExternal: { sessionId, windowId, label in
+                Task {
+                    await store.openRexWindowInExternalApp(
+                        sessionId: sessionId,
+                        windowId: windowId,
+                        label: label
                     )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .overlay(alignment: .trailing) {
-            if showsClose {
-                K9RowHoverButton(
-                    symbolName: "xmark",
-                    help: String(localized: "Close Terminal Tab"),
-                    isOnAccent: isSelected
-                ) {
-                    Task { await manager.closeTab(descriptor, store: store) }
-                }
-                .padding(.trailing, 6)
-                .transition(.opacity)
-            }
-        }
-        .animation(K9Motion.hoverEase, value: isHovered)
-        .onHover { hovering in
-            hoveredTabId = hovering ? descriptor.id : (hoveredTabId == descriptor.id ? nil : hoveredTabId)
-        }
-        .accessibilityActions {
-            if isClosable {
-                Button(String(localized: "Close Terminal Tab")) {
-                    Task { await manager.closeTab(descriptor, store: store) }
                 }
             }
-        }
-        .contextMenu {
-            if let linkedTask {
-                Button {
-                    store.jumpToTaskDetail(linkedTask)
-                } label: {
-                    Label("View Task Details", systemImage: "doc.text")
-                }
-            }
-
-            if case .rex(let sessionId, _, let windowId, _) = descriptor.kind {
-                Button {
-                    Task {
-                        await store.openRexWindowInExternalApp(
-                            sessionId: sessionId,
-                            windowId: windowId,
-                            label: descriptor.title
-                        )
-                    }
-                } label: {
-                    Label("Open in Rex.app", systemImage: "arrow.up.forward.app")
-                }
-            }
-
-            if isClosable {
-                Divider()
-                Button(role: .destructive) {
-                    Task { await manager.closeTab(descriptor, store: store) }
-                } label: {
-                    Label("Close Terminal Tab", systemImage: "xmark.circle")
-                }
-            }
-        }
+        )
     }
 
     private var terminalWorkspace: some View {
@@ -685,7 +640,7 @@ struct LiveRexView: View {
             }
 
             ForEach(mountedSessions) { session in
-                let isActive = session.id == manager.activeTabId
+                let isActive = isLiveRexActive && session.id == manager.activeTabId
                 LiveRexSurfaceContainer(session: session, isActive: isActive)
                     .opacity(isActive ? 1 : 0)
                     .allowsHitTesting(isActive)
@@ -960,6 +915,138 @@ struct LiveRexSurfaceContainer: View {
                         .strokeBorder(Color(nsColor: .systemOrange).opacity(0.4), lineWidth: 0.75)
                 )
                 .padding(14)
+            }
+        }
+    }
+}
+
+private struct LiveRexRailRowView: View {
+    let descriptor: K9TerminalDescriptor
+    let isSelected: Bool
+    let linkedTask: TaskRecord?
+    let onSelect: () -> Void
+    let onClose: () -> Void
+    let onViewTask: (TaskRecord) -> Void
+    let onOpenExternal: (String, String, String) -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let isAwaitingInput = linkedTask?.status == .awaitingInput || descriptor.title.hasPrefix("⚠")
+        let isRunning = linkedTask?.isRunningInRex == true
+        let isClosable = descriptor.kind.isLocalShell || descriptor.isK9Session
+        let showsClose = isClosable && isHovered
+
+        let dotColor: Color = {
+            if descriptor.kind.isLocalShell {
+                return K9Hue.cyan.symbolColor
+            }
+            if isAwaitingInput {
+                return K9Hue.amber.symbolColor
+            }
+            if isRunning {
+                return K9Hue.green.symbolColor
+            }
+            return K9TextColor.tertiary
+        }()
+
+        Button(action: onSelect) {
+            HStack(alignment: .center, spacing: 8) {
+                Circle()
+                    .fill(isSelected ? Color.white : dotColor)
+                    .frame(width: 7, height: 7)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(descriptor.title)
+                            .font(.k9(.caption, weight: .semibold))
+                            .foregroundStyle(isSelected ? Color.white : Color.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        Spacer(minLength: 4)
+
+                        if let linkedTask {
+                            K9StatusBadge(
+                                text: linkedTask.status.shortLabel,
+                                tone: linkedTask.status.tone,
+                                inverted: isSelected
+                            )
+                        } else if !descriptor.isK9Session {
+                            Text(descriptor.sessionLabel)
+                                .font(.k9(.micro, weight: .medium, design: .monospaced))
+                                .foregroundStyle(isSelected ? Color.white : K9TextColor.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Text(descriptor.subtitle)
+                        .font(.k9(.meta))
+                        .foregroundStyle(isSelected ? Color.white : K9TextColor.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .mask {
+                K9TrailingFadeMask(isActive: showsClose)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? K9Hue.blue.solidFillColor
+                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            if showsClose {
+                K9RowHoverButton(
+                    symbolName: "xmark",
+                    help: String(localized: "Close Terminal Tab"),
+                    isOnAccent: isSelected,
+                    action: onClose
+                )
+                .padding(.trailing, 6)
+                .transition(.opacity)
+            }
+        }
+        .animation(K9Motion.hoverEase, value: isHovered)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .accessibilityActions {
+            if isClosable {
+                Button(String(localized: "Close Terminal Tab"), action: onClose)
+            }
+        }
+        .contextMenu {
+            if let linkedTask {
+                Button {
+                    onViewTask(linkedTask)
+                } label: {
+                    Label("View Task Details", systemImage: "doc.text")
+                }
+            }
+
+            if case .rex(let sessionId, _, let windowId, _) = descriptor.kind {
+                Button {
+                    onOpenExternal(sessionId, windowId, descriptor.title)
+                } label: {
+                    Label("Open in Rex.app", systemImage: "arrow.up.forward.app")
+                }
+            }
+
+            if isClosable {
+                Divider()
+                Button(role: .destructive, action: onClose) {
+                    Label("Close Terminal Tab", systemImage: "xmark.circle")
+                }
             }
         }
     }

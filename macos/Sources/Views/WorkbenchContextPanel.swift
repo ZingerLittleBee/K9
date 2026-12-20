@@ -4,7 +4,6 @@ struct WorkbenchContextPanel: View {
     @Bindable var store: K9Store
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var hoveredId: String?
 
     private var session: WorkbenchSessionSummary? {
         store.selectedWorkbenchSession
@@ -71,100 +70,12 @@ struct WorkbenchContextPanel: View {
     }
 
     private func involvedTaskRow(_ item: WorkbenchInvolvedTask) -> some View {
-        let task = item.task
-        let rowId = "task-\(task.id)"
-        let isOpen = store.selectedWorkbenchTaskId == task.id
-        let isHighlighted = item.pendingAction != nil || isOpen
-        let isHovered = hoveredId == rowId
-        let isRunning = task.status == .running && task.clampedProgress > 0
-
-        return Button {
-            store.openWorkbenchSubConversation(task.id)
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                WorkbenchTaskKindTile(kind: task.kind)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .center, spacing: 6) {
-                        Text(task.workbenchReferenceLabel)
-                            .font(.k9(.meta, weight: .semibold))
-                            .foregroundStyle(K9TextColor.secondary)
-                            .lineLimit(1)
-                        if let engine = task.engine, isRunning || task.status == .running {
-                            Text(engine)
-                                .font(.k9(.meta))
-                                .foregroundStyle(K9TextColor.tertiary)
-                                .lineLimit(1)
-                        }
-                    }
-                    Text(task.title)
-                        .font(.k9(.caption))
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    statusLine(item)
-                    if isRunning {
-                        ProgressView(value: Double(task.clampedProgress), total: 100)
-                            .progressViewStyle(.linear)
-                            .controlSize(.mini)
-                            .tint(Color.accentColor)
-                            .padding(.top, 2)
-                    }
-                }
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                    .fill(isHighlighted ? K9Surface.cardFill(colorScheme) : (isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                    .strokeBorder(isHighlighted ? K9Surface.hairlineBorder(colorScheme) : Color.clear, lineWidth: 0.5)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            setHovered(rowId, hovering)
-        }
-        .help(String(localized: "Show \(task.id)"))
-    }
-
-    @ViewBuilder
-    private func statusLine(_ item: WorkbenchInvolvedTask) -> some View {
-        let task = item.task
-        if let action = item.pendingAction {
-            HStack(alignment: .center, spacing: 5) {
-                Circle()
-                    .fill(K9Hue.amber.symbolColor)
-                    .frame(width: 6, height: 6)
-                Text(String(localized: "Confirm \(WorkbenchFormat.toolTitle(action.tool)) · expires \(WorkbenchFormat.clock(action.expiresAt))"))
-                    .font(.k9(.meta, weight: .medium))
-                    .foregroundStyle(K9Hue.amber.textColor)
-                    .lineLimit(1)
-            }
-        } else {
-            let step = task.status == .running ? task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-            HStack(alignment: .center, spacing: 5) {
-                Image(systemName: item.isWatched ? "eye" : task.status.symbolName)
-                    .font(.k9Icon(9.5, weight: .semibold))
-                    .foregroundStyle(K9TextColor.tertiary)
-                Text(
-                    [
-                        task.status.shortLabel,
-                        item.isWatched ? String(localized: "Monitoring") : nil,
-                        step.flatMap { $0.isEmpty ? nil : $0 }
-                    ]
-                    .compactMap { $0 }
-                    .joined(separator: " · ")
-                )
-                .font(.k9(.meta))
-                .foregroundStyle(K9TextColor.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            }
+        WorkbenchInvolvedTaskRowView(
+            item: item,
+            isOpen: store.selectedWorkbenchTaskId == item.task.id,
+            colorScheme: colorScheme
+        ) {
+            store.openWorkbenchSubConversation(item.task.id)
         }
     }
 
@@ -323,13 +234,107 @@ struct WorkbenchContextPanel: View {
         guard let id else { return nil }
         return store.projects.first(where: { $0.id == id })?.name ?? id
     }
+}
 
-    private func setHovered(_ id: String, _ hovering: Bool) {
-        withAnimation(K9Motion.hoverEase) {
-            if hovering {
-                hoveredId = id
-            } else if hoveredId == id {
-                hoveredId = nil
+private struct WorkbenchInvolvedTaskRowView: View {
+    let item: WorkbenchInvolvedTask
+    let isOpen: Bool
+    let colorScheme: ColorScheme
+    let onSelect: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let task = item.task
+        let isHighlighted = item.pendingAction != nil || isOpen
+        let isRunning = task.status == .running && task.clampedProgress > 0
+
+        Button(action: onSelect) {
+            HStack(alignment: .top, spacing: 10) {
+                WorkbenchTaskKindTile(kind: task.kind)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .center, spacing: 6) {
+                        Text(task.workbenchReferenceLabel)
+                            .font(.k9(.meta, weight: .semibold))
+                            .foregroundStyle(K9TextColor.secondary)
+                            .lineLimit(1)
+                        if let engine = task.engine, isRunning || task.status == .running {
+                            Text(engine)
+                                .font(.k9(.meta))
+                                .foregroundStyle(K9TextColor.tertiary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Text(task.title)
+                        .font(.k9(.caption))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    statusLine
+                    if isRunning {
+                        ProgressView(value: Double(task.clampedProgress), total: 100)
+                            .progressViewStyle(.linear)
+                            .controlSize(.mini)
+                            .tint(Color.accentColor)
+                            .padding(.top, 2)
+                    }
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                    .fill(isHighlighted ? K9Surface.cardFill(colorScheme) : (isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                    .strokeBorder(isHighlighted ? K9Surface.hairlineBorder(colorScheme) : Color.clear, lineWidth: 0.5)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
+        .help(String(localized: "Show \(task.id)"))
+    }
+
+    @ViewBuilder
+    private var statusLine: some View {
+        let task = item.task
+        if let action = item.pendingAction {
+            HStack(alignment: .center, spacing: 5) {
+                Circle()
+                    .fill(K9Hue.amber.symbolColor)
+                    .frame(width: 6, height: 6)
+                Text(String(localized: "Confirm \(WorkbenchFormat.toolTitle(action.tool)) · expires \(WorkbenchFormat.clock(action.expiresAt))"))
+                    .font(.k9(.meta, weight: .medium))
+                    .foregroundStyle(K9Hue.amber.textColor)
+                    .lineLimit(1)
+            }
+        } else {
+            let step = task.status == .running ? task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+            HStack(alignment: .center, spacing: 5) {
+                Image(systemName: item.isWatched ? "eye" : task.status.symbolName)
+                    .font(.k9Icon(9.5, weight: .semibold))
+                    .foregroundStyle(K9TextColor.tertiary)
+                Text(
+                    [
+                        task.status.shortLabel,
+                        item.isWatched ? String(localized: "Monitoring") : nil,
+                        step.flatMap { $0.isEmpty ? nil : $0 }
+                    ]
+                    .compactMap { $0 }
+                    .joined(separator: " · ")
+                )
+                .font(.k9(.meta))
+                .foregroundStyle(K9TextColor.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
             }
         }
     }

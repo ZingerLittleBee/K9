@@ -35,9 +35,11 @@ struct WorkbenchSubConversationView: View {
                         openScreenshot(filename)
                     }
                 )
-                .id(task.id)
             }
             .background(K9Surface.canvasBackground(colorScheme))
+            .onChange(of: taskId) {
+                hoveredControl = nil
+            }
         }
     }
 

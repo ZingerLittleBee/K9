@@ -97,10 +97,15 @@ struct RuntimeView: View {
                 symbol: "server.rack",
                 value: store.connectionState.label,
                 tone: serverTone,
-                detail: store.snapshot.map { String(localized: "PID \(String($0.pid)) · up \(K9Formatter.formatAge($0.startedAt))") } ?? String(localized: "Not connected"),
                 actionTitle: store.connectionState.isConnected ? String(localized: "Stop Server") : String(localized: "Start Server"),
                 requiresConnection: store.connectionState.isConnected
             ) {
+                Text(serverDetail)
+                    .font(.k9(.micro, weight: .medium, design: .monospaced))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            } action: {
                 Task {
                     if store.connectionState.isConnected {
                         await store.stopServer()
@@ -113,57 +118,62 @@ struct RuntimeView: View {
             telemetryCard(
                 title: String(localized: "GitHub Polling"),
                 symbol: "arrow.triangle.2.circlepath",
-                value: store.snapshot?.paused == true
+                value: store.serverPaused == true
                     ? String(localized: "Paused")
                     : String(localized: "polling.active", defaultValue: "Active"),
-                tone: store.snapshot?.paused == true ? .amber : .green,
-                detail: pollingDetail,
-                actionTitle: store.snapshot?.paused == true ? String(localized: "Resume") : String(localized: "Pause"),
+                tone: store.serverPaused == true ? .amber : .green,
+                actionTitle: store.serverPaused == true ? String(localized: "Resume") : String(localized: "Pause"),
                 requiresConnection: true
             ) {
+                RuntimePollingDetailView(store: store)
+            } action: {
                 Task { await store.togglePausePolling() }
             }
 
             harnessTelemetryCard(
                 title: String(localized: "API Dispatcher"),
                 symbol: "cpu",
-                activeValue: store.snapshot?.activeProvider,
-                options: store.snapshot?.availableProviders ?? [],
+                activeValue: store.activeProvider,
+                options: store.availableProviders,
                 menuTitle: String(localized: "Choose API Provider"),
-                chainLabel: store.snapshot?.providerChainLabel,
-                effort: store.snapshot?.providerEffort,
-                tone: .blue,
-                detail: store.snapshot.map { "\($0.providerChainLabel) · \($0.providerEffort)" } ?? "-",
-                onSelect: { provider in
-                    Task { await store.setProvider(provider) }
-                }
-            )
+                chainLabel: store.providerChainLabel,
+                effort: store.providerEffort,
+                tone: .blue
+            ) {
+                Text(providerDetail)
+                    .font(.k9(.micro, weight: .medium, design: .monospaced))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            } onSelect: { provider in
+                Task { await store.setProvider(provider) }
+            }
 
             harnessTelemetryCard(
                 title: String(localized: "Rex Executor"),
                 symbol: "bolt.horizontal.circle",
-                activeValue: store.snapshot?.activeEngine,
-                options: store.snapshot?.availableEngines ?? [],
+                activeValue: store.activeEngine,
+                options: store.availableEngines,
                 menuTitle: String(localized: "Choose Rex Engine"),
-                chainLabel: store.snapshot?.engineChainLabel,
-                effort: store.snapshot?.engineEffort,
-                tone: .purple,
-                detail: store.snapshot.map { String(localized: "\($0.engineChainLabel) · max \(String($0.maxConcurrency))") } ?? "-",
-                onSelect: { engine in
-                    Task { await store.setEngine(engine) }
-                }
-            )
+                chainLabel: store.engineChainLabel,
+                effort: store.engineEffort,
+                tone: .purple
+            ) {
+                RuntimeEngineDetailView(store: store)
+            } onSelect: { engine in
+                Task { await store.setEngine(engine) }
+            }
         }
     }
 
-    private func telemetryCard(
+    private func telemetryCard<Detail: View>(
         title: String,
         symbol: String,
         value: String,
         tone: K9StatusTone,
-        detail: String,
         actionTitle: String,
         requiresConnection: Bool,
+        @ViewBuilder detail: () -> Detail,
         action: @escaping () -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -188,11 +198,7 @@ struct RuntimeView: View {
                 .font(.k9(.title, weight: .semibold))
                 .lineLimit(1)
 
-            Text(detail)
-                .font(.k9(.micro, weight: .medium, design: .monospaced))
-                .foregroundStyle(K9TextColor.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            detail()
 
             Spacer(minLength: 2)
 
@@ -213,7 +219,7 @@ struct RuntimeView: View {
         )
     }
 
-    private func harnessTelemetryCard(
+    private func harnessTelemetryCard<Detail: View>(
         title: String,
         symbol: String,
         activeValue: String?,
@@ -222,7 +228,7 @@ struct RuntimeView: View {
         chainLabel: String?,
         effort: String?,
         tone: K9StatusTone,
-        detail: String,
+        @ViewBuilder detail: () -> Detail,
         onSelect: @escaping (String) -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -250,11 +256,7 @@ struct RuntimeView: View {
                     .lineLimit(1)
             }
 
-            Text(detail)
-                .font(.k9(.micro, weight: .medium, design: .monospaced))
-                .foregroundStyle(K9TextColor.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            detail()
 
             Spacer(minLength: 2)
 
@@ -583,10 +585,18 @@ struct RuntimeView: View {
         }
     }
 
-    private var pollingDetail: String {
-        guard let snap = store.snapshot else { return String(localized: "Waiting for snapshot") }
-        let last = snap.lastTickAt.map { K9Formatter.formatAge($0) } ?? String(localized: "never")
-        return String(localized: "every \(String(snap.pollIntervalEffectiveSeconds ?? snap.pollIntervalSeconds))s · last \(last)")
+    private var serverDetail: String {
+        guard let pid = store.serverPid else {
+            return String(localized: "Not connected")
+        }
+        return String(localized: "PID \(String(pid)) · up \(K9Formatter.formatAge(store.serverStartedAt))")
+    }
+
+    private var providerDetail: String {
+        guard let chain = store.providerChainLabel, let effort = store.providerEffort else {
+            return "-"
+        }
+        return "\(chain) · \(effort)"
     }
 
     private func shortSessionId(_ raw: String) -> String {
@@ -606,5 +616,50 @@ struct RuntimeView: View {
             return Color(red: 0.45, green: 0.88, blue: 0.56)
         }
         return Color(red: 0.84, green: 0.86, blue: 0.9)
+    }
+}
+
+private struct RuntimePollingDetailView: View {
+    let store: K9Store
+
+    private var text: String {
+        guard store.serverPid != nil else {
+            return String(localized: "Waiting for snapshot")
+        }
+        let last = store.serverLastTickAt.map { K9Formatter.formatAge($0) } ?? String(localized: "never")
+        if let interval = store.effectivePollIntervalSeconds ?? store.settings?.values.pollIntervalSeconds ?? store.snapshot?.pollIntervalSeconds {
+            return String(localized: "every \(String(interval))s · last \(last)")
+        }
+        return String(localized: "last \(last)")
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.k9(.micro, weight: .medium, design: .monospaced))
+            .foregroundStyle(K9TextColor.secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+}
+
+private struct RuntimeEngineDetailView: View {
+    let store: K9Store
+
+    private var text: String {
+        guard let chain = store.engineChainLabel else {
+            return "-"
+        }
+        if let maxConcurrency = store.settings?.values.maxConcurrency ?? store.snapshot?.maxConcurrency {
+            return String(localized: "\(chain) · max \(String(maxConcurrency))")
+        }
+        return chain
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.k9(.micro, weight: .medium, design: .monospaced))
+            .foregroundStyle(K9TextColor.secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
     }
 }

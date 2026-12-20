@@ -230,19 +230,29 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         if !enabled, textView.window?.firstResponder === textView {
             textView.window?.makeFirstResponder(nil)
         }
-        textView.setAccessibilityLabel(accessibilityLabel)
+        if textView.accessibilityLabel() != accessibilityLabel {
+            textView.setAccessibilityLabel(accessibilityLabel)
+        }
+        var needsHeightRecalc = !coordinator.hasMeasuredInitialHeight
         if textView.font?.pointSize != fontSize {
             textView.font = .systemFont(ofSize: fontSize)
             coordinator.singleLineHeight = Self.singleLineHeight(fontSize: fontSize)
+            needsHeightRecalc = true
         }
         if textView.string != text && !textView.hasMarkedText() {
             textView.string = text
             textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+            needsHeightRecalc = true
             DispatchQueue.main.async {
                 coordinator.updateTrigger()
             }
         }
-        coordinator.recalculateHeight()
+        if abs(textView.bounds.width - coordinator.lastMeasuredWidth) > 0.5 {
+            needsHeightRecalc = true
+        }
+        if needsHeightRecalc {
+            coordinator.recalculateHeight()
+        }
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -250,6 +260,8 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         weak var scrollView: NSScrollView?
         weak var textView: NSTextView?
         var singleLineHeight: CGFloat = 0
+        var hasMeasuredInitialHeight = false
+        var lastMeasuredWidth: CGFloat = 0
 
         init(parent: WorkbenchTextEditor) {
             self.parent = parent
@@ -303,6 +315,8 @@ struct WorkbenchTextEditor: NSViewRepresentable {
 
         func recalculateHeight() {
             guard let textView, let container = textView.textContainer, let layoutManager = textView.layoutManager else { return }
+            hasMeasuredInitialHeight = true
+            lastMeasuredWidth = textView.bounds.width
             layoutManager.ensureLayout(for: container)
             let used = ceil(layoutManager.usedRect(for: container).height + textView.textContainerInset.height * 2)
             let measured = max(used, singleLineHeight)
@@ -433,7 +447,6 @@ struct WorkbenchComposer: View {
     @State private var isDropTargeted = false
     @State private var imageTasks: [UUID: Task<Void, Never>] = [:]
     @State private var composerWidth: CGFloat = 680
-    @State private var hoveredToolbarButton: String?
 
     private static let attachmentThreshold = 1200
     private static let attachmentLineThreshold = 15
@@ -791,27 +804,13 @@ struct WorkbenchComposer: View {
     }
 
     private func toolbarButton(id: String, symbolName: String, help: String, action: @escaping () -> Void) -> some View {
-        let isHovered = hoveredToolbarButton == id
-        return Button(action: action) {
-            Image(systemName: symbolName)
-                .font(.k9Icon(12.5, weight: .regular))
-                .foregroundStyle(isHovered ? Color.primary : K9TextColor.tertiary)
-                .frame(width: 28, height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!store.connectionState.isConnected)
-        .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                hoveredToolbarButton = hovering ? id : (hoveredToolbarButton == id ? nil : hoveredToolbarButton)
-            }
-        }
-        .help(help)
-        .accessibilityLabel(help)
+        WorkbenchComposerToolbarButton(
+            symbolName: symbolName,
+            help: help,
+            isDisabled: !store.connectionState.isConnected,
+            colorScheme: colorScheme,
+            action: action
+        )
     }
 
     private var submitButton: some View {
@@ -1408,5 +1407,38 @@ struct WorkbenchComposer: View {
     private func firstLine(_ text: String) -> String {
         let line = text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? text
         return line.count > 60 ? "\(line.prefix(60))…" : line
+    }
+}
+
+private struct WorkbenchComposerToolbarButton: View {
+    let symbolName: String
+    let help: String
+    let isDisabled: Bool
+    let colorScheme: ColorScheme
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbolName)
+                .font(.k9Icon(12.5, weight: .regular))
+                .foregroundStyle(isHovered ? Color.primary : K9TextColor.tertiary)
+                .frame(width: 28, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
+        .help(help)
+        .accessibilityLabel(help)
     }
 }

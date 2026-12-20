@@ -440,16 +440,36 @@ enum WorkbenchFormat {
         return toolTitle(name)
     }
 
+    private static let referencedTaskRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"\b(PR|Issue)\s*#(\d+)(?:\s*@([a-z0-9][a-z0-9-]{0,31}))?"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let backtickTokenRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"`([A-Za-z0-9][A-Za-z0-9._@-]{1,160})`"#
+    )
+
     static func referencedTaskIds(
         in text: String,
         tasks: [TaskRecord],
         preferredRepoKeys: Set<String>,
         repoKeys: Set<String>
     ) -> [String] {
-        guard let regex = try? NSRegularExpression(
-            pattern: #"\b(PR|Issue)\s*#(\d+)(?:\s*@([a-z0-9][a-z0-9-]{0,31}))?"#,
-            options: [.caseInsensitive]
-        ) else {
+        referencedTaskIds(
+            in: text,
+            index: WorkbenchTaskIndex(tasks: tasks),
+            preferredRepoKeys: preferredRepoKeys,
+            repoKeys: repoKeys
+        )
+    }
+
+    fileprivate static func referencedTaskIds(
+        in text: String,
+        index: WorkbenchTaskIndex,
+        preferredRepoKeys: Set<String>,
+        repoKeys: Set<String>
+    ) -> [String] {
+        guard text.contains("#"), let regex = referencedTaskRegex else {
             return []
         }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
@@ -461,12 +481,12 @@ enum WorkbenchFormat {
                   let number = Int(text[numberRange]) else { continue }
             let isPR = text[kindRange].lowercased() == "pr"
             let repoKey = Range(match.range(at: 3), in: text).map { text[$0].lowercased() }
-            let candidates = tasks.filter { task in
-                task.number == number && (isPR ? task.isPR : (task.isIssue || task.isFeatureEval))
-            }
+            let candidates = isPR
+                ? (index.prsByNumber[number] ?? [])
+                : (index.issuesByNumber[number] ?? [])
             if let repoKey,
                !candidates.contains(where: { $0.repoKey == repoKey }),
-               repoKeys.contains(repoKey) || tasks.contains(where: { $0.repoKey == repoKey }) {
+               repoKeys.contains(repoKey) || index.taskRepoKeys.contains(repoKey) {
                 continue
             }
             guard let task = referencedTask(among: candidates, repoKey: repoKey, preferredRepoKeys: preferredRepoKeys),
@@ -486,7 +506,7 @@ enum WorkbenchFormat {
     }
 
     static func linkingTaskIds(in markdown: String, resolve: (String) -> TaskRecord?) -> String {
-        guard markdown.contains("`"), let regex = try? NSRegularExpression(pattern: #"`([A-Za-z0-9][A-Za-z0-9._@-]{1,160})`"#) else {
+        guard markdown.contains("`"), let regex = backtickTokenRegex else {
             return markdown
         }
         var isInFence = false
@@ -514,7 +534,7 @@ enum WorkbenchFormat {
     }
 
     static func linkedTaskIds(in markdown: String, resolve: (String) -> TaskRecord?) -> [String] {
-        guard markdown.contains("`"), let regex = try? NSRegularExpression(pattern: #"`([A-Za-z0-9][A-Za-z0-9._@-]{1,160})`"#) else {
+        guard markdown.contains("`"), let regex = backtickTokenRegex else {
             return []
         }
         let range = NSRange(markdown.startIndex..<markdown.endIndex, in: markdown)
@@ -557,6 +577,250 @@ extension TaskRecord {
     }
 }
 
+fileprivate struct WorkbenchTaskIndex {
+    let tasksById: [String: TaskRecord]
+    let prsByNumber: [Int: [TaskRecord]]
+    let issuesByNumber: [Int: [TaskRecord]]
+    let taskRepoKeys: Set<String>
+    let structureFingerprint: Int
+
+    init(tasks: [TaskRecord], structureFingerprint: Int? = nil) {
+        var byId: [String: TaskRecord] = [:]
+        byId.reserveCapacity(tasks.count)
+        var prs: [Int: [TaskRecord]] = [:]
+        var issues: [Int: [TaskRecord]] = [:]
+        var repoKeys: Set<String> = []
+        var hasher = Hasher()
+        hasher.combine(tasks.count)
+        for task in tasks {
+            byId[task.id] = task
+            if task.isPR {
+                prs[task.number, default: []].append(task)
+            } else if task.isIssue || task.isFeatureEval {
+                issues[task.number, default: []].append(task)
+            }
+            if let key = task.repoKey {
+                repoKeys.insert(key)
+            }
+            if structureFingerprint == nil {
+                hasher.combine(task.id)
+                hasher.combine(task.kind.rawValue)
+                hasher.combine(task.number)
+                hasher.combine(task.repoKey)
+                hasher.combine(task.repoConfigured)
+            }
+        }
+        self.tasksById = byId
+        self.prsByNumber = prs
+        self.issuesByNumber = issues
+        self.taskRepoKeys = repoKeys
+        self.structureFingerprint = structureFingerprint ?? hasher.finalize()
+    }
+
+    static func fingerprint(for tasks: [TaskRecord]) -> Int {
+        var hasher = Hasher()
+        hasher.combine(tasks.count)
+        for task in tasks {
+            hasher.combine(task.id)
+            hasher.combine(task.kind.rawValue)
+            hasher.combine(task.number)
+            hasher.combine(task.repoKey)
+            hasher.combine(task.repoConfigured)
+        }
+        return hasher.finalize()
+    }
+}
+
+@MainActor
+fileprivate final class WorkbenchDerivedCache {
+    static let shared = WorkbenchDerivedCache()
+
+    private struct LinkedMarkdownKey: Hashable {
+        let structureFingerprint: Int
+        let markdown: String
+    }
+
+    private struct TurnsKey: Hashable {
+        let sessionId: String?
+        let messagesFingerprint: Int
+    }
+
+    private struct InvolvedKey: Hashable {
+        let sessionId: String?
+        let projectId: String?
+        let messagesFingerprint: Int
+        let preferredRepoKeys: Set<String>
+        let repoKeys: Set<String>
+        let structureFingerprint: Int
+    }
+
+    private struct ExtractedInvolved {
+        let orderedIds: [String]
+        let actions: [(taskId: String, action: WorkbenchAction)]
+    }
+
+    private var cachedIndex: WorkbenchTaskIndex?
+    private var linkedMarkdownCache: [LinkedMarkdownKey: String] = [:]
+    private var turnsCache: [TurnsKey: [WorkbenchTurn]] = [:]
+    private var involvedCache: [InvolvedKey: ExtractedInvolved] = [:]
+
+    func taskIndex(for tasks: [TaskRecord]) -> WorkbenchTaskIndex {
+        let fp = WorkbenchTaskIndex.fingerprint(for: tasks)
+        if let cachedIndex, cachedIndex.structureFingerprint == fp {
+            return cachedIndex
+        }
+        let next = WorkbenchTaskIndex(tasks: tasks, structureFingerprint: fp)
+        cachedIndex = next
+        return next
+    }
+
+    func messagesFingerprint(for messages: [WorkbenchMessage]) -> Int {
+        var hasher = Hasher()
+        hasher.combine(messages.count)
+        for message in messages {
+            hasher.combine(message.id)
+            hasher.combine(message.role)
+            hasher.combine(message.text.count)
+            hasher.combine(message.taskId)
+            hasher.combine(message.taskIds?.count ?? 0)
+            hasher.combine(message.action?.id)
+            hasher.combine(message.action?.state)
+            hasher.combine(message.toolOk)
+        }
+        return hasher.finalize()
+    }
+
+    func linkedMarkdown(for markdown: String, tasks: [TaskRecord]) -> String {
+        guard markdown.contains("`") else { return markdown }
+        let index = taskIndex(for: tasks)
+        let key = LinkedMarkdownKey(structureFingerprint: index.structureFingerprint, markdown: markdown)
+        if let cached = linkedMarkdownCache[key] {
+            return cached
+        }
+        let linked = WorkbenchFormat.linkingTaskIds(in: markdown) { id in index.tasksById[id] }
+        if linkedMarkdownCache.count >= 512 {
+            linkedMarkdownCache.removeAll(keepingCapacity: true)
+        }
+        linkedMarkdownCache[key] = linked
+        return linked
+    }
+
+    func turns(for sessionId: String?, messages: [WorkbenchMessage]) -> [WorkbenchTurn] {
+        let key = TurnsKey(sessionId: sessionId, messagesFingerprint: messagesFingerprint(for: messages))
+        if let cached = turnsCache[key] {
+            return cached
+        }
+        var result: [WorkbenchTurn] = []
+        var opener: WorkbenchMessage?
+        var replies: [WorkbenchMessage] = []
+        func flush() {
+            guard opener != nil || !replies.isEmpty else { return }
+            result.append(
+                WorkbenchTurn(
+                    id: opener?.id ?? replies.first?.id ?? UUID().uuidString,
+                    user: opener?.role == "user" ? opener : nil,
+                    event: opener?.role == "event" ? opener : nil,
+                    replies: replies
+                )
+            )
+        }
+        for message in messages {
+            if message.role == "user" || message.role == "event" {
+                flush()
+                opener = message
+                replies = []
+            } else {
+                replies.append(message)
+            }
+        }
+        flush()
+        if turnsCache.count >= 64 {
+            turnsCache.removeAll(keepingCapacity: true)
+        }
+        turnsCache[key] = result
+        return result
+    }
+
+    func involvedTasks(
+        messages: [WorkbenchMessage],
+        session: WorkbenchSessionSummary?,
+        allTasks: [TaskRecord],
+        projects: [ProjectSummary],
+        allRepos: [RepoSummary],
+        resolveLiveTask: (String) -> TaskRecord?,
+        now: Date
+    ) -> [WorkbenchInvolvedTask] {
+        let sessionProject = session?.projectId.flatMap { id in projects.first(where: { $0.id == id }) }
+        let preferredRepoKeys = Set(sessionProject?.repos.map(\.key) ?? [])
+        let repoKeys = Set(allRepos.map(\.key))
+        let index = taskIndex(for: allTasks)
+        let key = InvolvedKey(
+            sessionId: session?.id,
+            projectId: session?.projectId,
+            messagesFingerprint: messagesFingerprint(for: messages),
+            preferredRepoKeys: preferredRepoKeys,
+            repoKeys: repoKeys,
+            structureFingerprint: index.structureFingerprint
+        )
+
+        let extracted: ExtractedInvolved
+        if let cached = involvedCache[key] {
+            extracted = cached
+        } else {
+            let resolveIndex: (String) -> TaskRecord? = { id in index.tasksById[id] }
+            var ordered: [String] = []
+            var actions: [(taskId: String, action: WorkbenchAction)] = []
+            for message in messages.reversed() {
+                var ids: [String] = []
+                switch message.role {
+                case "user":
+                    ids = message.taskIds ?? []
+                case "event", "tool":
+                    ids = message.taskId.map { [$0] } ?? []
+                case "action":
+                    if let action = message.action, let id = action.taskId ?? message.taskId {
+                        ids = [id]
+                        actions.append((id, action))
+                    }
+                case "assistant":
+                    ids = WorkbenchFormat.linkedTaskIds(in: message.text, resolve: resolveIndex)
+                        + WorkbenchFormat.referencedTaskIds(
+                            in: message.text,
+                            index: index,
+                            preferredRepoKeys: preferredRepoKeys,
+                            repoKeys: repoKeys
+                        )
+                default:
+                    break
+                }
+                ordered.append(contentsOf: ids)
+            }
+            let built = ExtractedInvolved(orderedIds: ordered, actions: actions)
+            if involvedCache.count >= 64 {
+                involvedCache.removeAll(keepingCapacity: true)
+            }
+            involvedCache[key] = built
+            extracted = built
+        }
+
+        var pending: [String: WorkbenchAction] = [:]
+        for entry in extracted.actions {
+            if entry.action.effectiveState(at: now) == "pending", pending[entry.taskId] == nil {
+                pending[entry.taskId] = entry.action
+            }
+        }
+        let watched = Set(session?.watchedTaskIds ?? [])
+        var seen: Set<String> = []
+        var result: [WorkbenchInvolvedTask] = []
+        for id in Array(pending.keys).sorted() + (session?.watchedTaskIds ?? []) + extracted.orderedIds where !seen.contains(id) {
+            seen.insert(id)
+            guard let task = resolveLiveTask(id) else { continue }
+            result.append(WorkbenchInvolvedTask(task: task, pendingAction: pending[id], isWatched: watched.contains(id)))
+        }
+        return result
+    }
+}
+
 struct WorkbenchInvolvedTask: Identifiable {
     let task: TaskRecord
     let pendingAction: WorkbenchAction?
@@ -567,52 +831,19 @@ struct WorkbenchInvolvedTask: Identifiable {
 
 extension K9Store {
     func workbenchInvolvedTasks(messages: [WorkbenchMessage], session: WorkbenchSessionSummary?, now: Date = Date()) -> [WorkbenchInvolvedTask] {
-        let sessionProject = session?.projectId.flatMap { id in projects.first(where: { $0.id == id }) }
-        let preferredRepoKeys = Set(sessionProject?.repos.map(\.key) ?? [])
-        let repoKeys = Set(allRepos.map(\.key))
-        let resolve: (String) -> TaskRecord? = { [self] id in task(for: id) }
-        var ordered: [String] = []
-        var pending: [String: WorkbenchAction] = [:]
-        for message in messages.reversed() {
-            var ids: [String] = []
-            switch message.role {
-            case "user":
-                ids = message.taskIds ?? []
-            case "event", "tool":
-                ids = message.taskId.map { [$0] } ?? []
-            case "action":
-                if let action = message.action, let id = action.taskId ?? message.taskId {
-                    ids = [id]
-                    if action.effectiveState(at: now) == "pending", pending[id] == nil {
-                        pending[id] = action
-                    }
-                }
-            case "assistant":
-                ids = WorkbenchFormat.linkedTaskIds(in: message.text, resolve: resolve)
-                    + WorkbenchFormat.referencedTaskIds(
-                        in: message.text,
-                        tasks: allTasks,
-                        preferredRepoKeys: preferredRepoKeys,
-                        repoKeys: repoKeys
-                    )
-            default:
-                break
-            }
-            ordered.append(contentsOf: ids)
-        }
-        let watched = Set(session?.watchedTaskIds ?? [])
-        var seen: Set<String> = []
-        var result: [WorkbenchInvolvedTask] = []
-        for id in Array(pending.keys).sorted() + (session?.watchedTaskIds ?? []) + ordered where !seen.contains(id) {
-            seen.insert(id)
-            guard let task = task(for: id) else { continue }
-            result.append(WorkbenchInvolvedTask(task: task, pendingAction: pending[id], isWatched: watched.contains(id)))
-        }
-        return result
+        WorkbenchDerivedCache.shared.involvedTasks(
+            messages: messages,
+            session: session,
+            allTasks: allTasks,
+            projects: projects,
+            allRepos: allRepos,
+            resolveLiveTask: { [self] id in task(for: id) },
+            now: now
+        )
     }
 }
 
-private struct WorkbenchTurn: Identifiable {
+fileprivate struct WorkbenchTurn: Identifiable {
     let id: String
     let user: WorkbenchMessage?
     let event: WorkbenchMessage?
@@ -668,8 +899,8 @@ struct WorkbenchAgentView: View {
     @State private var renameDraft = ""
     @State private var expandedSteps: Set<String> = []
     @State private var expandedDetails: Set<String> = []
-    @State private var hoveredItemId: String?
     @State private var copiedItemId: String?
+    @State private var lastScrolledSessionId: String?
     @State private var expandedUserMessages: Set<String> = []
     @State private var imageLightbox: K9ImageLightboxItem?
     @State private var externalDrop: WorkbenchDropBatch?
@@ -770,31 +1001,7 @@ struct WorkbenchAgentView: View {
     }
 
     private var turns: [WorkbenchTurn] {
-        var result: [WorkbenchTurn] = []
-        var opener: WorkbenchMessage?
-        var replies: [WorkbenchMessage] = []
-        func flush() {
-            guard opener != nil || !replies.isEmpty else { return }
-            result.append(
-                WorkbenchTurn(
-                    id: opener?.id ?? replies.first?.id ?? UUID().uuidString,
-                    user: opener?.role == "user" ? opener : nil,
-                    event: opener?.role == "event" ? opener : nil,
-                    replies: replies
-                )
-            )
-        }
-        for message in messages {
-            if message.role == "user" || message.role == "event" {
-                flush()
-                opener = message
-                replies = []
-            } else {
-                replies.append(message)
-            }
-        }
-        flush()
-        return result
+        WorkbenchDerivedCache.shared.turns(for: session?.id, messages: messages)
     }
 
     var body: some View {
@@ -814,7 +1021,6 @@ struct WorkbenchAgentView: View {
                     onOpenLightbox: onOpenLightbox,
                     showsPanelToggle: canShowTaskPanel && !isTaskPanelVisible
                 )
-                .id(subTask.id)
                 .transition(
                     reduceMotion
                         ? .opacity
@@ -1178,22 +1384,34 @@ struct WorkbenchAgentView: View {
                 .padding(.bottom, 12)
                 .frame(maxWidth: .infinity)
             }
-            .mask {
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 14)
-                    Color.black
-                }
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    colors: [
+                        K9Surface.canvasBackground(colorScheme),
+                        K9Surface.canvasBackground(colorScheme).opacity(0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 14)
+                .allowsHitTesting(false)
             }
             .onAppear {
+                lastScrolledSessionId = store.selectedWorkbenchSessionId
                 proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
             }
-            .onChange(of: store.selectedWorkbenchSessionId) {
+            .onChange(of: store.selectedWorkbenchSessionId) { _, nextSessionId in
+                lastScrolledSessionId = nextSessionId
                 proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
             }
             .onChange(of: messages.count) {
-                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                if lastScrolledSessionId != store.selectedWorkbenchSessionId {
+                    lastScrolledSessionId = store.selectedWorkbenchSessionId
                     proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+                } else {
+                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                        proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+                    }
                 }
             }
             .onChange(of: session?.activity) {
@@ -1247,37 +1465,15 @@ struct WorkbenchAgentView: View {
     }
 
     private func suggestionChip(_ item: WorkbenchSuggestion) -> some View {
-        let isHovered = hoveredItemId == "suggestion-\(item.id)"
-        return Button {
+        WorkbenchSuggestionChipView(
+            title: chipTitle(item),
+            subtitle: item.subtitle,
+            symbolName: item.symbolName,
+            isDisabled: !store.connectionState.isConnected || store.isSendingWorkbenchMessage,
+            colorScheme: colorScheme
+        ) {
             useSuggestion(item)
-        } label: {
-            HStack(alignment: .center, spacing: 6) {
-                Image(systemName: item.symbolName)
-                    .font(.k9Icon(11, weight: .medium))
-                    .foregroundStyle(K9TextColor.tertiary)
-                Text(chipTitle(item))
-                    .font(.k9(.caption))
-                    .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .background(
-                Capsule()
-                    .fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
-            )
-            .contentShape(Capsule())
         }
-        .buttonStyle(K9PressableStyle(pressedScale: 0.97))
-        .disabled(!store.connectionState.isConnected || store.isSendingWorkbenchMessage)
-        .onHover { hovering in
-            setHovered("suggestion-\(item.id)", hovering)
-        }
-        .help(item.subtitle)
     }
 
     private func chipTitle(_ item: WorkbenchSuggestion) -> String {
@@ -1315,10 +1511,8 @@ struct WorkbenchAgentView: View {
         taskIds: [String] = [],
         images: [WorkbenchMessageImage] = []
     ) -> some View {
-        let isHovered = hoveredItemId == id
         let hasCopyableText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasFooterMeta = createdAt != nil || hasCopyableText
-        let showsFooter = (isHovered || copiedItemId == id) && hasFooterMeta
         let parts = WorkbenchAttachment.split(text)
         let lineCount = parts.text.split(separator: "\n", omittingEmptySubsequences: false).count
         let isLong = parts.text.count > 900 || lineCount > 14
@@ -1336,7 +1530,13 @@ struct WorkbenchAgentView: View {
         return HStack(alignment: .top, spacing: 0) {
             Spacer(minLength: isCompactWidth ? 32 : 96)
             K9MaxWidthContainer(maxWidth: 560, alignment: .trailing) {
-                VStack(alignment: .trailing, spacing: 4) {
+                WorkbenchHoverFooterContainer(
+                    alignment: .trailing,
+                    spacing: 4,
+                    hasFooter: hasFooterMeta,
+                    forceShowFooter: copiedItemId == id,
+                    reduceMotion: reduceMotion
+                ) {
                     if !images.isEmpty {
                         WorkbenchImageTiles(images: images) { index in
                             imageLightbox = K9ImageLightboxItem(
@@ -1395,7 +1595,7 @@ struct WorkbenchAgentView: View {
                         }
                         .padding(.top, 2)
                     }
-
+                } footer: {
                     HStack(alignment: .center, spacing: 8) {
                         if let createdAt {
                             Text(WorkbenchFormat.clock(createdAt))
@@ -1414,14 +1614,6 @@ struct WorkbenchAgentView: View {
                     }
                     .padding(.trailing, 4)
                     .frame(height: 24)
-                    .opacity(showsFooter ? 1 : 0)
-                    .allowsHitTesting(showsFooter)
-                    .accessibilityHidden(!showsFooter)
-                    .animation(reduceMotion ? nil : K9Motion.hoverEase, value: showsFooter)
-                }
-                .contentShape(Rectangle())
-                .onHover { hovering in
-                    setHovered(id, hovering)
                 }
             }
         }
@@ -1522,66 +1714,9 @@ struct WorkbenchAgentView: View {
     }
 
     private func monitorRow(_ task: TaskRecord) -> some View {
-        let rowId = "monitor-\(task.id)"
-        let isHovered = hoveredItemId == rowId
-        let isActive = [TaskStatus.queued, .triaging, .running].contains(task.status)
-        let step = isActive ? task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-        return Button {
+        WorkbenchMonitorRowView(task: task, colorScheme: colorScheme) {
             openSubConversation(task)
-        } label: {
-            HStack(alignment: .center, spacing: 8) {
-                Group {
-                    if isActive {
-                        ProgressView()
-                            .controlSize(.small)
-                            .scaleEffect(0.7)
-                    } else {
-                        Image(systemName: task.status.symbolName)
-                            .font(.k9Icon(11, weight: .semibold))
-                            .foregroundStyle(task.status.tone.symbolColor)
-                    }
-                }
-                .frame(width: 16, height: 16)
-                Text(task.workbenchReferenceLabel)
-                    .font(.k9(.meta, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .lineLimit(1)
-                Text(task.title)
-                    .font(.k9(.caption))
-                    .foregroundStyle(Color.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(1)
-                Spacer(minLength: 8)
-                if let step, !step.isEmpty {
-                    Text(step)
-                        .font(.k9(.meta))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: 280, alignment: .trailing)
-                        .help(step)
-                }
-                Text(task.status.shortLabel)
-                    .font(.k9(.meta, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(task.status.tone.textColor)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
-            )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            setHovered(rowId, hovering)
-        }
-        .help(String(localized: "Show \(task.id)"))
     }
 
     private func attachedTaskChip(_ task: TaskRecord) -> some View {
@@ -1655,10 +1790,24 @@ struct WorkbenchAgentView: View {
         let replyText = turn.replies.filter { $0.role == "assistant" }.map(\.text).joined(separator: "\n\n")
         let duration = turn.replies.last(where: { $0.role == "assistant" && $0.durationMs != nil })?.durationMs
         let replyId = "reply-\(turn.id)"
-        let isHovered = hoveredItemId == replyId
         let isStreamingResponse = liveStream?.phase == "writing" && !(liveStream?.text.isEmpty ?? true)
+        let hasFooter = !replyText.isEmpty && !isLive
+        let copiedBinding = Binding<Bool>(
+            get: { copiedItemId == replyId },
+            set: { isCopied in
+                if !isCopied && copiedItemId == replyId {
+                    copiedItemId = nil
+                }
+            }
+        )
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return WorkbenchHoverFooterContainer(
+            alignment: .leading,
+            spacing: 10,
+            hasFooter: hasFooter,
+            forceShowFooter: copiedItemId == replyId,
+            reduceMotion: reduceMotion
+        ) {
             agentWho(
                 time: turn.replies.first.map { WorkbenchFormat.clock($0.createdAt) },
                 duration: duration,
@@ -1675,16 +1824,8 @@ struct WorkbenchAgentView: View {
             if isLive {
                 liveActivityRow(session?.activity, isStreamingResponse: isStreamingResponse)
             }
-            if !replyText.isEmpty && !isLive {
-                let showsCopy = isHovered || copiedItemId == replyId
-                let copiedBinding = Binding<Bool>(
-                    get: { copiedItemId == replyId },
-                    set: { isCopied in
-                        if !isCopied && copiedItemId == replyId {
-                            copiedItemId = nil
-                        }
-                    }
-                )
+        } footer: {
+            if hasFooter {
                 HStack(alignment: .center, spacing: 6) {
                     K9MessageCopyButton(
                         text: replyText,
@@ -1697,21 +1838,13 @@ struct WorkbenchAgentView: View {
                 .frame(height: 24)
                 .padding(.leading, -4)
                 .padding(.top, -4)
-                .opacity(showsCopy ? 1 : 0)
-                .allowsHitTesting(showsCopy)
-                .accessibilityHidden(!showsCopy)
-                .animation(reduceMotion ? nil : K9Motion.hoverEase, value: showsCopy)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .onHover { hovering in
-            setHovered(replyId, hovering)
-        }
     }
 
     private func linkingTaskIds(_ markdown: String) -> String {
-        WorkbenchFormat.linkingTaskIds(in: markdown) { id in store.task(for: id) }
+        WorkbenchDerivedCache.shared.linkedMarkdown(for: markdown, tasks: store.allTasks)
     }
 
     private func segments(for replies: [WorkbenchMessage]) -> [WorkbenchSegment] {
@@ -1769,46 +1902,19 @@ struct WorkbenchAgentView: View {
         let totalMs = tools.compactMap(\.durationMs).reduce(0, +)
         var seenTitles: Set<String> = []
         let titles = tools.map { WorkbenchFormat.toolTitle($0.toolName ?? "") }.filter { seenTitles.insert($0).inserted }
-        let isHovered = hoveredItemId == "steps-\(key)"
 
         return VStack(alignment: .leading, spacing: 4) {
-            Button {
+            WorkbenchStepsHeaderButton(
+                summaryTitle: titles.joined(separator: " · "),
+                stepCount: tools.count,
+                failures: failures,
+                totalMs: totalMs,
+                isExpanded: isExpanded
+            ) {
                 withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                     toggle(&expandedSteps, key)
                 }
-            } label: {
-                HStack(alignment: .center, spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.k9Icon(9.5, weight: .semibold))
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .frame(width: 12)
-                    Text(titles.joined(separator: " · "))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Text(verbatim: "·")
-                    Text(String(localized: "\(tools.count) steps"))
-                        .fixedSize()
-                    if failures > 0 {
-                        Text(String(localized: "\(failures) failed"))
-                            .fontWeight(.medium)
-                            .foregroundStyle(K9Hue.red.textColor)
-                            .fixedSize()
-                    }
-                    if totalMs >= 100 {
-                        Text(WorkbenchFormat.duration(totalMs))
-                            .monospacedDigit()
-                            .fixedSize()
-                    }
-                }
-                .font(.k9(.caption))
-                .foregroundStyle(isHovered ? K9TextColor.secondary : K9TextColor.tertiary)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .onHover { hovering in
-                setHovered("steps-\(key)", hovering)
-            }
-            .help(isExpanded ? String(localized: "Hide steps") : String(localized: "Show steps"))
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 0) {
@@ -2305,21 +2411,203 @@ struct WorkbenchAgentView: View {
         copy(lines.joined(separator: "\n"), id: "conversation")
     }
 
-    private func setHovered(_ id: String, _ hovering: Bool) {
-        withAnimation(K9Motion.hoverEase) {
-            if hovering {
-                hoveredItemId = id
-            } else if hoveredItemId == id {
-                hoveredItemId = nil
-            }
-        }
-    }
-
     private func toggle(_ set: inout Set<String>, _ key: String) {
         if set.contains(key) {
             set.remove(key)
         } else {
             set.insert(key)
         }
+    }
+}
+
+private struct WorkbenchSuggestionChipView: View {
+    let title: String
+    let subtitle: String
+    let symbolName: String
+    let isDisabled: Bool
+    let colorScheme: ColorScheme
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 6) {
+                Image(systemName: symbolName)
+                    .font(.k9Icon(11, weight: .medium))
+                    .foregroundStyle(K9TextColor.tertiary)
+                Text(title)
+                    .font(.k9(.caption))
+                    .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background(
+                Capsule()
+                    .fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(K9PressableStyle(pressedScale: 0.97))
+        .disabled(isDisabled)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
+        .help(subtitle)
+    }
+}
+
+private struct WorkbenchHoverFooterContainer<Content: View, Footer: View>: View {
+    let alignment: HorizontalAlignment
+    let spacing: CGFloat
+    let hasFooter: Bool
+    let forceShowFooter: Bool
+    let reduceMotion: Bool
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder let footer: () -> Footer
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let showsFooter = (isHovered || forceShowFooter) && hasFooter
+        VStack(alignment: alignment, spacing: spacing) {
+            content()
+            footer()
+                .opacity(showsFooter ? 1 : 0)
+                .allowsHitTesting(showsFooter)
+                .accessibilityHidden(!showsFooter)
+                .animation(reduceMotion ? nil : K9Motion.hoverEase, value: showsFooter)
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
+    }
+}
+
+private struct WorkbenchMonitorRowView: View {
+    let task: TaskRecord
+    let colorScheme: ColorScheme
+    let onSelect: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let isActive = [TaskStatus.queued, .triaging, .running].contains(task.status)
+        let step = isActive ? task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        Button(action: onSelect) {
+            HStack(alignment: .center, spacing: 8) {
+                Group {
+                    if isActive {
+                        ProgressView()
+                            .controlSize(.small)
+                            .scaleEffect(0.7)
+                    } else {
+                        Image(systemName: task.status.symbolName)
+                            .font(.k9Icon(11, weight: .semibold))
+                            .foregroundStyle(task.status.tone.symbolColor)
+                    }
+                }
+                .frame(width: 16, height: 16)
+                Text(task.workbenchReferenceLabel)
+                    .font(.k9(.meta, weight: .medium))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+                Text(task.title)
+                    .font(.k9(.caption))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
+                Spacer(minLength: 8)
+                if let step, !step.isEmpty {
+                    Text(step)
+                        .font(.k9(.meta))
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 280, alignment: .trailing)
+                        .help(step)
+                }
+                Text(task.status.shortLabel)
+                    .font(.k9(.meta, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(task.status.tone.textColor)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
+        .help(String(localized: "Show \(task.id)"))
+    }
+}
+
+private struct WorkbenchStepsHeaderButton: View {
+    let summaryTitle: String
+    let stepCount: Int
+    let failures: Int
+    let totalMs: Int
+    let isExpanded: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.k9Icon(9.5, weight: .semibold))
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 12)
+                Text(summaryTitle)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(verbatim: "·")
+                Text(String(localized: "\(stepCount) steps"))
+                    .fixedSize()
+                if failures > 0 {
+                    Text(String(localized: "\(failures) failed"))
+                        .fontWeight(.medium)
+                        .foregroundStyle(K9Hue.red.textColor)
+                        .fixedSize()
+                }
+                if totalMs >= 100 {
+                    Text(WorkbenchFormat.duration(totalMs))
+                        .monospacedDigit()
+                        .fixedSize()
+                }
+            }
+            .font(.k9(.caption))
+            .foregroundStyle(isHovered ? K9TextColor.secondary : K9TextColor.tertiary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
+        .help(isExpanded ? String(localized: "Hide steps") : String(localized: "Show steps"))
     }
 }

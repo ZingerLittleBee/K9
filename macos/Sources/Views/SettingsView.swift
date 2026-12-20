@@ -566,7 +566,7 @@ struct SettingsView: View {
         .background(SettingsCommandLineToolRefresher())
         .environment(\.settingsSearchQuery, queryText)
         .modifier(ProjectSettingsModalHost(store: store, state: projectModals))
-        .task {
+        .task(id: store.selectedTab == .settings) {
             await refreshLoop()
         }
         .task {
@@ -579,6 +579,7 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             interfaceLanguage = K9InterfaceLanguage.currentSelection()
             systemLocalization = K9InterfaceLanguage.systemPreferredLocalization()
+            guard store.selectedTab == .settings else { return }
             Task {
                 await refreshTerminalFontState(forceRefresh: true)
             }
@@ -591,8 +592,8 @@ struct SettingsView: View {
             }
         }
         .onChange(of: store.connectionState) { _, state in
-            if state.isConnected {
-                Task { await store.loadSettings() }
+            if state.isConnected && store.selectedTab == .settings {
+                Task { await loadSettingsIfStale(force: true) }
             }
         }
         .onChange(of: store.searchFocusRequestId) {
@@ -618,13 +619,27 @@ struct SettingsView: View {
         }
     }
 
+    private func loadSettingsIfStale(force: Bool = false) async {
+        if !force,
+           store.settings != nil,
+           let lastLoaded = SettingsRefreshClock.lastLoadedAt,
+           Date().timeIntervalSince(lastLoaded) < 30 {
+            return
+        }
+        await store.loadSettings(force: force)
+        if store.settings != nil {
+            SettingsRefreshClock.lastLoadedAt = Date()
+        }
+    }
+
     private func refreshLoop() async {
-        await store.loadSettings()
+        guard store.selectedTab == .settings else { return }
+        await loadSettingsIfStale()
         while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(15))
-            guard !Task.isCancelled else { return }
+            try? await Task.sleep(for: .seconds(30))
+            guard !Task.isCancelled, store.selectedTab == .settings else { return }
             if store.connectionState.isConnected {
-                await store.loadSettings()
+                await loadSettingsIfStale(force: true)
             }
         }
     }
@@ -856,10 +871,25 @@ struct SettingsView: View {
         if filter.isEmpty, !trimmedQuery.isEmpty {
             entries.append(SettingsSlotEntry(id: .emptySearch, section: nil, isHeader: false, estimatedHeight: 140))
         }
+        let contentKey = SettingsContentKey(
+            settings: store.settings,
+            connectionState: store.connectionState,
+            isLoadingSettings: store.isLoadingSettings,
+            settingsLoadError: store.settingsLoadError,
+            query: trimmedQuery,
+            pending: pending,
+            rowErrors: rowErrors,
+            interfaceLanguage: interfaceLanguage,
+            systemLocalization: systemLocalization,
+            visibleSections: visibleSections,
+            entries: entries
+        )
         return SettingsNativeScrollBridge(
             spy: spy,
             controller: scrollController,
             query: trimmedQuery,
+            isActive: store.selectedTab == .settings,
+            contentKey: contentKey,
             visibleSections: visibleSections,
             entries: entries,
             buildView: { slotID in
@@ -2695,11 +2725,37 @@ enum SettingsSlotID: Hashable {
     case emptySearch
 }
 
-struct SettingsSlotEntry {
+struct SettingsSlotEntry: Equatable {
     let id: SettingsSlotID
     let section: SettingsSection?
     let isHeader: Bool
     let estimatedHeight: CGFloat
+}
+
+@MainActor
+private enum SettingsRefreshClock {
+    static var lastLoadedAt: Date?
+}
+
+private struct SettingsContentKey: Equatable {
+    let settings: SettingsPayload?
+    let connectionState: K9ConnectionState
+    let isLoadingSettings: Bool
+    let settingsLoadError: String?
+    let query: String
+    let pending: [String: JSONValue]
+    let rowErrors: [String: String]
+    let interfaceLanguage: K9InterfaceLanguage
+    let systemLocalization: String
+    let visibleSections: [SettingsSection]
+    let entries: [SettingsSlotEntry]
+}
+
+private struct SettingsRenderFingerprint: Equatable {
+    let contentKey: SettingsContentKey
+    let colorScheme: ColorScheme
+    let reduceMotion: Bool
+    let locale: Locale
 }
 
 @MainActor
@@ -2941,6 +2997,8 @@ private struct SettingsNativeScrollBridge: View {
     let spy: SettingsScrollSpy
     let controller: SettingsScrollController
     let query: String
+    let isActive: Bool
+    let contentKey: SettingsContentKey
     let visibleSections: [SettingsSection]
     let entries: [SettingsSlotEntry]
     let buildView: (SettingsSlotID) -> AnyView
@@ -2952,11 +3010,19 @@ private struct SettingsNativeScrollBridge: View {
     @EnvironmentObject private var commandLineTool: K9CommandLineTool
 
     var body: some View {
+        let fingerprint = SettingsRenderFingerprint(
+            contentKey: contentKey,
+            colorScheme: colorScheme,
+            reduceMotion: reduceMotion,
+            locale: locale
+        )
         SettingsNativeScrollView(
             spy: spy,
             controller: controller,
             colorScheme: colorScheme,
             reduceMotion: reduceMotion,
+            isActive: isActive,
+            fingerprint: fingerprint,
             visibleSections: visibleSections,
             entries: entries,
             buildView: { slotID in
@@ -2979,6 +3045,8 @@ private struct SettingsNativeScrollView: NSViewRepresentable {
     let controller: SettingsScrollController
     let colorScheme: ColorScheme
     let reduceMotion: Bool
+    let isActive: Bool
+    let fingerprint: SettingsRenderFingerprint
     let visibleSections: [SettingsSection]
     let entries: [SettingsSlotEntry]
     let buildView: (SettingsSlotID) -> AnyView
@@ -3018,6 +3086,8 @@ private struct SettingsNativeScrollView: NSViewRepresentable {
         coordinator.update(
             entries: entries,
             visibleSections: visibleSections,
+            fingerprint: fingerprint,
+            isActive: isActive,
             buildView: buildView,
             colorScheme: colorScheme,
             reduceMotion: reduceMotion,
@@ -3031,6 +3101,8 @@ private struct SettingsNativeScrollView: NSViewRepresentable {
         context.coordinator.update(
             entries: entries,
             visibleSections: visibleSections,
+            fingerprint: fingerprint,
+            isActive: isActive,
             buildView: buildView,
             colorScheme: colorScheme,
             reduceMotion: reduceMotion,
@@ -3095,6 +3167,8 @@ private struct SettingsNativeScrollView: NSViewRepresentable {
         private var contentX: CGFloat = 28
         private var totalContentHeight: CGFloat = 1000
         private var prewarmWorkItem: DispatchWorkItem?
+        private var lastFingerprint: SettingsRenderFingerprint?
+        private var isActive: Bool = true
 
         init(spy: SettingsScrollSpy, colorScheme: ColorScheme, reduceMotion: Bool) {
             self.spy = spy
@@ -3131,6 +3205,8 @@ private struct SettingsNativeScrollView: NSViewRepresentable {
         func update(
             entries: [SettingsSlotEntry],
             visibleSections: [SettingsSection],
+            fingerprint: SettingsRenderFingerprint,
+            isActive: Bool,
             buildView: @escaping (SettingsSlotID) -> AnyView,
             colorScheme: ColorScheme,
             reduceMotion: Bool,
@@ -3141,16 +3217,30 @@ private struct SettingsNativeScrollView: NSViewRepresentable {
             self.reduceMotion = reduceMotion
             self.buildView = buildView
             self.visibleSections = visibleSections
-            contentGeneration &+= 1
+            self.isActive = isActive
+
+            controller.onScroll = { [weak self] target, animated in
+                self?.scroll(to: target, animated: animated)
+            }
 
             if self.colorScheme != colorScheme {
                 self.colorScheme = colorScheme
                 applyBackgroundColor(colorScheme)
             }
 
-            controller.onScroll = { [weak self] target, animated in
-                self?.scroll(to: target, animated: animated)
+            guard isActive else {
+                prewarmWorkItem?.cancel()
+                prewarmWorkItem = nil
+                return
             }
+
+            if lastFingerprint == fingerprint {
+                schedulePrewarmIfNeeded()
+                return
+            }
+
+            lastFingerprint = fingerprint
+            contentGeneration &+= 1
 
             syncViewportGeometry()
 
@@ -3386,7 +3476,7 @@ private struct SettingsNativeScrollView: NSViewRepresentable {
         private func schedulePrewarmIfNeeded() {
             prewarmWorkItem?.cancel()
             prewarmWorkItem = nil
-            guard scrollView?.isActivelyScrolling == false else { return }
+            guard isActive, scrollView?.isActivelyScrolling == false else { return }
             guard hasUnwarmedRow() else { return }
             let item = DispatchWorkItem { [weak self] in
                 self?.runPrewarmStep()
@@ -3406,7 +3496,7 @@ private struct SettingsNativeScrollView: NSViewRepresentable {
 
         private func runPrewarmStep() {
             prewarmWorkItem = nil
-            guard scrollView?.isActivelyScrolling == false else { return }
+            guard isActive, scrollView?.isActivelyScrolling == false else { return }
             var warmed = 0
             for idx in rows.indices {
                 let row = rows[idx]
