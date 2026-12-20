@@ -56,7 +56,7 @@ import {
   mergeLocalTaskAction,
   mergePRAction,
   onLaunchRetryDue,
-  reapCompletedAndStalledRuns,
+  reapCompletedAndStalledRunsDetailed,
   reconcileTaskScreenshotCounts,
   refreshDecisionBriefs,
   refreshDecisionSummaryAction,
@@ -88,7 +88,7 @@ import {
 import { getCanonicalRepoSlug } from "./github";
 import { simulatorBooted, watchSimulators } from "./idle-simulators";
 import { closeIdleFinishedTabs } from "./idle-tabs";
-import { isServerAlive, sendIpcRequest } from "./ipc";
+import { isServerAlive, NdjsonLineBuffer, sendIpcRequest } from "./ipc";
 import { AUTH_PATH, CONFIG_PATH, EXECUTABLE_PATH, IS_STANDALONE, LOG_PATH, PID_PATH, RUNS_DIR, SOCK_PATH } from "./paths";
 import {
   dismissProjectDraft,
@@ -186,6 +186,7 @@ import type {
   RepoConfig,
   RexSessionInfo,
   ServerSnapshot,
+  TaskRecord,
   WorkbenchStreamEvent,
 } from "./types";
 import { IPC_ACTIONS } from "./types";
@@ -193,6 +194,7 @@ import { startWebConsoleServer } from "../web/server";
 import type { WebConsoleHandle, WebStreamEvent } from "../web/types";
 
 const TASK_REFRESH_MIN_INTERVAL_MS = 15_000;
+const ACTIVITY_BROADCAST_MIN_INTERVAL_MS = 25_000;
 
 const DEMO_ACTIONS = new Set<IpcRequest["action"]>([
   "ping",
@@ -277,6 +279,7 @@ export async function runServerDaemon(): Promise<void> {
   let briefingIssues = false;
   let stopWorkbenchMonitor: (() => void) | null = null;
   let lastError: string | null = null;
+  let lastActivityBroadcastAt = 0;
   let shuttingDown = false;
   let intervalTimer: ReturnType<typeof setInterval> | null = null;
   let monitorTimer: ReturnType<typeof setInterval> | null = null;
@@ -528,6 +531,14 @@ export async function runServerDaemon(): Promise<void> {
     } catch {}
   };
 
+  const toSnapshotTask = (cfg: K9Config, task: TaskRecord) => ({
+    ...task,
+    comment_activity_json: null,
+    screen_json: null,
+    comment_slop_json: cfg.autonomy.comment_gate ? task.comment_slop_json : null,
+    run_needs_approval: unacceptedPRRunRefusal(cfg, task) !== null,
+  });
+
   const buildSnapshot = (): ServerSnapshot => {
     const cfg = readConfig() ?? lastValidConfig;
     const fileProblems = [
@@ -570,12 +581,7 @@ export async function runServerDaemon(): Promise<void> {
       api_channel_ready: apiChannelReady(cfg),
       config_problems: configProblems,
       autonomy: cfg.autonomy,
-      tasks: allTasks.map((task) => ({
-        ...task,
-        comment_activity_json: null,
-        comment_slop_json: cfg.autonomy.comment_gate ? task.comment_slop_json : null,
-        run_needs_approval: unacceptedPRRunRefusal(cfg, task) !== null,
-      })),
+      tasks: allTasks.map((task) => toSnapshotTask(cfg, task)),
       open_runs: db.listOpenRuns(),
       archived_count: archivedCount,
       drafts: db.listDrafts("pending"),
@@ -589,7 +595,7 @@ export async function runServerDaemon(): Promise<void> {
     };
   };
 
-  const broadcastSnapshot = () => {
+  const broadcastSnapshot = (): ServerSnapshot | undefined => {
     let snapshot: ServerSnapshot;
     let encoded: string;
     try {
@@ -598,8 +604,9 @@ export async function runServerDaemon(): Promise<void> {
       encoded = `${JSON.stringify(ev)}\n`;
     } catch (err) {
       log(`Snapshot error: ${err instanceof Error ? err.message : String(err)}`);
-      return;
+      return undefined;
     }
+    lastActivityBroadcastAt = Date.now();
     for (const sock of subscribers) {
       try {
         sock.write(encoded);
@@ -610,6 +617,7 @@ export async function runServerDaemon(): Promise<void> {
         listener({ type: "snapshot", snapshot });
       } catch {}
     }
+    return snapshot;
   };
 
   const broadcastSettingsUpdated = () => {
@@ -741,21 +749,27 @@ export async function runServerDaemon(): Promise<void> {
     monitoring = true;
     try {
       const previewsChanged = await reconcilePreviews(cfg, db, log, broadcastSnapshot);
-      const changed = await reapCompletedAndStalledRuns(cfg, db, log);
-      if (previewsChanged && !changed) {
+      const reaped = await reapCompletedAndStalledRunsDetailed(cfg, db, log);
+      const stateChanged = reaped.stateChanged;
+      if (previewsChanged && !stateChanged) {
         broadcastSnapshot();
       }
-      if (changed) {
+      if (stateChanged) {
         if (!paused && !ticking && db.countRunningTasks() < cfg.max_concurrency) {
           await dispatchQueuedTasks(cfg, db, log);
         }
       }
       const closedTabs = await closeIdleFinishedTabs(cfg, db, log);
       const simulatorsChanged = await watchSimulators(cfg, db, log);
-      if (changed || closedTabs) {
+      if (stateChanged || closedTabs) {
         await refreshRexSessions();
         broadcastSnapshot();
       } else if (simulatorsChanged) {
+        broadcastSnapshot();
+      } else if (
+        reaped.activityChanged &&
+        Date.now() - lastActivityBroadcastAt >= ACTIVITY_BROADCAST_MIN_INTERVAL_MS
+      ) {
         broadcastSnapshot();
       }
     } catch (err) {
@@ -1060,14 +1074,10 @@ export async function runServerDaemon(): Promise<void> {
   };
 
   const server = net.createServer((socket) => {
-    let buffer = "";
+    const lineBuffer = new NdjsonLineBuffer();
 
     socket.on("data", async (chunk) => {
-      buffer += chunk.toString("utf8");
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-
-      for (const line of lines) {
+      for (const line of lineBuffer.push(chunk)) {
         if (!line.trim()) continue;
         let req: IpcRequest;
         try {
@@ -1112,14 +1122,14 @@ export async function runServerDaemon(): Promise<void> {
             }
             case "pause": {
               setPaused(true);
-              broadcastSnapshot();
-              sendResp(true, undefined, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, undefined, undefined, snapshot);
               break;
             }
             case "resume": {
               setPaused(false);
-              broadcastSnapshot();
-              sendResp(true, undefined, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, undefined, undefined, snapshot);
               break;
             }
             case "tick": {
@@ -1133,15 +1143,25 @@ export async function runServerDaemon(): Promise<void> {
                 throw new Error("task_id is required");
               }
               const refreshed = await refreshTask(taskId, req.payload?.force === true);
-              sendResp(true, { refreshed }, undefined, buildSnapshot());
+              if (!refreshed) {
+                sendResp(true, { refreshed: false, task_id: taskId });
+                break;
+              }
+              const updatedTask = db.getTask(taskId);
+              const cfg = readConfig() ?? lastValidConfig;
+              sendResp(true, {
+                refreshed: true,
+                task_id: taskId,
+                ...(updatedTask ? { task: toSnapshotTask(cfg, updatedTask) } : {}),
+              });
               break;
             }
             case "gc": {
               const cfg = loadConfig();
               const cleaned = await runGC(cfg, db, log);
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { cleaned }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { cleaned }, undefined, snapshot);
               break;
             }
             case "enqueue_pr": {
@@ -1151,8 +1171,8 @@ export async function runServerDaemon(): Promise<void> {
                 typeof req.payload?.engine === "string" ? req.payload.engine : null;
               const task = await enqueuePR(cfg, db, num, { preferredEngine, log });
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "enqueue_issue": {
@@ -1162,8 +1182,8 @@ export async function runServerDaemon(): Promise<void> {
                 typeof req.payload?.engine === "string" ? req.payload.engine : null;
               const task = await enqueueIssue(cfg, db, num, { preferredEngine, log });
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "dispatch_task": {
@@ -1173,8 +1193,8 @@ export async function runServerDaemon(): Promise<void> {
                 typeof req.payload?.engine === "string" ? req.payload.engine : null;
               const task = await approveTaskForExecution(cfg, db, taskId, { preferredEngine, log });
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "rerun_task": {
@@ -1184,16 +1204,16 @@ export async function runServerDaemon(): Promise<void> {
                 typeof req.payload?.engine === "string" ? req.payload.engine : null;
               const task = await rerunTaskAction(cfg, db, taskId, { preferredEngine, log });
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "kill_task": {
               const taskId = String(req.payload?.task_id || "");
               const task = await killTaskSession(db, taskId, log);
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "capture_rex": {
@@ -1259,7 +1279,7 @@ export async function runServerDaemon(): Promise<void> {
                 if (!liveWindow) {
                   clearLiveRexBinding(task.id);
                 }
-                const inspected = inspectTaskRexConversations(cfg, db, task, cachedRexSessions, { liveWindow });
+                const inspected = await inspectTaskRexConversations(cfg, db, task, cachedRexSessions, { liveWindow });
                 const currentGroup = inspected.groups.find((g) => g.item.is_current_rex) ?? null;
                 const taskBusy =
                   task.status === "running" || task.status === "awaiting_input" || inspected.activeRun !== null;
@@ -1420,7 +1440,7 @@ export async function runServerDaemon(): Promise<void> {
                   };
                 }
 
-                const latestSession = latestTaskAgentSession(cfg, db, task);
+                const latestSession = await latestTaskAgentSession(cfg, db, task);
                 const latestGroup = latestSession
                   ? inspected.groups.find((g) => g.item.agent_session_id === latestSession.id) ?? null
                   : null;
@@ -1460,11 +1480,11 @@ export async function runServerDaemon(): Promise<void> {
                 break;
               }
               await refreshRexSessions();
-              broadcastSnapshot();
+              const snapshot = broadcastSnapshot();
               log(
                 `${result.openedFresh ? "Opened fresh" : "Focused"} Rex tab "${result.label || taskId || "Shell"}" (${result.windowId || result.sessionId})`
               );
-              sendResp(true, result, undefined, buildSnapshot());
+              sendResp(true, result, undefined, snapshot);
               break;
             }
             case "report_progress": {
@@ -1472,19 +1492,20 @@ export async function runServerDaemon(): Promise<void> {
               const percent = Number(req.payload?.percent ?? 0);
               const step = String(req.payload?.step || "");
               const task = reportTaskProgress(db, taskId, percent, step);
+              let snapshot: ServerSnapshot | undefined;
               if (task) {
                 log(`Progress ${taskId}: ${task.progress_percent}% - ${step}`);
-                broadcastSnapshot();
+                snapshot = broadcastSnapshot();
               }
-              sendResp(true, { task }, undefined, buildSnapshot());
+              sendResp(true, { task }, undefined, snapshot ?? buildSnapshot());
               break;
             }
             case "skip_task": {
               const taskId = String(req.payload?.task_id || "");
               const task = await skipTaskAction(db, taskId, log);
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "hold_task": {
@@ -1494,15 +1515,15 @@ export async function runServerDaemon(): Promise<void> {
                 typeof req.payload?.reason === "string" ? req.payload.reason : undefined;
               const task = await holdTaskAction(cfg, db, taskId, reason, log);
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "unhold_task": {
               const taskId = String(req.payload?.task_id || "");
               const task = unholdTaskAction(db, taskId, log);
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "archive_task": {
@@ -1512,16 +1533,16 @@ export async function runServerDaemon(): Promise<void> {
                 typeof req.payload?.reason === "string" ? req.payload.reason : undefined;
               const task = await archiveTaskAction(cfg, db, taskId, reason, log);
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "unarchive_task": {
               const cfg = loadConfig();
               const taskId = String(req.payload?.task_id || "");
               const task = unarchiveTaskAction(cfg, db, taskId, log);
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "cycle_provider": {
@@ -1538,8 +1559,8 @@ export async function runServerDaemon(): Promise<void> {
                 );
                 log(`Switched active API provider -> ${next}`);
               }
-              broadcastSnapshot();
-              sendResp(true, undefined, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, undefined, undefined, snapshot);
               break;
             }
             case "cycle_engine": {
@@ -1556,8 +1577,8 @@ export async function runServerDaemon(): Promise<void> {
                 );
                 log(`Switched active Rex execution engine -> ${next}`);
               }
-              broadcastSnapshot();
-              sendResp(true, undefined, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, undefined, undefined, snapshot);
               break;
             }
             case "set_provider": {
@@ -1575,8 +1596,8 @@ export async function runServerDaemon(): Promise<void> {
                 );
                 log(`Switched active API provider -> ${target}`);
               }
-              broadcastSnapshot();
-              sendResp(true, { active_provider: target }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { active_provider: target }, undefined, snapshot);
               break;
             }
             case "set_engine": {
@@ -1594,8 +1615,8 @@ export async function runServerDaemon(): Promise<void> {
                 );
                 log(`Switched active Rex execution engine -> ${target}`);
               }
-              broadcastSnapshot();
-              sendResp(true, { active_engine: target }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { active_engine: target }, undefined, snapshot);
               break;
             }
             case "approve_draft": {
@@ -1608,16 +1629,16 @@ export async function runServerDaemon(): Promise<void> {
               if (draft.kind === "close") {
                 await refreshRexSessions();
               }
-              broadcastSnapshot();
-              sendResp(true, { draft }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { draft }, undefined, snapshot);
               break;
             }
             case "dismiss_draft": {
               const draftId = Number(req.payload?.id);
               const draft = dismissDraftAction(db, draftId);
               log(`Dismissed draft #${draftId} for ${draft.task_id}`);
-              broadcastSnapshot();
-              sendResp(true, { draft }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { draft }, undefined, snapshot);
               break;
             }
             case "regenerate_draft": {
@@ -1626,16 +1647,16 @@ export async function runServerDaemon(): Promise<void> {
               const instruction =
                 typeof req.payload?.instruction === "string" ? req.payload.instruction : undefined;
               const draft = await regenerateDraftAction(cfg, db, draftId, instruction, log);
-              broadcastSnapshot();
-              sendResp(true, { draft }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { draft }, undefined, snapshot);
               break;
             }
             case "refresh_decision_summary": {
               const cfg = loadConfig();
               const taskId = String(req.payload?.task_id || "");
               const task = await refreshDecisionSummaryAction(cfg, db, taskId, log);
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "implement_issue": {
@@ -1651,8 +1672,8 @@ export async function runServerDaemon(): Promise<void> {
                 log,
               });
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "create_pr_from_issue": {
@@ -1668,7 +1689,7 @@ export async function runServerDaemon(): Promise<void> {
                 log,
               });
               await refreshRexSessions();
-              broadcastSnapshot();
+              const snapshot = broadcastSnapshot();
               sendResp(
                 true,
                 {
@@ -1679,7 +1700,7 @@ export async function runServerDaemon(): Promise<void> {
                   pr_task: result.pr_task,
                 },
                 undefined,
-                buildSnapshot()
+                snapshot
               );
               break;
             }
@@ -1701,8 +1722,8 @@ export async function runServerDaemon(): Promise<void> {
                 log
               );
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "approve_evaluation": {
@@ -1725,19 +1746,17 @@ export async function runServerDaemon(): Promise<void> {
                   log,
                 });
                 await refreshRexSessions();
-                broadcastSnapshot();
-                sendResp(true, { task }, undefined, buildSnapshot());
+                const snapshot = broadcastSnapshot();
+                sendResp(true, { task }, undefined, snapshot);
               } catch (err) {
                 const nextRelatedPrsJson = db.getTask(taskId)?.related_prs_json ?? null;
                 const changed = nextRelatedPrsJson !== prevRelatedPrsJson;
-                if (changed) {
-                  broadcastSnapshot();
-                }
+                const snapshot = changed ? broadcastSnapshot() : undefined;
                 sendResp(
                   false,
                   undefined,
                   err instanceof Error ? err.message : String(err),
-                  changed ? buildSnapshot() : undefined
+                  snapshot
                 );
               }
               break;
@@ -1748,8 +1767,8 @@ export async function runServerDaemon(): Promise<void> {
               const reason = typeof req.payload?.reason === "string" ? req.payload.reason : "";
               const task = await rejectEvaluationAction(cfg, db, taskId, reason, log);
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "test_evaluation": {
@@ -1771,8 +1790,8 @@ export async function runServerDaemon(): Promise<void> {
                 log,
               });
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "followup_task": {
@@ -1808,8 +1827,8 @@ export async function runServerDaemon(): Promise<void> {
               }
               const messages = getTaskConversation(db, taskId);
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task, messages, queued }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task, messages, queued }, undefined, snapshot);
               break;
             }
             case "get_task_comments": {
@@ -1832,7 +1851,13 @@ export async function runServerDaemon(): Promise<void> {
               if (changed) {
                 broadcastSnapshot();
               }
-              sendResp(true, { changed }, undefined, buildSnapshot());
+              const updatedTask = db.getTask(taskId);
+              const cfg = readConfig() ?? lastValidConfig;
+              sendResp(true, {
+                changed,
+                task_id: taskId,
+                ...(updatedTask ? { task: toSnapshotTask(cfg, updatedTask) } : {}),
+              });
               break;
             }
             case "get_task_conversation": {
@@ -1848,7 +1873,7 @@ export async function runServerDaemon(): Promise<void> {
               if (!taskId) {
                 throw new Error("task_id is required");
               }
-              sendResp(true, getTaskRexConversations(loadConfig(), db, taskId, cachedRexSessions));
+              sendResp(true, await getTaskRexConversations(loadConfig(), db, taskId, cachedRexSessions));
               break;
             }
             case "get_followup_transcript": {
@@ -1857,7 +1882,7 @@ export async function runServerDaemon(): Promise<void> {
               if (!taskId || !messageId) {
                 throw new Error("task_id and message_id are required");
               }
-              sendResp(true, getFollowupTranscript(loadConfig(), db, taskId, messageId));
+              sendResp(true, await getFollowupTranscript(loadConfig(), db, taskId, messageId));
               break;
             }
             case "fix_ci": {
@@ -1879,23 +1904,23 @@ export async function runServerDaemon(): Promise<void> {
                 log,
               });
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "cancel_fix_ci": {
               const taskId = String(req.payload?.task_id || "");
               const task = await cancelFixCILoopAction(db, taskId, log);
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "approve_pr_workflows": {
               const cfg = loadConfig();
               const taskId = String(req.payload?.task_id || "");
               const result = await approvePRWorkflowsAction(cfg, db, taskId, log);
-              broadcastSnapshot();
+              const snapshot = broadcastSnapshot();
               sendResp(
                 true,
                 {
@@ -1904,7 +1929,7 @@ export async function runServerDaemon(): Promise<void> {
                   run_ids: result.runIds,
                 },
                 undefined,
-                buildSnapshot()
+                snapshot
               );
               break;
             }
@@ -1923,15 +1948,15 @@ export async function runServerDaemon(): Promise<void> {
                 log,
               });
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task: result.task, armed: result.armed }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task: result.task, armed: result.armed }, undefined, snapshot);
               break;
             }
             case "cancel_auto_merge": {
               const taskId = String(req.payload?.task_id || "");
               const task = cancelAutoMergeAction(db, taskId, log);
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "close_task": {
@@ -1941,8 +1966,8 @@ export async function runServerDaemon(): Promise<void> {
                 typeof req.payload?.comment === "string" ? req.payload.comment : undefined;
               const task = await closeTaskAction(cfg, db, taskId, { comment, log });
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "preview_start": {
@@ -1955,8 +1980,8 @@ export async function runServerDaemon(): Promise<void> {
             case "preview_stop": {
               const taskId = String(req.payload?.task_id || "");
               const preview = await stopPreview(db, taskId, log);
-              broadcastSnapshot();
-              sendResp(true, { preview }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { preview }, undefined, snapshot);
               break;
             }
             case "preview_status": {
@@ -1977,8 +2002,8 @@ export async function runServerDaemon(): Promise<void> {
               const taskId = String(req.payload?.task_id || "");
               const result = await babysitPRAction(cfg, db, taskId, log);
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, result, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, result, undefined, snapshot);
               break;
             }
             case "reply_review_thread": {
@@ -1996,8 +2021,8 @@ export async function runServerDaemon(): Promise<void> {
                 resolve,
                 log,
               });
-              broadcastSnapshot();
-              sendResp(true, result, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, result, undefined, snapshot);
               break;
             }
             case "triage_review_threads": {
@@ -2013,8 +2038,8 @@ export async function runServerDaemon(): Promise<void> {
                 log,
               });
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "set_task_autonomy": {
@@ -2025,8 +2050,8 @@ export async function runServerDaemon(): Promise<void> {
                   ? rawLevel
                   : null;
               const task = setTaskAutonomyAction(db, taskId, level, log);
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "run_independent_verify": {
@@ -2039,8 +2064,8 @@ export async function runServerDaemon(): Promise<void> {
                 log,
               });
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "run_interrogate": {
@@ -2053,8 +2078,8 @@ export async function runServerDaemon(): Promise<void> {
                 log,
               });
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "get_decision_log": {
@@ -2067,8 +2092,8 @@ export async function runServerDaemon(): Promise<void> {
               const cfg = loadConfig();
               const target = String(req.payload?.stack_id || req.payload?.task_id || "");
               const result = await restackStackAction(cfg, db, target, log);
-              broadcastSnapshot();
-              sendResp(true, result, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, result, undefined, snapshot);
               break;
             }
             case "ship_stack": {
@@ -2079,8 +2104,8 @@ export async function runServerDaemon(): Promise<void> {
                 rawMethod === "squash" || rawMethod === "rebase" ? rawMethod : "merge";
               const result = await shipStackAction(cfg, db, target, { method, log });
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, result, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, result, undefined, snapshot);
               break;
             }
             case "audit_disk": {
@@ -2113,8 +2138,8 @@ export async function runServerDaemon(): Promise<void> {
                 log,
               });
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, { task }, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { task }, undefined, snapshot);
               break;
             }
             case "create_issue": {
@@ -2137,8 +2162,8 @@ export async function runServerDaemon(): Promise<void> {
                 log
               );
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, result, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, result, undefined, snapshot);
               break;
             }
             case "dispatch_adhoc": {
@@ -2166,7 +2191,7 @@ export async function runServerDaemon(): Promise<void> {
                 log
               );
               await refreshRexSessions();
-              broadcastSnapshot();
+              const snapshot = broadcastSnapshot();
               sendResp(
                 true,
                 {
@@ -2180,7 +2205,7 @@ export async function runServerDaemon(): Promise<void> {
                   status: result.task.status,
                 },
                 undefined,
-                buildSnapshot()
+                snapshot
               );
               break;
             }
@@ -2213,16 +2238,16 @@ export async function runServerDaemon(): Promise<void> {
                 break;
               }
               await refreshRexSessions();
-              broadcastSnapshot();
-              sendResp(true, result, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, result, undefined, snapshot);
               break;
             }
             case "scan_comment_slop": {
               const cfg = loadConfig();
               const taskId = String(req.payload?.task_id || "");
               const result = await scanCommentSlopAction(cfg, db, taskId, log);
-              broadcastSnapshot();
-              sendResp(true, result, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, result, undefined, snapshot);
               break;
             }
             case "get_reflect_lessons": {
@@ -2297,14 +2322,14 @@ export async function runServerDaemon(): Promise<void> {
             case "workbench_unarchive": {
               const sessionId = String(req.payload?.session_id || "");
               setWorkbenchSessionArchived(db, sessionId, req.action === "workbench_archive");
-              broadcastSnapshot();
-              sendResp(true, undefined, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, undefined, undefined, snapshot);
               break;
             }
             case "workbench_rename": {
               renameWorkbenchSession(db, String(req.payload?.session_id || ""), String(req.payload?.title || ""));
-              broadcastSnapshot();
-              sendResp(true, undefined, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, undefined, undefined, snapshot);
               break;
             }
             case "workbench_confirm_action":
@@ -2334,10 +2359,8 @@ export async function runServerDaemon(): Promise<void> {
               const { effects, result } = await addReposBatch(req.payload, log, db);
               syncPollingLifecycle(readConfig(), { triggerTickOnStart: !effects.tick });
               applySettingsEffects(effects);
-              if (result.added.length > 0) {
-                broadcastSnapshot();
-              }
-              sendResp(true, result, undefined, buildSnapshot());
+              const snapshot = result.added.length > 0 ? broadcastSnapshot() : buildSnapshot();
+              sendResp(true, result, undefined, snapshot);
               break;
             }
             case "settings_set":
@@ -2377,7 +2400,7 @@ export async function runServerDaemon(): Promise<void> {
               if (req.action === "settings_remove_project") {
                 dropProjectDraft(typeof req.payload?.id === "string" ? req.payload.id.trim() : "");
               }
-              broadcastSnapshot();
+              const snapshot = broadcastSnapshot();
               sendResp(
                 true,
                 await buildSettingsPayload(db, settingsServerInfo(), {
@@ -2385,7 +2408,7 @@ export async function runServerDaemon(): Promise<void> {
                   onProbeUpdated: broadcastSettingsUpdated,
                 }),
                 undefined,
-                buildSnapshot()
+                snapshot
               );
               break;
             }
@@ -2403,8 +2426,8 @@ export async function runServerDaemon(): Promise<void> {
               const subscription = typeof req.payload?.subscription === "string" ? req.payload.subscription.trim() : "";
               const outcome = activateSubscriptionChannel(subscription, log);
               broadcastSettingsUpdated();
-              broadcastSnapshot();
-              sendResp(true, outcome, undefined, buildSnapshot());
+              const snapshot = broadcastSnapshot();
+              sendResp(true, outcome, undefined, snapshot);
               break;
             }
             case "subscription_login_respond": {

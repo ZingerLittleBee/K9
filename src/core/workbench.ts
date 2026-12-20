@@ -18,7 +18,7 @@ import {
 } from "./agent-model";
 import { markCommentsRead, taskCommentsResponse } from "./comment-activity";
 import { loadConfig } from "./config";
-import { getTaskConversation } from "./conversation";
+import { getTaskConversation, noteWorkbenchAdhocDispatches } from "./conversation";
 import type { K9Database } from "./db";
 import { readDecisionLog } from "./decision-log";
 import { readDemoState } from "./demo";
@@ -584,12 +584,15 @@ function saveConversation(db: K9Database, conversation: WorkbenchConversation): 
   if (!liveRuns.has(conversation.id) && !sendingSessions.has(conversation.id)) {
     pruneWorkbenchImages(conversation.id, referencedImages(conversation));
   }
+  const pendingActionCount = conversation.messages.filter((message) => message.action?.state === "pending").length;
   db.saveWorkbenchSession(conversation.id, {
     messages_json: JSON.stringify(conversation.messages),
     history_json: JSON.stringify(conversation.history),
     preview: conversationPreview(conversation.messages),
     message_count: conversation.messages.length,
+    pending_action_count: pendingActionCount,
   });
+  noteWorkbenchAdhocDispatches(db, conversation.messages);
 }
 
 function requireSession(db: K9Database, sessionId: string): WorkbenchSessionRecord {
@@ -624,11 +627,10 @@ function saveWatches(db: K9Database, watches: WorkbenchWatch[]): void {
 const pendingExpiryCache = new Map<string, { updatedAt: string; expiries: number[] }>();
 
 function pendingActionCounts(db: K9Database, rows: WorkbenchSessionRow[]): Map<string, number> {
-  const mentioning = new Set(db.listWorkbenchSessionIdsMentioning('"state":"pending"'));
   const counts = new Map<string, number>();
   const now = Date.now();
   for (const row of rows) {
-    if (!mentioning.has(row.id)) {
+    if ((row.pending_action_count ?? 0) <= 0) {
       pendingExpiryCache.delete(row.id);
       continue;
     }
@@ -665,8 +667,9 @@ export function workbenchSnapshot(config: K9Config, db: K9Database): WorkbenchSt
       if (row.project_id === undefined) {
         throw new Error("listWorkbenchSessions must select project_id");
       }
+      const { pending_action_count: _, ...sessionRow } = row;
       return {
-        ...row,
+        ...sessionRow,
         project_id: row.project_id && findProject(config, row.project_id) ? row.project_id : null,
         busy: liveRuns.has(row.id) || demoActivity.has(row.id),
         activity: liveRuns.has(row.id) ? (activities.get(row.id) ?? null) : (demoActivity.get(row.id) ?? null),
@@ -2926,7 +2929,7 @@ const TOOLS: ToolHandler[] = [
       const task = requireTask(host.db, input);
       const messageId = optionalString(input, "message_id");
       if (messageId) {
-        return getFollowupTranscript(config, host.db, task.id, messageId);
+        return await getFollowupTranscript(config, host.db, task.id, messageId);
       }
       const messages = getTaskConversation(host.db, task.id);
       const limit = Math.min(40, Math.max(1, Number(input.limit) || 12));

@@ -74,6 +74,30 @@ const TASK_ORDER_SQL = `
     id ASC
 `;
 
+function countPendingActionsInMessagesJson(raw: string | null): number {
+  if (!raw || !raw.includes('"state":"pending"')) {
+    return 0;
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) {
+      return 0;
+    }
+    let count = 0;
+    for (const item of parsed) {
+      if (item && typeof item === "object") {
+        const action = (item as { action?: { state?: unknown } }).action;
+        if (action && action.state === "pending") {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  } catch {
+    return 0;
+  }
+}
+
 export class K9Database {
   private db: Database;
 
@@ -161,6 +185,7 @@ export class K9Database {
         status TEXT NOT NULL DEFAULT 'active',
         preview TEXT,
         message_count INTEGER NOT NULL DEFAULT 0,
+        pending_action_count INTEGER NOT NULL DEFAULT 0,
         messages_json TEXT NOT NULL DEFAULT '[]',
         history_json TEXT NOT NULL DEFAULT '[]',
         created_at TEXT NOT NULL,
@@ -205,6 +230,7 @@ export class K9Database {
     `);
 
     const adoptCommentReadCursor = !this.hasColumn("tasks", "comments_read_at");
+    const backfillPendingActionCount = !this.hasColumn("workbench_sessions", "pending_action_count");
     const additions = [
       "ALTER TABLE tasks ADD COLUMN progress_percent INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE tasks ADD COLUMN progress_step TEXT",
@@ -291,7 +317,13 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN decision_after_run TEXT",
       "ALTER TABLE tasks ADD COLUMN decision_after_run_status TEXT",
       "ALTER TABLE workbench_sessions ADD COLUMN project_id TEXT",
+      "ALTER TABLE workbench_sessions ADD COLUMN pending_action_count INTEGER NOT NULL DEFAULT 0",
       "CREATE INDEX IF NOT EXISTS tasks_repo_key_number ON tasks (repo_key, number)",
+      "CREATE INDEX IF NOT EXISTS tasks_status ON tasks (status)",
+      "CREATE INDEX IF NOT EXISTS runs_status ON runs (status)",
+      "CREATE INDEX IF NOT EXISTS drafts_status_id ON drafts (status, id DESC)",
+      "CREATE INDEX IF NOT EXISTS drafts_task_status ON drafts (task_id, status)",
+      "CREATE INDEX IF NOT EXISTS workbench_sessions_updated ON workbench_sessions (updated_at DESC)",
     ];
     for (const sql of additions) {
       try {
@@ -335,6 +367,16 @@ export class K9Database {
       this.setMeta("comment_activity_version", "2");
     }
     this.assertColumn("workbench_sessions", "project_id");
+    this.assertColumn("workbench_sessions", "pending_action_count");
+    if (backfillPendingActionCount) {
+      const pendingRows = this.db
+        .query("SELECT id, messages_json FROM workbench_sessions WHERE instr(messages_json, ?) > 0")
+        .all('"state":"pending"') as Array<{ id: string; messages_json: string | null }>;
+      const updateStmt = this.db.query("UPDATE workbench_sessions SET pending_action_count = ? WHERE id = ?");
+      for (const row of pendingRows) {
+        updateStmt.run(countPendingActionsInMessagesJson(row.messages_json), row.id);
+      }
+    }
     this.assertColumn("simulator_leases", "released_at");
 
     this.db.exec(`
@@ -508,7 +550,7 @@ export class K9Database {
   listWorkbenchSessions(limit = 300): WorkbenchSessionRow[] {
     return this.db
       .query(
-        "SELECT id, project_id, title, status, preview, message_count, created_at, updated_at FROM workbench_sessions ORDER BY updated_at DESC LIMIT ?"
+        "SELECT id, project_id, title, status, preview, message_count, pending_action_count, created_at, updated_at FROM workbench_sessions ORDER BY updated_at DESC LIMIT ?"
       )
       .all(limit) as WorkbenchSessionRow[];
   }
@@ -541,13 +583,31 @@ export class K9Database {
 
   saveWorkbenchSession(
     id: string,
-    patch: { messages_json: string; history_json: string; preview: string | null; message_count: number }
+    patch: {
+      messages_json: string;
+      history_json: string;
+      preview: string | null;
+      message_count: number;
+      pending_action_count?: number;
+    }
   ): void {
+    const pendingCount =
+      typeof patch.pending_action_count === "number"
+        ? patch.pending_action_count
+        : countPendingActionsInMessagesJson(patch.messages_json);
     this.db
       .query(
-        "UPDATE workbench_sessions SET messages_json = ?, history_json = ?, preview = ?, message_count = ?, updated_at = ? WHERE id = ?"
+        "UPDATE workbench_sessions SET messages_json = ?, history_json = ?, preview = ?, message_count = ?, pending_action_count = ?, updated_at = ? WHERE id = ?"
       )
-      .run(patch.messages_json, patch.history_json, patch.preview, patch.message_count, new Date().toISOString(), id);
+      .run(
+        patch.messages_json,
+        patch.history_json,
+        patch.preview,
+        patch.message_count,
+        pendingCount,
+        new Date().toISOString(),
+        id
+      );
   }
 
   setWorkbenchSessionStatus(id: string, status: WorkbenchSessionStatus): WorkbenchSessionRecord | null {

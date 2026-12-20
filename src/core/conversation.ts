@@ -172,25 +172,50 @@ function legacySource(
   return source;
 }
 
-function isWorkbenchDispatch(db: K9Database, taskId: string): boolean {
-  return db.listWorkbenchMessagesMentioning(taskId).some((raw) => {
-    let messages: unknown;
-    try {
-      messages = JSON.parse(raw);
-    } catch {
-      return false;
+const workbenchDispatchedTaskIdsByDb = new WeakMap<K9Database, Set<string>>();
+
+function extractDispatchedTaskIds(messages: WorkbenchMessage[], target: Set<string>): void {
+  for (const message of messages) {
+    if (
+      message?.role === "tool" &&
+      message.tool_name === "dispatch_adhoc" &&
+      message.tool_ok !== false &&
+      typeof message.task_id === "string" &&
+      message.task_id
+    ) {
+      target.add(message.task_id);
     }
-    return (
-      Array.isArray(messages) &&
-      (messages as WorkbenchMessage[]).some(
-        (message) =>
-          message?.role === "tool" &&
-          message.tool_name === "dispatch_adhoc" &&
-          message.tool_ok !== false &&
-          message.task_id === taskId
-      )
-    );
-  });
+  }
+}
+
+function getWorkbenchDispatchedTaskIds(db: K9Database): Set<string> {
+  let ids = workbenchDispatchedTaskIdsByDb.get(db);
+  if (ids) {
+    return ids;
+  }
+  ids = new Set<string>();
+  for (const raw of db.listWorkbenchMessagesMentioning('"dispatch_adhoc"')) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        extractDispatchedTaskIds(parsed as WorkbenchMessage[], ids);
+      }
+    } catch {}
+  }
+  workbenchDispatchedTaskIdsByDb.set(db, ids);
+  return ids;
+}
+
+export function noteWorkbenchAdhocDispatches(db: K9Database, messages: WorkbenchMessage[]): void {
+  const ids = workbenchDispatchedTaskIdsByDb.get(db);
+  if (!ids) {
+    return;
+  }
+  extractDispatchedTaskIds(messages, ids);
+}
+
+function isWorkbenchDispatch(db: K9Database, taskId: string): boolean {
+  return getWorkbenchDispatchedTaskIds(db).has(taskId);
 }
 
 function parseObject(raw: string | null): Record<string, unknown> {
@@ -286,13 +311,13 @@ function runSortMs(run: RunRecord): number {
   return parseMs(run.created_at) ?? 0;
 }
 
-export function inspectTaskRexConversations(
+export async function inspectTaskRexConversations(
   config: K9Config,
   db: K9Database,
   task: TaskRecord,
   rexSessions: RexSessionInfo[],
   options: { liveWindow?: LiveRexWindowMatch | null } = {}
-): InspectedTaskRexConversations {
+): Promise<InspectedTaskRexConversations> {
   const startedRuns = db
     .listRuns(task.id)
     .filter((run) => run.started_at !== null || run.status === "running")
@@ -315,7 +340,7 @@ export function inspectTaskRexConversations(
 
     let sessionId = recorded?.id || null;
     if (!sessionId && kind && cwd && run.started_at) {
-      const resolvedId = resolveRunAgentSessionId(config, db, run, kind, cwd);
+      const resolvedId = await resolveRunAgentSessionId(config, db, run, kind, cwd);
       if (resolvedId) {
         sessionId = resolvedId;
         if (!DEMO_MODE) {
@@ -480,15 +505,15 @@ export function inspectTaskRexConversations(
   };
 }
 
-export function getTaskRexConversations(
+export async function getTaskRexConversations(
   config: K9Config,
   db: K9Database,
   taskId: string,
   rexSessions: RexSessionInfo[]
-): TaskRexConversationsResponse {
+): Promise<TaskRexConversationsResponse> {
   const task = db.getTask(taskId);
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
-  return inspectTaskRexConversations(config, db, task, rexSessions).response;
+  return (await inspectTaskRexConversations(config, db, task, rexSessions)).response;
 }

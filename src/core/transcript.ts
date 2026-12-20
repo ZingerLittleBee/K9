@@ -1,4 +1,5 @@
-import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync, type Stats } from "node:fs";
+import { existsSync, realpathSync, type Stats } from "node:fs";
+import { open, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { K9Database } from "./db";
@@ -68,6 +69,26 @@ const FINGERPRINT_BYTES = 64;
 const NEWLINE = 0x0a;
 const SCAN_CHUNK_BYTES = 1024 * 1024;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
+const DIR_INDEX_TTL_MS = 15_000;
+const ACTIVE_MISS_TTL_MS = 3_000;
+const SETTLED_MISS_TTL_MS = 5 * 60_000;
+const IO_BATCH_SIZE = 24;
+
+interface IndexedTranscriptFile {
+  path: string;
+  mtimeMs: number;
+}
+
+interface TranscriptIndexCache {
+  at: number;
+  entries: IndexedTranscriptFile[];
+}
+
+interface MissedLocateEntry {
+  startedAt: string;
+  status: string;
+  at: number;
+}
 
 interface TranscriptReducer {
   push(record: Record<string, unknown>): void;
@@ -106,17 +127,24 @@ interface SegmentBound {
 }
 
 const locatedByRunId = new Map<number, LocatedTranscript & { startedAt: string }>();
+const missedLocateByRunId = new Map<number, MissedLocateEntry>();
+const inFlightLocateByRunId = new Map<number, Promise<LocatedTranscript | null>>();
 const segmentStartByRunId = new Map<number, SegmentBound>();
 const segmentEndByRunId = new Map<number, SegmentBound>();
 const scanProgressByKey = new Map<string, { path: string; ino: number; offset: number }>();
 const parsedBySegment = new Map<string, ParsedTranscript>();
+let agyIndexCache: TranscriptIndexCache | null = null;
+let agyIndexPending: Promise<IndexedTranscriptFile[]> | null = null;
+let claudeIndexCache: TranscriptIndexCache | null = null;
+let claudeIndexPending: Promise<IndexedTranscriptFile[]> | null = null;
+let claudeProjectDirsCache: { at: number; dirs: string[] } | null = null;
 
-export function getFollowupTranscript(
+export async function getFollowupTranscript(
   config: K9Config,
   db: K9Database,
   taskId: string,
   messageId: string
-): FollowupTranscript {
+): Promise<FollowupTranscript> {
   const empty: FollowupTranscript = { task_id: taskId, message_id: messageId, run: null, transcript: null };
   const task = db.getTask(taskId);
   if (!task) {
@@ -133,11 +161,11 @@ export function getFollowupTranscript(
     started_at: run.started_at,
     finished_at: run.finished_at,
   };
-  const located = locateRunTranscript(config, db, run);
+  const located = await locateRunTranscript(config, db, run);
   if (!located) {
     return { ...empty, run: runSummary };
   }
-  const rows = readTranscriptRows(located, task);
+  const rows = await readTranscriptRows(located, task);
   const settled = run.status !== "running" && run.status !== "pending";
   const finalRows = settled
     ? rows.map((row) => (row.type === "tool" && row.status === "running" ? { ...row, status: "no_result" as const } : row))
@@ -225,32 +253,32 @@ export function agentSessionExists(kind: AgentSessionKind, id: string, cwd: stri
   return claudeProjectDirNames(cwd).some((dirName) => existsSync(join(CLAUDE_PROJECTS_DIR, dirName, `${id}.jsonl`)));
 }
 
-export function resolveRunAgentSessionId(
+export async function resolveRunAgentSessionId(
   config: K9Config,
   db: K9Database,
   run: RunRecord,
   kind: AgentSessionKind,
   cwd: string
-): string | null {
-  const located = locateRunFile(config, db, run);
+): Promise<string | null> {
+  const located = await locateRunFile(config, db, run);
   if (!located || located.engine !== kind) {
     return null;
   }
   if (kind === "claude" && !claudeProjectDirNames(cwd).includes(basename(dirname(located.path)))) {
     return null;
   }
-  if (!startsClosestToRun(db, run, located.path)) {
+  if (!(await startsClosestToRun(db, run, located.path))) {
     return null;
   }
   return sessionIdFromPath(located);
 }
 
-function startsClosestToRun(db: K9Database, run: RunRecord, path: string): boolean {
+async function startsClosestToRun(db: K9Database, run: RunRecord, path: string): Promise<boolean> {
   const startMs = run.started_at ? Date.parse(run.started_at) : Number.NaN;
   if (!run.started_at || !Number.isFinite(startMs)) {
     return false;
   }
-  const at = matchTranscriptStart(path, startMs, runInstructions(db, run, run.started_at));
+  const at = await matchTranscriptStart(path, startMs, runInstructions(db, run, run.started_at));
   if (at === null) {
     return false;
   }
@@ -290,36 +318,59 @@ function sessionIdFromPath(located: LocatedTranscript): string | null {
   return SESSION_ID_PATTERN.test(id) ? id : null;
 }
 
-function sessionTranscriptPath(kind: AgentSessionKind, id: string, cwd: string): string | null {
+async function getClaudeProjectDirs(): Promise<string[]> {
+  const now = Date.now();
+  if (claudeProjectDirsCache && now - claudeProjectDirsCache.at < DIR_INDEX_TTL_MS) {
+    return claudeProjectDirsCache.dirs;
+  }
+  const dirs = await safeReaddirAsync(CLAUDE_PROJECTS_DIR);
+  claudeProjectDirsCache = { at: now, dirs };
+  return dirs;
+}
+
+async function sessionTranscriptPath(kind: AgentSessionKind, id: string, cwd: string): Promise<string | null> {
   if (kind === "agy") {
     const path = agyTranscriptPath(id);
-    return existsSync(path) ? path : null;
+    return (await safeStatAsync(path)) ? path : null;
   }
   const fileName = `${id}.jsonl`;
   for (const dirName of claudeProjectDirNames(cwd)) {
     const path = join(CLAUDE_PROJECTS_DIR, dirName, fileName);
-    if (existsSync(path)) return path;
+    if (await safeStatAsync(path)) return path;
   }
-  for (const dirName of safeReaddir(CLAUDE_PROJECTS_DIR)) {
+  for (const dirName of await getClaudeProjectDirs()) {
     const path = join(CLAUDE_PROJECTS_DIR, dirName, fileName);
-    if (existsSync(path)) return path;
+    if (await safeStatAsync(path)) return path;
   }
   return null;
 }
 
-function locateRunTranscript(config: K9Config, db: K9Database, run: RunRecord): TranscriptSegment | null {
-  const located = locateRunFile(config, db, run);
+async function locateRunTranscript(
+  config: K9Config,
+  db: K9Database,
+  run: RunRecord
+): Promise<TranscriptSegment | null> {
+  const located = await locateRunFile(config, db, run);
   if (!located) {
     return null;
   }
-  const start = runSegmentStart(config, db, run, located);
+  const start = await runSegmentStart(config, db, run, located);
   if (start === null) {
     return null;
   }
-  return { ...located, start, end: runSegmentEnd(config, db, run, located) };
+  return { ...located, start, end: await runSegmentEnd(config, db, run, located) };
 }
 
-function locateRunFile(config: K9Config, db: K9Database, run: RunRecord): LocatedTranscript | null {
+function isMissFresh(run: RunRecord): boolean {
+  const missed = missedLocateByRunId.get(run.id);
+  if (!missed || missed.startedAt !== run.started_at || missed.status !== run.status) {
+    return false;
+  }
+  const ttl = run.status === "running" || run.status === "pending" ? ACTIVE_MISS_TTL_MS : SETTLED_MISS_TTL_MS;
+  return Date.now() - missed.at < ttl;
+}
+
+async function locateRunFile(config: K9Config, db: K9Database, run: RunRecord): Promise<LocatedTranscript | null> {
   const cached = locatedByRunId.get(run.id);
   if (cached && cached.startedAt === run.started_at) {
     return { engine: cached.engine, path: cached.path };
@@ -328,46 +379,67 @@ function locateRunFile(config: K9Config, db: K9Database, run: RunRecord): Locate
   if (!run.started_at) {
     return null;
   }
-  const session = runAgentSession(run);
-  if (session?.kind && session.id) {
-    const path = sessionTranscriptPath(session.kind, session.id, session.cwd);
-    if (!path) {
+  if (isMissFresh(run)) {
+    return null;
+  }
+  const pending = inFlightLocateByRunId.get(run.id);
+  if (pending) {
+    return pending;
+  }
+  const task = (async (): Promise<LocatedTranscript | null> => {
+    const startedAt = run.started_at!;
+    const session = runAgentSession(run);
+    if (session?.kind && session.id) {
+      const path = await sessionTranscriptPath(session.kind, session.id, session.cwd);
+      if (!path) {
+        missedLocateByRunId.set(run.id, { startedAt, status: run.status, at: Date.now() });
+        return null;
+      }
+      missedLocateByRunId.delete(run.id);
+      locatedByRunId.set(run.id, { engine: session.kind, path, startedAt });
+      return { engine: session.kind, path };
+    }
+    if (session?.resumed) {
+      missedLocateByRunId.set(run.id, { startedAt, status: run.status, at: Date.now() });
       return null;
     }
-    locatedByRunId.set(run.id, { engine: session.kind, path, startedAt: run.started_at });
-    return { engine: session.kind, path };
-  }
-  if (session?.resumed) {
-    return null;
-  }
-  const startMs = Date.parse(run.started_at);
-  if (!Number.isFinite(startMs)) {
-    return null;
-  }
-  const instructions = runInstructions(db, run, run.started_at);
-  const preferred = agentSessionKind(run.engine ? config.executor.engines[run.engine]?.command : undefined);
-  const engines: TranscriptEngine[] = preferred === "claude" ? ["claude", "agy"] : ["agy", "claude"];
-  for (const engine of engines) {
-    const path =
-      engine === "agy" ? locateAgyTranscript(startMs, instructions) : locateClaudeTranscript(startMs, instructions);
-    if (path) {
-      locatedByRunId.set(run.id, { engine, path, startedAt: run.started_at });
-      return { engine, path };
+    const startMs = Date.parse(startedAt);
+    if (!Number.isFinite(startMs)) {
+      return null;
     }
-  }
-  return null;
+    const instructions = runInstructions(db, run, startedAt);
+    const preferred = agentSessionKind(run.engine ? config.executor.engines[run.engine]?.command : undefined);
+    const engines: TranscriptEngine[] = preferred === "claude" ? ["claude", "agy"] : ["agy", "claude"];
+    for (const engine of engines) {
+      const path =
+        engine === "agy"
+          ? await locateAgyTranscript(startMs, instructions)
+          : await locateClaudeTranscript(startMs, instructions);
+      if (path) {
+        missedLocateByRunId.delete(run.id);
+        locatedByRunId.set(run.id, { engine, path, startedAt });
+        return { engine, path };
+      }
+    }
+    missedLocateByRunId.set(run.id, { startedAt, status: run.status, at: Date.now() });
+    return null;
+  })().finally(() => {
+    inFlightLocateByRunId.delete(run.id);
+  });
+  inFlightLocateByRunId.set(run.id, task);
+  return task;
 }
 
 function promptInstruction(taskId: string): string {
   return `Read ${join(RUNS_DIR, taskId, "PROMPT.md")} carefully`;
 }
 
-function runSegmentStart(
+async function runSegmentStart(
   config: K9Config,
   db: K9Database,
   run: RunRecord,
   located: LocatedTranscript
-): number | null {
+): Promise<number | null> {
   const session = runAgentSession(run);
   if (!session?.resumed) {
     return 0;
@@ -375,10 +447,10 @@ function runSegmentStart(
   const previousRunId = Number(session.resumed_from_run_id);
   const candidate = Number.isSafeInteger(previousRunId) && previousRunId > 0 ? db.getRun(previousRunId) : null;
   const previous = candidate && candidate.task_id === run.task_id && candidate.id !== run.id ? candidate : null;
-  const previousLocated = previous ? locateRunFile(config, db, previous) : null;
+  const previousLocated = previous ? await locateRunFile(config, db, previous) : null;
   const previousStart =
     previous && previousLocated && previousLocated.path === located.path
-      ? runSegmentStart(config, db, previous, previousLocated)
+      ? await runSegmentStart(config, db, previous, previousLocated)
       : null;
   const previousFinishedMs = previous?.finished_at ? Date.parse(previous.finished_at) : Number.NaN;
   if (previousStart !== null && Number.isFinite(previousFinishedMs)) {
@@ -405,17 +477,17 @@ function runSegmentStart(
   });
 }
 
-function runSegmentEnd(
+async function runSegmentEnd(
   config: K9Config,
   db: K9Database,
   run: RunRecord,
   located: LocatedTranscript
-): number | null {
+): Promise<number | null> {
   const finishedMs = run.finished_at ? Date.parse(run.finished_at) : Number.NaN;
   if (run.status === "running" || run.status === "pending" || !Number.isFinite(finishedMs)) {
     return null;
   }
-  const start = runSegmentStart(config, db, run, located);
+  const start = await runSegmentStart(config, db, run, located);
   if (start === null) {
     return null;
   }
@@ -432,18 +504,18 @@ function floorToSecond(ms: number): number {
   return Math.floor(ms / 1000) * 1000;
 }
 
-function cachedInstructionLine(
+async function cachedInstructionLine(
   cache: Map<number, SegmentBound>,
   label: string,
   run: RunRecord,
   scan: { path: string; anchor: string; from: number; after: number; matches: (at: number) => boolean }
-): number | null {
+): Promise<number | null> {
   const cached = cache.get(run.id);
   if (cached && cached.path === scan.path && cached.anchor === scan.anchor) {
     return cached.offset;
   }
   const progressKey = `${label}:${run.id}:${scan.anchor}`;
-  const offset = findInstructionLine(
+  const offset = await findInstructionLine(
     progressKey,
     scan.path,
     scan.from,
@@ -458,18 +530,16 @@ function cachedInstructionLine(
   return offset;
 }
 
-function findInstructionLine(
+async function findInstructionLine(
   progressKey: string,
   path: string,
   from: number,
   after: number,
   matches: (at: number) => boolean,
   instruction: string
-): number | null {
-  let stats: Stats;
-  try {
-    stats = statSync(path);
-  } catch {
+): Promise<number | null> {
+  const stats = await safeStatAsync(path);
+  if (!stats) {
     return null;
   }
   const progress = scanProgressByKey.get(progressKey);
@@ -478,17 +548,17 @@ function findInstructionLine(
       ? progress.offset
       : from;
   const needle = Buffer.from(instruction, "utf8");
-  let fd: number | null = null;
+  let handle: Awaited<ReturnType<typeof open>> | null = null;
   try {
-    fd = openSync(path, "r");
+    handle = await open(path, "r");
     let carry: Buffer = Buffer.alloc(0);
     let carryStart = position;
     while (position < stats.size) {
       const chunk = Buffer.alloc(Math.min(SCAN_CHUNK_BYTES, stats.size - position));
-      const bytes = readSync(fd, chunk, 0, chunk.length, position);
-      if (bytes <= 0) break;
-      position += bytes;
-      const data = carry.length > 0 ? Buffer.concat([carry, chunk.subarray(0, bytes)]) : chunk.subarray(0, bytes);
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+      if (bytesRead <= 0) break;
+      position += bytesRead;
+      const data = carry.length > 0 ? Buffer.concat([carry, chunk.subarray(0, bytesRead)]) : chunk.subarray(0, bytesRead);
       let lineStart = 0;
       let newline = data.indexOf(NEWLINE, lineStart);
       while (newline >= 0) {
@@ -508,7 +578,9 @@ function findInstructionLine(
   } catch {
     return null;
   } finally {
-    if (fd !== null) closeSync(fd);
+    if (handle !== null) {
+      await handle.close().catch(() => {});
+    }
   }
 }
 
@@ -517,40 +589,123 @@ function lineStamp(line: string): number {
   return stamp ? Date.parse(stamp) : Number.NaN;
 }
 
-function locateAgyTranscript(startMs: number, instructions: string[]): string | null {
-  let best: { path: string; at: number } | null = null;
-  for (const id of safeReaddir(AGY_BRAIN_DIR)) {
-    const path = agyTranscriptPath(id);
-    const at = matchTranscriptStart(path, startMs, instructions);
-    if (at !== null && (!best || at < best.at)) {
-      best = { path, at };
-    }
+async function mapBatched<T, R>(items: T[], batchSize: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  for (let i = 0; i < items.length; i += batchSize) {
+    const slice = items.slice(i, i + batchSize);
+    results.push(...(await Promise.all(slice.map(fn))));
   }
-  return best?.path || null;
+  return results;
 }
 
-function locateClaudeTranscript(startMs: number, instructions: string[]): string | null {
+async function getAgyIndex(minAt = 0): Promise<IndexedTranscriptFile[]> {
+  const now = Date.now();
+  if (agyIndexCache && now - agyIndexCache.at < DIR_INDEX_TTL_MS && agyIndexCache.at >= minAt) {
+    return agyIndexCache.entries;
+  }
+  if (agyIndexPending) {
+    return agyIndexPending;
+  }
+  agyIndexPending = (async () => {
+    const ids = await safeReaddirAsync(AGY_BRAIN_DIR);
+    const entries = (
+      await mapBatched(ids, IO_BATCH_SIZE, async (id): Promise<IndexedTranscriptFile | null> => {
+        const path = agyTranscriptPath(id);
+        const s = await safeStatAsync(path);
+        return s ? { path, mtimeMs: s.mtimeMs } : null;
+      })
+    ).filter((item): item is IndexedTranscriptFile => item !== null);
+    entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    agyIndexCache = { at: Date.now(), entries };
+    return entries;
+  })().finally(() => {
+    agyIndexPending = null;
+  });
+  return agyIndexPending;
+}
+
+async function getClaudeIndex(minAt = 0): Promise<IndexedTranscriptFile[]> {
+  const now = Date.now();
+  if (claudeIndexCache && now - claudeIndexCache.at < DIR_INDEX_TTL_MS && claudeIndexCache.at >= minAt) {
+    return claudeIndexCache.entries;
+  }
+  if (claudeIndexPending) {
+    return claudeIndexPending;
+  }
+  claudeIndexPending = (async () => {
+    const dirNames = await safeReaddirAsync(CLAUDE_PROJECTS_DIR);
+    const filePaths: string[] = [];
+    await mapBatched(dirNames, IO_BATCH_SIZE, async (dirName) => {
+      const dir = join(CLAUDE_PROJECTS_DIR, dirName);
+      const files = await safeReaddirAsync(dir);
+      for (const fileName of files) {
+        if (fileName.endsWith(".jsonl")) {
+          filePaths.push(join(dir, fileName));
+        }
+      }
+    });
+    const entries = (
+      await mapBatched(filePaths, IO_BATCH_SIZE, async (path): Promise<IndexedTranscriptFile | null> => {
+        const s = await safeStatAsync(path);
+        return s ? { path, mtimeMs: s.mtimeMs } : null;
+      })
+    ).filter((item): item is IndexedTranscriptFile => item !== null);
+    entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    claudeIndexCache = { at: Date.now(), entries };
+    return entries;
+  })().finally(() => {
+    claudeIndexPending = null;
+  });
+  return claudeIndexPending;
+}
+
+async function locateInIndex(
+  entries: IndexedTranscriptFile[],
+  startMs: number,
+  instructions: string[]
+): Promise<string | null> {
+  const cutoff = startMs - START_SLACK_MS;
+  const candidates = entries.filter((entry) => entry.mtimeMs >= cutoff);
   let best: { path: string; at: number } | null = null;
-  for (const dirName of safeReaddir(CLAUDE_PROJECTS_DIR)) {
-    const dir = join(CLAUDE_PROJECTS_DIR, dirName);
-    if (!modifiedSince(dir, startMs)) continue;
-    for (const fileName of safeReaddir(dir)) {
-      if (!fileName.endsWith(".jsonl")) continue;
-      const path = join(dir, fileName);
-      const at = matchTranscriptStart(path, startMs, instructions);
-      if (at !== null && (!best || at < best.at)) {
-        best = { path, at };
+  for (let i = 0; i < candidates.length; i += IO_BATCH_SIZE) {
+    const slice = candidates.slice(i, i + IO_BATCH_SIZE);
+    const matches = await Promise.all(
+      slice.map(async (entry) => ({
+        path: entry.path,
+        at: await matchTranscriptStartFromHead(entry.path, startMs, instructions),
+      }))
+    );
+    for (const match of matches) {
+      if (match.at !== null && (!best || match.at < best.at)) {
+        best = { path: match.path, at: match.at };
       }
     }
   }
   return best?.path || null;
 }
 
-function matchTranscriptStart(path: string, startMs: number, instructions: string[]): number | null {
-  if (!modifiedSince(path, startMs)) {
+async function locateAgyTranscript(startMs: number, instructions: string[]): Promise<string | null> {
+  return locateInIndex(await getAgyIndex(startMs), startMs, instructions);
+}
+
+async function locateClaudeTranscript(startMs: number, instructions: string[]): Promise<string | null> {
+  return locateInIndex(await getClaudeIndex(startMs), startMs, instructions);
+}
+
+async function matchTranscriptStart(path: string, startMs: number, instructions: string[]): Promise<number | null> {
+  const s = await safeStatAsync(path);
+  if (!s || s.mtimeMs < startMs - START_SLACK_MS) {
     return null;
   }
-  const head = readHead(path);
+  return matchTranscriptStartFromHead(path, startMs, instructions);
+}
+
+async function matchTranscriptStartFromHead(
+  path: string,
+  startMs: number,
+  instructions: string[]
+): Promise<number | null> {
+  const head = await readHead(path);
   if (!head) {
     return null;
   }
@@ -564,43 +719,43 @@ function matchTranscriptStart(path: string, startMs: number, instructions: strin
   return null;
 }
 
-function modifiedSince(path: string, startMs: number): boolean {
+async function safeStatAsync(path: string): Promise<Stats | null> {
   try {
-    return statSync(path).mtimeMs >= startMs - START_SLACK_MS;
+    return await stat(path);
   } catch {
-    return false;
+    return null;
   }
 }
 
-function safeReaddir(dir: string): string[] {
+async function safeReaddirAsync(dir: string): Promise<string[]> {
   try {
-    return readdirSync(dir);
+    return await readdir(dir);
   } catch {
     return [];
   }
 }
 
-function readHead(path: string): string {
-  let fd: number | null = null;
+async function readHead(path: string): Promise<string> {
+  let handle: Awaited<ReturnType<typeof open>> | null = null;
   try {
-    fd = openSync(path, "r");
+    handle = await open(path, "r");
     const buffer = Buffer.alloc(HEAD_BYTES);
-    const bytes = readSync(fd, buffer, 0, HEAD_BYTES, 0);
-    return buffer.subarray(0, bytes).toString("utf8");
+    const { bytesRead } = await handle.read(buffer, 0, HEAD_BYTES, 0);
+    return buffer.subarray(0, bytesRead).toString("utf8");
   } catch {
     return "";
   } finally {
-    if (fd !== null) closeSync(fd);
+    if (handle !== null) {
+      await handle.close().catch(() => {});
+    }
   }
 }
 
-function readTranscriptRows(segment: TranscriptSegment, task: TaskRecord): TranscriptRow[] {
+async function readTranscriptRows(segment: TranscriptSegment, task: TaskRecord): Promise<TranscriptRow[]> {
   const { engine, path } = segment;
   const key = `${path}#${segment.start}`;
-  let stats: Stats;
-  try {
-    stats = statSync(path);
-  } catch {
+  const stats = await safeStatAsync(path);
+  if (!stats) {
     return parsedBySegment.get(key)?.rows || [];
   }
   const cached = parsedBySegment.get(key);
@@ -616,8 +771,8 @@ function readTranscriptRows(segment: TranscriptSegment, task: TaskRecord): Trans
   }
   const parsed =
     (cached && cached.engine === engine && cached.worktreePath === task.worktree_path
-      ? parseAppended(path, cached, stats, limit)
-      : null) ?? parseFull(engine, path, task.worktree_path, stats, segment.start, limit);
+      ? await parseAppended(path, cached, stats, limit)
+      : null) ?? (await parseFull(engine, path, task.worktree_path, stats, segment.start, limit));
   if (!parsed) {
     return cached?.rows || [];
   }
@@ -630,15 +785,15 @@ function readTranscriptRows(segment: TranscriptSegment, task: TaskRecord): Trans
   return parsed.rows;
 }
 
-function parseFull(
+async function parseFull(
   engine: TranscriptEngine,
   path: string,
   worktreePath: string | null,
   stats: Stats,
   start: number,
   limit: number
-): ParsedTranscript | null {
-  const data = readRange(path, start, limit - start);
+): Promise<ParsedTranscript | null> {
+  const data = await readRange(path, start, limit - start);
   if (!data) {
     return null;
   }
@@ -647,12 +802,17 @@ function parseFull(
   return consumeTranscript({ engine, worktreePath, stats, limit, reducer, data, base: start, offset: start });
 }
 
-function parseAppended(path: string, cached: ParsedTranscript, stats: Stats, limit: number): ParsedTranscript | null {
+async function parseAppended(
+  path: string,
+  cached: ParsedTranscript,
+  stats: Stats,
+  limit: number
+): Promise<ParsedTranscript | null> {
   if (cached.dev !== stats.dev || cached.ino !== stats.ino || limit < cached.offset) {
     return null;
   }
   const base = cached.offset - cached.fingerprint.length;
-  const data = readRange(path, base, limit - base);
+  const data = await readRange(path, base, limit - base);
   if (!data || data.length < cached.fingerprint.length) {
     return null;
   }
@@ -725,22 +885,24 @@ function parseRecords(text: string): Record<string, unknown>[] {
   return records;
 }
 
-function readRange(path: string, position: number, length: number): Buffer | null {
-  let fd: number | null = null;
+async function readRange(path: string, position: number, length: number): Promise<Buffer | null> {
+  let handle: Awaited<ReturnType<typeof open>> | null = null;
   try {
-    fd = openSync(path, "r");
+    handle = await open(path, "r");
     const buffer = Buffer.alloc(Math.max(0, length));
     let filled = 0;
     while (filled < buffer.length) {
-      const bytes = readSync(fd, buffer, filled, buffer.length - filled, position + filled);
-      if (bytes <= 0) break;
-      filled += bytes;
+      const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, position + filled);
+      if (bytesRead <= 0) break;
+      filled += bytesRead;
     }
     return buffer.subarray(0, filled);
   } catch {
     return null;
   } finally {
-    if (fd !== null) closeSync(fd);
+    if (handle !== null) {
+      await handle.close().catch(() => {});
+    }
   }
 }
 

@@ -9,6 +9,39 @@ function makeId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+export class NdjsonLineBuffer {
+  private chunks: Buffer[] = [];
+
+  push(chunk: Buffer | string): string[] {
+    const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+    if (buf.length === 0) return [];
+    const firstNewline = buf.indexOf(0x0a);
+    if (firstNewline === -1) {
+      this.chunks.push(buf);
+      return [];
+    }
+    const lines: string[] = [];
+    let start = 0;
+    let nl = firstNewline;
+    if (this.chunks.length > 0) {
+      this.chunks.push(buf.subarray(0, nl));
+      lines.push(Buffer.concat(this.chunks).toString("utf8"));
+      this.chunks = [];
+      start = nl + 1;
+      nl = buf.indexOf(0x0a, start);
+    }
+    while (nl !== -1) {
+      lines.push(buf.subarray(start, nl).toString("utf8"));
+      start = nl + 1;
+      nl = buf.indexOf(0x0a, start);
+    }
+    if (start < buf.length) {
+      this.chunks.push(buf.subarray(start));
+    }
+    return lines;
+  }
+}
+
 export function sendIpcRequest(
   action: IpcRequest["action"],
   payload?: Record<string, unknown>,
@@ -22,7 +55,7 @@ export function sendIpcRequest(
 
     const reqId = makeId();
     const socket = net.createConnection(SOCK_PATH);
-    let buffer = "";
+    const lineBuffer = new NdjsonLineBuffer();
     let settled = false;
 
     const timer = setTimeout(() => {
@@ -39,10 +72,7 @@ export function sendIpcRequest(
     });
 
     socket.on("data", (chunk) => {
-      buffer += chunk.toString("utf8");
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-      for (const line of lines) {
+      for (const line of lineBuffer.push(chunk)) {
         if (!line.trim()) continue;
         try {
           const ev = JSON.parse(line) as IpcEvent;
@@ -211,7 +241,7 @@ export function subscribeToServer(handlers: {
   onSettingsUpdated?: () => void;
 }): ServerSubscription {
   const socket = net.createConnection(SOCK_PATH);
-  let buffer = "";
+  const lineBuffer = new NdjsonLineBuffer();
   let closed = false;
   let notifiedShutdown = false;
 
@@ -227,10 +257,7 @@ export function subscribeToServer(handlers: {
   });
 
   socket.on("data", (chunk) => {
-    buffer += chunk.toString("utf8");
-    const lines = buffer.split("\n");
-    buffer = lines.pop() || "";
-    for (const line of lines) {
+    for (const line of lineBuffer.push(chunk)) {
       if (!line.trim()) continue;
       try {
         const ev = JSON.parse(line) as IpcEvent;

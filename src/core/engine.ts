@@ -4579,7 +4579,7 @@ async function dispatchQueuedTasksOnce(
       const resumeChoice = !isFollowupMode
         ? null
         : followupEngine
-          ? findTaskResumeSession(launchConfig, db, task, {
+          ? await findTaskResumeSession(launchConfig, db, task, {
               engine: followupEngine,
               cwd: agentWorktreePath,
               excludeRunId: run.id,
@@ -5529,12 +5529,12 @@ interface ResumableAgentSession {
   runId: number;
 }
 
-function findTaskResumeSession(
+async function findTaskResumeSession(
   config: K9Config,
   db: K9Database,
   task: TaskRecord,
   input: { engine: string; cwd: string; excludeRunId?: number }
-): { session: ResumableAgentSession | null; reason: string } {
+): Promise<{ session: ResumableAgentSession | null; reason: string }> {
   const previous = db
     .listRuns(task.id)
     .filter((run) => run.id !== input.excludeRunId && run.started_at && !isReviewRunKind(run.kind))
@@ -5560,7 +5560,7 @@ function findTaskResumeSession(
   }
   let id = recorded?.id || null;
   if (!id) {
-    id = resolveRunAgentSessionId(config, db, previous, kind, input.cwd);
+    id = await resolveRunAgentSessionId(config, db, previous, kind, input.cwd);
     if (!id) {
       return { session: null, reason: `session of run ${previous.id} not found in its transcript` };
     }
@@ -5580,16 +5580,16 @@ function findTaskResumeSession(
   return { session: { engine: engineName, kind, id, runId: previous.id }, reason: `continuing run ${previous.id}` };
 }
 
-export function latestTaskAgentSession(
+export async function latestTaskAgentSession(
   config: K9Config,
   db: K9Database,
   task: TaskRecord
-): { engine: string; id: string } | null {
+): Promise<{ engine: string; id: string } | null> {
   const engine = getEngineOrder(config, task.engine)[0];
   if (!engine || !task.worktree_path) {
     return null;
   }
-  return findTaskResumeSession(config, db, task, { engine, cwd: task.worktree_path }).session;
+  return (await findTaskResumeSession(config, db, task, { engine, cwd: task.worktree_path })).session;
 }
 
 async function queueTaskForNextRun(
@@ -7339,13 +7339,18 @@ async function requestFollowOnRun(
   }
 }
 
-export async function reapCompletedAndStalledRuns(
+export interface ReapResult {
+  stateChanged: boolean;
+  activityChanged: boolean;
+}
+
+export async function reapCompletedAndStalledRunsDetailed(
   config: K9Config,
   db: K9Database,
   log: LogFn = () => {}
-): Promise<boolean> {
+): Promise<ReapResult> {
   if (reaping) {
-    return false;
+    return { stateChanged: false, activityChanged: false };
   }
   reaping = true;
   try {
@@ -7353,6 +7358,15 @@ export async function reapCompletedAndStalledRuns(
   } finally {
     reaping = false;
   }
+}
+
+export async function reapCompletedAndStalledRuns(
+  config: K9Config,
+  db: K9Database,
+  log: LogFn = () => {}
+): Promise<boolean> {
+  const result = await reapCompletedAndStalledRunsDetailed(config, db, log);
+  return result.stateChanged || result.activityChanged;
 }
 
 const STALE_BASE_RUN_KINDS = new Set<RunKind>(["default", "followup", "verify"]);
@@ -7387,15 +7401,16 @@ function reapSuperseded(db: K9Database, taskId: string, runId: number | null, lo
   return true;
 }
 
-async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<boolean> {
+async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<ReapResult> {
   const active = db
     .listTasks(false)
     .filter((t) => t.status === "running" || t.status === "awaiting_input");
   if (active.length === 0) {
-    return false;
+    return { stateChanged: false, activityChanged: false };
   }
 
   let changed = false;
+  let activityChanged = false;
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const stallLimitMs = cfg.stall_timeout_minutes * 60 * 1000;
@@ -8199,9 +8214,14 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
     if (reapSuperseded(db, task.id, runId, log)) {
       continue;
     }
-    if (Object.keys(patch).length > 0) {
+    const patchKeys = Object.keys(patch);
+    if (patchKeys.length > 0) {
       db.updateTask(task.id, patch);
-      changed = true;
+      if (patchKeys.every((key) => key === "last_activity_at" || key === "live_activity")) {
+        activityChanged = true;
+      } else {
+        changed = true;
+      }
     }
 
     if (effectiveStatus === "running" && cleanTail) {
@@ -8344,7 +8364,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
     }
   }
 
-  return changed;
+  return { stateChanged: changed, activityChanged };
 }
 
 type ArchiveOutcome = { reason: ArchiveReason; summary: string; note?: string | null };

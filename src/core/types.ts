@@ -962,6 +962,7 @@ export interface WorkbenchSessionRecord {
   status: WorkbenchSessionStatus;
   preview: string | null;
   message_count: number;
+  pending_action_count?: number;
   messages_json: string;
   history_json: string;
   created_at: string;
