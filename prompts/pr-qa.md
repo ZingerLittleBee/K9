@@ -142,6 +142,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 
 `baseline_skip_reason` is optional: leave it `""` unless you skipped the before shot of a brand-new screen, or of an existing screen because "Base build for before shots" told you to skip the base build.
 Valid `status` values: `"ready_to_merge"`, `"took_over_and_fixed"`, `"needs_device"`, `"close_recommended"`, `"security_blocked"`, `"failed"`.
+Use `"failed"` only when this run could not finish the review, for example when the build or the Simulator would not run. Report problems you found in the PR through `decision_card.verdict` and the findings, not through `"failed"`.
 Valid `decision_card.verdict` values: `"merge"`, `"merge_after_device_check"`, `"needs_review"`, `"close"`.
 Valid `decision_card.risk_level` values: `"low"`, `"medium"`, `"high"`.
 {{RISK_RULE}}

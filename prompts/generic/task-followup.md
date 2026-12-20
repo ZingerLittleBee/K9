@@ -90,8 +90,10 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 ```
 
 Valid `status` values:
-- For PRs: `"took_over_and_fixed"`, `"ready_to_merge"`, `"close_recommended"`, `"security_blocked"`, `"failed"`.
+- For PRs: `"took_over_and_fixed"`, `"ready_to_merge"`, `"needs_review"`, `"close_recommended"`, `"security_blocked"`, `"failed"`.
 - For Issues: `"fix_ready_for_pr"` (when commits exist ahead of `{{BASE_REF}}`), `"reproduced"`, `"needs_review"`, `"needs_info"`, `"failed"`.
+
+`status` says where the task stands after this follow-up. Use `"failed"` only when this run could not do what was asked, for example when the build or the tests would not run or a requested change could not be made. Answering a question, including one whose answer is a blocker such as merge conflicts or failing CI, is a finished run: for a PR set `"needs_review"` unless another status fits, and explain the blocker in `reply` and `summary`.
 Valid `decision_card.verdict` values: `"merge"`, `"needs_review"`, `"close"`.
 Valid `decision_card.risk_level` values: `"low"`, `"medium"`, `"high"`.
 {{RISK_RULE}}

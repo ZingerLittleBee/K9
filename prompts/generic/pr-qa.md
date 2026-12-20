@@ -97,6 +97,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 ```
 
 Valid `status` values: `"ready_to_merge"`, `"took_over_and_fixed"`, `"close_recommended"`, `"security_blocked"`, `"failed"`.
+Use `"failed"` only when this run could not finish the review, for example when the build or the tests would not run. Report problems you found in the PR through `decision_card.verdict` and the findings, not through `"failed"`.
 Valid `decision_card.verdict` values: `"merge"`, `"needs_review"`, `"close"`.
 Valid `decision_card.risk_level` values: `"low"`, `"medium"`, `"high"`.
 {{RISK_RULE}}

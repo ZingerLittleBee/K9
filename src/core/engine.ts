@@ -3562,6 +3562,36 @@ async function completePendingFollowupMessage(
   return serializeSnapshotFollowupMessages(history) ?? undefined;
 }
 
+const NON_VERDICT_STATUSES = new Set<TaskStatus>([
+  "queued",
+  "triaging",
+  "tracking",
+  "running",
+  "awaiting_input",
+  "stalled",
+  "failed",
+  "on_hold",
+  "archived",
+]);
+
+function statusKeptAfterFailedFollowup(
+  current: TaskRecord,
+  request: RunRequestPayload,
+  result: RunResult,
+  invalidStatus: string | null,
+  headAfter: string | null
+): TaskStatus | null {
+  const headBefore = request.head_sha_before?.trim() || null;
+  if (result.status !== "failed" || invalidStatus || !headBefore || headAfter !== headBefore) {
+    return null;
+  }
+  const prior =
+    awaitsDecisionAfterRun(current) && current.decision_after_run_status
+      ? current.decision_after_run_status
+      : request.prior_status;
+  return prior && !NON_VERDICT_STATUSES.has(prior) ? prior : null;
+}
+
 function failPendingFollowupMessages(taskId: string, errorMessage: string): string | undefined {
   const history = getFollowupHistory(taskId);
   const nowIso = new Date().toISOString();
@@ -7564,6 +7594,25 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           );
           if (completedFollowupJson !== undefined) {
             completionPatch.followup_messages_json = completedFollowupJson;
+          }
+          const keptStatus = statusKeptAfterFailedFollowup(
+            db.getTask(task.id) || task,
+            runRequest,
+            result,
+            invalidStatus,
+            runHeadSha
+          );
+          if (keptStatus) {
+            completionPatch.status = keptStatus;
+            completionPatch.progress_step = `Finished (${keptStatus})`;
+            recordTaskDecision(task.id, {
+              phase: "complete",
+              decision: `followup:kept-${keptStatus}`,
+              why: `The follow-up ended failed without changing the code, so K9 kept the task at ${keptStatus}; the agent's reply is in the follow-up chat`,
+              evidence: `run=${run?.id ?? "none"}:followup head=${shortSha(runHeadSha)}`,
+              result: keptStatus,
+            });
+            log(`Kept ${task.id} at ${keptStatus}: its follow-up ended failed without changing the code`);
           }
         }
 
