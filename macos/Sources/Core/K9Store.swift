@@ -83,6 +83,7 @@ public final class K9Store {
                 revealSelectedOverviewTask()
                 handleSelectedTaskChanged()
                 noteNavigationChange()
+                dropTurnHandoffIfMovedAway()
             }
         }
     }
@@ -95,11 +96,16 @@ public final class K9Store {
     }
     private var turnAdvanceTaskId: String?
     private var turnAdvanceOrder: [String] = []
+    private var turnAdvanceItem: K9OverviewItem?
+    private var turnAdvancePrecedingId: String?
+    public private(set) var turnHandoff: K9TurnHandoff?
+    private var handledRowExpiry: Task<Void, Never>?
     public private(set) var userOpenedTaskId: String?
     public var selectedDraftId: Int? {
         didSet {
             if oldValue != selectedDraftId {
                 noteNavigationChange()
+                dropTurnHandoffIfMovedAway()
                 if let draft = selectedDraft {
                     if selectedTaskId != draft.taskId {
                         selectedTaskId = draft.taskId
@@ -133,10 +139,10 @@ public final class K9Store {
         didSet {
             guard oldValue != isPerformingAction else { return }
             if isPerformingAction {
+                clearTurnHandoff()
                 armTurnAdvance()
             } else {
-                turnAdvanceTaskId = nil
-                turnAdvanceOrder = []
+                resetTurnAdvance()
             }
         }
     }
@@ -751,12 +757,27 @@ public final class K9Store {
               let task = selectedTask,
               turnGroup(for: task)?.owner == .you
         else {
-            turnAdvanceTaskId = nil
-            turnAdvanceOrder = []
+            resetTurnAdvance()
             return
         }
+        let items = overviewItems
         turnAdvanceTaskId = task.id
-        turnAdvanceOrder = waitingItemsInOrder(overviewItems).map(\.id)
+        turnAdvanceOrder = waitingItemsInOrder(items).map(\.id)
+        if let index = items.firstIndex(where: { $0.draft == nil && $0.task?.id == task.id }) {
+            let item = items[index]
+            turnAdvanceItem = item
+            turnAdvancePrecedingId = index > 0 && items[index - 1].group == item.group ? items[index - 1].id : nil
+        } else {
+            turnAdvanceItem = nil
+            turnAdvancePrecedingId = nil
+        }
+    }
+
+    private func resetTurnAdvance() {
+        turnAdvanceTaskId = nil
+        turnAdvanceOrder = []
+        turnAdvanceItem = nil
+        turnAdvancePrecedingId = nil
     }
 
     private func advanceTurnIfHandled(_ items: [K9OverviewItem]) -> Bool {
@@ -764,8 +785,9 @@ public final class K9Store {
         let stillYours = items.contains { $0.draft == nil && $0.task?.id == taskId && $0.group.owner == .you }
         guard !stillYours else { return false }
         let order = turnAdvanceOrder
-        turnAdvanceTaskId = nil
-        turnAdvanceOrder = []
+        let handled = turnAdvanceItem
+        let precedingId = turnAdvancePrecedingId
+        resetTurnAdvance()
         let waiting = waitingItemsInOrder(items).filter { $0.task?.id != taskId }
         var next: K9OverviewItem?
         if let index = order.firstIndex(of: "task-\(taskId)") {
@@ -773,7 +795,47 @@ public final class K9Store {
         }
         guard let target = next ?? waiting.first else { return false }
         applyOverviewSelection(target)
+        if let handled {
+            let newGroup = items.first { $0.draft == nil && $0.task?.id == taskId }?.group
+            showTurnHandoff(
+                K9TurnHandoff(
+                    handled: handled,
+                    precedingItemId: precedingId,
+                    outcome: K9TurnOutcome.after(handled.group, task: task(for: taskId), newGroup: newGroup),
+                    nextItemId: target.id,
+                    showsHandledRow: true
+                )
+            )
+        }
         return true
+    }
+
+    private func showTurnHandoff(_ handoff: K9TurnHandoff) {
+        handledRowExpiry?.cancel()
+        turnHandoff = handoff
+        handledRowExpiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, let self, self.turnHandoff?.showsHandledRow == true else { return }
+            self.turnHandoff?.showsHandledRow = false
+        }
+    }
+
+    private func clearTurnHandoff() {
+        handledRowExpiry?.cancel()
+        handledRowExpiry = nil
+        turnHandoff = nil
+    }
+
+    private func dropTurnHandoffIfMovedAway() {
+        guard let handoff = turnHandoff else { return }
+        let current = selectedDraftId.map { "draft-\($0)" } ?? selectedTaskId.map { "task-\($0)" }
+        if current != handoff.nextItemId {
+            clearTurnHandoff()
+        }
+    }
+
+    private func displayNumber(of taskId: String) -> String {
+        task(for: taskId)?.displayNumber ?? taskId
     }
 
     public var hasUnreadPRComments: Bool {
@@ -1432,10 +1494,10 @@ public final class K9Store {
     @discardableResult
     public func startPreview(_ task: TaskRecord) async -> Bool {
         let started = await performIPCAction(
-            label: String(localized: "Starting the preview of \(task.id)..."),
+            label: String(localized: "Starting the preview of \(task.displayNumber)..."),
             action: .previewStart,
             payload: ["task_id": .string(task.id)],
-            successNotice: String(localized: "Starting the preview of \(task.id)")
+            successNotice: String(localized: "Starting the preview of \(task.displayNumber)")
         )
         if started {
             openPreview(taskId: task.id)
@@ -1446,10 +1508,10 @@ public final class K9Store {
     @discardableResult
     public func stopPreview(_ task: TaskRecord) async -> Bool {
         await performIPCAction(
-            label: String(localized: "Stopping the preview of \(task.id)..."),
+            label: String(localized: "Stopping the preview of \(task.displayNumber)..."),
             action: .previewStop,
             payload: ["task_id": .string(task.id)],
-            successNotice: String(localized: "Stopped the preview of \(task.id)")
+            successNotice: String(localized: "Stopped the preview of \(task.displayNumber)")
         )
     }
 
@@ -2000,7 +2062,7 @@ public final class K9Store {
         errorMessage = nil
         mergingLocalTaskId = taskId
         isPerformingAction = true
-        activeActionLabel = String(localized: "Merging \(taskId) locally...")
+        activeActionLabel = String(localized: "Merging \(displayNumber(of: taskId)) locally...")
         defer {
             mergingLocalTaskId = nil
             isPerformingAction = false
@@ -2032,7 +2094,7 @@ public final class K9Store {
                 }
                 return (true, nil, commitSha)
             } else {
-                let messageText = response.error ?? String(localized: "Failed to merge \(taskId) locally")
+                let messageText = response.error ?? String(localized: "Failed to merge \(displayNumber(of: taskId)) locally")
                 errorMessage = messageText
                 return (false, messageText, nil)
             }
@@ -2049,19 +2111,19 @@ public final class K9Store {
             payload["engine"] = .string(engine)
         }
         await performIPCAction(
-            label: String(localized: "Dispatching \(taskId) to Rex..."),
+            label: String(localized: "Dispatching \(displayNumber(of: taskId)) to Rex..."),
             action: .dispatchTask,
             payload: payload,
-            successNotice: String(localized: "Dispatched \(taskId) to Rex")
+            successNotice: String(localized: "Dispatched \(displayNumber(of: taskId)) to Rex")
         )
     }
 
     public func approveTaskAfterRun(_ taskId: String) async {
         await performIPCAction(
-            label: String(localized: "Approving \(taskId)..."),
+            label: String(localized: "Approving \(displayNumber(of: taskId))..."),
             action: .dispatchTask,
             payload: ["task_id": .string(taskId)],
-            successNotice: String(localized: "Approved \(taskId); K9 continues")
+            successNotice: String(localized: "Approved \(displayNumber(of: taskId)); K9 continues")
         )
     }
 
@@ -2071,28 +2133,28 @@ public final class K9Store {
             payload["engine"] = .string(engine)
         }
         await performIPCAction(
-            label: String(localized: "Rerunning \(taskId)..."),
+            label: String(localized: "Rerunning \(displayNumber(of: taskId))..."),
             action: .rerunTask,
             payload: payload,
-            successNotice: String(localized: "Rerunning \(taskId)")
+            successNotice: String(localized: "Rerunning \(displayNumber(of: taskId))")
         )
     }
 
     public func killTask(_ taskId: String) async {
         await performIPCAction(
-            label: String(localized: "Stopping Rex for \(taskId)..."),
+            label: String(localized: "Stopping Rex for \(displayNumber(of: taskId))..."),
             action: .killTask,
             payload: ["task_id": .string(taskId)],
-            successNotice: String(localized: "Stopped Rex session for \(taskId)")
+            successNotice: String(localized: "Stopped Rex session for \(displayNumber(of: taskId))")
         )
     }
 
     public func skipTask(_ taskId: String) async {
         await performIPCAction(
-            label: String(localized: "Skipping \(taskId)..."),
+            label: String(localized: "Skipping \(displayNumber(of: taskId))..."),
             action: .skipTask,
             payload: ["task_id": .string(taskId)],
-            successNotice: String(localized: "Skipped \(taskId)")
+            successNotice: String(localized: "Skipped \(displayNumber(of: taskId))")
         )
     }
 
@@ -2103,20 +2165,20 @@ public final class K9Store {
             payload["reason"] = .string(reason.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return await performIPCAction(
-            label: String(localized: "Putting \(task.id) on hold..."),
+            label: String(localized: "Putting \(task.displayNumber) on hold..."),
             action: .holdTask,
             payload: payload,
-            successNotice: String(localized: "Put \(task.id) on hold")
+            successNotice: String(localized: "Put \(task.displayNumber) on hold")
         )
     }
 
     @discardableResult
     public func unholdTask(_ task: TaskRecord) async -> Bool {
         return await performIPCAction(
-            label: String(localized: "Resuming \(task.id)..."),
+            label: String(localized: "Resuming \(task.displayNumber)..."),
             action: .unholdTask,
             payload: ["task_id": .string(task.id)],
-            successNotice: String(localized: "Resumed \(task.id)")
+            successNotice: String(localized: "Resumed \(task.displayNumber)")
         )
     }
 
@@ -2127,20 +2189,20 @@ public final class K9Store {
             payload["reason"] = .string(reason.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return await performIPCAction(
-            label: String(localized: "Archiving \(task.id)..."),
+            label: String(localized: "Archiving \(task.displayNumber)..."),
             action: .archiveTask,
             payload: payload,
-            successNotice: String(localized: "Archived \(task.id)")
+            successNotice: String(localized: "Archived \(task.displayNumber)")
         )
     }
 
     @discardableResult
     public func unarchiveTask(_ task: TaskRecord) async -> Bool {
         return await performIPCAction(
-            label: String(localized: "Restoring \(task.id)..."),
+            label: String(localized: "Restoring \(task.displayNumber)..."),
             action: .unarchiveTask,
             payload: ["task_id": .string(task.id)],
-            successNotice: String(localized: "Restored \(task.id) from archive")
+            successNotice: String(localized: "Restored \(task.displayNumber) from archive")
         )
     }
 
@@ -2221,7 +2283,7 @@ public final class K9Store {
         errorMessage = nil
         refreshingSummaryTaskId = task.id
         isPerformingAction = true
-        activeActionLabel = String(localized: "Refreshing summary for \(task.id)...")
+        activeActionLabel = String(localized: "Refreshing summary for \(task.displayNumber)...")
         defer {
             refreshingSummaryTaskId = nil
             isPerformingAction = false
@@ -2240,7 +2302,7 @@ public final class K9Store {
                 }
                 reloadArtifacts(for: task.id)
                 await fetchTaskApiUsage(for: task.id)
-                noticeMessage = String(localized: "Refreshed summary for \(task.id)")
+                noticeMessage = String(localized: "Refreshed summary for \(task.displayNumber)")
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Action \(IpcAction.refreshDecisionSummary.rawValue) failed")
@@ -2269,7 +2331,7 @@ public final class K9Store {
         errorMessage = nil
         implementingTaskId = task.id
         isPerformingAction = true
-        activeActionLabel = String(localized: "Dispatching \(task.id) for fix & PR...")
+        activeActionLabel = String(localized: "Dispatching \(task.displayNumber) for fix & PR...")
         defer {
             implementingTaskId = nil
             isPerformingAction = false
@@ -2286,7 +2348,7 @@ public final class K9Store {
                 if let updated = response.snapshot {
                     applySnapshot(updated)
                 }
-                noticeMessage = String(localized: "Dispatched \(task.id) to Rex for implementation")
+                noticeMessage = String(localized: "Dispatched \(task.displayNumber) to Rex for implementation")
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Action \(IpcAction.implementIssue.rawValue) failed")
@@ -2322,8 +2384,8 @@ public final class K9Store {
         fixingCITaskId = task.id
         isPerformingAction = true
         activeActionLabel = isConflict
-            ? String(localized: "Dispatching merge conflict resolution for \(task.id)...")
-            : String(localized: "Fetching failed CI logs & dispatching \(task.id)...")
+            ? String(localized: "Dispatching merge conflict resolution for \(task.displayNumber)...")
+            : String(localized: "Fetching failed CI logs & dispatching \(task.displayNumber)...")
         defer {
             fixingCITaskId = nil
             isPerformingAction = false
@@ -2341,8 +2403,8 @@ public final class K9Store {
                     applySnapshot(updated)
                 }
                 noticeMessage = isConflict
-                    ? String(localized: "Started merge conflict resolution for \(task.id)")
-                    : String(localized: "Started CI auto-fix loop for \(task.id)")
+                    ? String(localized: "Started merge conflict resolution for \(task.displayNumber)")
+                    : String(localized: "Started CI auto-fix loop for \(task.displayNumber)")
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Action \(IpcAction.fixCi.rawValue) failed")
@@ -2361,8 +2423,8 @@ public final class K9Store {
         errorMessage = nil
         isPerformingAction = true
         activeActionLabel = isConflict
-            ? String(localized: "Stopping conflict resolution for \(task.id)...")
-            : String(localized: "Stopping CI auto-fix for \(task.id)...")
+            ? String(localized: "Stopping conflict resolution for \(task.displayNumber)...")
+            : String(localized: "Stopping CI auto-fix for \(task.displayNumber)...")
         defer {
             isPerformingAction = false
             activeActionLabel = nil
@@ -2379,8 +2441,8 @@ public final class K9Store {
                     applySnapshot(updated)
                 }
                 noticeMessage = isConflict
-                    ? String(localized: "Stopped conflict resolution for \(task.id)")
-                    : String(localized: "Stopped CI auto-fix loop for \(task.id)")
+                    ? String(localized: "Stopped conflict resolution for \(task.displayNumber)")
+                    : String(localized: "Stopped CI auto-fix loop for \(task.displayNumber)")
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Action \(IpcAction.cancelFixCi.rawValue) failed")
@@ -2409,7 +2471,7 @@ public final class K9Store {
         errorMessage = nil
         creatingPRTaskId = task.id
         isPerformingAction = true
-        activeActionLabel = String(localized: "Creating PR from \(task.id)...")
+        activeActionLabel = String(localized: "Creating PR from \(task.displayNumber)...")
         defer {
             creatingPRTaskId = nil
             isPerformingAction = false
@@ -2548,7 +2610,7 @@ public final class K9Store {
         errorMessage = nil
         approvingEvaluationTaskId = task.id
         isPerformingAction = true
-        activeActionLabel = String(localized: "Approving \(task.id) for implementation & auto-PR...")
+        activeActionLabel = String(localized: "Approving \(task.displayNumber) for implementation & auto-PR...")
         defer {
             approvingEvaluationTaskId = nil
             isPerformingAction = false
@@ -2565,7 +2627,7 @@ public final class K9Store {
                 if let updated = response.snapshot {
                     applySnapshot(updated)
                 }
-                noticeMessage = String(localized: "Approved \(task.id). Implementing and creating PR automatically.")
+                noticeMessage = String(localized: "Approved \(task.displayNumber). Implementing and creating PR automatically.")
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Action \(IpcAction.approveEvaluation.rawValue) failed")
@@ -2588,7 +2650,7 @@ public final class K9Store {
         errorMessage = nil
         rejectingEvaluationTaskId = task.id
         isPerformingAction = true
-        activeActionLabel = String(localized: "Rejecting \(task.id)...")
+        activeActionLabel = String(localized: "Rejecting \(task.displayNumber)...")
         defer {
             rejectingEvaluationTaskId = nil
             isPerformingAction = false
@@ -2608,7 +2670,7 @@ public final class K9Store {
                 if let updated = response.snapshot {
                     applySnapshot(updated)
                 }
-                noticeMessage = String(localized: "Rejected and archived \(task.id)")
+                noticeMessage = String(localized: "Rejected and archived \(task.displayNumber)")
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Action \(IpcAction.rejectEvaluation.rawValue) failed")
@@ -2641,7 +2703,7 @@ public final class K9Store {
         errorMessage = nil
         testingEvaluationTaskId = task.id
         isPerformingAction = true
-        activeActionLabel = String(localized: "Starting hands-on test for \(task.id)...")
+        activeActionLabel = String(localized: "Starting hands-on test for \(task.displayNumber)...")
         defer {
             testingEvaluationTaskId = nil
             isPerformingAction = false
@@ -2658,7 +2720,7 @@ public final class K9Store {
                 if let updated = response.snapshot {
                     applySnapshot(updated)
                 }
-                noticeMessage = String(localized: "Started hands-on test for \(task.id)")
+                noticeMessage = String(localized: "Started hands-on test for \(task.displayNumber)")
                 return true
             } else {
                 errorMessage = response.error ?? String(localized: "Action \(IpcAction.testEvaluation.rawValue) failed")
@@ -3288,10 +3350,10 @@ public final class K9Store {
             payload["comment"] = .string(comment.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return await performIPCAction(
-            label: String(localized: "Closing \(task.id) on GitHub..."),
+            label: String(localized: "Closing \(task.displayNumber) on GitHub..."),
             action: .closeTask,
             payload: payload,
-            successNotice: String(localized: "Closed \(task.id) on GitHub")
+            successNotice: String(localized: "Closed \(task.displayNumber) on GitHub")
         )
     }
 
@@ -3300,7 +3362,7 @@ public final class K9Store {
         errorMessage = nil
         installingTaskId = task.id
         isPerformingAction = true
-        activeActionLabel = String(localized: "Installing \(task.id) on iPhone...")
+        activeActionLabel = String(localized: "Installing \(task.displayNumber) on iPhone...")
         defer {
             installingTaskId = nil
             isPerformingAction = false
@@ -3314,10 +3376,10 @@ public final class K9Store {
                 timeoutSeconds: 250.0
             )
             if response.ok == true {
-                noticeMessage = String(localized: "Installed \(task.id) on iPhone")
+                noticeMessage = String(localized: "Installed \(task.displayNumber) on iPhone")
                 return true
             } else {
-                errorMessage = response.error ?? String(localized: "Failed to install \(task.id) on iPhone")
+                errorMessage = response.error ?? String(localized: "Failed to install \(task.displayNumber) on iPhone")
                 return false
             }
         } catch {
@@ -4382,7 +4444,7 @@ public final class K9Store {
         if FileManager.default.fileExists(atPath: defaultReport.path) {
             NSWorkspace.shared.open(defaultReport)
         } else {
-            errorMessage = String(localized: "HTML report not found for \(task.id)")
+            errorMessage = String(localized: "HTML report not found for \(task.displayNumber)")
         }
     }
 
@@ -4400,7 +4462,7 @@ public final class K9Store {
 
     public func revealWorktreeInFinder(for task: TaskRecord) {
         guard let worktreePath = task.worktreePath, !worktreePath.isEmpty else {
-            errorMessage = String(localized: "No worktree path recorded for \(task.id)")
+            errorMessage = String(localized: "No worktree path recorded for \(task.displayNumber)")
             return
         }
         guard FileManager.default.fileExists(atPath: worktreePath) else {
@@ -4414,7 +4476,7 @@ public final class K9Store {
     public func revealRunDirectoryInFinder(for taskId: String) {
         let dir = client.runsDirectoryURL.appendingPathComponent(taskId, isDirectory: true)
         guard FileManager.default.fileExists(atPath: dir.path) else {
-            errorMessage = String(localized: "Run directory does not exist for \(taskId)")
+            errorMessage = String(localized: "Run directory does not exist for \(displayNumber(of: taskId))")
             return
         }
         NSWorkspace.shared.activateFileViewerSelecting([dir])

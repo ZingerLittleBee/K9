@@ -2159,7 +2159,27 @@ struct InspectorView: View {
             }
         }()
         let nextTask = isYours ? store.nextWaitingItem(after: task.id)?.task : nil
+        let handoff = isYours ? store.turnHandoff.flatMap { $0.nextItemId == "task-\(task.id)" ? $0 : nil } : nil
         return VStack(alignment: .leading, spacing: 10) {
+            if let handoff {
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.k9Icon(12, weight: .semibold))
+                        .foregroundStyle(K9Hue.green.symbolColor)
+                    Text(handoff.message)
+                        .font(.k9(.meta, weight: .medium))
+                        .foregroundStyle(K9Hue.green.textColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(K9Hue.green.softFillColor)
+                )
+                .accessibilityElement(children: .combine)
+            }
             HStack(alignment: .center, spacing: 8) {
                 HStack(spacing: 6) {
                     Circle()

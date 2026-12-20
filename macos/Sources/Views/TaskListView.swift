@@ -203,7 +203,9 @@ struct TaskListView: View {
     @ViewBuilder
     private func overviewList(selectedTaskId: String?, selectedDraftId: Int?, windowKey: Bool, scheme: ColorScheme) -> some View {
         let owner = store.overviewOwner
-        let items = store.overviewItems.filter { $0.group.owner == owner }
+        let handledRow = store.turnHandoff.flatMap { $0.showsHandledRow && $0.handled.group.owner == owner ? $0 : nil }
+        let handledId = handledRow?.handled.id
+        let items = Self.inserting(handledRow, into: store.overviewItems.filter { $0.group.owner == owner })
         if items.isEmpty {
             if store.searchQuery.isEmpty {
                 switch owner {
@@ -243,13 +245,20 @@ struct TaskListView: View {
                             Section {
                                 if !collapsed.contains(section.group) {
                                     ForEach(section.items) { item in
-                                        overviewRow(item, selectedTaskId: selectedTaskId, selectedDraftId: selectedDraftId, windowKey: windowKey, scheme: scheme)
+                                        overviewRow(
+                                            item,
+                                            handledOutcome: item.id == handledId ? handledRow?.outcome.label : nil,
+                                            selectedTaskId: selectedTaskId,
+                                            selectedDraftId: selectedDraftId,
+                                            windowKey: windowKey,
+                                            scheme: scheme
+                                        )
                                     }
                                 }
                             } header: {
                                 OverviewSectionHeader(
                                     group: section.group,
-                                    count: section.items.count,
+                                    count: section.items.filter { $0.id != handledId }.count,
                                     isCollapsed: collapsed.contains(section.group),
                                     colorScheme: scheme,
                                     onToggle: { togglesAll in
@@ -270,6 +279,7 @@ struct TaskListView: View {
                     }
                     .padding(.horizontal, 6)
                     .padding(.bottom, 6)
+                    .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: handledId)
                 }
                 .onChange(of: store.selectedTaskId) { _, newId in
                     if let newId {
@@ -289,6 +299,23 @@ struct TaskListView: View {
         }
     }
 
+    private static func inserting(_ handoff: K9TurnHandoff?, into items: [K9OverviewItem]) -> [K9OverviewItem] {
+        guard let handoff, !items.contains(where: { $0.id == handoff.handled.id }) else { return items }
+        let handled = handoff.handled
+        var result = items
+        if let precedingId = handoff.precedingItemId,
+           let index = result.firstIndex(where: { $0.id == precedingId && $0.group == handled.group }) {
+            result.insert(handled, at: index + 1)
+        } else if let index = result.firstIndex(where: { $0.group == handled.group }) {
+            result.insert(handled, at: index)
+        } else if let index = result.firstIndex(where: { $0.group.rawValue > handled.group.rawValue }) {
+            result.insert(handled, at: index)
+        } else {
+            result.append(handled)
+        }
+        return result
+    }
+
     private func overviewSections(_ items: [K9OverviewItem]) -> [(group: K9TurnGroup, items: [K9OverviewItem])] {
         var result: [(group: K9TurnGroup, items: [K9OverviewItem])] = []
         for item in items {
@@ -303,6 +330,7 @@ struct TaskListView: View {
 
     private func overviewRow(
         _ item: K9OverviewItem,
+        handledOutcome: String?,
         selectedTaskId: String?,
         selectedDraftId: Int?,
         windowKey: Bool,
@@ -318,6 +346,7 @@ struct TaskListView: View {
         }()
         return OverviewRowView(
             item: item,
+            handledOutcome: handledOutcome,
             isSelected: isSelected,
             isWindowKey: windowKey,
             repoTag: store.repoTag(for: item.task),
@@ -1317,6 +1346,7 @@ private struct TaskRowContextMenuContent: View {
 
 private struct OverviewRowView: View, Equatable {
     let item: K9OverviewItem
+    let handledOutcome: String?
     let isSelected: Bool
     let isWindowKey: Bool
     let repoTag: String?
@@ -1327,6 +1357,7 @@ private struct OverviewRowView: View, Equatable {
 
     static func == (lhs: OverviewRowView, rhs: OverviewRowView) -> Bool {
         lhs.item == rhs.item
+            && lhs.handledOutcome == rhs.handledOutcome
             && lhs.isSelected == rhs.isSelected
             && lhs.isWindowKey == rhs.isWindowKey
             && lhs.repoTag == rhs.repoTag
@@ -1338,6 +1369,7 @@ private struct OverviewRowView: View, Equatable {
         let primary: Color = isEmphasized ? .white : .primary
         let tertiary: Color = isEmphasized ? Color.white.opacity(0.78) : K9TextColor.tertiary
         let title = item.task?.kind == .pr ? Self.splitTitle(titleText) : (scope: nil, text: titleText)
+        let contentOpacity: Double = handledOutcome == nil ? 1 : 0.5
 
         Button(action: onSelect) {
             HStack(alignment: .center, spacing: 10) {
@@ -1348,6 +1380,7 @@ private struct OverviewRowView: View, Equatable {
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .fill(isEmphasized ? Color.white.opacity(0.18) : K9Surface.subtleFill(colorScheme))
                     )
+                    .opacity(contentOpacity)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title.text)
@@ -1355,14 +1388,20 @@ private struct OverviewRowView: View, Equatable {
                         .foregroundStyle(primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .opacity(contentOpacity)
                     HStack(alignment: .center, spacing: 6) {
                         Text(metaText(scope: title.scope))
                             .font(.k9(.meta))
                             .foregroundStyle(tertiary)
                             .lineLimit(1)
                             .truncationMode(.tail)
+                            .opacity(contentOpacity)
                         Spacer(minLength: 6)
-                        badges(isEmphasized: isEmphasized, tertiary: tertiary)
+                        if let handledOutcome {
+                            handledTag(handledOutcome)
+                        } else {
+                            badges(isEmphasized: isEmphasized, tertiary: tertiary)
+                        }
                     }
                 }
             }
@@ -1381,12 +1420,32 @@ private struct OverviewRowView: View, Equatable {
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
+        .allowsHitTesting(handledOutcome == nil)
         .onHover { hovering in
             if isHovered != hovering {
                 isHovered = hovering
             }
         }
-        .accessibilityLabel(accessibilityText(title: title.text, scope: title.scope))
+        .accessibilityLabel(
+            handledOutcome.map { "\(title.text), \($0)" } ?? accessibilityText(title: title.text, scope: title.scope)
+        )
+    }
+
+    private func handledTag(_ outcome: String) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: "checkmark")
+                .font(.k9Icon(9, weight: .bold))
+            Text(outcome)
+                .font(.k9(.micro, weight: .semibold))
+        }
+        .foregroundStyle(K9Hue.green.textColor)
+        .padding(.horizontal, 6)
+        .frame(height: 18)
+        .background(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(K9Hue.green.softFillColor)
+        )
+        .fixedSize()
     }
 
     @ViewBuilder

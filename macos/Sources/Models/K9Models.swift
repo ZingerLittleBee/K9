@@ -5533,6 +5533,86 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
     }
 }
 
+public enum K9TurnOutcome: Hashable, Sendable {
+    case approved
+    case merged
+    case closed
+    case archived
+    case held
+    case mergeStarted
+    case rerunStarted
+    case answered
+    case handedToK9
+    case waitingOnOthers
+    case handled
+
+    public var label: String {
+        switch self {
+        case .approved: return String(localized: "turn.outcome.approved", defaultValue: "Approved")
+        case .merged: return String(localized: "turn.outcome.merged", defaultValue: "Merged")
+        case .closed: return String(localized: "turn.outcome.closed", defaultValue: "Closed")
+        case .archived: return String(localized: "turn.outcome.archived", defaultValue: "Archived")
+        case .held: return String(localized: "turn.outcome.held", defaultValue: "Held")
+        case .mergeStarted: return String(localized: "turn.outcome.mergeStarted", defaultValue: "Merge Started")
+        case .rerunStarted: return String(localized: "turn.outcome.rerunStarted", defaultValue: "Rerun Started")
+        case .answered: return String(localized: "turn.outcome.answered", defaultValue: "Answered")
+        case .handedToK9: return String(localized: "turn.outcome.handedToK9", defaultValue: "Handed to K9")
+        case .waitingOnOthers: return String(localized: "turn.outcome.waitingOnOthers", defaultValue: "Waiting on Others")
+        case .handled: return String(localized: "turn.outcome.handled", defaultValue: "Handled")
+        }
+    }
+
+    public static func after(_ previous: K9TurnGroup, task: TaskRecord?, newGroup: K9TurnGroup?) -> K9TurnOutcome {
+        guard let task, task.status != .archived else {
+            switch task?.archiveReason {
+            case "merged_k9", "auto_merged_k9", "external_merged", "merged_local", "linked_pr_merged":
+                return .merged
+            case "closed_k9", "external_closed", "rejected":
+                return .closed
+            case nil:
+                return previous == .merge ? .merged : .archived
+            default:
+                return .archived
+            }
+        }
+        if task.status == .onHold {
+            return .held
+        }
+        switch newGroup?.owner {
+        case .k9:
+            switch previous {
+            case .decideAfterRun, .approveRun, .issueDirection, .evaluation:
+                return .approved
+            case .merge:
+                return .mergeStarted
+            case .failed:
+                return .rerunStarted
+            case .answer:
+                return .answered
+            default:
+                return .handedToK9
+            }
+        case .others:
+            return .waitingOnOthers
+        case .you, nil:
+            return .handled
+        }
+    }
+}
+
+public struct K9TurnHandoff: Equatable, Sendable {
+    public let handled: K9OverviewItem
+    public let precedingItemId: String?
+    public let outcome: K9TurnOutcome
+    public let nextItemId: String
+    public var showsHandledRow: Bool
+
+    public var message: String {
+        let number = handled.task?.displayNumber ?? ""
+        return String(localized: "\(outcome.label) \(number). This is the next task waiting on you.")
+    }
+}
+
 public enum K9OverviewItem: Identifiable, Hashable, Sendable {
     case task(TaskRecord, K9TurnGroup, draftCount: Int)
     case draft(DraftRecord, TaskRecord?)
