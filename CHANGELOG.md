@@ -4,6 +4,8 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-21
+
 ### Added
 
 - New comments from other people on tracked PRs and issues, including reviews and inline review comments, are shown in K9.app and the terminal board: an unread count on task rows, a blue dot on the Pull Requests and Issues sidebar rows, a Comments filter sorted by the latest comment, and a Comments card in the inspector. Each comment in the Comments card shows whether K9 has read it (K9 Read, K9 Reading, Waiting for K9 or Not Read by K9, with the reason on hover), and your own replies appear there marked You. K9 refreshes them on every tick for every open item it tracks, and they count as read once you view them in the inspector or the reader, or once a K9 run has read them. Your own replies never count as unread.

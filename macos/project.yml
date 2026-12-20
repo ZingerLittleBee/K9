@@ -60,7 +60,7 @@ targets:
         INFOPLIST_KEY_NSAppleEventsUsageDescription: A program running within K9 would like to use AppleScript.
         INFOPLIST_KEY_NSMicrophoneUsageDescription: A program running within K9 would like to use your microphone.
         INFOPLIST_KEY_NSCameraUsageDescription: A program running within K9 would like to use the camera.
-        MARKETING_VERSION: "0.1.0"
+        MARKETING_VERSION: "0.2.0"
         CURRENT_PROJECT_VERSION: "$(MARKETING_VERSION)"
         COMBINE_HIDPI_IMAGES: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
