@@ -894,14 +894,11 @@ public final class K9Store {
             if lhs.group != rhs.group {
                 return lhs.group.rawValue < rhs.group.rawValue
             }
-            if lhs.group.owner == .you {
-                let left = lhs.task.updatedAtDate ?? .distantPast
-                let right = rhs.task.updatedAtDate ?? .distantPast
-                if left != right {
-                    return left > right
-                }
-            } else if lhs.task.number != rhs.task.number {
+            if lhs.task.number != rhs.task.number {
                 return lhs.task.number > rhs.task.number
+            }
+            if lhs.task.createdAt != rhs.task.createdAt {
+                return lhs.task.createdAt > rhs.task.createdAt
             }
             return lhs.task.id < rhs.task.id
         }

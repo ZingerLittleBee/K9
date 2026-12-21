@@ -18,6 +18,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 
 ### Fixed
 
+- Rows in the overview's Your Turn groups keep their place: they are ordered by PR or issue number, newest first, like the other groups, instead of jumping to the top whenever K9 touched the task, for example when its Rex tab opened or closed or a poll refreshed it.
 - A local or ad-hoc task no longer stays at Ready for PR after someone opens a PR from its branch outside K9. On the next poll K9 hands the task off to that PR, or archives it as merged when that PR has already merged. It waits until the task's Rex tab has closed, and keeps the task when the branch has commits or uncommitted changes that are not in the PR.
 - A local task based on another PR's branch moves onto the branch that PR merged into, so Create PR no longer fails with "unknown revision" after the parent PR merges. When the base branch is not on GitHub, Create PR now says so.
 - Markdown tables in comments, issue descriptions and reports no longer draw rows on top of each other when a cell wraps onto several lines.
