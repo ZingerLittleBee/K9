@@ -162,11 +162,29 @@ struct TaskCommentsCardView: View {
         }
     }
 
-    @ViewBuilder
+    private var canComment: Bool {
+        task.acceptsGitHubComments
+    }
+
     private var cardContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            commentList
+            if canComment {
+                if !entries.isEmpty || response == nil {
+                    Divider()
+                }
+                K9GitHubCommentComposer(store: store, task: task)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var commentList: some View {
         if entries.isEmpty {
             if response != nil {
-                statusLine(String(localized: "No comments to show"))
+                if !canComment {
+                    statusLine(String(localized: "No comments to show"))
+                }
             } else if loadFailed {
                 statusLine(String(localized: "Couldn't load comments"))
             } else {

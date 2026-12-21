@@ -722,6 +722,18 @@ private struct CommentThreadView: View {
                             .foregroundStyle(K9TextColor.secondary)
                             .padding(.top, 2)
                         }
+                        if task.acceptsGitHubComments {
+                            K9GitHubCommentComposer(store: store, task: task)
+                                .padding(12)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(K9Surface.cardFill(colorScheme))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                                )
+                        }
                     }
                     .padding(.horizontal, horizontalPadding)
                     .padding(.top, 16)

@@ -1201,6 +1201,7 @@ struct SettingsView: View {
 
     private func languageCard(_ filter: SettingsFilter) -> some View {
         let showReport = store.settings != nil && filter.row("reportLanguage")
+        let showGitHub = store.settings != nil && filter.row("githubLanguage")
         let showInterface = filter.row("interfaceLanguage")
         let showTextSize = filter.row("textSize")
         let showNotifications = store.settings != nil && filter.row("notifications")
@@ -1216,8 +1217,31 @@ struct SettingsView: View {
                     )
                 }
             }
-            if showInterface {
+            if let settings = store.settings, showGitHub {
                 if showReport {
+                    SettingsRowDivider()
+                }
+                row("githubLanguage", filter) {
+                    Picker(filter.title("githubLanguage"), selection: Binding(
+                        get: { stringValue("github_language", K9GitHubLanguage.code(settings.values.githubLanguage)) },
+                        set: { newValue in
+                            apply(["github_language": .string(newValue)], row: "githubLanguage")
+                        }
+                    )) {
+                        ForEach(K9GitHubLanguage.options, id: \.code) { option in
+                            Text(verbatim: option.title)
+                                .tag(option.code)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
+                    .disabled(!canWrite)
+                }
+            }
+            if showInterface {
+                if showReport || showGitHub {
                     SettingsRowDivider()
                 }
                 let targetLocalization = interfaceLanguage.resolvedLocalization(systemLocalization: systemLocalization)
@@ -1275,7 +1299,7 @@ struct SettingsView: View {
                 }
             }
             if showTextSize {
-                if showReport || showInterface {
+                if showReport || showGitHub || showInterface {
                     SettingsRowDivider()
                 }
                 SettingsRow(title: filter.title("textSize"), detail: filter.detail("textSize")) {
@@ -1291,7 +1315,7 @@ struct SettingsView: View {
                 }
             }
             if let settings = store.settings, showNotifications {
-                if showReport || showInterface || showTextSize {
+                if showReport || showGitHub || showInterface || showTextSize {
                     SettingsRowDivider()
                 }
                 row("notifications", filter) {
@@ -2280,8 +2304,13 @@ struct SettingsView: View {
         )
         add(
             "reportLanguage", .language, String(localized: "Report Language"),
-            String(localized: "Language for task summaries, decision cards and K9 Agent replies. Comments, replies, PR titles and descriptions posted to GitHub are always in English."),
+            String(localized: "Language for task summaries, decision cards and K9 Agent replies. Comments, replies, PR titles and descriptions that agents write for GitHub are in English."),
             ["report_language", "简体中文", "English"]
+        )
+        add(
+            "githubLanguage", .language, String(localized: "GitHub Language"),
+            String(localized: "Comments you write in K9 are translated into this language, and you check them before they're posted."),
+            ["github_language", "GitHub", "comment", "translate"] + K9GitHubLanguage.options.map(\.title)
         )
         add(
             "notifications", .language, String(localized: "System Notifications"),

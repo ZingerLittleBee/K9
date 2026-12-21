@@ -323,7 +323,7 @@ public final class K9Store {
     public private(set) var isRunningReflect: Bool = false
     public var decisionLogByTaskId: [String: [DecisionLogEntry]] = [:]
     public var taskApiUsageByTaskId: [String: TaskApiUsage] = [:]
-    public private(set) var taskCommentsByTaskId: [String: TaskCommentsResponse] = [:]
+    public internal(set) var taskCommentsByTaskId: [String: TaskCommentsResponse] = [:]
     @ObservationIgnored private var commentsReadRequests: [String: String] = [:]
     public internal(set) var commentFeed: [CommentFeedItem] = []
     public internal(set) var hasLoadedCommentFeed = false
@@ -347,6 +347,7 @@ public final class K9Store {
     public internal(set) var commentTranslations: [String: K9CommentTranslationState] = [:]
     public internal(set) var commentSummaries: [String: K9CommentSummaryState] = [:]
     public internal(set) var originalCommentIds: Set<String> = []
+    public internal(set) var githubCommentDrafts: [String: K9GitHubCommentDraft] = [:]
     @ObservationIgnored var commentNeedsTranslation: [String: Bool] = [:]
     @ObservationIgnored var keptUnreadCommentIds: Set<String> = []
     @ObservationIgnored var commentFeedLoadedSignature: Int?
@@ -5032,7 +5033,7 @@ public final class K9Store {
         }
     }
 
-    private func applySnapshot(_ incoming: ServerSnapshot) {
+    func applySnapshot(_ incoming: ServerSnapshot) {
         let finishedWorkbenchTurns = trackFinishedWorkbenchTurns(incoming)
         projectDraftCenter.observe(incoming, store: self)
         let wasChannelReady = setupCenter.apiChannelReady

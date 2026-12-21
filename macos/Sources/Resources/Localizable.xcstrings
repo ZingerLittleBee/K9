@@ -14704,23 +14704,6 @@
         }
       }
     },
-    "Language for task summaries, decision cards and K9 Agent replies. Comments, replies, PR titles and descriptions posted to GitHub are always in English.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Language for task summaries, decision cards and K9 Agent replies. Comments, replies, PR titles and descriptions posted to GitHub are always in English."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "任务摘要、决策卡和 K9 Agent 回复使用的语言。发到 GitHub 的评论、回复以及 PR 标题和正文都用英文。"
-          }
-        }
-      }
-    },
     "Leave empty to detect the default branch from origin.": {
       "extractionState": "manual",
       "localizations": {
@@ -39484,6 +39467,380 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 有新回复"
+          }
+        }
+      }
+    },
+    "Comment in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comment in %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 评论"
+          }
+        }
+      }
+    },
+    "Comment on GitHub": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comment on GitHub"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 GitHub 上评论"
+          }
+        }
+      }
+    },
+    "Edit it before posting if you like": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit it before posting if you like"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发布前可以直接修改"
+          }
+        }
+      }
+    },
+    "Posted in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posted in %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以 %@ 发布"
+          }
+        }
+      }
+    },
+    "Write what you want to say, in any language. K9 translates it into %@ for you to check before posting.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write what you want to say, in any language. K9 translates it into %@ for you to check before posting."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用任何语言写下你想说的，K9 会翻译成 %@，你确认后再发布。"
+          }
+        }
+      }
+    },
+    "What you want to say": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What you want to say"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你想说的内容"
+          }
+        }
+      }
+    },
+    "Translate to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translate to %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "翻译成 %@"
+          }
+        }
+      }
+    },
+    "Translate (⌘Return)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translate (⌘Return)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "翻译（⌘Return）"
+          }
+        }
+      }
+    },
+    "Your notes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your notes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原文"
+          }
+        }
+      }
+    },
+    "Edit Notes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Notes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修改原文"
+          }
+        }
+      }
+    },
+    "Translate Again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translate Again"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新翻译"
+          }
+        }
+      }
+    },
+    "Posting…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posting…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在发布…"
+          }
+        }
+      }
+    },
+    "Post to GitHub": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Post to GitHub"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发布到 GitHub"
+          }
+        }
+      }
+    },
+    "Posts publicly on GitHub as you (⌘Return). K9 can't undo it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posts publicly on GitHub as you (⌘Return). K9 can't undo it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以你的身份公开发布到 GitHub（⌘Return），K9 无法撤回。"
+          }
+        }
+      }
+    },
+    "The K9 server didn't return a comment.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The K9 server didn't return a comment."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 服务没有返回评论。"
+          }
+        }
+      }
+    },
+    "Posted your comment on PR #%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posted your comment on PR #%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在 PR #%@ 发布评论"
+          }
+        }
+      }
+    },
+    "Posted your comment on issue #%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posted your comment on issue #%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在 Issue #%@ 发布评论"
+          }
+        }
+      }
+    },
+    "The comment wasn't posted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The comment wasn't posted."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "评论没有发布。"
+          }
+        }
+      }
+    },
+    "Comment Writing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comment Writing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "评论撰写"
+          }
+        }
+      }
+    },
+    "GitHub Language": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub Language"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub 语言"
+          }
+        }
+      }
+    },
+    "Comments you write in K9 are translated into this language, and you check them before they're posted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comments you write in K9 are translated into this language, and you check them before they're posted."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你在 K9 里写的评论会翻译成这种语言，确认后再发布。"
+          }
+        }
+      }
+    },
+    "Language for task summaries, decision cards and K9 Agent replies. Comments, replies, PR titles and descriptions that agents write for GitHub are in English.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language for task summaries, decision cards and K9 Agent replies. Comments, replies, PR titles and descriptions that agents write for GitHub are in English."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务摘要、决策卡和 K9 Agent 回复使用的语言。Agent 写给 GitHub 的评论、回复以及 PR 标题和正文都用英文。"
           }
         }
       }

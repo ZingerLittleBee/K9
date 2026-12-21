@@ -4489,6 +4489,56 @@ public struct CommentSummaryResponse: Decodable, Hashable, Sendable {
     public let summary: TaskCommentSummary?
 }
 
+public struct GitHubCommentComposeResponse: Decodable, Hashable, Sendable {
+    public let language: String
+    public let body: String
+}
+
+public struct GitHubCommentPostResponse: Decodable, Hashable, Sendable {
+    public let url: String?
+    public let comments: TaskCommentsResponse?
+}
+
+public enum K9GitHubLanguage {
+    public static let defaultCode = "en"
+
+    public static let options: [(code: String, title: String)] = [
+        ("en", "English"),
+        ("zh-CN", "简体中文"),
+        ("zh-TW", "繁體中文"),
+        ("ja", "日本語"),
+        ("ko", "한국어"),
+        ("es", "Español"),
+        ("fr", "Français"),
+        ("de", "Deutsch"),
+        ("pt-BR", "Português (Brasil)"),
+        ("ru", "Русский")
+    ]
+
+    public static func code(_ value: String?) -> String {
+        guard let value, options.contains(where: { $0.code == value }) else { return defaultCode }
+        return value
+    }
+
+    public static func title(for value: String?) -> String {
+        let resolved = code(value)
+        return options.first { $0.code == resolved }?.title ?? resolved
+    }
+}
+
+public struct K9GitHubCommentDraft: Hashable, Sendable {
+    public var notes: String = ""
+    public var body: String?
+    public var bodyLanguage: String?
+    public var isComposing = false
+    public var isPosting = false
+    public var error: String?
+
+    public var isEmpty: Bool {
+        notes.isEmpty && body == nil && !isComposing && !isPosting && error == nil
+    }
+}
+
 public enum K9CommentTranslationState: Hashable, Sendable {
     case translating
     case translated(String)
@@ -4539,6 +4589,7 @@ public enum ApiUsagePurpose {
         case "project_draft": return String(localized: "Project Document Draft")
         case "comment_translation": return String(localized: "Comment Translation")
         case "comment_summary": return String(localized: "Comment Summary")
+        case "comment_compose": return String(localized: "Comment Writing")
         case "connection_test": return String(localized: "Connection Test")
         default: return purpose
         }
@@ -4664,6 +4715,7 @@ public struct SettingsValues: Codable, Hashable, Sendable {
     public var draftOnly: Bool
     public var autoPollGithub: Bool
     public var reportLanguage: String
+    public var githubLanguage: String?
     public var macosPopup: Bool
     public var selfAuthors: [String]
     public var selfPrMode: String
@@ -4693,6 +4745,7 @@ public struct SettingsValues: Codable, Hashable, Sendable {
         case draftOnly = "draft_only"
         case autoPollGithub = "auto_poll_github"
         case reportLanguage = "report_language"
+        case githubLanguage = "github_language"
         case macosPopup = "macos_popup"
         case selfAuthors = "self_authors"
         case selfPrMode = "self_pr_mode"
@@ -5228,6 +5281,8 @@ public enum IpcAction: String, Codable, Sendable, CaseIterable {
     case translateComments = "translate_comments"
     case summarizeComments = "summarize_comments"
     case setCommentsRead = "set_comments_read"
+    case composeGitHubComment = "compose_github_comment"
+    case postGitHubComment = "post_github_comment"
     case settingsSetSecret = "settings_set_secret"
     case subscriptionLoginStart = "subscription_login_start"
     case subscriptionLoginRespond = "subscription_login_respond"

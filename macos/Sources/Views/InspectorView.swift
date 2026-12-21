@@ -374,7 +374,7 @@ struct InspectorView: View {
                         relatedPRsCard(task: task)
                     }
 
-                    if task.latestCommentAt != nil {
+                    if task.latestCommentAt != nil || task.acceptsGitHubComments {
                         TaskCommentsCardView(store: store, task: task)
                             .id(Self.commentsAnchorId)
                     }
