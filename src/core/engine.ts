@@ -255,6 +255,7 @@ import {
   isCleanMergeCommit,
   isCommitSha,
   isPathInsideWorktreeRoot,
+  isWorktreeClean,
   markWorktreeSynced,
   mergeLocalBranchIntoBase,
   moveWorktreeToHead,
@@ -8681,6 +8682,194 @@ async function linkIssuesToOpenPRs(
   }
 }
 
+const localHandOffsHeld = new Set<string>();
+
+function isMergedPRTask(task: TaskRecord): boolean {
+  return task.status === "archived" && task.archive_reason !== null && MERGED_ARCHIVE_REASONS.has(task.archive_reason);
+}
+
+function repoPRTasks(config: RepoScopedConfig, db: K9Database): TaskRecord[] {
+  return db
+    .listTasksForRepo(config.repo_key, true)
+    .filter((task) => task.kind === "pr" && taskMatchesRepo(task, config.current_repo));
+}
+
+function retargetLocalTaskBase(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  prTasks: TaskRecord[],
+  openPRs: GitHubPR[] | null,
+  log: LogFn
+): TaskRecord {
+  let current = task;
+  for (let hop = 0; hop < 5; hop += 1) {
+    const base = current.base_branch;
+    if (
+      !base ||
+      base === config.base_branch ||
+      openPRs?.some((pr) => !pr.isCrossRepository && pr.headRefName === base)
+    ) {
+      break;
+    }
+    const parent = prTasks.find(
+      (pr) =>
+        isMergedPRTask(pr) &&
+        (base === `k9/pr-${pr.number}` || (pr.is_cross_repository !== 1 && pr.head_ref_name === base))
+    );
+    const target = parent?.base_branch || config.base_branch;
+    if (!parent || target === base) {
+      break;
+    }
+    current = db.updateTask(current.id, { base_branch: target }) || { ...current, base_branch: target };
+    recordTaskDecision(current.id, {
+      phase: "triage",
+      decision: "base-retargeted",
+      why: `PR #${parent.number}, whose branch ${base} this task was based on, merged into ${target}`,
+      evidence: `pr=${parent.number} from=${base} to=${target}`,
+      result: "retargeted",
+    });
+    log(`${current.id} now bases on ${target}: PR #${parent.number} (${base}) merged`);
+  }
+  return current;
+}
+
+async function localWorkMissingFrom(
+  config: RepoScopedConfig,
+  task: TaskRecord,
+  branch: string,
+  targets: string[]
+): Promise<string | null> {
+  if (task.worktree_path && existsSync(task.worktree_path) && !(await isWorktreeClean(task.worktree_path))) {
+    return `the worktree ${task.worktree_path} has uncommitted changes`;
+  }
+  const tipRes = await runCommand(
+    ["git", "-C", config.repo_path, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`],
+    { timeoutMs: 10000 }
+  );
+  const tip = (tipRes.exitCode === 0 && tipRes.stdout.trim()) || task.head_sha;
+  if (!tip) {
+    return `K9 cannot tell which commit ${branch} is at`;
+  }
+  for (const target of targets) {
+    if (target && (await isAncestorCommit(config.repo_path, tip, target)) === true) {
+      return null;
+    }
+  }
+  return `${branch} is at ${shortSha(tip)}, which the PR does not contain`;
+}
+
+async function handOffLocalTaskToPR(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  openPRs: GitHubPR[],
+  prTasks: TaskRecord[],
+  log: LogFn
+): Promise<void> {
+  const branch = task.head_ref_name || task.branch_name;
+  if (
+    !branch ||
+    task.linked_pr_number !== null ||
+    task.rex_window_id !== null ||
+    K9_WORKING_STATUSES.has(task.status) ||
+    archivingTaskIds.has(task.id)
+  ) {
+    return;
+  }
+  const startedAt = Date.parse(task.created_at);
+  const open = openPRs.find(
+    (pr) => !pr.isCrossRepository && pr.headRefName === branch && Date.parse(pr.createdAt || "") >= startedAt
+  );
+  const merged = open
+    ? null
+    : prTasks.find(
+        (pr) =>
+          isMergedPRTask(pr) &&
+          pr.is_cross_repository !== 1 &&
+          pr.head_ref_name === branch &&
+          Date.parse(pr.created_at) >= startedAt
+      );
+  const pr = open
+    ? { number: open.number, url: open.url, targets: [open.headRefOid] }
+    : merged
+      ? {
+          number: merged.number,
+          url: merged.url,
+          targets: [merged.head_sha || "", `origin/${merged.base_branch || config.base_branch}`],
+        }
+      : null;
+  if (!pr) {
+    return;
+  }
+  if (open && !(await hasCommitObject(config.repo_path, open.headRefOid))) {
+    await fetchOriginBranch(config.repo_path, branch);
+  }
+  const missing = await localWorkMissingFrom(config, task, branch, pr.targets);
+  if (missing) {
+    const mark = `${task.id} ${pr.number} ${missing}`;
+    if (!localHandOffsHeld.has(mark)) {
+      localHandOffsHeld.add(mark);
+      recordTaskDecision(task.id, {
+        phase: "triage",
+        decision: "pr-handoff-held",
+        why: `PR #${pr.number} was opened from ${branch} outside K9, but ${missing}, so K9 keeps this task until the PR has all of its work`,
+        evidence: `pr=${pr.number} branch=${branch}`,
+        result: "kept",
+      });
+      log(`${task.id} keeps its own work: PR #${pr.number} was opened from ${branch}, but ${missing}`);
+    }
+    return;
+  }
+  const latest = db.getTask(task.id);
+  if (
+    !latest ||
+    latest.status === "archived" ||
+    latest.linked_pr_number !== null ||
+    latest.rex_window_id !== null ||
+    K9_WORKING_STATUSES.has(latest.status)
+  ) {
+    return;
+  }
+  const link = { linked_pr_number: pr.number, linked_pr_url: pr.url };
+  db.updateTask(task.id, link);
+  await cleanupAndArchiveTask(
+    config,
+    db,
+    { ...latest, ...link },
+    autoArchive(config, open ? "handed_to_pr" : "linked_pr_merged", String(pr.number)),
+    log
+  );
+  recordTaskDecision(task.id, {
+    phase: "triage",
+    decision: open ? "handed-to-pr" : "linked-pr-merged",
+    why: open
+      ? `PR #${pr.number} was opened from ${branch} outside K9, so the work continues there`
+      : `PR #${pr.number}, opened from ${branch} outside K9, was merged`,
+    evidence: `pr=${pr.number} branch=${branch}`,
+    result: "archived",
+  });
+}
+
+async function reconcileLocalTasksWithPRs(
+  config: RepoScopedConfig,
+  db: K9Database,
+  openPRs: GitHubPR[],
+  log: LogFn
+): Promise<void> {
+  const localTasks = db
+    .listTasksForRepo(config.repo_key)
+    .filter((task) => task.kind === "local" && taskMatchesRepo(task, config.current_repo));
+  if (localTasks.length === 0) {
+    return;
+  }
+  const prTasks = repoPRTasks(config, db);
+  for (const task of localTasks) {
+    const current = retargetLocalTaskBase(config, db, task, prTasks, openPRs, log);
+    await handOffLocalTaskToPR(config, db, current, openPRs, prTasks, log);
+  }
+}
+
 function storeMergedRefs(
   db: K9Database,
   taskId: string,
@@ -9427,6 +9616,11 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
     } catch (err) {
       log(`Issue-PR link error (${config.repo_key}): ${err instanceof Error ? err.message : String(err)}`);
     }
+    try {
+      await reconcileLocalTasksWithPRs(config, db, openPRs, log);
+    } catch (err) {
+      log(`Local task PR link error (${config.repo_key}): ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   if (!known) {
@@ -9914,10 +10108,17 @@ export async function createPRFromIssueAction(
     throw new Error(`Worktree not found for ${taskId}; implement the fix first`);
   }
   const branchName = evalDefaultBranchName(task);
-  const baseBranch = task.base_branch || config.base_branch;
-  const baseRef = resolveBaseRef(task);
+  const based =
+    task.kind === "local" ? retargetLocalTaskBase(config, db, task, repoPRTasks(config, db), null, log) : task;
+  const baseBranch = based.base_branch || config.base_branch;
+  const baseRef = resolveBaseRef(based);
 
   await fetchOriginBranch(config.repo_path, baseBranch);
+  if (!(await hasCommitObject(config.repo_path, `refs/remotes/${baseRef}`))) {
+    throw new Error(
+      `Cannot open a PR for ${taskId}: its base branch ${baseBranch} is not on GitHub. When the PR behind ${baseBranch} merges, K9 moves the task onto the branch it merged into`
+    );
+  }
   const aheadRes = await runCommand(
     ["git", "-C", task.worktree_path, "rev-list", "--count", `${baseRef}..HEAD`],
     { timeoutMs: 15000 }

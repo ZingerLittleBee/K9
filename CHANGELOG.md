@@ -17,6 +17,8 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 
 ### Fixed
 
+- A local or ad-hoc task no longer stays at Ready for PR after someone opens a PR from its branch outside K9. On the next poll K9 hands the task off to that PR, or archives it as merged when that PR has already merged. It waits until the task's Rex tab has closed, and keeps the task when the branch has commits or uncommitted changes that are not in the PR.
+- A local task based on another PR's branch moves onto the branch that PR merged into, so Create PR no longer fails with "unknown revision" after the parent PR merges. When the base branch is not on GitHub, Create PR now says so.
 - Markdown tables in comments, issue descriptions and reports no longer draw rows on top of each other when a cell wraps onto several lines.
 - On macOS 26, an empty AutoFill menu no longer opens under K9's search fields. K9 opts out of Security Code AutoFill, which it has no use for.
 
