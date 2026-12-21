@@ -227,6 +227,7 @@ public struct K9TerminalAppearance: Codable, Equatable, Sendable {
                 builder.withCustom("adjust-cell-height", "\(appearance.lineHeight - 100)%")
             }
             builder.withCustom("scrollback-limit", "10000000")
+            builder.withCustom("scroll-to-bottom", "no-keystroke,no-output")
             builder.withCustom("copy-on-select", "false")
             builder.withCustom("macos-option-as-alt", "true")
         }

@@ -248,6 +248,15 @@ private final class RexStreamRelay: @unchecked Sendable {
         }
     }
 
+    func quietResyncDue(mark: UInt64) {
+        let session = currentSession()
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                session?.quietResyncDue(mark: mark)
+            }
+        }
+    }
+
     private func currentSession() -> K9TerminalSession? {
         lock.lock()
         defer { lock.unlock() }
@@ -373,6 +382,9 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
                 suppressesPixelOnlyResizes: true
             )
             stream.attach(terminal: terminal)
+            stream.setQuietResyncHandler { mark in
+                relay.quietResyncDue(mark: mark)
+            }
             stream.setThemeRequest(appearance.requestedColors(dark: prefersDarkColors))
             self.stream = stream
             self.demoReplay = nil
@@ -528,6 +540,20 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
             stream?.reseedSurface()
             feedDemoReplay()
         }
+    }
+
+    fileprivate func quietResyncDue(mark: UInt64) {
+        guard let stream, viewState.isSurfaceVisible else { return }
+        if isViewportAtBottom, viewState.surface?.hasSelection() != true {
+            stream.resyncWhileQuiet(mark: mark)
+        } else {
+            stream.postponeQuietResync(mark: mark)
+        }
+    }
+
+    private var isViewportAtBottom: Bool {
+        guard let scrollbar = viewState.scrollbar else { return true }
+        return scrollbar.offset + scrollbar.len >= scrollbar.total
     }
 
     private func recordSurface() {

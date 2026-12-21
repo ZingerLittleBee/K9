@@ -15,6 +15,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 
 - The Comments sidebar row shows the unread comment count, replacing the blue dots on the Pull Requests and Issues rows.
 - The task detail header shows the author's avatar in place of the generic person icon.
+- Live Rex no longer scrolls to the bottom when you type while scrolled back through a terminal's history.
 
 ### Fixed
 
@@ -24,6 +25,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - A local task based on another PR's branch moves onto the branch that PR merged into, so Create PR no longer fails with "unknown revision" after the parent PR merges. When the base branch is not on GitHub, Create PR now says so.
 - Markdown tables in comments, issue descriptions and reports no longer draw rows on top of each other when a cell wraps onto several lines.
 - On macOS 26, an empty AutoFill menu no longer opens under K9's search fields. K9 opts out of Security Code AutoFill, which it has no use for.
+- Live Rex no longer keeps showing the cursor in the wrong place, for example on an agent's status line so that what you typed appeared there, until you clicked Resync Terminal. When a visible terminal's output pauses for a second, K9 now resyncs it the same way on its own, at most once every 10 seconds, and waits while you are scrolled back or have text selected.
 
 ## [0.2.0] - 2026-12-21
 

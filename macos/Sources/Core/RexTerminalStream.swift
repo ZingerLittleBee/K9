@@ -174,6 +174,8 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
     private static let sizeWaitSeconds: TimeInterval = 1
     private static let handshakeTimeoutSeconds: TimeInterval = 5
     private static let unreachableGraceSeconds: TimeInterval = 2
+    private static let quietResyncDelay: TimeInterval = 1
+    private static let quietResyncInterval: TimeInterval = 10
     private static let seedPrelude = "\u{18}\u{1B}c\u{1B}]104\u{1B}\\\u{1B}]110\u{1B}\\\u{1B}]111\u{1B}\\\u{1B}]112\u{1B}\\"
     private static let localOnlyReports: Set<Data> = [
         Data("\u{1B}[?997;1n".utf8),
@@ -223,6 +225,14 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
     private var resizedDuringSeed = false
     private var sizeWaitWork: DispatchWorkItem?
     private var seedRetryWork: DispatchWorkItem?
+    private var reseedingLive = false
+
+    private var outputSinceSeed = false
+    private var outputMark: UInt64 = 0
+    private var lastOutputAt = DispatchTime(uptimeNanoseconds: 0)
+    private var lastQuietResyncAt: DispatchTime?
+    private var quietWork: DispatchWorkItem?
+    private var quietResyncHandler: (@Sendable (UInt64) -> Void)?
 
     private var localGrid: RexGrid?
     private var remoteColumns = 0
@@ -301,6 +311,7 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         queue.async {
             guard self.isActive != active else { return }
             self.isActive = active
+            self.scheduleQuietResync(after: Self.quietResyncDelay)
             guard self.started, !self.isShutDown, !self.blockId.isEmpty else { return }
             if active {
                 if self.isRunning {
@@ -354,6 +365,27 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
             self.publish()
             self.control.retryAfterIncompatible()
             self.beginRestart()
+        }
+    }
+
+    func setQuietResyncHandler(_ handler: @escaping @Sendable (UInt64) -> Void) {
+        queue.async {
+            self.quietResyncHandler = handler
+        }
+    }
+
+    func resyncWhileQuiet(mark: UInt64) {
+        queue.async {
+            guard mark == self.outputMark, self.canResyncWhileQuiet else { return }
+            self.lastQuietResyncAt = .now()
+            self.startSeed()
+        }
+    }
+
+    func postponeQuietResync(mark: UInt64) {
+        queue.async {
+            guard mark == self.outputMark else { return }
+            self.scheduleQuietResync(after: Self.quietResyncDelay)
         }
     }
 
@@ -513,6 +545,8 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         seedRetryWork = nil
         unreachableWork?.cancel()
         unreachableWork = nil
+        quietWork?.cancel()
+        quietWork = nil
     }
 
     private func invalidateConnectionWork() {
@@ -529,11 +563,14 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         sizeWaitWork = nil
         seedRetryWork?.cancel()
         seedRetryWork = nil
+        reseedingLive = false
+        quietWork?.cancel()
+        quietWork = nil
     }
 
     private func publish() {
         var next = status
-        next.isLive = phase == .live
+        next.isLive = phase == .live || (phase == .seeding && reseedingLive)
         next.sizeControlledElsewhere = owner == .other && phase != .ended
         guard next != publishedStatus else { return }
         publishedStatus = next
@@ -1021,9 +1058,51 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
             seedBuffer.append(bytes)
         case .live:
             terminal?.receiveReplay(bytes)
+            noteLiveOutput()
         default:
             break
         }
+    }
+
+    private var canResyncWhileQuiet: Bool {
+        phase == .live && outputSinceSeed && isActive && remoteMatchesLocal
+            && !isShutDown && !endedPermanently && !status.hasExited && !isBacklogged
+    }
+
+    private func noteLiveOutput() {
+        outputSinceSeed = true
+        outputMark &+= 1
+        lastOutputAt = .now()
+        if quietWork == nil {
+            scheduleQuietResync(after: Self.quietResyncDelay)
+        }
+    }
+
+    private func scheduleQuietResync(after delay: TimeInterval) {
+        quietWork?.cancel()
+        quietWork = nil
+        guard canResyncWhileQuiet, quietResyncHandler != nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.quietResyncDue()
+        }
+        quietWork = work
+        queue.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func quietResyncDue() {
+        quietWork = nil
+        guard canResyncWhileQuiet, let handler = quietResyncHandler else { return }
+        var due = lastOutputAt + Self.quietResyncDelay
+        if let last = lastQuietResyncAt {
+            due = max(due, last + Self.quietResyncInterval)
+        }
+        let now = DispatchTime.now()
+        if due > now {
+            let wait = Double(due.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000_000
+            scheduleQuietResync(after: wait)
+            return
+        }
+        handler(outputMark)
     }
 
     private func handleRexMessage(_ json: Data) {
@@ -1136,6 +1215,11 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         if isBacklogged {
             terminal?.discardPendingOutput()
         }
+        if phase == .live {
+            reseedingLive = true
+        }
+        quietWork?.cancel()
+        quietWork = nil
         phase = .seeding
         seedAttempt += 1
         let seedId = seedAttempt
@@ -1198,7 +1282,10 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
                 terminal.receiveReplay(seedBuffer)
             }
         }
+        outputSinceSeed = !seedBuffer.isEmpty
+        lastOutputAt = .now()
         seedBuffer = Data()
+        reseedingLive = false
         phase = .live
         seedRaces = 0
         seedFailures = 0
@@ -1214,6 +1301,7 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         }
         publish()
         pushThemeIfPending()
+        scheduleQuietResync(after: Self.quietResyncDelay)
         armReceive()
     }
 
