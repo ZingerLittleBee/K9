@@ -211,6 +211,7 @@ struct TaskCommentsCardView: View {
                     .foregroundStyle(K9Hue.blue.textColor)
                 }
             }
+            .k9LoadsCommentSummary(store: store, task: task)
         }
     }
 

@@ -69,14 +69,8 @@ struct K9CommentSummaryView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let state = store.commentSummaries[task.id]
-        Group {
-            if let state, state.summary != nil || state.isLoading || state.error != nil {
-                card(state)
-            }
-        }
-        .task(id: "\(task.id)|\(K9Store.commentSummaryKey(task))|\(store.connectionState.isConnected)") {
-            await store.ensureCommentSummary(task: task)
+        if let state = store.commentSummaries[task.id], state.summary != nil || state.isLoading || state.error != nil {
+            card(state)
         }
     }
 
@@ -161,5 +155,13 @@ struct K9CommentSummaryView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
+    }
+}
+
+extension View {
+    func k9LoadsCommentSummary(store: K9Store, task: TaskRecord) -> some View {
+        self.task(id: "\(task.id)|\(K9Store.commentSummaryKey(task))|\(store.connectionState.isConnected)") {
+            await store.ensureCommentSummary(task: task)
+        }
     }
 }

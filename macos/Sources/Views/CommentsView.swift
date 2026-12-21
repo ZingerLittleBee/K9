@@ -728,6 +728,7 @@ private struct CommentThreadView: View {
                     .padding(.bottom, 24)
                     .frame(maxWidth: 820, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .k9LoadsCommentSummary(store: store, task: task)
                 }
                 .task(id: "\(item.id)|\(response != nil)") {
                     try? await Task.sleep(for: .milliseconds(60))
