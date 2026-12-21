@@ -827,10 +827,13 @@ private struct CommentThreadView: View {
                         .fixedSize()
                 }
                 if !task.author.isEmpty, !task.isLocal {
-                    Text(String(localized: "opened by \(task.author)"))
-                        .font(.k9(.caption))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .lineLimit(1)
+                    HStack(alignment: .center, spacing: 5) {
+                        K9AvatarView(login: task.author, size: 18)
+                        Text(String(localized: "opened by \(task.author)"))
+                            .font(.k9(.caption))
+                            .foregroundStyle(K9TextColor.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 if task.isPR, let additions = task.additions, let deletions = task.deletions {
                     K9DiffStat(additions: additions, deletions: deletions)
