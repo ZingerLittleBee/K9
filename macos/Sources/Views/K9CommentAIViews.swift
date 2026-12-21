@@ -160,7 +160,7 @@ struct K9CommentSummaryView: View {
 
 extension View {
     func k9LoadsCommentSummary(store: K9Store, task: TaskRecord) -> some View {
-        self.task(id: "\(task.id)|\(K9Store.commentSummaryKey(task))|\(store.connectionState.isConnected)") {
+        self.task(id: "\(task.id)|\(store.commentSummaryKey(task))|\(store.connectionState.isConnected)") {
             await store.ensureCommentSummary(task: task)
         }
     }

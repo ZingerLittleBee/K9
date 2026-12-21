@@ -123,13 +123,14 @@ extension K9Store {
         Task { await ensureCommentTranslations(taskId: taskId, entries: [entry]) }
     }
 
-    static func commentSummaryKey(_ task: TaskRecord) -> String {
-        "\(K9CommentLanguage.target)|\(task.latestCommentAt ?? "")"
+    func commentSummaryKey(_ task: TaskRecord) -> String {
+        let newestOwn = taskCommentsByTaskId[task.id]?.comments.filter(\.mine).map(\.createdAt).max() ?? ""
+        return "\(K9CommentLanguage.target)|\(task.latestCommentAt ?? "")|\(newestOwn)"
     }
 
     func ensureCommentSummary(task: TaskRecord, force: Bool = false) async {
         guard connectionState.isConnected, !K9DemoMode.isEnabled, task.latestCommentAt != nil else { return }
-        let sourceKey = Self.commentSummaryKey(task)
+        let sourceKey = commentSummaryKey(task)
         let existing = commentSummaries[task.id]
         if !force, let existing, existing.sourceKey == sourceKey {
             return
