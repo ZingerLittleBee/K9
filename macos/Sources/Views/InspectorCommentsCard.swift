@@ -80,6 +80,10 @@ struct TaskCommentsCardView: View {
         isConnected && task.hasUnreadComments && isOpenedByUser && isExpanded && isOnScreen && isWindowActive
     }
 
+    private var translationKey: String {
+        "\(task.id)|\(isExpanded)|\(isConnected)|" + displayedEntries.map(\.id).joined(separator: ",")
+    }
+
     private var markReadKey: String {
         [
             task.id,
@@ -146,6 +150,10 @@ struct TaskCommentsCardView: View {
                 loadFailed = !loaded
             }
         }
+        .task(id: translationKey) {
+            guard isExpanded, response != nil else { return }
+            await store.ensureCommentTranslations(taskId: task.id, entries: displayedEntries)
+        }
         .task(id: markReadKey) {
             guard shouldMarkRead else { return }
             try? await Task.sleep(for: .seconds(1.5))
@@ -173,6 +181,7 @@ struct TaskCommentsCardView: View {
             }
         } else {
             LazyVStack(alignment: .leading, spacing: 8) {
+                K9CommentSummaryView(store: store, task: task)
                 ForEach(displayedEntries) { entry in
                     if entry.id == entries.first?.id {
                         entryRow(entry)
@@ -276,9 +285,7 @@ struct TaskCommentsCardView: View {
             }
 
             if !entry.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                K9MarkdownBody(markdown: entry.body)
-                    .equatable()
-                    .opacity(entry.mine ? 0.72 : 1)
+                K9CommentBodyView(store: store, taskId: task.id, entry: entry)
             }
         }
         .padding(10)

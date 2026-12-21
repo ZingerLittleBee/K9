@@ -48,7 +48,11 @@ extension TaskCommentEntry {
     }
 
     var plainPreview: String {
-        var text = body
+        Self.plainPreview(body)
+    }
+
+    static func plainPreview(_ markdown: String) -> String {
+        var text = markdown
         let rules: [(String, String)] = [
             ("(?s)<!--.*?-->", " "),
             ("(?s)```.*?```", " "),

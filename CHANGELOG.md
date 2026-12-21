@@ -7,6 +7,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 ### Added
 
 - A Comments page in K9.app (⌘7) lists the latest comments other people left on your tracked PRs and issues, newest first and grouped by day, with the commenter's avatar, the item and a preview. It filters by All, Unread, PR and Issue, searches authors, text and numbers, and can mark everything as read. Clicking a comment shows the whole thread next to the list and marks it read; Open Task, a double-click or Return opens the task with that comment highlighted in its Comments card. Avatars are cached on disk and revalidated weekly.
+- Comments written in another language are translated by K9 into K9.app's interface language, in the Comments page and in the inspector's Comments card, and Show Original switches each one back. A Discussion Summary above the thread sums up what was asked, what is still open and what you already answered, in the same language. Both use the API channel, show up as Comment Translation and Comment Summary in the usage breakdown, and are cached, so each comment is translated once and the summary only runs again after a new comment.
 
 ### Changed
 

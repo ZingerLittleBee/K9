@@ -260,6 +260,7 @@ private struct CommentFeedColumn: View {
                                 CommentFeedRowView(
                                     item: item,
                                     line: taskLine(for: item),
+                                    preview: store.translatedText(for: item.entry).map(TaskCommentEntry.plainPreview) ?? item.entry.plainPreview,
                                     isSelected: item.id == selectedId,
                                     isWindowKey: windowKey,
                                     colorScheme: scheme,
@@ -463,6 +464,7 @@ private struct CommentTaskLine: Equatable {
 private struct CommentFeedRowView: View, Equatable {
     let item: CommentFeedItem
     let line: CommentTaskLine
+    let preview: String
     let isSelected: Bool
     let isWindowKey: Bool
     let colorScheme: ColorScheme
@@ -474,6 +476,7 @@ private struct CommentFeedRowView: View, Equatable {
     static func == (lhs: CommentFeedRowView, rhs: CommentFeedRowView) -> Bool {
         lhs.item == rhs.item
             && lhs.line == rhs.line
+            && lhs.preview == rhs.preview
             && lhs.isSelected == rhs.isSelected
             && lhs.isWindowKey == rhs.isWindowKey
             && lhs.colorScheme == rhs.colorScheme
@@ -485,7 +488,6 @@ private struct CommentFeedRowView: View, Equatable {
         let primary: Color = isEmphasized ? .white : .primary
         let secondary: Color = isEmphasized ? Color.white.opacity(0.86) : K9TextColor.secondary
         let tertiary: Color = isEmphasized ? Color.white.opacity(0.74) : K9TextColor.tertiary
-        let preview = entry.plainPreview
         let avatarSide = K9TextScale.shared.scaled(26)
 
         Button {
@@ -699,6 +701,7 @@ private struct CommentThreadView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         titleBlock
+                        K9CommentSummaryView(store: store, task: task)
                         Text(String(localized: "Comments · \(String(entries.count))"))
                             .font(.k9(.caption, weight: .semibold))
                             .foregroundStyle(K9TextColor.secondary)
@@ -743,6 +746,15 @@ private struct CommentThreadView: View {
         .task(id: fetchKey) {
             await store.fetchTaskComments(for: task.id)
         }
+        .task(id: translationKey(entries)) {
+            guard response != nil else { return }
+            await store.ensureCommentTranslations(taskId: task.id, entries: entries)
+        }
+    }
+
+    private func translationKey(_ entries: [TaskCommentEntry]) -> String {
+        guard response != nil else { return "" }
+        return "\(task.id)|\(store.connectionState.isConnected)|" + entries.map(\.id).joined(separator: ",")
     }
 
     private var kindPrefix: String? {
@@ -873,9 +885,7 @@ private struct CommentThreadView: View {
             }
 
             if !entry.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                K9MarkdownBody(markdown: entry.body)
-                    .equatable()
-                    .opacity(entry.mine ? 0.72 : 1)
+                K9CommentBodyView(store: store, taskId: task.id, entry: entry)
             }
         }
         .padding(12)

@@ -335,6 +335,10 @@ public final class K9Store {
         }
     }
     public internal(set) var commentFocus: K9CommentFocus?
+    public internal(set) var commentTranslations: [String: K9CommentTranslationState] = [:]
+    public internal(set) var commentSummaries: [String: K9CommentSummaryState] = [:]
+    public internal(set) var originalCommentIds: Set<String> = []
+    @ObservationIgnored var commentNeedsTranslation: [String: Bool] = [:]
     @ObservationIgnored var keptUnreadCommentIds: Set<String> = []
     @ObservationIgnored var commentFeedLoadedSignature: Int?
     @ObservationIgnored var isFetchingCommentFeed = false

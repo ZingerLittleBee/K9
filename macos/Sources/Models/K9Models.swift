@@ -4448,6 +4448,61 @@ public enum K9CommentFilter: String, CaseIterable, Identifiable, Hashable, Senda
     }
 }
 
+public struct TaskCommentTranslation: Decodable, Hashable, Sendable {
+    public let commentId: String
+    public let sameLanguage: Bool
+    public let text: String
+
+    enum CodingKeys: String, CodingKey {
+        case commentId = "comment_id"
+        case sameLanguage = "same_language"
+        case text
+    }
+}
+
+public struct CommentTranslationsResponse: Decodable, Hashable, Sendable {
+    public let language: String
+    public let translations: [TaskCommentTranslation]
+}
+
+public struct TaskCommentSummary: Decodable, Hashable, Sendable {
+    public let language: String
+    public let summary: String
+    public let points: [String]
+    public let commentCount: Int
+    public let latestCommentAt: String?
+    public let generatedAt: String
+    public let provider: String
+
+    enum CodingKeys: String, CodingKey {
+        case language
+        case summary
+        case points
+        case commentCount = "comment_count"
+        case latestCommentAt = "latest_comment_at"
+        case generatedAt = "generated_at"
+        case provider
+    }
+}
+
+public struct CommentSummaryResponse: Decodable, Hashable, Sendable {
+    public let summary: TaskCommentSummary?
+}
+
+public enum K9CommentTranslationState: Hashable, Sendable {
+    case translating
+    case translated(String)
+    case sameLanguage
+    case failed(String)
+}
+
+public struct K9CommentSummaryState: Hashable, Sendable {
+    public var sourceKey: String
+    public var summary: TaskCommentSummary?
+    public var isLoading: Bool
+    public var error: String?
+}
+
 public struct K9CommentFocus: Hashable, Sendable {
     public let taskId: String
     public let commentId: String
@@ -4482,6 +4537,8 @@ public enum ApiUsagePurpose {
         case "decision_summary": return String(localized: "Decision Summary")
         case "k9_agent": return String(localized: "K9 Agent")
         case "project_draft": return String(localized: "Project Document Draft")
+        case "comment_translation": return String(localized: "Comment Translation")
+        case "comment_summary": return String(localized: "Comment Summary")
         case "connection_test": return String(localized: "Connection Test")
         default: return purpose
         }
@@ -5168,6 +5225,8 @@ public enum IpcAction: String, Codable, Sendable, CaseIterable {
     case getTaskApiUsage = "get_task_api_usage"
     case getTaskComments = "get_task_comments"
     case getCommentFeed = "get_comment_feed"
+    case translateComments = "translate_comments"
+    case summarizeComments = "summarize_comments"
     case setCommentsRead = "set_comments_read"
     case settingsSetSecret = "settings_set_secret"
     case subscriptionLoginStart = "subscription_login_start"
