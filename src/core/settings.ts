@@ -4,6 +4,7 @@ import { agentBudgetBlocked, agentModelProblem, agentProviderLabel } from "./age
 import {
   deviceInstallCommandProblem,
   previewCommandProblem,
+  GITHUB_LANGUAGES,
   loadConfig,
   writeConfigEdits,
   writeSecret,
@@ -92,6 +93,7 @@ export interface SettingsValues {
   draft_only: boolean;
   auto_poll_github: boolean;
   report_language: string;
+  github_language: string;
   macos_popup: boolean;
   self_authors: string[];
   self_pr_mode: SelfPRMode;
@@ -657,6 +659,7 @@ function settingsValues(config: K9Config): SettingsValues {
     draft_only: config.draft_only,
     auto_poll_github: config.auto_poll_github,
     report_language: config.report_language,
+    github_language: config.github_language,
     macos_popup: config.notifications.macos_popup,
     self_authors: config.pr_policy.self_authors,
     self_pr_mode: config.pr_policy.self_pr_mode,
@@ -986,6 +989,7 @@ const SETTING_RULES: Record<string, SettingRule> = {
   draft_only: rule(flag),
   auto_poll_github: rule(flag),
   report_language: rule(oneOf(["zh-CN", "en"])),
+  github_language: rule(oneOf(Object.keys(GITHUB_LANGUAGES))),
   "notifications.macos_popup": rule(flag),
   "pr_policy.self_authors": rule(githubLogins),
   "pr_policy.self_pr_mode": rule(oneOf(["track_only", "ignore", "auto"])),

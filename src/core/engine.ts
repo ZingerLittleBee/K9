@@ -9851,11 +9851,73 @@ export async function approveDraftAction(
     }
     return resolved;
   }
-  await postComment(config.repo, draft.target_type, draft.target_number, finalBody);
-  if (task?.status === "on_hold" && typeof task.hold_comment_count === "number") {
-    db.updateTask(task.id, { hold_comment_count: task.hold_comment_count + 1 });
-  }
+  await postTaskComment(config, db, task, draft.target_type, draft.target_number, finalBody);
   return db.resolveDraft(draftId, "approved", finalBody)!;
+}
+
+async function postTaskComment(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  type: "pr" | "issue",
+  number: number,
+  body: string
+): Promise<string | null> {
+  const url = await postComment(config.repo, type, number, body);
+  const latest = db.getTask(task.id);
+  if (latest?.status === "on_hold" && typeof latest.hold_comment_count === "number") {
+    db.updateTask(latest.id, { hold_comment_count: latest.hold_comment_count + 1 });
+  }
+  return url;
+}
+
+export async function postGitHubCommentAction(
+  cfg: K9Config,
+  db: K9Database,
+  taskId: string,
+  body: string,
+  log: LogFn = () => {}
+): Promise<{ task: TaskRecord; url: string | null }> {
+  const task = taskId ? db.getTask(taskId) : null;
+  if (!task) {
+    throw new Error(taskId ? `Task ${taskId} not found` : "task_id is required");
+  }
+  if (!hasGitHubItem(task)) {
+    throw new Error(`${taskId} has no GitHub issue or pull request to comment on`);
+  }
+  const text = body.trim();
+  if (!text) {
+    throw new Error("The comment is empty");
+  }
+  const config = scopeConfigForTask(cfg, task);
+  if (!config.repo) {
+    throw new Error(`${taskId} belongs to a repository without a GitHub remote`);
+  }
+  const type = task.kind === "pr" ? "pr" : "issue";
+  const url = await postTaskComment(config, db, task, type, task.number, text);
+  recordTaskDecision(task.id, {
+    phase: "github-comment",
+    decision: "posted",
+    why: text.replace(/\s+/g, " ").slice(0, 120),
+    evidence: url ?? `${type} #${task.number}`,
+    result: "posted",
+  });
+  log(`Posted a comment on ${type} #${task.number} for ${task.id}`);
+  try {
+    await refreshCommentActivity(
+      db,
+      config.repo,
+      config.pr_policy.self_authors,
+      task.id,
+      new Date().toISOString(),
+      task.kind === "pr" ? handedIssuesByPR(db.listTasks(true)).get(handedIssueKey(task)) || [] : [],
+      log
+    );
+    db.setGitHubSyncedAt(task.id, new Date().toISOString());
+  } catch (err) {
+    log(`Could not refresh comments on ${task.id} after posting: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return { task: db.getTask(task.id) || task, url };
 }
 
 export function dismissDraftAction(db: K9Database, draftId: number): DraftRecord {

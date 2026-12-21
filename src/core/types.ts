@@ -25,6 +25,7 @@ export type ApiUsagePurpose =
   | "project_draft"
   | "comment_translation"
   | "comment_summary"
+  | "comment_compose"
   | "connection_test";
 
 export type ApiPriceSource = "custom" | "catalog" | "unknown" | "subscription";
@@ -279,6 +280,7 @@ export interface K9Config {
   draft_only: boolean;
   auto_poll_github: boolean;
   report_language: string;
+  github_language: string;
   notifications: {
     macos_popup: boolean;
   };
@@ -674,6 +676,17 @@ export interface CommentSummary {
 
 export interface CommentSummaryResponse {
   summary: CommentSummary | null;
+}
+
+export interface GitHubCommentComposeResponse {
+  language: string;
+  body: string;
+  provider: string;
+}
+
+export interface GitHubCommentPostResponse {
+  url: string | null;
+  comments: TaskCommentsResponse;
 }
 
 export type DraftKind = "comment" | "close" | "merge";
@@ -1180,6 +1193,8 @@ export const IPC_ACTIONS = [
   "translate_comments",
   "summarize_comments",
   "set_comments_read",
+  "compose_github_comment",
+  "post_github_comment",
   "shutdown",
 ] as const;
 

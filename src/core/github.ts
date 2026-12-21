@@ -1074,7 +1074,7 @@ export async function addIssueLabels(repo: string, number: number, labels: strin
   await runCommand(args, { timeoutMs: 15000 });
 }
 
-export async function postComment(repo: string, type: "pr" | "issue", number: number, body: string): Promise<void> {
+export async function postComment(repo: string, type: "pr" | "issue", number: number, body: string): Promise<string | null> {
   const res = await runCommand(
     ["gh", type, "comment", String(number), "--repo", repo, "--body", body],
     { timeoutMs: 20000 }
@@ -1082,6 +1082,7 @@ export async function postComment(repo: string, type: "pr" | "issue", number: nu
   if (res.exitCode !== 0) {
     throw new Error(`gh ${type} comment #${number} failed: ${res.stderr.trim()}`);
   }
+  return res.stdout.match(/https:\/\/\S+/)?.[0] ?? null;
 }
 
 export async function closeItem(repo: string, type: "pr" | "issue", number: number, comment?: string): Promise<void> {

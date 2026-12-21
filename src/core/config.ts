@@ -64,6 +64,25 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
 
 export const DEFAULT_REPORT_LANGUAGE = "en";
 
+export const GITHUB_LANGUAGES: Record<string, string> = {
+  en: "English",
+  "zh-CN": "Simplified Chinese",
+  "zh-TW": "Traditional Chinese",
+  ja: "Japanese",
+  ko: "Korean",
+  es: "Spanish",
+  fr: "French",
+  de: "German",
+  "pt-BR": "Brazilian Portuguese",
+  ru: "Russian",
+};
+
+export const DEFAULT_GITHUB_LANGUAGE = "en";
+
+export function githubLanguageCode(value: unknown): string {
+  return typeof value === "string" && Object.hasOwn(GITHUB_LANGUAGES, value.trim()) ? value.trim() : DEFAULT_GITHUB_LANGUAGE;
+}
+
 export const DEFAULT_WEB_CONFIG: WebConsoleConfig = {
   enabled: false,
   host: "127.0.0.1",
@@ -568,6 +587,7 @@ function parseConfig(raw: string): K9Config {
       typeof parsed.report_language === "string" && parsed.report_language.trim()
         ? parsed.report_language.trim()
         : DEFAULT_REPORT_LANGUAGE,
+    github_language: githubLanguageCode(parsed.github_language),
     notifications: {
       macos_popup: parsed.notifications?.macos_popup !== false,
     },

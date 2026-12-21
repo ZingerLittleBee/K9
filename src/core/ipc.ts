@@ -297,6 +297,8 @@ export function subscribeToServer(handlers: {
     "refresh_decision_summary",
     "translate_comments",
     "summarize_comments",
+    "compose_github_comment",
+    "post_github_comment",
     "implement_issue",
     "create_pr_from_issue",
     "followup_task",

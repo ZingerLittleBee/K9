@@ -13,7 +13,7 @@ import net from "node:net";
 import { basename, dirname } from "node:path";
 import { agentProviderLabel } from "./agent-model";
 import { commentFeed, markCommentsRead, taskCommentsResponse } from "./comment-activity";
-import { commentLanguage, summarizeComments, translateComments } from "./comment-ai";
+import { commentLanguage, composeGitHubComment, summarizeComments, translateComments } from "./comment-ai";
 import { defaultConfig, ensureK9Home, loadConfig } from "./config";
 import { getTaskConversation, getTaskRexConversations, inspectTaskRexConversations, type ResolvedTaskRexConversation } from "./conversation";
 import { K9Database } from "./db";
@@ -57,6 +57,7 @@ import {
   mergeLocalTaskAction,
   mergePRAction,
   onLaunchRetryDue,
+  postGitHubCommentAction,
   reapCompletedAndStalledRunsDetailed,
   reconcileTaskScreenshotCounts,
   refreshDecisionBriefs,
@@ -1860,6 +1861,21 @@ export async function runServerDaemon(): Promise<void> {
             case "summarize_comments": {
               const taskId = String(req.payload?.task_id || "").trim();
               sendResp(true, await summarizeComments(loadConfig(), db, taskId, commentLanguage(req.payload?.language)));
+              break;
+            }
+            case "compose_github_comment": {
+              const taskId = String(req.payload?.task_id || "").trim();
+              const notes = typeof req.payload?.notes === "string" ? req.payload.notes : "";
+              sendResp(true, await composeGitHubComment(loadConfig(), db, taskId, notes));
+              break;
+            }
+            case "post_github_comment": {
+              const cfg = loadConfig();
+              const taskId = String(req.payload?.task_id || "").trim();
+              const body = typeof req.payload?.body === "string" ? req.payload.body : "";
+              const { task, url } = await postGitHubCommentAction(cfg, db, taskId, body, log);
+              const snapshot = broadcastSnapshot();
+              sendResp(true, { url, comments: taskCommentsResponse(db, task, commentPending(cfg, db, task)) }, undefined, snapshot);
               break;
             }
             case "set_comments_read": {
