@@ -50,7 +50,7 @@ The generator writes nothing and stops the build when:
 
 Unused manifest entries and unreferenced license files only produce warnings. To keep the manifest current:
 
-- **Bun**: update the `k9` helper section for the new tag (Bun's `LICENSE.md`, `WEBKIT_VERSION` and `TINYCC_COMMIT` and the other library commits in Bun's `scripts/build/deps/`) and the matching files in `third-party/licenses/`, then set `pins.bun`. Also check the crates `bun_runtime` depends on in Bun's `Cargo.lock`: a crate under MPL-2.0 or a BSD license needs its own entry, as cssparser, selectors, dtoa-short, encoding_rs, arrayref and subtle have now.
+- **Bun**: update the `k9` helper section for the new tag (Bun's `LICENSE.md`, `WEBKIT_VERSION` and `TINYCC_COMMIT` and the other library commits in Bun's `scripts/build/deps/`) and the matching files in `third-party/licenses/`, then set `pins.bun` and the `bun` version in `mise.toml`. Also check the crates `bun_runtime` depends on in Bun's `Cargo.lock`: a crate under MPL-2.0 or a BSD license needs its own entry, as cssparser, selectors, dtoa-short, encoding_rs, arrayref and subtle have now.
 - **Sparkle, libghostty-spm, or DisplayLink**: update their entries and `pins.swiftPackages`, or `pins.swiftArtifacts` when an xcframework URL changes. For a new GhosttyKit build, check again which libraries and fonts libghostty links and embeds. DisplayLink comes in through libghostty-spm with a version range, so a new DisplayLink release fails the preflight until its entry is updated.
 - **An npm package without a license file**: add its upstream license under `third-party/licenses/npm-<name>/` and an entry under `npm` in `notices.json`.
 

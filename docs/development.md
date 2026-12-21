@@ -23,7 +23,7 @@ A server started from source reads `prompts/*.md` on every agent run, so templat
 bun scripts/third-party-notices.ts --version 0.1.0 --out /tmp/ThirdPartyNotices.txt
 ```
 
-The generator fails when your Bun version differs from `pins.bun` in `third-party/notices.json`. Without `--swift-packages`, it skips the check of the resolved Swift packages; [Releasing](releasing.md#third-party-notices) describes the full run.
+The generator fails when your Bun version differs from `pins.bun` in `third-party/notices.json`. `mise.toml` pins the same Bun version, so with [mise](https://mise.jdx.dev) `mise install` in the checkout gets the version a release build needs, and `bun` there runs it even when a newer Bun is your global default. Without `--swift-packages`, it skips the check of the resolved Swift packages; [Releasing](releasing.md#third-party-notices) describes the full run.
 
 K9.app bundles a standalone `k9` compiled with Bun. To build one on its own:
 
